@@ -206,8 +206,26 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   // 3. Duplicates only from messages in flight when a connection broke.
   const duplicates = [...delivered.values()].reduce((sum, count) => sum + count - 1, 0)
   const breaks = run.faults.filter((fault) => reconnectingFaults.has(fault.kind)).length
-  if (duplicates > IN_FLIGHT * (breaks + 1)) {
-    violations.push(`${duplicates} duplicate(s), more than ${IN_FLIGHT} per broken connection (${breaks + 1})`)
+  // A restart during a full disk (or just after it) is the exception: the broker's acknowledgements of the
+  // rows delivered meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were
+  // done. A restart forgets that, so those rows go out again. That is at-least-once delivery with a disk that
+  // cannot record anything; the bound is the values delivered during the full disk.
+  const afterDiskFull = run.faults
+    .filter((fault) => fault.kind === "gateway-restart")
+    .flatMap((restart) =>
+      diskFull.filter(
+        (fault) => fault.at <= restart.at && restart.at <= fault.at + fault.durationMs + storeBackoffMillis + 60_000
+      )
+    )
+  const replayable = [...new Set(afterDiskFull)].reduce(
+    (sum, fault) =>
+      sum + values.filter((message) => message.at >= fault.at && message.at <= fault.at + fault.durationMs).length,
+    0
+  )
+  if (duplicates > IN_FLIGHT * (breaks + 1) + replayable) {
+    violations.push(
+      `${duplicates} duplicate(s), more than ${IN_FLIGHT} per broken connection (${breaks + 1}) and ${replayable} replayable after a full disk`
+    )
   }
 
   // 4. The outbox drained.
