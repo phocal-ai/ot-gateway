@@ -12,6 +12,8 @@
         "../../packaging/ot-gateway",
         "../../packaging/install.sh",
         "../../scripts/release-pins.sh",
+        "../../scripts/release-notes.sh",
+        "../../CHANGELOG.md",
         "../../docs/operations.md",
         "../../docs/troubleshooting.md",
         "../../docs/raspberry-pi-testing.md",

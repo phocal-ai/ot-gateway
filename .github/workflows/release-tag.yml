@@ -2,7 +2,8 @@ name: Release tag
 
 # Tags a release when dev is merged into main. The tag is the one packaging/compose.yaml pins (OT_GATEWAY_TAG), which
 # the release's pin pull request moved and ReleasePins.test.ts keeps in step with the other pins. Pushing the tag
-# starts the Image and Package workflows, which publish the release.
+# starts the Image and Package workflows, which publish the release, and Release notes, which publishes its GitHub
+# Release once the image is out (upgrade finds releases there).
 #
 # The tag is pushed with ROUTINE_TOKEN: a tag pushed with GITHUB_TOKEN starts no other workflow, so nothing would be
 # published. Without the secret the job fails and says to push the tag by hand.
@@ -69,4 +70,4 @@ jobs:
             echo "::error::Could not push $tag with ROUTINE_TOKEN (expired, or missing the Contents or Workflows permission). Push it by hand: git tag -a $tag -m $tag $GITHUB_SHA && git push origin $tag"
             exit 1
           fi
-          echo "::notice::Tagged $GITHUB_SHA as $tag; Image and Package publish it."
+          echo "::notice::Tagged $GITHUB_SHA as $tag; Image and Package publish it, then Release notes its GitHub Release."
