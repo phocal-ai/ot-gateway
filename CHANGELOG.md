@@ -1,6 +1,6 @@
 # Changelog
 
-What each release of OT Gateway changed, newest first. A release is a tag on `main` (`vX.Y.Z`), published as the container image `ghcr.io/phocal-ai/ot-gateway` and the npm package `ot-gateway`. `ot-gateway upgrade --check` says whether a newer one is out, and `ot-gateway upgrade` moves a folder's gateway to it.
+What each release of OT Gateway changed, newest first. A release is a tag on `main` (`vX.Y.Z`), published as the container image `ghcr.io/phocal-ai/ot-gateway` and the npm package `ot-gateway`. Each release's entry is also its [GitHub Release](https://github.com/phocal-ai/ot-gateway/releases)'s notes. `ot-gateway upgrade --check` says whether a newer one is out, and `ot-gateway upgrade` moves a folder's gateway to it.
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
