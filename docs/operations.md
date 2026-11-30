@@ -375,7 +375,7 @@ sudo packaging/install.sh /etc/ot-gateway/gateway.json
 `buffer.path` holds values read while the broker was unreachable, in order, until they are delivered. It is not a history: delivered rows are deleted, and the file shrinks again after a long outage.
 
 - **Backup** is not needed for normal operation: an empty or missing file is fine, and the gateway recreates it.
-- **Disk full:** the gateway keeps publishing directly while the broker takes values, and buffers again once space is back.
+- **Disk full:** the gateway keeps publishing directly while the broker takes values, and buffers again once space is back. Delivered rows it could not delete meanwhile are deleted when it stops; if the disk is still full then, they are sent again after the restart (at least once, never lost), and the log says so.
 - **A corrupt file** is moved aside (`buffer.sqlite.corrupt-<time>`) and a new one started. Its rows were values the broker never got; delete it once you no longer need them.
 - **Deleted while running:** the gateway restores it from its open connection, rows included.
 - **Rows waiting** is on the status page and in `ot_gateway_buffer_rows`.
