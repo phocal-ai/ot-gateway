@@ -1,5 +1,5 @@
 /**
- * Turns the repository's Markdown (`docs/*.md` and the README) into the
+ * Turns the repository's Markdown (`docs/*.md`, the README, CHANGELOG.md and the setup guide) into the
  * site's docs pages, so the repo stays the one source: the site never holds a
  * copy that can drift from what `ConfigDocs.test.ts` checks.
  *

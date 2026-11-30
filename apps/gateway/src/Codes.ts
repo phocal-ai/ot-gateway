@@ -337,16 +337,16 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["doctor"],
     meaning:
       "The device is in the config, but the running gateway does not read it: the config changed after it started.",
-    fix: "Restart the gateway so it loads the config: ot-gateway restart under Docker Compose, ot-gateway stop and start for one that start runs, systemctl restart ot-gateway under systemd.",
-    next: "ot-gateway restart"
+    fix: "Restart the gateway so it loads the config: docker compose restart (or ot-gateway restart, which waits for values) in a Compose folder, ot-gateway stop and start for one that start runs, systemctl restart ot-gateway under systemd.",
+    next: "docker compose restart"
   },
   {
     code: "device-not-in-config",
     area: "gateway",
     reportedBy: ["doctor"],
     meaning: "The running gateway reads a device the config no longer has: the config changed after it started.",
-    fix: "Restart the gateway so it loads the config: ot-gateway restart under Docker Compose, ot-gateway stop and start for one that start runs, systemctl restart ot-gateway under systemd.",
-    next: "ot-gateway restart"
+    fix: "Restart the gateway so it loads the config: docker compose restart (or ot-gateway restart, which waits for values) in a Compose folder, ot-gateway stop and start for one that start runs, systemctl restart ot-gateway under systemd.",
+    next: "docker compose restart"
   },
   {
     code: "device-late",
@@ -373,8 +373,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["up", "restart"],
     meaning:
       "Docker Desktop (macOS, Windows) runs containers in a VM whose network cannot reach the building's devices by broadcast, so up stops before starting.",
-    fix: "Run the gateway on this machine instead: ot-gateway start keeps it running in the background on macOS, ot-gateway run in a terminal on Windows. --force starts the container anyway, for simulated devices or a broker on this machine.",
-    next: "ot-gateway start"
+    fix: "Run the gateway on this machine instead: ot-gateway run in a terminal, or on macOS ot-gateway start to keep it running in the background. --force starts the container anyway, for simulated devices or a broker on this machine.",
+    next: "ot-gateway run"
   },
   {
     code: "background-unsupported",

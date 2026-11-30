@@ -28,7 +28,7 @@
       ]
     },
     "build": {
-      "description": "Not cached: the pages come from docs/*.md, the README and whatever else scripts/content.ts lists, so a cached build could deploy stale docs",
+      "description": "Not cached: the pages come from docs/*.md, the README, CHANGELOG.md and whatever else scripts/content.ts lists, so a cached build could deploy stale docs",
       "cache": false
     }
   }
