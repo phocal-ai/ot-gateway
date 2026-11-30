@@ -54,16 +54,25 @@ const makeInner = () => {
   return { state, publisher }
 }
 
-const openBufferOn = (path: string, inner: Layer.Layer<Publisher>, scope: Scope.Scope) =>
-  BufferedPublisher({ path, maxRows: 1_000_000 }, { retryDelay: "50 millis", checkInterval: "100 millis" }).pipe(
+const openBufferOn = (
+  path: string,
+  inner: Layer.Layer<Publisher>,
+  scope: Scope.Scope,
+  checkInterval: `${number} millis` | `${number} hours` = "100 millis"
+) =>
+  BufferedPublisher({ path, maxRows: 1_000_000 }, { retryDelay: "50 millis", checkInterval }).pipe(
     Layer.provide(inner),
     Layer.provide(NodeServices.layer),
     (layer) => Layer.buildWithScope(layer, scope),
     Effect.map((context) => Context.get(context, Publisher))
   )
 
-const openBuffer = (path: string, inner: Publisher["Service"], scope: Scope.Scope) =>
-  openBufferOn(path, Layer.succeed(Publisher, inner), scope)
+const openBuffer = (
+  path: string,
+  inner: Publisher["Service"],
+  scope: Scope.Scope,
+  checkInterval?: `${number} millis` | `${number} hours`
+) => openBufferOn(path, Layer.succeed(Publisher, inner), scope, checkInterval)
 
 /** The test broker on a free port, and a real MQTT publisher for it (as the gateway sets it up with a buffer). */
 const startBroker = (control: BrokerControl) =>
@@ -256,6 +265,29 @@ describe("chaos: buffer", () => {
       yield* publisher.publish("s/b/d/p", "live")
       expect(inner.state.delivered.at(-1)).toBe("live")
     }).pipe(withMetricAttributes({ test: "delete-fails" }))
+  )
+
+  it.live("deletes delivered rows a full disk kept on shutdown, once the disk has room again", () =>
+    Effect.gen(function* () {
+      const path = `${yield* tempDirectory}/buffer.sqlite`
+      yield* fill(path, range(342))
+      // Deletes fail for the next second, as a disk that is full and then gets room again. The file is locked
+      // while the buffer has it open, so the fault ends by itself instead of being lifted from outside.
+      const until = Date.now() / 1000 + 1
+      onFile(
+        path,
+        `CREATE TRIGGER full_disk BEFORE DELETE ON outbox WHEN unixepoch('subsec') < ${until} BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;`
+      )
+      const inner = makeInner()
+      const scope = yield* Scope.make()
+      // No periodic check before the shutdown: only the shutdown itself can delete the rows.
+      yield* openBuffer(path, inner.publisher, scope, "1 hours")
+      yield* eventually(() => inner.state.delivered.length === 342)
+      yield* eventually(() => Date.now() / 1000 > until + 0.1)
+      yield* Scope.close(scope, Exit.void)
+      // A restart would have sent all 342 again.
+      expect(rowsInFile(path)).toBe(0)
+    })
   )
 
   it.live("publishes directly when the outbox cannot store while older rows wait (disk full)", () =>
