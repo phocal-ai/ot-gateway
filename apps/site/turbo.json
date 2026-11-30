@@ -13,14 +13,22 @@
         "../../tsconfig.base.json",
         "../../docs/*.md",
         "../../README.md",
+        "../../CHANGELOG.md",
         "../../.claude/skills/setup/SKILL.md"
       ]
     },
     "test": {
-      "inputs": ["src/**", "test/**", "../../docs/*.md", "../../README.md", "../../.claude/skills/setup/SKILL.md"]
+      "inputs": [
+        "src/**",
+        "test/**",
+        "../../docs/*.md",
+        "../../README.md",
+        "../../CHANGELOG.md",
+        "../../.claude/skills/setup/SKILL.md"
+      ]
     },
     "build": {
-      "description": "Not cached: the pages come from docs/*.md, the README and whatever else scripts/content.ts lists, so a cached build could deploy stale docs",
+      "description": "Not cached: the pages come from docs/*.md, the README, CHANGELOG.md and whatever else scripts/content.ts lists, so a cached build could deploy stale docs",
       "cache": false
     }
   }

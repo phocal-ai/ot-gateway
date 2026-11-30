@@ -152,7 +152,7 @@ A fuller row, then, for an energy counter that reports in tenths of a kWh and sh
 
 ## What you never have to give
 
-- **Anything writable.** No list makes a point writable. The gateway only reads until you allow a command on one point, on purpose, with limits.
+- **Anything writable.** No list makes a point writable. The gateway only reads until you allow a command on one point, on purpose, with limits (`ot-gateway points allow-commands <device/point> --min … --max …`, or "Allow commands…" on the status page).
 - **Ports and ids with a usual value.** Modbus port 502, unit id 1, the holding register table, byte order ABCD, BACnet port 47808.
 - **Where data is kept.** The outbox that holds values while the broker is away, and the history behind the status page's charts, are set up for you.
 - **Topics.** They follow from the names. There is no topic to type and none to get wrong.
@@ -164,10 +164,10 @@ The same three things go in whichever way suits you, and end up in the same plac
 | Way                 | Where the values go                         | What to read                                                                                                                                                                    |
 | ------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **The status page** | the Settings tab: Gateway and Broker        | Add a device and its points in a form, find BACnet devices, or upload the points list. The form and the BACnet search test a device before saving; an upload is applied at once |
-| **The CLI**         | `ot-gateway init`, as questions or as flags | `init --points points.json`, or `ot-gateway import points.json`                                                                                                                 |
-| **An AI agent**     | it asks you, then runs the CLI              | it turns your spreadsheet or data sheet into the points list                                                                                                                    |
+| **The CLI**         | `ot-gateway init`, as questions or as flags | `init --points points.json`, `ot-gateway import points.json`, or `ot-gateway discover` to find BACnet and Modbus devices and pick their points                                  |
+| **An AI agent**     | it asks you, then runs the CLI              | it turns your spreadsheet or data sheet into the points list, through the CLI or its MCP server ([Set it up with any agent](agents.md))                                         |
 
-A list uploaded in the status page is applied at once. After `ot-gateway import` on the command line, restart the gateway (`docker compose restart`) so it reads the new config.
+A list uploaded in the status page is applied at once. After `ot-gateway import` on the command line, restart the gateway (`ot-gateway restart`, which recreates its container and waits for values) so it reads the new config. `ot-gateway points export` writes the config's devices back out as a points list, so the list can follow edits made on the status page.
 
 [Your first building](first-building.md) walks the questions and the status page; [Headless setup](headless.md) is the same without a single question, for scripts and agents.
 

@@ -303,7 +303,12 @@ describe("up", () => {
         Effect.provide(docker.layer),
         Effect.flip
       )
-      expect(desktop).toMatchObject({ code: "docker-desktop", next: `ot-gateway run ${directory}/ot-gateway.json` })
+      expect(desktop).toMatchObject({ code: "docker-desktop", next: `ot-gateway start ${directory}/ot-gateway.json` })
+      const windows = yield* up(directory, { ...context, cwd: directory, recreate: false, platform: "win32" }).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(windows).toMatchObject({ code: "docker-desktop", next: `ot-gateway run ${directory}/ot-gateway.json` })
       const named = folder({ name: "site.json" })
       const misnamed = yield* up(join(named, "site.json"), { ...context, cwd: named, recreate: false }).pipe(
         Effect.provide(docker.layer),

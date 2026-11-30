@@ -155,12 +155,14 @@ It writes `ot-gateway.json`, `compose.yaml` and `ot-gateway.env`. Three things m
 
 - `mqtt.url` and every device's address must be reachable from the Pi. `localhost` means the Pi itself, not your laptop.
 - Secrets go in `ot-gateway.env`, never in the config: the broker password after `MQTT_PASSWORD=` when the broker needs a login, and the telemetry variables, commented out until you fill them in. `nano ot-gateway.env` edits it; it stays readable by you only.
-- Devices come from a points list: `ot-gateway points template > points.csv` starts one, `ot-gateway discover --points-list points.csv` fills one in from the BACnet devices that answer, and `ot-gateway import points.csv` adds it to the config ([first-building.md](first-building.md) walks through it).
+- Devices come from discovery or a points list: `ot-gateway discover` finds BACnet devices (or scans a range for Modbus TCP ones) and saves the points you pick, `ot-gateway points template > points.csv` starts a list, and `ot-gateway import points.csv` adds it to the config ([first-building.md](first-building.md) walks through it).
+- The broker password goes in with `ot-gateway secret set broker-password`, which asks for it without showing it.
 
-Check it with the gateway itself:
+Check it with the gateway itself, then read every point once (nothing is published and nothing runs yet):
 
 ```bash
 ot-gateway check
+ot-gateway read
 ```
 
 It prints a line each for the broker, buffer, history, status page and devices, then `Config ok`; anything else names the field to fix. With `/setup` and an AI agent (README, "Set it up with AI"), the agent runs these same commands over SSH. A config you already wrote elsewhere goes next to `compose.yaml` as `ot-gateway.json` (`scp ot-gateway.json ot-gateway:ot-gateway/`).
@@ -168,17 +170,17 @@ It prints a line each for the broker, buffer, history, status page and devices, 
 ## 7. Start it
 
 ```bash
-cd ~/ot-gateway && docker compose up -d
+cd ~/ot-gateway && ot-gateway up
 ```
 
-Run the upgrade and config commands of [operations.md](operations.md) from `~/ot-gateway`, where `compose.yaml` is.
+`up` runs `docker compose up -d` and waits until every point has a value; when they do not come, it says which device fails and why, and the command to run next. Run the upgrade and config commands of [operations.md](operations.md) from `~/ot-gateway`, where `compose.yaml` is (`ot-gateway upgrade` moves it to a new release, `ot-gateway restart` reads the config again).
 
 The first start downloads the image, about a minute on Wi-Fi. The Compose file pins the release, restarts the gateway after a crash and at boot, caps its memory at 768 MB and keeps Docker's logs from filling the SD card. If Compose says `Your kernel does not support memory limit capabilities`, the memory step in part 5 is missing: do it, then recreate the container with `docker compose up -d --force-recreate`.
 
 After half a minute, the log should say it connected to the broker and found the devices, without warnings:
 
 ```bash
-docker logs ot-gateway --tail 30
+ot-gateway logs --since 5m    # --level warn: only warnings and errors; docker logs ot-gateway --tail 30 works too
 ```
 
 After a restart of the Pi you may see one expected warning, `wall clock stepped`: the Pi has no battery-backed clock, and the time jumps when it is set from the network a few seconds after boot. The gateway's deadlines do not jump with it.
@@ -191,10 +193,11 @@ The status page listens only on the Pi itself. Reach it through SSH from the lap
 ssh -L 8080:127.0.0.1:8080 ot-gateway
 ```
 
-and open <http://127.0.0.1:8080>. Every device should be `ok`, and the **Host** card should show the version you installed, a temperature and no conditions. The same, as JSON, from the Pi:
+and open <http://127.0.0.1:8080>. Every device should be `ok`, and the **Host** card should show the version you installed, a temperature and no conditions. The same from the Pi, and every check in order when something is off:
 
 ```bash
-curl -s http://127.0.0.1:8080/api/status
+ot-gateway status     # --json for scripts; curl -s http://127.0.0.1:8080/api/status is the raw answer
+ot-gateway doctor
 ```
 
 On a test Pi with a few devices, expect about 130 MB of memory, a few percent of CPU and an event-loop lag (p99) of a few milliseconds once the first minute is over.
