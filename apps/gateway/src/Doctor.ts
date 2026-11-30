@@ -199,8 +199,7 @@ export const devicesFromStatus = (
 ): ReadonlyArray<Finding> => {
   const configured = new Map(config.devices.map((device) => [device.id, device]))
   const running = new Set(status.devices.map((device) => device.id))
-  const restart =
-    "the gateway reads its config when it starts: restart it (docker compose restart in its folder, or systemctl restart ot-gateway)"
+  const restart = `the gateway reads its config when it starts: restart it (docker compose restart, or ${cli} restart, in a Compose folder; ${cli} stop and start for one that start runs; systemctl restart ot-gateway under systemd)`
   const notLoaded = config.devices.flatMap((device): ReadonlyArray<Finding> =>
     running.has(device.id)
       ? []

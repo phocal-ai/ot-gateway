@@ -100,7 +100,8 @@ const HomePage = () => (
           <CopyPrompt prompt={setupPrompt} />
         </div>
         <p className="text-fd-muted-foreground mt-8 text-sm">
-          Modbus TCP · BACnet/IP · MQTT 3.1.1 and 5 · runs in Docker, for example on a Raspberry Pi
+          Modbus TCP · BACnet/IP · MQTT 3.1.1 and 5 · one command from npm or pnpm · runs in Docker, from a Raspberry Pi
+          to a server
         </p>
       </section>
 
@@ -109,7 +110,11 @@ const HomePage = () => (
         <Flow />
       </section>
 
-      <Section lead="Three steps from the devices on your site to data on your broker." title="How it works">
+      <Section
+        id="how-it-works"
+        lead="Three steps from the devices on your site to data on your broker. Let your AI agent take them, or take them yourself with npm, pnpm or Docker."
+        title="How it works"
+      >
         <HowItWorks />
       </Section>
 
@@ -128,13 +133,14 @@ const HomePage = () => (
               <li>What to read, how often, and where it goes</li>
             </ul>
             <p className="text-fd-muted-foreground mt-4">
-              The agent drives the CLI: <code>discover</code>, <code>import</code>, <code>check</code>,{" "}
-              <code>watch</code> and <code>status</code>, in plain text, and <code>check</code> names every mistake with
+              The agent drives the CLI, through its MCP server or in a shell: <code>init</code>, <code>discover</code>,{" "}
+              <code>import</code>, <code>check</code>, <code>doctor</code> and <code>up</code>. Every command answers in
+              JSON, a failure with a code, a hint and the next command, and <code>check</code> names every mistake with
               its path.
             </p>
             <p className="text-fd-muted-foreground mt-4">
-              Copy the prompt from the top of the page into any agent, or give yours the MCP server or the Claude Code
-              plugin:{" "}
+              Copy the prompt from the top of the page into any agent, or give yours the MCP server (Claude Code,
+              Cursor, VS Code, Codex, Gemini CLI and others) or the Claude Code plugin:{" "}
               <Link className="text-fd-foreground font-medium underline" href="/docs/agents">
                 Set it up with any agent
               </Link>
@@ -199,6 +205,7 @@ const HomePage = () => (
         <span>OT Gateway, MIT licensed</span>
         <Link href="/docs">Docs</Link>
         <Link href="/docs/how-it-works">How it works</Link>
+        <Link href="/docs/agents">Set it up with any agent</Link>
         <Link href="/docs/operations">Operations</Link>
         <Link href="/docs/fleet">Your fleet</Link>
         <Link href="/docs/troubleshooting">Troubleshooting</Link>

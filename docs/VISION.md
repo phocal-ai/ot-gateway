@@ -111,7 +111,7 @@ Most projects start with a points list: what to read, from which device, how oft
 ```
 ot-gateway points template   (fill it in) ───────────┐
 BACnet network      ── ot-gateway discover ──────────┤
-BACnet EDE file     ── ot-gateway import ────────────┼─▶ standard points list ─▶ ot-gateway init ─▶ ot-gateway.json ─▶ docker compose up -d
+BACnet EDE file     ── ot-gateway import ────────────┼─▶ standard points list ─▶ ot-gateway init ─▶ ot-gateway.json ─▶ ot-gateway up
 any other list, PDF ── AI agent ─────────────────────┘   (a CSV you can read,     (checks every row,   compose.yaml
                                                            fix and run again)       writes nothing       ot-gateway.env
                                                                                     until valid)
@@ -122,17 +122,17 @@ On the machine on the building network:
 ```bash
 npx ot-gateway init site-1   # a folder, as create-next-app makes one: broker and site from a few questions (or a points list), checks everything
 cd site-1
-docker compose up -d            # runs it, restarts it, keeps its logs
+npx ot-gateway up               # docker compose up -d, then waits until every point has a value
 npx ot-gateway status           # one line per device
 ```
 
-- **Two jobs, two familiar tools.** Setting up happens where the person and their AI agent work, so the CLI ships on npm: `npx` is how people already run Vercel's or Cloudflare's CLIs, and every coding agent can run it. Running the gateway around the clock is Docker Compose's job: restarts, updates (`docker compose pull`) and logs, on a Pi as on an industrial PC. Neither needs a checkout, git or a build.
+- **Two jobs, two familiar tools.** Setting up happens where the person and their AI agent work, so the CLI ships on npm: `npx` is how people already run Vercel's or Cloudflare's CLIs, and every coding agent can run it. Running the gateway around the clock is Docker Compose's job: restarts, updates and logs, on a Pi as on an industrial PC. `ot-gateway up`, `restart` and `upgrade` drive Compose and wait until values flow, and `upgrade` goes back to the old release when they do not. Neither needs a checkout, git or a build.
 - **The package.** esbuild bundles the CLI and the gateway into one ES module with no dependencies, next to the built status page; Node 22.18 or newer runs it. SQLite is Node's built-in `node:sqlite`, so there is nothing native to install. The container image carries the same CLI, so a Pi without Node runs `docker run --rm -it --network host -v "$PWD:/work" -w /work ghcr.io/phocal-ai/ot-gateway init`. A single executable with Node inside was tried and dropped: about 45 MB per platform, to spare Node where Docker already does.
-- **The folder.** One folder per gateway holds `ot-gateway.json`, `ot-gateway.env` and `compose.yaml`; `init` writes all three, and `docker compose up -d` in it is the whole install. systemd (`packaging/install.sh`) stays documented for hosts without Docker.
+- **The folder.** One folder per gateway holds `ot-gateway.json`, `ot-gateway.env` and `compose.yaml`; `init` writes all three, and `ot-gateway up` (or `docker compose up -d`) in it is the whole install. On macOS, where Docker Desktop reaches no device on the LAN, `init` writes no `compose.yaml` and `ot-gateway start` runs the gateway in the background instead. systemd (`packaging/install.sh`) stays documented for hosts without Docker.
 - **The points list is the public input format.** Its columns are versioned and documented, and `ot-gateway points schema` prints them, so an agent learns the format from the CLI rather than from the repository. Commas, semicolons or tabs, column names in any order and case. The same columns also read as JSON, an array with one object per point, which a program writes without CSV's quoting traps; `points schema --json-schema` prints its JSON Schema. No `.xlsx`: reading it would need a non-Effect dependency, so Excel lists are saved as CSV.
 - **BACnet often needs no AI.** `discover` writes a draft points list to trim, and EDE files, the CSV export most BACnet engineering tools produce, import directly.
 - **Device profiles for Modbus.** Modbus register maps are vendor PDFs in vendor layouts, which is where AI helps most. To avoid parsing the same meter twice, a profile describes one device model's registers, and a row in the points list names the profile and picks points by name. An AI agent writes a profile from a datasheet once; reviewed profiles go into a shared library, so the common meters need no AI over time. Profiles need a format and a review process before they are accepted from outside.
-- **With AI.** The agent translates the user's list into the standard one and checks it with `npx ot-gateway import --dry-run` until it is clean, then `init` writes the folder and `docker compose up -d` starts it. The prompt to paste is short (read `npx ot-gateway points schema`, translate, check, start) and works in any agent that runs commands; the `/setup` skill is the fuller version for Claude Code, and `ot-gateway mcp` offers the same commands as MCP tools.
+- **With AI.** The agent translates the user's list into the standard one and checks it with `npx ot-gateway import --dry-run` until it is clean, then `init` writes the folder and `ot-gateway up` starts it. The prompt to paste is short (read `npx ot-gateway points schema`, translate, check, start) and works in any agent that runs commands. The setup guide is the fuller version, one file for every agent: `/setup` in Claude Code, `ot-gateway guide setup` on the command line, and the `setup` prompt of `ot-gateway mcp`, which offers the same commands as MCP tools ([docs/agents.md](agents.md)).
 - **Writes stay a decision.** No list, profile or discovery makes a point writable, and no agent on its own: a person allows commands on one named point, with limits for a number, through `points allow-commands`, the status page or the config. An agent runs that command when the person asks for that point, so it can help with everything a person can, and the decision stays the person's.
 
 ## Experience: people and agents
@@ -157,14 +157,19 @@ On 2026-11-11 a Raspberry Pi was wiped and set up from scratch twice, by an agen
 5. **Headless first.** The target is a box without a screen: every URL the CLI prints works from the laptop the person is sitting at, through the tunnel it names.
 6. **Measure it on the hardware.** Each release is set up from scratch on a Pi, recorded, and its findings become the next fixes. Unreleased builds reach the Pi through a preview image, so a fix is tried where it matters before it ships.
 
-### Next
+### What came of it
 
-- The MQTT contract as JSON Schemas, printed by the CLI and checked in CI against what the simulators publish.
+Each finding of those runs became a release (v0.13 to v0.20), and all of these shipped:
+
+- The MQTT contract as JSON Schemas, printed by the CLI (`ot-gateway contract`) and checked against what arrives (`watch --check`).
 - Values published at the device's precision; change-of-value and its rate shown in `check` and on the status page.
-- `discover` adding to an existing points list, so one list stays the single source.
-- Every `--json` result carrying the next commands, and CLI errors printed as errors, not log lines.
+- `discover` adding to an existing points list (`--append`), so one list stays the single source.
+- Every `--json` result carrying the next commands, failures with a `code` that `ot-gateway explain` describes, and CLI errors printed as errors, not log lines.
 - A `dev` preview image published from every merge, for testing on hardware.
-- The MCP server, `ot-gateway mcp`: the same commands as tools, a running gateway's status, events, logs and history among them, for agents that do not run a shell.
+- The MCP server, `ot-gateway mcp`: the same commands as tools, a running gateway's status, events, logs and history among them, and the setup guide as its `setup` prompt, for agents that do not run a shell.
+- One loop from folder to values without a hand-written step: `read` before running, `up` until values flow, `doctor` when something is off, `diff` before a change, `config` and `points allow-commands` instead of editing JSON.
+
+What is next is on the path to v1.0 below: a first run measured by someone new, and a first real site.
 
 ## Positioning
 
@@ -197,11 +202,19 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 | v0.10 Install        | An installed `ot-gateway` command for Docker hosts, the bundled image, a cheaper hot path        | Shipped |
 | v0.11 Status page    | Points, Messages and Settings tabs; cards open their details                                     | Shipped |
 | v0.12 Audit fixes    | Fixes from a code audit: aggregate windows, BACnet batching, command bounds, MQTT edge cases     | Shipped |
-| v1.0 Production      | The MQTT contract, a measured first run on every release, a first real building                  | Next    |
+| v0.13 Operate        | Set up in the browser, edit settings on the status page, history and events in the CLI           | Shipped |
+| v0.14 Hardening      | A status page on the network answers only its own names, local time in container logs            | Shipped |
+| v0.15 Contract       | The MQTT contract as versioned JSON Schemas, points lists as JSON, structured `check --json`     | Shipped |
+| v0.16 One loop       | `read`, `write`, `doctor`, `diff`, `explain`, `support`, `up`/`upgrade`, `discover modbus`, MCP  | Shipped |
+| v0.17 Fleet          | Every gateway on a broker from its retained health and `$meta`, an update notice                 | Shipped |
+| v0.18 Edit           | `config`, `secret`, `points allow-commands`; `start` on macOS without Docker                     | Shipped |
+| v0.19 Any agent      | One setup guide for every agent, served by the MCP server; `report` for bugs                     | Shipped |
+| v0.20 Exports        | Points, devices, topics and the broker's gateways as CSV or JSON                                 | Shipped |
+| v1.0 Production      | A measured first run on every release, status page UX, a first real building                     | Next    |
 
-### Where we are (2026-11-11)
+### Where we are (2026-11-30)
 
-A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The project site is live, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). What is missing is proof outside the lab: a real building, and a first run measured by someone who did not build the gateway.
+v0.20.0 is the latest release. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The project site is live, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is proof outside the lab: a real building, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 
@@ -214,7 +227,7 @@ A Raspberry Pi has run the gateway for 12 hours in real time against simulated d
    5. device profiles, then a reviewed profile library;
    6. `/setup` and the "Set it up with AI" prompt rewritten on top of the CLI, without a clone.
 3. **A measured first run** (on a Pi with an agent: about 7 minutes, twice; on a laptop and by a newcomer: still to do). Time the path from "I found the site" to "Modbus readings in MQTT", record every step, and fix what costs the most time. The success criterion is 15 minutes; the measurement says where the minutes go. It is repeated for every release.
-4. **The MQTT contract.** Topics, payloads, `$meta`, health and commands as versioned JSON Schemas the CLI prints, values at the device's precision, and the rate a user chose visible where they look.
+4. **The MQTT contract** (done in v0.15). Topics, payloads, `$meta`, health and commands as versioned JSON Schemas the CLI prints, values at the device's precision, and the rate a user chose visible where they look.
 5. **Status page UX.** Answer the on-site questions first: is it working, what is broken, since when, and what to do about it. The page stays on `127.0.0.1` by default.
 6. **Set up in the browser.** A technician without AI starts the gateway with one command, opens its status page and sets everything up there, without editing a file or opening a terminal. In stages, all done: the gateway and broker settings on the Settings tab, then devices and points, then discovery, points-list import, commands with limits and a guided first run from the page.
 7. **A first real site** outside the maintainers' own projects, running a release unattended. Its 30 days are the evidence for the 30-day criterion; the lab Pi does not need to run a soak of its own.

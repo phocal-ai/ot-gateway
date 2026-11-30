@@ -9,7 +9,7 @@ It is built on [Effect](https://effect.website) 4 for TypeScript. Polling, retri
 > OT is operational technology: the controllers, meters and field buses that run a building or a plant, as opposed to its IT. OT Gateway sits between the two, and it was called Plenum until v0.5.0 ([moving from Plenum](docs/operations.md#moving-from-plenum)).
 
 > [!NOTE]
-> OT Gateway is early. The core pipeline, config schema, Modbus TCP and BACnet/IP reads, MQTT 5 publishing (3.1.1 for older brokers), BACnet change-of-value subscriptions, health topics, store-and-forward and guarded writes work. See the [roadmap](#roadmap).
+> OT Gateway is early. The core pipeline, config schema, Modbus TCP and BACnet/IP reads, MQTT 5 publishing (3.1.1 for older brokers), BACnet change-of-value subscriptions, health topics, store-and-forward, guarded writes, the `ot-gateway` CLI and its MCP server work. See the [roadmap](#roadmap) and the [changelog](CHANGELOG.md).
 
 ## Why
 
@@ -19,7 +19,7 @@ OT Gateway treats field reality as normal: devices time out, brokers go offline,
 
 ## Features
 
-- **Effect-native.** Built on the Effect 4 ecosystem. The Modbus, BACnet/IP and MQTT 5 stacks are implemented in-house on Effect, with no third-party protocol libraries.
+- **Effect-native.** Built on the Effect 4 ecosystem. The Modbus, BACnet/IP and MQTT (5 and 3.1.1) stacks are implemented in-house on Effect, with no third-party protocol libraries.
 - **One JSON config**, validated with Effect Schema at startup. It can live in a file or a database and be edited by a web app.
 - **Clean topics.** Values go to `site/building/device/point`, and metadata is retained on `.../point/$meta`.
 - **Normalization.** Scaling and units (QUDT) are set per point.
@@ -28,6 +28,7 @@ OT Gateway treats field reality as normal: devices time out, brokers go offline,
 - **Unattended by default.** Retries with jittered backoff, supervised fibers, store-and-forward in SQLite.
 - **Your whole fleet from the broker.** Every gateway keeps its health and its points' metadata retained on MQTT, so `ot-gateway gateways list`, or an AI agent through MCP, shows every gateway, failing device and point from any machine that reaches the broker: no database, no server ([docs/fleet.md](docs/fleet.md)).
 - **Safe writes.** Writing is opt-in per point, range-checked, live-only and logged: a command is written once or not at all, never replayed.
+- **One CLI for people and agents.** `ot-gateway` sets up a folder, finds devices, reads them once, runs the gateway under Docker Compose and tells you what is wrong and what to run next. Every command answers in `--json`, and `ot-gateway mcp` offers them as MCP tools to any agent.
 - **Testable without hardware.** Every driver gets a simulator, and CI runs end to end.
 
 ## Quick start
@@ -132,7 +133,7 @@ The `ot-gateway` command (`npx ot-gateway …` or `pnpm dlx ot-gateway …` with
 | `ot-gateway mcp`                                  | these commands as MCP tools over stdio, for an agent that does not run a shell: each tool's result is the command's `--json`, and the setup guide as a prompt ([As MCP tools](docs/headless.md#as-mcp-tools)); `guide setup` prints the guide                                                                                                                                                                                                                        |
 | `ot-gateway --help`                               | every command and flag; `--log-level debug` works with all of them                                                                                                                                                                                                                                                                                                                                                                                                   |
 
-For scripts and AI agents ([Headless setup](docs/headless.md) walks the whole path, with each command's JSON and what to do when one fails): nothing asks without a terminal (a pipe gets every row a terminal sums up; `--all` shows them there too), `OT_GATEWAY_JSON=1` adds `--json` to every command that takes it, and `--json` on `init`, `check`, `discover`, `import`, `points schema`, `contract`, `probe`, `broker`, `publish`, `write`, `status`, `events`, `history`, `messages` and `logs` prints the result as JSON on stdout, a failure too (`{"ok": false, "error": …}`, exit code 1); logs go to stderr. A points list can be CSV or the same columns as JSON (`[{"device": …, "point": …}]`, its JSON Schema from `points schema --json-schema`). A points list with mistakes (`import`, `init --points`) names all of them at once, each in `issues` with its `line`, `column` and `value`, and a unit that looks like a typo gets a `suggestion`. Without a terminal, `init` asks nothing and needs its answers as flags (the folder, `--site`, `--broker`, `--points` or `--devices`) or `--yes` for the defaults; without them it writes nothing and exits with 2, naming the flags in `missing`. Each time in it is Unix ms with the local time next to it (`"atLocal": "2026-11-24T14:21:03.109+01:00"`, the zone in `timeZone`). Without `--json`, a command that fails says why in one line on stderr, `error: …`, and exits with 1 (2 for a usage mistake). A mistyped command gets the one you probably meant.
+For scripts and AI agents ([Headless setup](docs/headless.md) walks the whole path, with each command's JSON and what to do when one fails): nothing asks without a terminal (a pipe gets every row a terminal sums up; `--all` shows them there too), `OT_GATEWAY_JSON=1` adds `--json` to every command that takes it, and `--json` (on every command but `demo`, `run` and `simulate`) prints the result as JSON on stdout, a failure too (`{"ok": false, "error": …}`, exit code 1); logs go to stderr. A points list can be CSV or the same columns as JSON (`[{"device": …, "point": …}]`, its JSON Schema from `points schema --json-schema`). A points list with mistakes (`import`, `init --points`) names all of them at once, each in `issues` with its `line`, `column` and `value`, and a unit that looks like a typo gets a `suggestion`. Without a terminal, `init` asks nothing and needs its answers as flags (the folder, `--site`, `--broker`, `--points` or `--devices`) or `--yes` for the defaults; without them it writes nothing and exits with 2, naming the flags in `missing`. Each time in it is Unix ms with the local time next to it (`"atLocal": "2026-11-24T14:21:03.109+01:00"`, the zone in `timeZone`). Without `--json`, a command that fails says why in one line on stderr, `error: …`, and exits with 1 (2 for a usage mistake). A mistyped command gets the one you probably meant.
 
 ### Working on the gateway
 
@@ -177,7 +178,7 @@ curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubuserc
 docker compose up -d
 ```
 
-Run both in a folder with your `ot-gateway.json`; `ot-gateway up` in that folder does the same, writing `compose.yaml` when it is missing, and returns once every point has a value (or says why not) (and `ot-gateway.env` for secrets, if the config names any). No `sudo` and no folders to make: the outbox and the history go to a Docker volume, and relative paths in the config land in it. [`packaging/compose.yaml`](packaging/compose.yaml) pins a release tag (`ot-gateway upgrade` moves it to the newest release and back again when values stop, or write another into it and `docker compose up -d`, [docs/operations.md](docs/operations.md#upgrade)), uses host networking so BACnet discovery hears broadcast I-Ams, restarts on failure, caps Docker's log files and mounts its folder so the status page can save the config. The image includes the status page. An install from v0.7.0 or earlier, with the config in `/etc/ot-gateway`, moves over as [docs/operations.md](docs/operations.md#from-the-etcot-gateway-layout-v070-and-earlier) shows; one whose `compose.yaml` mounts `ot-gateway.json` alone (v0.12.0 and earlier) runs on read-only until the folder is mounted ([docs/operations.md](docs/operations.md#from-a-composeyaml-that-mounts-the-config-file-v0120-and-earlier)).
+Run both in a folder with your `ot-gateway.json` (and `ot-gateway.env` for secrets, if the config names any). `ot-gateway up` in that folder does the same, writes `compose.yaml` when it is missing, and returns once every point has a value, or says why not. No `sudo` and no folders to make: the outbox and the history go to a Docker volume, and relative paths in the config land in it. [`packaging/compose.yaml`](packaging/compose.yaml) pins a release tag (`ot-gateway upgrade` moves it to the newest release and back again when values stop, or write another into it and `docker compose up -d`, [docs/operations.md](docs/operations.md#upgrade)), uses host networking so BACnet discovery hears broadcast I-Ams, restarts on failure, caps Docker's log files and mounts its folder so the status page can save the config. The image includes the status page. An install from v0.7.0 or earlier, with the config in `/etc/ot-gateway`, moves over as [docs/operations.md](docs/operations.md#from-the-etcot-gateway-layout-v070-and-earlier) shows; one whose `compose.yaml` mounts `ot-gateway.json` alone (v0.12.0 and earlier) runs on read-only until the folder is mounted ([docs/operations.md](docs/operations.md#from-a-composeyaml-that-mounts-the-config-file-v0120-and-earlier)).
 
 On a machine without Docker, with systemd and Node.js 22.18 or newer, from a checkout owned by you or root (the script refuses one that others can write to):
 
@@ -319,6 +320,7 @@ The gateway exports traces, metrics and logs over OTLP when the standard OpenTel
 | [`@ot-gateway/simulator`](packages/simulator) | Simulated devices (sine, ramp, daily, constant) for tests and demos                                           | Working |
 | [`@ot-gateway/modbus`](packages/modbus)       | Modbus TCP: codec, read planner, client, driver and simulator server, with writes                             | Working |
 | [`@ot-gateway/buffer`](packages/buffer)       | Store-and-forward: SQLite outbox that keeps values during broker outages and delivers them in order           | Working |
+| [`@ot-gateway/history`](packages/history)     | SQLite history of every read (a day raw, per minute for `retentionDays`) behind `/api/history`                | Working |
 | [`@ot-gateway/mqtt`](packages/mqtt)           | MQTT 5 and 3.1.1: codecs, client with reconnect, keep alive and subscriptions, `Publisher` layer, test broker | Working |
 | [`@ot-gateway/bacnet`](packages/bacnet)       | BACnet/IP: codecs, Who-Is discovery, ReadProperty(Multiple), COV and WriteProperty, simulator server          | Working |
 | [`@ot-gateway/api`](packages/api)             | The local HTTP API's contract (Effect `HttpApi`), shared by the gateway and the status page                   | Working |
@@ -347,7 +349,7 @@ flowchart TB
   end
   subgraph North[Northbound]
     BU[Store and forward: SQLite]
-    MQ[MQTT 5 client]
+    MQ[MQTT client: 5 and 3.1.1]
   end
   M --> MD
   B --> BD
@@ -368,9 +370,13 @@ Telemetry flows down from devices to the broker. Commands travel back up and mus
 | v0.4 Write-back      | MQTT commands, range limits, BACnet priority; brought forward from v1.0: local status page, packaging (container, systemd), `/setup` quickstart |
 | v0.5 Field hardening | Modbus field quirks, shared connections, host telemetry, the Pi test plan                                                                       |
 | v0.6 OT Gateway      | Renamed from Plenum, Pi power monitoring, install from a blank SD card, security audit fixes                                                    |
-| v1.0 Production      | Project and docs site, a measured 15-minute first run, status page UX, a first real building                                                    |
+| v0.7–v0.12 CLI       | The `ot-gateway` CLI on npm, points lists, EDE import, device profiles, MQTT 3.1.1, the Docker wrapper, the status page's four tabs             |
+| v0.13–v0.15 Operate  | Set up in the browser, events, logs, `probe`, local times in `--json`, the MQTT contract as versioned schemas                                   |
+| v0.16–v0.17 Agents   | `read`, `write`, `doctor`, `diff`, `up`/`upgrade`, Modbus discovery, `ot-gateway mcp`, the fleet from the broker                                |
+| v0.18–v0.20 Edit     | `config`, `secret`, `points allow-commands`, `start` on macOS, one setup guide for every agent, `report`, exports                               |
+| v1.0 Production      | A measured first run on every release, status page UX, a first real building                                                                    |
 
-After v1.0 comes a Next.js configuration app, as a separate package. [docs/VISION.md](docs/VISION.md#the-path-to-v10-in-order) has the path to v1.0 in order.
+What each release changed is in [CHANGELOG.md](CHANGELOG.md). After v1.0: a Brick or 223P exporter generated from the config, and loading the config from a database. [docs/VISION.md](docs/VISION.md#the-path-to-v10-in-order) has the path to v1.0 in order.
 
 ## Contributing
 

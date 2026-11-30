@@ -9,6 +9,7 @@ import type * as React from "react"
 import { useId, useState } from "react"
 import { useCopy } from "@/components/home/copy-command.tsx"
 import type { ExplorePrompt as Prompt } from "@/content/explore.ts"
+import { tabAfterKey } from "@/lib/tabs.ts"
 
 export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Prompt> }) => {
   const titleId = useId()
@@ -20,21 +21,7 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
 
   /** The arrow keys, Home and End move between the tabs, as in the WAI-ARIA tabs pattern. */
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const last = prompts.length - 1
-    const next =
-      event.key === "ArrowRight"
-        ? selected === last
-          ? 0
-          : selected + 1
-        : event.key === "ArrowLeft"
-          ? selected === 0
-            ? last
-            : selected - 1
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? last
-              : undefined
+    const next = tabAfterKey(event.key, selected, prompts.length)
     if (next === undefined) return
     event.preventDefault()
     setSelected(next)

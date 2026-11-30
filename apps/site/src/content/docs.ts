@@ -1,5 +1,5 @@
 /**
- * Turns the repository's Markdown (`docs/*.md` and the README) into the
+ * Turns the repository's Markdown (`docs/*.md`, the README, CHANGELOG.md and the setup guide) into the
  * site's docs pages, so the repo stays the one source: the site never holds a
  * copy that can drift from what `ConfigDocs.test.ts` checks.
  *
@@ -106,6 +106,11 @@ export const pages: ReadonlyArray<PageSource> = [
     slug: "configuration",
     description: "Every key of the gateway's JSON config, with its default.",
     group: "Reference"
+  },
+  {
+    source: "CHANGELOG.md",
+    slug: "changelog",
+    description: "What each release changed, newest first."
   },
   {
     source: "docs/raspberry-pi-testing.md",
