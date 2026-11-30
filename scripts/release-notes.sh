@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints a release's notes: the body of its entry in CHANGELOG.md, the "## " heading that names the tag
 # (`## v0.20.0 (2026-11-28)`, or one of several patch releases: `## v0.17.3, v0.17.2, v0.17.1 (…)`), up to the next
-# "## " heading. The Release notes workflow publishes it as the tag's GitHub Release, which `ot-gateway upgrade`
+# "## " heading outside a code fence. The Release notes workflow publishes it as the tag's GitHub Release, which `ot-gateway upgrade`
 # reads (and links) through GitHub's releases API. Exits 1, printing nothing, when the changelog has no entry.
 #
 #   scripts/release-notes.sh v0.20.0 [CHANGELOG.md]
@@ -11,7 +11,8 @@ tag=${1:?usage: scripts/release-notes.sh vX.Y.Z [CHANGELOG.md]}
 file=${2:-$(dirname "$0")/../CHANGELOG.md}
 
 notes=$(awk -v tag="$tag" '
-  /^## / {
+  /^```/ { fenced = !fenced }
+  /^## / && !fenced {
     if (found) exit
     line = $0 " "
     n = split(substr(line, 4), words, /[ ,(]+/)

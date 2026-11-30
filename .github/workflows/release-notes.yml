@@ -6,8 +6,11 @@ name: Release notes
 #
 # It runs when Release tag pushes the tag (with ROUTINE_TOKEN, so this workflow starts), and by hand for a tag that
 # exists already (a missed one, or notes changed after the fact: the Release's notes are replaced). Only for tags on
-# main, as Image and Package. A prerelease tag (v0.8.0-rc.1) is published as a prerelease, which upgrade skips. A
-# tag without a changelog entry still gets its Release, with a note pointing at CHANGELOG.md, and a warning here.
+# main, as Image and Package. A Release tells upgrade a version is out, so it waits until the Image workflow has
+# published the tag's image. A prerelease tag (v0.8.0-rc.1) is published as a prerelease, which upgrade skips, and
+# only the highest stable tag is marked Latest, so a Release published late for an older tag never hides a newer
+# one from upgrade. A tag without a changelog entry still gets its Release, with a note pointing at CHANGELOG.md,
+# and a warning here.
 on:
   push:
     tags: ["v*"]
@@ -27,7 +30,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     permissions:
       contents: write
     env:
@@ -70,17 +73,38 @@ jobs:
           fi
           cat /tmp/notes.md
 
+      # upgrade pulls ghcr.io/phocal-ai/ot-gateway:<tag> once it sees the Release, so the image comes first. The Image
+      # workflow builds it from the same tag push, in a few minutes for both architectures.
+      - name: Wait for the release's image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/phocal-ai/ot-gateway:$TAG"
+          for attempt in $(seq 1 100); do
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "$image is published."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$image is not published after 50 minutes, so no Release (upgrade would offer an image it cannot pull). Look at the Image workflow's run for $TAG, then run this workflow by hand with the tag."
+          exit 1
+
       - name: Publish the Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          prerelease=()
-          case "$TAG" in *-*) prerelease=(--prerelease --latest=false) ;; esac
+          # Latest is the highest stable tag, whatever order Releases are published in.
+          highest=$(git tag --list 'v*' --sort=-v:refname | grep -Ev -- '-' | head -n 1)
+          case "$TAG" in
+            *-*) flags=(--prerelease=true --latest=false) ;;
+            "$highest") flags=(--prerelease=false --latest=true) ;;
+            *) flags=(--prerelease=false --latest=false) ;;
+          esac
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file /tmp/notes.md
-            echo "::notice::Replaced the notes of the $TAG Release."
+            gh release edit "$TAG" --notes-file /tmp/notes.md --draft=false "${flags[@]}"
+            echo "::notice::Replaced the notes of the $TAG Release (${flags[*]})."
           else
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file /tmp/notes.md "${prerelease[@]}"
-            echo "::notice::Published the $TAG Release."
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file /tmp/notes.md "${flags[@]}"
+            echo "::notice::Published the $TAG Release (${flags[*]})."
           fi

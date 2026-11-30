@@ -135,14 +135,14 @@ describe("release pins", () => {
       const changelog = join(copy, "CHANGELOG.md")
       writeFileSync(
         changelog,
-        "# Changelog\n\n## v2.1.0 (2027-01-02)\n\n- Two\n\n## v2.0.2, v2.0.1 (2027-01-01)\n\n- One\n\n## v2.0.0\n\n- Zero\n"
+        "# Changelog\n\n## v2.1.0 (2027-01-02)\n\n- Two\n\n```md\n## not a heading\n```\n\n## v2.0.2, v2.0.1 (2027-01-01)\n\n- One\n\n## v2.0.0\n\n- Zero\n"
       )
       const notes = (tag: string) =>
         execFileSync("bash", [repoFile("scripts/release-notes.sh"), tag, changelog], {
           encoding: "utf8",
           stdio: "pipe"
         })
-      expect(notes("v2.1.0")).toBe("- Two\n")
+      expect(notes("v2.1.0")).toBe("- Two\n\n```md\n## not a heading\n```\n")
       expect(notes("v2.0.1")).toBe("- One\n")
       expect(notes("v2.0.0")).toBe("- Zero\n")
       expect(() => notes("v2.0.10")).toThrow("Command failed")
