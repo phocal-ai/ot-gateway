@@ -22,7 +22,7 @@ export const isSqliteExperimentalWarning = (warning: unknown): boolean =>
  * `module.register`): loading is then asynchronous, and the notice prints
  * before the entry point's body runs.
  */
-export const hideSqliteExperimentalWarning = (target: EventEmitter = process): void => {
+export const hideSqliteExperimentalWarning = (target: Pick<EventEmitter, "emit"> = process): void => {
   const emit = target.emit.bind(target)
   target.emit = (event: string | symbol, ...args: Array<unknown>) =>
     event === "warning" && isSqliteExperimentalWarning(args[0]) ? false : emit(event, ...args)
