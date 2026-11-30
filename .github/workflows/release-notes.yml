@@ -1,0 +1,86 @@
+name: Release notes
+
+# Publishes a release tag's GitHub Release, with its entry in CHANGELOG.md as the notes
+# (scripts/release-notes.sh). `ot-gateway upgrade` and `upgrade --check` find the newest release through GitHub's
+# releases API and link its page, so a tag without a Release is a release upgrade cannot see.
+#
+# It runs when Release tag pushes the tag (with ROUTINE_TOKEN, so this workflow starts), and by hand for a tag that
+# exists already (a missed one, or notes changed after the fact: the Release's notes are replaced). Only for tags on
+# main, as Image and Package. A prerelease tag (v0.8.0-rc.1) is published as a prerelease, which upgrade skips. A
+# tag without a changelog entry still gets its Release, with a note pointing at CHANGELOG.md, and a warning here.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag to publish notes for (vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-notes-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Releases are tagged on main (CONTRIBUTING.md), so a tag anywhere else is not one.
+      - name: Check that the tag is a release on main
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$TAG' is not a release tag (vX.Y.Z or vX.Y.Z-rc.N)."
+            exit 1
+          fi
+          git fetch --quiet --tags origin
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$TAG ($sha) is not on main; tag releases on main only."
+            exit 1
+          fi
+
+      # The notes come from dev's changelog when the tag's own copy lacks the entry (written after the tag, say).
+      - name: Write the notes
+        run: |
+          set -euo pipefail
+          git show "refs/tags/$TAG:CHANGELOG.md" > /tmp/tag-changelog.md 2>/dev/null || : > /tmp/tag-changelog.md
+          git fetch --no-tags --quiet origin +refs/heads/dev:refs/remotes/origin/dev || true
+          git show origin/dev:CHANGELOG.md > /tmp/dev-changelog.md 2>/dev/null || : > /tmp/dev-changelog.md
+          url="https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md"
+          if scripts/release-notes.sh "$TAG" /tmp/tag-changelog.md > /tmp/notes.md \
+            || scripts/release-notes.sh "$TAG" /tmp/dev-changelog.md > /tmp/notes.md; then
+            printf '\nEvery release: [CHANGELOG.md](%s).\n' "$url" >> /tmp/notes.md
+          else
+            echo "::warning::CHANGELOG.md has no entry for $TAG: the Release points at the changelog instead. Add the entry, then run this workflow by hand for $TAG."
+            printf 'See [CHANGELOG.md](%s).\n' "$url" > /tmp/notes.md
+          fi
+          cat /tmp/notes.md
+
+      - name: Publish the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease --latest=false) ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file /tmp/notes.md
+            echo "::notice::Replaced the notes of the $TAG Release."
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file /tmp/notes.md "${prerelease[@]}"
+            echo "::notice::Published the $TAG Release."
+          fi
