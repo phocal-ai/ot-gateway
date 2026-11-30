@@ -514,12 +514,18 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   )
   yield* install(opened)
   // On the way out, delete what the broker took but a failing disk kept: only memory (`stale`) knows those
-  // rows are done, and a restart would send them again. Still failing, they go out again after the restart.
-  yield* Effect.addFinalizer(() =>
-    Effect.suspend(() =>
-      current === undefined ? Effect.void : Effect.andThen(retryStale(current), current.database.close)
-    )
-  )
+  // rows are done, and a restart would send them again. Still failing, or slower than the deadline (a stop
+  // has a grace period), they go out again after the restart, and the log says so. The file closes regardless.
+  const shutdown = (target: Store) =>
+    Effect.gen(function* () {
+      yield* retryStale(target).pipe(Effect.timeoutOption("5 seconds"), Semaphore.withPermit(bookkeeping))
+      if (target.stale.size > 0 || target.floorDirty) {
+        yield* Effect.logWarning("buffer could not delete delivered rows before stopping; they are sent again").pipe(
+          Effect.annotateLogs({ rows: target.stale.size, belowFloor: target.floorDirty })
+        )
+      }
+    }).pipe(Effect.ensuring(target.database.close))
+  yield* Effect.addFinalizer(() => Effect.suspend(() => (current === undefined ? Effect.void : shutdown(current))))
   yield* Effect.forkScoped(drainer)
   yield* Effect.forkScoped(Effect.repeat(Effect.delay(check, checkInterval), Schedule.forever))
 

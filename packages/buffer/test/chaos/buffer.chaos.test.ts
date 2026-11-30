@@ -283,11 +283,13 @@ describe("chaos: buffer", () => {
       // No periodic check before the shutdown: only the shutdown itself can delete the rows.
       yield* openBuffer(path, inner.publisher, scope, "1 hours")
       yield* eventually(() => inner.state.delivered.length === 342)
+      // The deletes did fail, so only the shutdown can have removed the rows.
+      expect(yield* counter(bufferFailures, { test: "delete-on-stop", operation: "delete" })).toBeGreaterThan(0)
       yield* eventually(() => Date.now() / 1000 > until + 0.1)
       yield* Scope.close(scope, Exit.void)
       // A restart would have sent all 342 again.
       expect(rowsInFile(path)).toBe(0)
-    })
+    }).pipe(withMetricAttributes({ test: "delete-on-stop" }))
   )
 
   it.live("publishes directly when the outbox cannot store while older rows wait (disk full)", () =>

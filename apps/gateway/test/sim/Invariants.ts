@@ -209,18 +209,17 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   // A restart during a full disk is the exception: the broker's acknowledgements of the rows delivered
   // meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were done. A restart
   // forgets that, so those rows go out again. That is at-least-once delivery with a disk that cannot record
-  // anything; the bound is the values delivered during the full disk. A restart after the disk has room again
+  // anything; the bound, per such restart, is the values delivered from the start of the full disk to the
+  // restart (each restart in one full disk can replay them again). A restart after the disk has room again
   // gets no allowance: the buffer deletes those rows on its way out.
-  const duringDiskFull = run.faults
+  const replayable = run.faults
     .filter((fault) => fault.kind === "gateway-restart")
     .flatMap((restart) =>
-      diskFull.filter((fault) => fault.at <= restart.at && restart.at <= fault.at + fault.durationMs)
+      diskFull
+        .filter((fault) => fault.at <= restart.at && restart.at <= fault.at + fault.durationMs)
+        .map((fault) => ({ from: fault.at, to: restart.at }))
     )
-  const replayable = [...new Set(duringDiskFull)].reduce(
-    (sum, fault) =>
-      sum + values.filter((message) => message.at >= fault.at && message.at <= fault.at + fault.durationMs).length,
-    0
-  )
+    .reduce((sum, { from, to }) => sum + values.filter((message) => message.at >= from && message.at <= to).length, 0)
   if (duplicates > IN_FLIGHT * (breaks + 1) + replayable) {
     violations.push(
       `${duplicates} duplicate(s), more than ${IN_FLIGHT} per broken connection (${breaks + 1}) and ${replayable} replayable after a restart during a full disk`
