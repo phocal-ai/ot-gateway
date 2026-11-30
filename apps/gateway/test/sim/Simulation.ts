@@ -36,9 +36,23 @@ import {
   type SimulatorControl
 } from "@ot-gateway/modbus"
 import { type BrokerControl, makeBrokerControl, publishToSubscribers, serveMqtt } from "@ot-gateway/mqtt"
-import { Clock, Effect, Exit, Fiber, FileSystem, Logger, PlatformError, Random, Schedule, Scope } from "effect"
+import {
+  ByteSize,
+  Clock,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Logger,
+  Option,
+  PlatformError,
+  Random,
+  Schedule,
+  Scope
+} from "effect"
 import { TestClock } from "effect/testing"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, statSync } from "node:fs"
+import type { BigIntStats } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -423,17 +437,80 @@ const steppedClock = (clock: Clock.Clock, offset: () => number): Clock.Clock => 
 /** The run file and the file it is written to before the rename over it (`PreviousRun.ts`). */
 const ours = (path: string) => basename(path) === RUN_FILE || basename(path) === `${RUN_FILE}.tmp`
 
+/** The file type of a stat, as the real file system names it (`stat` follows links, so never a link). */
+const typeOf = (stat: BigIntStats): FileSystem.File.Type =>
+  stat.isFile()
+    ? "File"
+    : stat.isDirectory()
+      ? "Directory"
+      : stat.isFIFO()
+        ? "FIFO"
+        : stat.isSocket()
+          ? "Socket"
+          : stat.isBlockDevice()
+            ? "BlockDevice"
+            : stat.isCharacterDevice()
+              ? "CharacterDevice"
+              : "Unknown"
+
+/** The real file system's `stat`, read synchronously: the full info from a bigint stat, and a typed failure. */
+const statNow = (path: string) =>
+  Effect.try({
+    try: () => statSync(path, { bigint: true, throwIfNoEntry: false }),
+    catch: (error) =>
+      PlatformError.systemError({
+        _tag: error instanceof Error && "code" in error && error.code === "EACCES" ? "PermissionDenied" : "Unknown",
+        module: "FileSystem",
+        method: "stat",
+        pathOrDescriptor: path,
+        cause: error
+      })
+  }).pipe(
+    Effect.flatMap((stat) =>
+      stat === undefined
+        ? Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "FileSystem",
+              method: "stat",
+              pathOrDescriptor: path
+            })
+          )
+        : Effect.succeed<FileSystem.File.Info>({
+            type: typeOf(stat),
+            mtime: Option.some(stat.mtime),
+            atime: Option.some(stat.atime),
+            birthtime: Option.some(stat.birthtime),
+            dev: stat.dev,
+            ino: Option.some(stat.ino),
+            mode: Number(stat.mode),
+            nlink: Option.some(stat.nlink),
+            uid: Option.some(Number(stat.uid)),
+            gid: Option.some(Number(stat.gid)),
+            rdev: Option.some(stat.rdev),
+            size: ByteSize.bytes(stat.size),
+            blksize: Option.some(ByteSize.bytes(stat.blksize)),
+            blocks: Option.some(stat.blocks)
+          })
+    )
+  )
+
 /**
  * The real file system, except that the gateway's run file (`PreviousRun.ts`) lives in `files`, which outlives the
- * gateway's restarts. Real asynchronous file I/O takes real time, and while the gateway waits on it virtual time
- * runs on: a read and a write at every start and stop cost a restart anywhere from nothing to half an hour of
- * virtual time, depending on the machine, and made runs of the same seed differ (#193).
+ * gateway's restarts, and `stat` answers at once. Real asynchronous file I/O takes real time, and while the gateway
+ * waits on it virtual time runs on: a read and a write at every start and stop cost a restart anywhere from nothing
+ * to half an hour of virtual time, depending on the machine, and made runs of the same seed differ (#193). The
+ * outbox's periodic check stats its file holding the buffer's bookkeeping permit, so an asynchronous stat that
+ * outlasted the harness's real tick (once per virtual minute) held back every store and command result behind it
+ * for up to a minute of virtual time: values went quiet and commands expired on a healthy path (#193).
  */
 const runFileInMemory =
   (files: Map<string, string>) =>
   (fs: FileSystem.FileSystem): FileSystem.FileSystem => {
     return {
       ...fs,
+      // The run file lives in `files`; stat it as before (nothing in the gateway does).
+      stat: (path) => (ours(path) ? fs.stat(path) : statNow(path)),
       readFileString: (path, encoding) => {
         if (!ours(path)) return fs.readFileString(path, encoding)
         const data = files.get(path)
