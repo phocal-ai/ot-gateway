@@ -108,6 +108,11 @@ export const pages: ReadonlyArray<PageSource> = [
     group: "Reference"
   },
   {
+    source: "CHANGELOG.md",
+    slug: "changelog",
+    description: "What each release changed, newest first."
+  },
+  {
     source: "docs/raspberry-pi-testing.md",
     slug: "raspberry-pi-testing",
     description:

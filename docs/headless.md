@@ -27,8 +27,9 @@ flowchart LR
   end
   subgraph live["Running"]
     direction TB
-    up["<b>7</b> docker compose up -d<br/>start it"] --> watch["<b>8</b> watch --until-values<br/>wait for every point"]
-    watch -. "values-missing" .-> status["status, events, logs<br/>which device, and why"]
+    up["<b>7</b> up<br/>start it, wait for values"] --> watch["<b>8</b> watch --until-values<br/>see them on the broker"]
+    up -. "code, hint, next" .-> status["status, events, logs<br/>which device, and why"]
+    watch -. "values-missing" .-> status
     watch --> done(["every point has a value<br/>on your broker"])
   end
   list -- "ok" --> folder
@@ -43,7 +44,7 @@ flowchart LR
 | 4    | `ot-gateway init site-1 --site … --broker … --points points.csv --json` | `ok: true`, three files written       | `missing[]` and `hint`          |
 | 5    | `ot-gateway check --json`                                               | `ok: true`                            | `issues[]`: path, message       |
 | 6    | `ot-gateway broker --json`                                              | `ok: true`, a message there and back  | `code` and `hint`               |
-| 7    | `docker compose up -d`                                                  | the container starts                  | `docker compose logs gateway`   |
+| 7    | `ot-gateway up --json`                                                  | exit code 0: every point has a value  | `code`, `hint` and `next`       |
 | 8    | `ot-gateway watch --until-values --json`                                | exit code 0: every point sent a value | `missing[]`, then `status`      |
 
 Against simulated devices the whole path takes about two minutes of commands.
@@ -304,12 +305,12 @@ It logs in as the gateway will, sends one message and waits for it to come back,
 ## 7. Run it
 
 ```bash
-docker compose up -d
+ot-gateway up --json
 ```
 
-Compose pulls the image, starts the gateway, restarts it after a crash or a reboot and keeps its logs. That is the whole install; [Running a gateway](operations.md) covers upgrades and backups.
+`up` checks the config, writes `compose.yaml` when the folder has none, runs `docker compose up -d` and waits until every point has a value (`--timeout`, 120 seconds; `--no-wait` returns once Compose started it). Compose pulls the image, starts the gateway, restarts it after a crash or a reboot and keeps its logs. That is the whole install; [Running a gateway](operations.md) covers upgrades (`ot-gateway upgrade`), `down`, `restart` and backups. When values do not come, `up` exits with 1 and says why in `code` (`device-failing`, `values-missing`, `gateway-not-answering`, `compose-failed`, …), `hint` and `next`; `ot-gateway explain <code>` has more.
 
-Without Docker, `ot-gateway run` runs the same gateway in the foreground until the terminal closes: fine for a first try on a laptop, not for a plant room. [systemd](operations.md#systemd-without-docker) is the way to keep it running there.
+On macOS and Windows `up` stops with `docker-desktop`: Docker Desktop runs containers in a VM that reaches no device on the LAN. On macOS, `ot-gateway start --json` runs the same gateway in the background on the machine itself and waits for values the same way (`stop` stops it). Elsewhere without Docker, `ot-gateway run` runs it in the foreground until the terminal closes: fine for a first try on a laptop, not for a plant room. [systemd](operations.md#systemd-without-docker) is the way to keep it running there.
 
 The gateway keeps reading while the broker is away and sends what it stored once the broker is back, so a broker that is not ready yet is no reason to wait with this step.
 
@@ -409,7 +410,7 @@ Start from the symptom:
 %% site: headless-failures
 flowchart TD
   start(["watch --until-values exits with 1"]) --> s{"status --json"}
-  s -- "code: gateway-unreachable" --> notrun["the gateway is not running:<br/>docker compose up -d,<br/>then docker compose logs gateway"]
+  s -- "code: gateway-unreachable" --> notrun["the gateway is not running:<br/>ot-gateway up,<br/>then ot-gateway logs or docker compose logs gateway"]
   s -- "broker not connected" --> b["ot-gateway broker --json<br/>step 6's table"]
   s -- "a device is failing" --> why{"its reason"}
   why -- "connection" --> c["address, port or firewall;<br/>or another program holds<br/>the device's only connection"]
@@ -419,24 +420,24 @@ flowchart TD
   s -- "ok: true, some points arrived" --> pt["the missing points are read, but nothing<br/>was published in time: check their rows,<br/>then history and messages"]
 ```
 
-| What you see                                                   | Where                      | What it means                                                         | Next                                                                  |
-| -------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `code: missing-answers`, exit code 2                           | `init`                     | no terminal and not enough flags                                      | run the command in `hint`                                             |
-| `code: usage`, exit code 2                                     | any command                | an unknown flag or a missing argument                                 | `hint` names the `--help` to read                                     |
-| `code: no-config`                                              | any command with a config  | no `ot-gateway.json` here                                             | `cd` into the folder, or name the config                              |
-| `issues[]` with `line`                                         | `import`, `init --points`  | mistakes in the points list                                           | fix those rows, run it again                                          |
-| `code: invalid-config`                                         | `check`                    | mistakes in `ot-gateway.json`                                         | fix each `path`, run it again                                         |
-| `code: password-unset` (`run` logs `MQTT_PASSWORD is not set`) | `broker`, `watch`, `run`   | the config names a password variable that has no value                | put it in `ot-gateway.env`                                            |
-| `code: broker-…`, or `ok: false` with `warnings`               | `broker`, `watch`          | the broker cannot be reached, refuses, or does not return the message | step 6's table                                                        |
-| `code: values-missing`                                         | `watch --until-values`     | some points sent nothing in time                                      | `ot-gateway status --json`                                            |
-| `code: off-contract`                                           | `watch --check`            | a message under the site and building is not what the contract says   | its `contract.issues[]`; `ot-gateway contract <message>`              |
-| `code: nothing-checked`                                        | `watch --check`            | no message under the site and building arrived to check               | `ot-gateway status --json`                                            |
-| `code: gateway-unreachable`                                    | `status`, `events`, `logs` | no gateway answers on the status port                                 | start it; `docker compose logs gateway` when it does not stay up      |
-| a device `failing`                                             | `status`                   | the device does not answer as configured                              | follow its `hints.checks`, then [Troubleshooting](troubleshooting.md) |
+| What you see                                                   | Where                      | What it means                                                         | Next                                                                    |
+| -------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `code: missing-answers`, exit code 2                           | `init`                     | no terminal and not enough flags                                      | run the command in `hint`                                               |
+| `code: usage`, exit code 2                                     | any command                | an unknown flag or a missing argument                                 | `hint` names the `--help` to read                                       |
+| `code: no-config`                                              | any command with a config  | no `ot-gateway.json` here                                             | `cd` into the folder, or name the config                                |
+| `issues[]` with `line`                                         | `import`, `init --points`  | mistakes in the points list                                           | fix those rows, run it again                                            |
+| `code: invalid-config`                                         | `check`                    | mistakes in `ot-gateway.json`                                         | fix each `path`, run it again                                           |
+| `code: password-unset` (`run` logs `MQTT_PASSWORD is not set`) | `broker`, `watch`, `run`   | the config names a password variable that has no value                | put it in `ot-gateway.env`                                              |
+| `code: broker-…`, or `ok: false` with `warnings`               | `broker`, `watch`          | the broker cannot be reached, refuses, or does not return the message | step 6's table                                                          |
+| `code: values-missing`                                         | `watch --until-values`     | some points sent nothing in time                                      | `ot-gateway status --json`                                              |
+| `code: off-contract`                                           | `watch --check`            | a message under the site and building is not what the contract says   | its `contract.issues[]`; `ot-gateway contract <message>`                |
+| `code: nothing-checked`                                        | `watch --check`            | no message under the site and building arrived to check               | `ot-gateway status --json`                                              |
+| `code: gateway-unreachable`                                    | `status`, `events`, `logs` | no gateway answers on the status port                                 | `ot-gateway up`; `docker compose logs gateway` when it does not stay up |
+| a device `failing`                                             | `status`                   | the device does not answer as configured                              | follow its `hints.checks`, then [Troubleshooting](troubleshooting.md)   |
 
 Two cases are worth knowing before they cost you time:
 
-- **`status` with no gateway running** fails with `gateway-unreachable`, not with an empty list. After `docker compose up -d` that means the container stopped again: `docker compose logs gateway` shows its last lines.
+- **`status` with no gateway running** fails with `gateway-unreachable`, not with an empty list. After `ot-gateway up` that means the container stopped again: `docker compose logs gateway` shows its last lines.
 - **A BACnet port that is taken.** BACnet/IP uses UDP port 47808, and only one program on a machine can have it. While the gateway runs, `discover` cannot use the port too. It says that another program holds the port, not that the network is silent, and gives both ways out: stop the gateway for the scan, or set `bacnet.port` to a free one.
 
 ## The whole path as a script
@@ -463,8 +464,8 @@ cd "$site"
 ot-gateway check --json > check.json   || { jq '.issues' check.json; exit 1; }
 ot-gateway broker --json > broker.json || { jq '{code, error, hint, warnings}' broker.json; exit 1; }
 
-# 7. run it
-docker compose up -d
+# 7. run it under Docker Compose, until every point has a value
+ot-gateway up --json > up.json || { jq '{code, error, hint, next}' up.json; exit 1; }
 
 # 8. done when every point has a value on the broker
 if ot-gateway watch --until-values --json > watch.ndjson; then
@@ -487,7 +488,7 @@ With any agent that can run commands, paste:
 Set up an OT Gateway for my site with npx ot-gateway, without asking me anything you can find out.
 Read https://ot-gateway.vercel.app/docs/headless.md and follow its eight steps: learn the points list
 from `points schema --json`, translate my list into it, check it with `import --dry-run --json` until
-it is clean, write the folder with `init --json`, then `check`, `broker`, `docker compose up -d` and
+it is clean, write the folder with `init --json`, then `check`, `broker`, `up --json` and
 `watch --until-values --json`. Read each command's JSON and its exit code, and follow `hint` when a command fails.
 Never make a point writable unless I name it and its limits, and keep the broker password in ot-gateway.env only.
 ```
