@@ -490,12 +490,15 @@ export const discoverInteractively = Effect.fn("discoverInteractively")(function
     /** This machine's networks: Who-Is goes to each (see `DiscoverOptions.lans`). */
     readonly lans?: ReadonlyArray<LanInterface> | undefined
     readonly interface?: string | undefined
+    /** The config saved into and the CLI as it was run: for the command that updates a moved device's address. */
+    readonly configPath?: string | undefined
+    readonly command?: string | undefined
   } = {}
 ) {
   let address: string | undefined = start.address
   let way: Way = address !== undefined ? "address" : start.whoIs === true ? "bacnet" : yield* firstWay
   // Where the BACnet devices picked answered, for the broadcast a device without an address needs.
-  let where: Pick<Discovered, "networks" | "asked"> = { networks: new Map(), asked: [] }
+  let where: Pick<Discovered, "networks" | "asked" | "moved"> = { networks: new Map(), asked: [], moved: [] }
   const picked = (devices: ReadonlyArray<InitDevice>) => ({ devices, ...where })
   while (true) {
     if (way === "none") return picked([])
@@ -539,12 +542,16 @@ export const interactiveOptions = (
     readonly wait?: number | undefined
     readonly lans?: ReadonlyArray<LanInterface> | undefined
     readonly interface?: string | undefined
+    readonly configPath?: string | undefined
+    readonly command?: string | undefined
   },
   address: string | undefined
-): DiscoverOptions =>
-  address === undefined
-    ? { wait: start.wait, lans: start.lans, interface: start.interface }
-    : { address, wait: start.wait, lans: start.lans }
+): DiscoverOptions => {
+  const named = { configPath: start.configPath, command: start.command }
+  return address === undefined
+    ? { wait: start.wait, lans: start.lans, interface: start.interface, ...named }
+    : { address, wait: start.wait, lans: start.lans, ...named }
+}
 
 /** Devices that come with no discovery: nothing found on a network. */
 const listed = (devices: ReadonlyArray<InitDevice>) => ({ devices, found: undefined })

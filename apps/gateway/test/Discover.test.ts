@@ -224,6 +224,8 @@ const run = Effect.fnUntraced(
     )
     const running = yield* discover(config, network.host("10.0.0.1"), options).pipe(Effect.forkChild)
     yield* TestClock.adjust("4 seconds")
+    // Long enough for the reply timeouts and retries of a device asked at an address where nothing answers.
+    yield* TestClock.adjust("60 seconds")
     yield* Fiber.join(running)
     const [draft] = yield* TestConsole.logLines
     const errors = yield* TestConsole.errorLines
@@ -372,6 +374,28 @@ describe("discover", () => {
       expect(moved.moved).toMatchObject([{ id: "ahu", from: "10.0.2.1:47808", to: "10.0.2.7", writable: true }])
       expect(moved.next).not.toContainEqual(expect.stringContaining("config set"))
       expect(moved.errors.some((line) => line.includes("make them read-only (points read-only)"))).toBe(true)
+      // Not read at an address nobody checked: what answers there drafts nothing under its id.
+      expect(moved.draft).toEqual({ devices: [] })
+    })
+  )
+
+  it.effect("leaves a device that still answers at its own address alone when it answers a broadcast elsewhere", () =>
+    Effect.gen(function* () {
+      // On a port a broadcast does not reach, and on another host as well: two networks, one device.
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1:47809",
+        points: [supplyTemp]
+      }
+      const hosts = [
+        { ip: "10.0.2.1", instance: 2001, port: 47_809 },
+        { ip: "10.0.2.7", instance: 2001 }
+      ]
+      const { moved, errors } = yield* run(hosts, [configured])
+      expect(moved).toEqual([])
+      expect(errors.some((line) => line.includes("in the config as ahu, read at 10.0.2.1:47809"))).toBe(true)
     })
   )
 

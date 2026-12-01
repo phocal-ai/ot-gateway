@@ -778,10 +778,15 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
     address: options.address,
     wait: options.wait,
     lans: options.lans,
-    interface: options.interface
+    interface: options.interface,
+    configPath: path,
+    command: cli
   })
+  // A configured device that answered at another address: set it before reading, or the read fails there.
+  const readdress = found.moved.filter((device) => !device.writable)
+  const moves = readdress.map((device) => ui.note(`${device.id} moved to ${device.to}: ${device.command}`))
   if (picked.length === 0) {
-    yield* Console.log(ui.note(`nothing to save; ${path} is as it was`))
+    yield* Console.log([ui.note(`nothing to save; ${path} is as it was`), ...moves].join("\n"))
     return
   }
   const network = broadcastToSave(picked, found, config)
@@ -805,7 +810,7 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
     return
   }
   yield* writeMerged(path, fileText, merged)
-  yield* Console.log(["", ...savedLines(merged.config, merged.added, merged.extended, ui), ""].join("\n"))
+  yield* Console.log(["", ...savedLines(merged.config, merged.added, merged.extended, ui), ...moves, ""].join("\n"))
   yield* savedNext(argument, ui)
 })
 
@@ -863,7 +868,10 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   }
   const { picked, unchanged } = selected.success
   if (picked.length === 0 && unchanged.length === 0) {
-    const moves = found.moved.map((device) => `${device.id} answered at ${device.to}: ${device.command}`)
+    const moves = found.moved.map(
+      (device) =>
+        `${device.id} answered at ${device.to}: ${device.writable ? "its points take commands, so a person checks that address and moves it" : device.command}`
+    )
     return yield* new DiscoverError({
       message: `no device with new points to read answered; ${path} is as it was${moves.length === 0 ? "" : `; moved: ${moves.join("; ")}`}`
     })

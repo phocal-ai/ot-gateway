@@ -256,8 +256,8 @@ const describeFound = (client: BacnetClient, device: FoundDevice, lans: Readonly
     return [{ device, described }]
   }).pipe(skipOnFailure(device.instance))
 
-/** Describe a configured device at its fixed address, for the objects it has no point for yet. */
-const describeConfigured = (client: BacnetClient, configured: BacnetDevice, address: string) =>
+/** Describe a configured device at `address`, for the objects it has no point for yet; fails when it does not answer. */
+const describeConfiguredAt = (client: BacnetClient, configured: BacnetDevice, address: string) =>
   Effect.gen(function* () {
     const instance = configured.deviceInstance
     const at = parseDeviceAddress(address)
@@ -273,7 +273,25 @@ const describeConfigured = (client: BacnetClient, configured: BacnetDevice, addr
         listedNote(described)
     )
     return missing === 0 ? [] : [{ device, described, configured }]
-  }).pipe(skipOnFailure(configured.deviceInstance))
+  })
+
+/** Describe a configured device at its fixed address, for the objects it has no point for yet. */
+const describeConfigured = (client: BacnetClient, configured: BacnetDevice, address: string) =>
+  describeConfiguredAt(client, configured, address).pipe(skipOnFailure(configured.deviceInstance))
+
+/**
+ * A configured device that answered Who-Is from another address than its own: asked at its own first, since a
+ * device on two networks may answer a broadcast on the other one. Only when it does not answer there has it moved.
+ * One whose points take commands is not read at the new address: a person checks that address first.
+ */
+const describeMoved = (client: BacnetClient, configured: BacnetDevice, address: string, candidate: MovedDevice) =>
+  Effect.gen(function* () {
+    const there = yield* Effect.result(describeConfiguredAt(client, configured, address))
+    if (Result.isSuccess(there)) return { inputs: there.success, moved: [] }
+    yield* Console.error(movedLine(candidate))
+    const inputs = candidate.writable ? [] : yield* describeConfigured(client, configured, candidate.to)
+    return { inputs, moved: [candidate] }
+  })
 
 export class DiscoverError extends Schema.TaggedError<DiscoverError>()("DiscoverError", { message: Schema.String }) {}
 
@@ -502,9 +520,12 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
       (device) => conflictWarning(device, configured.get(device.instance)),
       { discard: true }
     )
-    const moved = movedDevices(devices, configured, options.configPath, options.command)
-    yield* Effect.forEach(moved, (device) => Console.error(movedLine(device)), { discard: true })
-    const movedTo = new Map(moved.map((device) => [device.deviceInstance, device.to]))
+    const candidates = new Map(
+      movedDevices(devices, configured, options.configPath, options.command).map((device) => [
+        device.deviceInstance,
+        device
+      ])
+    )
     const fresh = yield* Effect.filter(devices, (device) => {
       const known = configured.get(device.instance)
       if (known === undefined) return Effect.succeed(true)
@@ -514,17 +535,26 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
         `  device ${device.instance}: already in the config as ${known.id}; with an address it is read there and its other points drafted`
       ).pipe(Effect.as(false))
     })
-    const atAddress = [...configured.values()].flatMap((device) =>
-      device.address === undefined
-        ? []
-        : [describeConfigured(client, device, movedTo.get(device.deviceInstance) ?? device.address)]
+    const atAddress = [...configured.values()].flatMap((device) => {
+      if (device.address === undefined) return []
+      const candidate = candidates.get(device.deviceInstance)
+      return [
+        candidate === undefined
+          ? Effect.map(describeConfigured(client, device, device.address), (inputs) => ({ inputs, moved: [] }))
+          : describeMoved(client, device, device.address, candidate)
+      ]
+    })
+    const freshly = fresh.map((device) =>
+      Effect.map(describeFound(client, device, lans), (inputs) => ({ inputs, moved: [] }))
     )
     // A few devices at once; the client keeps the requests within its invoke IDs and deadlines.
-    const described = yield* Effect.all([...fresh.map((device) => describeFound(client, device, lans)), ...atAddress], {
-      concurrency: 4
-    })
+    const described: ReadonlyArray<{
+      readonly inputs: ReadonlyArray<DraftInput>
+      readonly moved: ReadonlyArray<MovedDevice>
+    }> = yield* Effect.all([...freshly, ...atAddress], { concurrency: 4 })
+    const moved = described.flatMap((each) => each.moved)
     const existing = config.devices.map((device) => device.id)
-    const inputs = described.flat()
+    const inputs = described.flatMap((each) => each.inputs)
     const drafts = draftDevices(inputs, existing)
     // The name each device gave, by instance, for the overview: the draft keeps only its slug as the id.
     const names = new Map(inputs.map(({ device, described: about }) => [device.instance, printable(about.name)]))
