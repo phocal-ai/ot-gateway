@@ -216,6 +216,15 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     argv: ({ config }) => ["doctor", config]
   }),
   defineTool({
+    name: "doctor_network",
+    title: "Check this machine's networks",
+    description:
+      "This machine's networks as BACnet discovery sees them, no config needed: each LAN with its subnet and broadcast (a 169.254 link-local one is a direct cable, which is fine), each VPN link (reaches addresses, no broadcast), one read-only Who-Is to every LAN and how many BACnet devices answered on each, and with a config its bacnet.broadcastAddress against these networks. Returns findings [{check, status, subject, message, code, hint, next}]; run it first when discover finds nothing",
+    input: { config: configArgument },
+    annotations: asks,
+    argv: ({ config }) => ["doctor", "network", config]
+  }),
+  defineTool({
     name: "broker",
     title: "Check the broker",
     description:
@@ -423,14 +432,21 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "discover",
     title: "Find BACnet devices",
     description:
-      "Find the BACnet devices on the LAN by broadcast (no address needed; on the machine's only network it asks there) through the config's BACnet settings, the defaults when there is no config yet. Returns found, one overview entry per device (id, name, instance, address, points, objectTypes) to show the user before choosing, devices, their draft config entries, and next. Read-only: discover_save saves the ones the user picks",
+      "Find the BACnet devices by broadcast (no address needed: Who-Is goes to every network of this machine, unless the config names a broadcast or interface names one network) through the config's BACnet settings, the defaults when there is no config yet. Returns found, one overview entry per device (id, name, instance, address, network: the interface it answered on, points, objectTypes) to show the user before choosing, devices, their draft config entries, and next. Read-only: discover_save saves the ones the user picks. Nothing found: doctor_network",
     input: {
       config: configArgument,
       address: flagText("Ask only the device at this ip or ip:port instead of a broadcast"),
+      interface: flagText("Ask only the network of this interface of this machine (eth0.20, en7)"),
       wait: Schema.optionalKey(count("Listen for answers at least this many seconds (default 3)", 1, 30))
     },
     annotations: asks,
-    argv: ({ config, address, wait }) => ["discover", config, flag("address", address), flag("wait", wait)]
+    argv: ({ config, address, interface: iface, wait }) => [
+      "discover",
+      config,
+      flag("address", address),
+      flag("interface", iface),
+      flag("wait", wait)
+    ]
   }),
   defineTool({
     name: "discover_save",
@@ -441,17 +457,19 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       save: text("all, or device ids or instances separated by commas: boiler,ahu-1 or 1001,1002"),
       config: configArgument,
       address: flagText("Ask only the device at this ip or ip:port instead of a broadcast"),
+      interface: flagText("Ask only the network of this interface of this machine (eth0.20, en7)"),
       wait: Schema.optionalKey(count("Listen for answers at least this many seconds (default 3)", 1, 30)),
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({ description: "Only say what would be saved, write nothing (default true)" })
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    argv: ({ save, config, address, wait, dryRun }) => [
+    argv: ({ save, config, address, interface: iface, wait, dryRun }) => [
       "discover",
       config,
       flag("save", save),
       flag("address", address),
+      flag("interface", iface),
       flag("wait", wait),
       flag("dry-run", dryRun ?? true)
     ]

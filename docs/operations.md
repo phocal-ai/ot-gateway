@@ -654,6 +654,27 @@ ot-gateway gateways points main --broker mqtts://broker.example:8883 --username 
 
 `list` reads every `+/+/$gateway/+/health` (one line per gateway: `online` with its devices, since when it runs and its last heartbeat, or `offline` with `shutdown` or `connection-lost`). `status` reads one gateway's health and exits with 1 when it is offline (`gateway-offline`), a device fails (`gateway-unhealthy`) or its health is not a message this CLI reads (`health-unreadable`: likely a newer release). `points` reads the retained `$meta` under the gateway's site and building that names it (or, from releases before `$meta` named its gateway, that belongs to one of its devices). A gateway is `site/building/id`, or its id alone when no other gateway on the broker has it (`gateway-ambiguous` names the ones that do). The broker is `--broker`, or the one in `./ot-gateway.json` (`--config` for another); with `--username` the password is read from `OT_GATEWAY_BROKER_PASSWORD`, from `ot-gateway.env` too, never from a flag. They only subscribe, so a broker user that may read `+/+/$gateway/+/health` and `+/+/+/+/$meta` is enough; a broker that refuses those subscriptions is `subscribe-refused`, not an empty list. Each waits `--wait` seconds (2 by default) for the retained messages after subscribing; `--json` gives `gateways[]` (`name`, `site`, `building`, `id`, `status`, `reason`, `contract`, `since`, `ts`, `devices[]`, `host`), `gateway` for `status`, and `points[]` (`topic`, `device`, `point`, `name`, `unit`, `writable`).
 
+## A gateway on two networks, operated over a VPN
+
+A common field setup: the gateway's machine has an uplink (its way to the broker and to you) and a second network for the building's devices, often a VLAN interface on the same port (`eth0.20`), and you work on it from a laptop elsewhere, over a VPN such as Tailscale or WireGuard. A broadcast does not cross the VPN: it carries packets to one address, never to a subnet. So run the CLI on the gateway's machine, where the BACnet network is, not on the laptop:
+
+```bash
+ssh gateway ot-gateway doctor network      # its networks, each with its subnet and broadcast, and the BACnet devices that answered on each
+ssh gateway ot-gateway discover            # Who-Is to every network of the machine; or --interface eth0.20 for that one only
+```
+
+`doctor network` needs no config. It lists each LAN (`eth0.20  192.168.20.14/24, broadcast 192.168.20.255; 12 BACnet devices answered`), the VPN link as one that reaches addresses but carries no broadcast, and with `./ot-gateway.json` (or the config named, `doctor network site-1/ot-gateway.json`) whether `bacnet.broadcastAddress` is the broadcast of one of these networks. `discover` asks every network, says which one each device answered on, and saves each device with its `address`, so the running gateway reads it there whatever network it is on.
+
+That matters because the running gateway keeps one `bacnet.broadcastAddress`. With the default, `255.255.255.255`, its Who-Is for a device without an `address` leaves through the default route's network only, the uplink here, and never reaches the VLAN: `doctor` warns about such devices (`bacnet-several-networks`) and names the `config set devices.<id>.address` to run. A broadcast in the config that is no network of this machine (a config copied from another site), while devices without an `address` rely on it and no `bbmdAddress` is set, is the warning `bacnet-broadcast-off-network`: a remote directed broadcast can be deliberate, so doctor does not fail on it.
+
+Everything else works over SSH as on the machine itself: `ssh gateway ot-gateway status`, `… events --since 1h`, `… logs --level warn`, `… read`. The status page listens on loopback; open it on the laptop through a tunnel:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 gateway
+```
+
+and `http://127.0.0.1:8080`.
+
 ## The machine
 
 Every 15 seconds the gateway samples itself and the machine under it, natively and in a container alike (it reads `/proc/self`, `/sys` and Node, needs no privileges and runs no commands). The status page's Machine card sums the machine up while it is fine (processor, memory, temperature); when the power supply is too weak, the Pi throttles, it runs at 80 °C or more, the disk has under 64 MB free or the gateway stalls or runs above 90 % CPU (after its first minute, which is busy with starting up), a notice at the top says so and what to do (the raw sample is in `/api/status`); telemetry exports it (`ot_gateway_process_*`, `ot_gateway_event_loop_lag_seconds`, `ot_gateway_host_*`, `ot_gateway_clock_steps_total`, `ot_gateway_buffer_disk_free_bytes`, and per device `ot_gateway_driver_request_seconds_total`); the health message carries the essentials. Each problem is logged when it starts and when it ends:

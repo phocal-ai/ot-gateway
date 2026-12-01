@@ -355,9 +355,7 @@ describe("discover modbus on the command line", () => {
 
 describe("init's Modbus scan", () => {
   it("suggests the /24 of this machine's first LAN", () => {
-    expect(suggestedModbusRange([{ name: "eth0", address: "10.20.3.17", broadcast: "10.20.3.255" }])).toBe(
-      "10.20.3.0/24"
-    )
+    expect(suggestedModbusRange([{ address: "10.20.3.17" }])).toBe("10.20.3.0/24")
     expect(suggestedModbusRange([])).toBe("192.168.1.0/24")
   })
 })

@@ -88,6 +88,15 @@ describe("mcp tools", () => {
     expect(toolNamed("discover_modbus").annotations.readOnlyHint).toBe(true)
   })
 
+  it("doctor_network makes the doctor network command line, and discover takes one interface", () => {
+    expect(argvOf("doctor_network", {})).toEqual(Exit.succeed(["doctor", "network"]))
+    expect(argvOf("doctor_network", { config: "site-1/ot-gateway.json" })).toEqual(
+      Exit.succeed(["doctor", "network", "site-1/ot-gateway.json"])
+    )
+    expect(argvOf("discover", { interface: "eth0.20" })).toEqual(Exit.succeed(["discover", "--interface=eth0.20"]))
+    expect(toolNamed("doctor_network").annotations.readOnlyHint).toBe(true)
+  })
+
   it("have one name each, an object input schema and a description", () => {
     expect(toolNamesUnique(mcpTools)).toBe(true)
     for (const tool of mcpTools) {

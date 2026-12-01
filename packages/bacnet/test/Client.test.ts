@@ -257,6 +257,22 @@ describe("BACnet/IP client", () => {
     })
   )
 
+  it.live("sends the same Who-Is to each broadcast address given instead of its own, one entry per device", () =>
+    Effect.gen(function* () {
+      const first = yield* startDevice(makeDevice(1001))
+      const second = yield* startDevice(makeDevice(1002))
+      // The client's own broadcast address: a peer that must not be asked when others are given.
+      const own = yield* startPeer(() => undefined)
+      const client = yield* startClient(own.target.address, short)
+      const found = yield* client.discover({
+        broadcastAddresses: [first.target.address, second.target.address, first.target.address]
+      })
+      expect(found.map((device) => device.instance).toSorted((a, b) => a - b)).toEqual([1001, 1002])
+      expect(found.every((device) => device.conflicts.length === 0)).toBe(true)
+      expect(own.seen).toEqual([])
+    })
+  )
+
   it.live("locates a device at a given address only by an I-Am from that address", () =>
     Effect.gen(function* () {
       const { target } = yield* startDevice()
