@@ -227,12 +227,16 @@ const run = Effect.fnUntraced(
     yield* Fiber.join(running)
     const [draft] = yield* TestConsole.logLines
     const errors = yield* TestConsole.errorLines
-    const parsed: { readonly devices: unknown; readonly found: unknown; readonly next: unknown } = JSON.parse(
-      String(draft)
-    )
+    const parsed: {
+      readonly devices: unknown
+      readonly found: unknown
+      readonly moved: unknown
+      readonly next: unknown
+    } = JSON.parse(String(draft))
     return {
       draft: { devices: parsed.devices },
       found: parsed.found,
+      moved: parsed.moved,
       next: parsed.next,
       errors: errors.map(String),
       warnings: errors.map(String).filter((line) => line.includes("WARNING"))
@@ -313,6 +317,76 @@ describe("discover", () => {
       })
       expect(warnings).toEqual([])
       expect(errors.some((line) => line.includes("in the config as ahu, read at 10.0.2.1: 1 point"))).toBe(true)
+    })
+  )
+
+  it.effect("names a device in the config that answered at another address, and the command that updates it", () =>
+    Effect.gen(function* () {
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1",
+        points: [{ id: "fan", name: "Supply Temp", objectType: "0", instance: 1 }]
+      }
+      const { draft, errors, next, moved } = yield* run([{ ip: "10.0.2.7", instance: 2001 }], [configured], {
+        configPath: "site/ot-gateway.json",
+        command: "otg"
+      })
+      const command = "otg config set devices.ahu.address 10.0.2.7 --config=site/ot-gateway.json"
+      expect(moved).toEqual([
+        { id: "ahu", deviceInstance: 2001, from: "10.0.2.1", to: "10.0.2.7", writable: false, command }
+      ])
+      expect(next).toEqual([
+        command,
+        "otg discover site/ot-gateway.json --save all",
+        "otg discover site/ot-gateway.json --save ahu"
+      ])
+      // Read at the address it answered from, so its other objects are still drafted under its id.
+      expect(draft).toEqual({
+        devices: [
+          {
+            protocol: "bacnet-ip",
+            id: "ahu",
+            deviceInstance: 2001,
+            address: "10.0.2.1",
+            points: [{ ...fan, id: "fan-2" }]
+          }
+        ]
+      })
+      expect(errors.some((line) => line.includes("in the config as ahu at 10.0.2.1, answered at 10.0.2.7"))).toBe(true)
+      expect(errors.some((line) => line.includes("left out"))).toBe(false)
+    })
+  )
+
+  it.effect("leaves moving a device whose points take commands to a person", () =>
+    Effect.gen(function* () {
+      const writable = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1:47808",
+        points: [{ ...supplyTemp, writable: true, limits: { min: 10, max: 30 } }]
+      }
+      const moved = yield* run([{ ip: "10.0.2.7", instance: 2001 }], [writable])
+      expect(moved.moved).toMatchObject([{ id: "ahu", from: "10.0.2.1:47808", to: "10.0.2.7", writable: true }])
+      expect(moved.next).not.toContainEqual(expect.stringContaining("config set"))
+      expect(moved.errors.some((line) => line.includes("make them read-only (points read-only)"))).toBe(true)
+    })
+  )
+
+  it.effect("leaves a device that answered at its address alone, with or without the default port", () =>
+    Effect.gen(function* () {
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1:47808",
+        points: [supplyTemp]
+      }
+      const { moved, next } = yield* run([{ ip: "10.0.2.1", instance: 2001 }], [configured])
+      expect(moved).toEqual([])
+      expect(next).not.toContainEqual(expect.stringContaining("config set"))
     })
   )
 

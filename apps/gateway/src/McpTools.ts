@@ -432,7 +432,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "discover",
     title: "Find BACnet devices",
     description:
-      "Find the BACnet devices by broadcast (no address needed: Who-Is goes to every network of this machine, unless the config names a broadcast or interface names one network) through the config's BACnet settings, the defaults when there is no config yet. Returns found, one overview entry per device (id, name, instance, address, network: the interface it answered on, points, objectTypes) to show the user before choosing, devices, their draft config entries, and next. Read-only: discover_save saves the ones the user picks. Nothing found: doctor_network",
+      "Find the BACnet devices by broadcast (no address needed: Who-Is goes to every network of this machine, unless the config names a broadcast or interface names one network) through the config's BACnet settings, the defaults when there is no config yet. Returns found, one overview entry per device (id, name, instance, address, network: the interface it answered on, points, objectTypes) to show the user before choosing, devices, their draft config entries, moved (devices of the config that answer at another address now: from, to, writable, and the config set command that updates it), and next. Read-only: discover_save saves the ones the user picks. Nothing found: doctor_network",
     input: {
       config: configArgument,
       address: flagText("Ask only the device at this ip or ip:port instead of a broadcast"),

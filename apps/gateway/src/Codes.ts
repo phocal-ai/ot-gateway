@@ -582,7 +582,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "device",
     reportedBy: [...deviceReporters, ...commandReporters],
     meaning: "The device did not answer in time. For a command, the device may have applied it anyway.",
-    fix: "Modbus: the unit id (each device behind a Modbus gateway has its own), or a serial bus too slow for the poll interval. BACnet: the device instance and UDP 47808. For a command, read the point back before sending it again.",
+    fix: "Modbus: the unit id (each device behind a Modbus gateway has its own), or a serial bus too slow for the poll interval. BACnet: the device instance and UDP 47808, or a device whose address changed (DHCP, a new link-local address after a reboot): discover again, it names the new address and the command that sets it. For a command, read the point back before sending it again.",
     next: "ot-gateway read"
   },
   {

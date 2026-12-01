@@ -863,7 +863,10 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   }
   const { picked, unchanged } = selected.success
   if (picked.length === 0 && unchanged.length === 0) {
-    return yield* new DiscoverError({ message: `no device with points to read answered; ${path} is as it was` })
+    const moves = found.moved.map((device) => `${device.id} answered at ${device.to}: ${device.command}`)
+    return yield* new DiscoverError({
+      message: `no device with new points to read answered; ${path} is as it was${moves.length === 0 ? "" : `; moved: ${moves.join("; ")}`}`
+    })
   }
   const network = broadcastToSave(picked, found, config)
   if (network.warning !== undefined && !options.json) yield* Console.error(`note: ${network.warning}`)
@@ -873,7 +876,9 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (writes) yield* writeMerged(path, fileText, merged)
   const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
   const points = picked.reduce((total, device) => total + device.points.length, 0)
-  const next = [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
+  // A configured device that answered at another address: set it before reading, or the read fails there.
+  const readdress = found.moved.filter((device) => !device.writable).map((device) => device.command)
+  const next = [...readdress, `${cli} read${argument}`, startCommand(cli, argument, process.platform)]
   const chosen = new Set(picked.map((device) => device.id))
   const report = {
     ok: true,
@@ -890,6 +895,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
       configured,
       found.networks
     ),
+    moved: found.moved,
     ...(network.warning === undefined ? {} : { warnings: [network.warning] }),
     next: options.dryRun
       ? [

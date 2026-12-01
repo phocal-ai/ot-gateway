@@ -389,6 +389,65 @@ const nothingAnswered = (
 }
 
 /**
+ * A device the config has at a fixed address that answered from another one: its address changed (DHCP, or a
+ * link-local address picked again after a reboot on a direct cable). `command` sets the new one.
+ */
+export interface MovedDevice {
+  readonly id: string
+  readonly deviceInstance: number
+  /** The address in the config, where it no longer answers. */
+  readonly from: string
+  /** Where it answered now. */
+  readonly to: string
+  /**
+   * Its points take commands: anyone on the LAN can answer for an instance, so a person checks `to` first, and
+   * `config set` refuses to move it until its points are read-only (`points read-only`, then `allow-commands` again).
+   */
+  readonly writable: boolean
+  /** `config set devices.<id>.address <to>`. */
+  readonly command: string
+}
+
+/** `ip` and `ip:47808` are the same place. */
+const endpointText = (address: string) => address.replace(/:47808$/, "")
+
+/**
+ * The devices in `configured` with a fixed address that answered alone, on this network, from another address. One
+ * that several addresses answered for is left to the conflict warning, and one behind a router has no address here.
+ */
+export const movedDevices = (
+  found: ReadonlyArray<DraftDevice>,
+  configured: ReadonlyMap<number, BacnetDevice>,
+  configPath?: string,
+  command = "ot-gateway"
+): ReadonlyArray<MovedDevice> =>
+  found.flatMap((device) => {
+    const known = configured.get(device.instance)
+    const to = addressOf(device)
+    if (known?.address === undefined || to === undefined || endpointText(known.address) === endpointText(to)) return []
+    const config =
+      configPath === undefined || configPath === "ot-gateway.json" ? "" : ` --config=${shellArgument(configPath)}`
+    return [
+      {
+        id: known.id,
+        deviceInstance: device.instance,
+        from: known.address,
+        to,
+        writable: known.points.some((point) => point.writable),
+        command: `${command} config set devices.${known.id}.address ${to}${config}`
+      }
+    ]
+  })
+
+/** What stderr says about a device that moved: where it was, where it is, and the command that updates the config. */
+const movedLine = (device: MovedDevice) =>
+  `  device ${device.deviceInstance}: in the config as ${device.id} at ${device.from}, answered at ${device.to}: ` +
+  `its address changed (DHCP, or a reboot on a direct cable). ${device.command} updates it` +
+  (device.writable
+    ? `, once its points are read-only: they take commands, so check that ${device.to} is that device against ${TRUSTED_SOURCE}, make them read-only (points read-only), set the address, and allow commands again`
+    : "")
+
+/**
  * The BACnet devices that answer: their draft `devices` entries and the name each gave, by instance, with progress
  * and warnings on stderr; through `network` instead of Node's in a simulation.
  */
@@ -443,6 +502,9 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
       (device) => conflictWarning(device, configured.get(device.instance)),
       { discard: true }
     )
+    const moved = movedDevices(devices, configured, options.configPath, options.command)
+    yield* Effect.forEach(moved, (device) => Console.error(movedLine(device)), { discard: true })
+    const movedTo = new Map(moved.map((device) => [device.deviceInstance, device.to]))
     const fresh = yield* Effect.filter(devices, (device) => {
       const known = configured.get(device.instance)
       if (known === undefined) return Effect.succeed(true)
@@ -453,7 +515,9 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
       ).pipe(Effect.as(false))
     })
     const atAddress = [...configured.values()].flatMap((device) =>
-      device.address === undefined ? [] : [describeConfigured(client, device, device.address)]
+      device.address === undefined
+        ? []
+        : [describeConfigured(client, device, movedTo.get(device.deviceInstance) ?? device.address)]
     )
     // A few devices at once; the client keeps the requests within its invoke IDs and deadlines.
     const described = yield* Effect.all([...fresh.map((device) => describeFound(client, device, lans)), ...atAddress], {
@@ -471,7 +535,7 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
         return lan === undefined ? [] : [[device.instance, lan] as const]
       })
     )
-    return { drafts, names, networks, asked: asked.success }
+    return { drafts, names, networks, asked: asked.success, moved }
   }).pipe(Effect.scoped)
 
 /**
@@ -676,7 +740,8 @@ export const discoveredJson = (
   options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address" | "interface"> & {
     readonly command?: string | undefined
   } = {},
-  networks: ReadonlyMap<number, Pick<LanInterface, "name">> = new Map()
+  networks: ReadonlyMap<number, Pick<LanInterface, "name">> = new Map(),
+  moved: ReadonlyArray<MovedDevice> = []
 ) => {
   const cli = options.command ?? "ot-gateway"
   // The folder's config needs no naming; one device asked by address is asked the same way again.
@@ -687,7 +752,10 @@ export const discoveredJson = (
     (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`) +
     (options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`)
   const usable = drafts.filter((draft) => draft.points.length > 0)
-  const next =
+  // A device that moved is unreachable until its address is set: that comes first. One that takes commands is a
+  // person's decision, so its command stays in `moved` alone.
+  const readdress = moved.filter((device) => !device.writable).map((device) => device.command)
+  const save =
     usable.length === 0
       ? []
       : options.noConfig === true
@@ -696,7 +764,12 @@ export const discoveredJson = (
             `${cli} discover${config} --save all`,
             `${cli} discover${config} --save ${usable.map((draft) => draft.id).join(",")}`
           ]
-  return { devices: drafts, found: foundOverview(drafts, names, configured, networks), next }
+  return {
+    devices: drafts,
+    found: foundOverview(drafts, names, configured, networks),
+    moved,
+    next: [...readdress, ...save]
+  }
 }
 
 /** `ot-gateway discover`: the drafts on stdout, with the overview and the commands that save them. */
@@ -705,8 +778,10 @@ export const discover = (
   network?: Pick<Network, "udp">,
   options: DiscoverOptions & { readonly command?: string | undefined } = {}
 ) =>
-  Effect.flatMap(discoverFound(config, network, options), ({ drafts, names, networks }) =>
-    printJson(discoveredJson(drafts, names, new Set(config.devices.map((device) => device.id)), options, networks))
+  Effect.flatMap(discoverFound(config, network, options), ({ drafts, names, networks, moved }) =>
+    printJson(
+      discoveredJson(drafts, names, new Set(config.devices.map((device) => device.id)), options, networks, moved)
+    )
   )
 
 /** `text` with its first letter upper-cased ("flow temperature" → "Flow temperature"). */
