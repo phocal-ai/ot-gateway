@@ -16,7 +16,7 @@ import type { GatewayConfig, Network } from "@ot-gateway/core"
 import { type Duration, Effect, Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { networkInterfaces } from "node:os"
-import { broadcastEndpoints, discoveryDefaults } from "./Discover.ts"
+import { discoveryDefaults, whoIsOnEachNetwork } from "./Discover.ts"
 import {
   commandFor,
   type DoctorReport,
@@ -142,8 +142,13 @@ const askNetworks = Effect.fnUntraced(function* (
       hint: "check bacnet.bindAddress and bacnet.port, and that this user may open a UDP port"
     })
   }
+  // Each network asked from its own address: from the BACnet port, macOS may send a link-local Who-Is with another
+  // network's source address, and a device on the cable answers there.
   const sent = yield* Effect.result(
-    opened.success.discover({ within: options.listen, broadcastAddresses: broadcastEndpoints(settings, lans, true) })
+    Effect.map(
+      whoIsOnEachNetwork(opened.success, settings, lans, true, { within: options.listen }, options.network),
+      (asked) => asked.devices
+    )
   )
   if (Result.isFailure(sent)) {
     return Result.fail<Finding>({
