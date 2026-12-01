@@ -22,6 +22,7 @@ import {
   initConfig,
   initNext,
   initTarget,
+  interactiveOptions,
   isInteractive,
   type LanInterface,
   nextSteps,
@@ -79,6 +80,17 @@ describe("initConfig", () => {
       expect(config.devices).toMatchObject([{ protocol: "bacnet-ip", id: "ventilation-2", deviceInstance: 2001 }])
     })
   )
+})
+
+describe("interactiveOptions", () => {
+  it("asks the network --interface names, and leaves it out for one device asked by its address", () => {
+    const start = { wait: 3, interface: "eth0.20" }
+    expect(interactiveOptions(start, undefined)).toMatchObject({ interface: "eth0.20" })
+    // discover --interface eth0.20, then "one device by address" in the terminal: not refused as both.
+    const byAddress = interactiveOptions(start, "192.168.20.31")
+    expect(byAddress).toMatchObject({ address: "192.168.20.31", wait: 3 })
+    expect(byAddress.interface).toBeUndefined()
+  })
 })
 
 describe("nextSteps", () => {

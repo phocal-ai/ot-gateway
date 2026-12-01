@@ -39,7 +39,6 @@ import {
   networkOf,
   pointToPointInterfaces
 } from "./Networks.ts"
-import { shellArgument } from "./Output.ts"
 import { plural } from "./Words.ts"
 
 /** How long the Who-Is answers are collected, every network in one window. */
@@ -144,7 +143,7 @@ const askNetworks = Effect.fnUntraced(function* (
     })
   }
   const sent = yield* Effect.result(
-    opened.success.discover({ within: options.listen, broadcastAddresses: broadcastEndpoints(settings, lans) })
+    opened.success.discover({ within: options.listen, broadcastAddresses: broadcastEndpoints(settings, lans, true) })
   )
   if (Result.isFailure(sent)) {
     return Result.fail<Finding>({
@@ -256,26 +255,27 @@ export const runNetworkDoctor = Effect.fn("runNetworkDoctor")(function* (
         check: "network",
         status: "ok",
         subject: "bacnet",
-        message: `${plural(elsewhere.length, "BACnet device")} answered from outside these networks (through a BBMD or a BACnet router)`
+        message: `${plural(elsewhere.length, "BACnet device")} answered from an address in none of these subnets (a factory address on one of these wires, or through a BBMD or a BACnet router)`
       })
     }
-    const expected = config?.devices.filter((device) => device.protocol === "bacnet-ip") ?? []
-    const [first] = expected
-    if (answered.length === 0 && first !== undefined) {
-      const at = expected.find((device) => device.address !== undefined)?.address
+    // Only devices without an address rely on a broadcast: one asked at its address may be on a routed subnet.
+    const expected =
+      config?.devices.filter((device) => device.protocol === "bacnet-ip" && device.address === undefined) ?? []
+    if (answered.length === 0 && expected.length > 0) {
       findings.push({
         check: "network",
         status: "warn",
         subject: "bacnet",
-        message: `the config has ${plural(expected.length, "BACnet device")}, and none answered on any network of this machine`,
+        message: `the config has ${plural(expected.length, "BACnet device")} without an address, found by broadcast, and none answered on any network of this machine`,
         code: "bacnet-no-answer",
         hint: "check that the devices are powered and on one of these networks (a VLAN needs its own interface here), that BACnet/IP is on for them, and that devices on other subnets have a BBMD; ask one device by its address",
-        next: command("discover", `--address ${at === undefined ? "<ip>" : shellArgument(at)}`)
+        next: command("discover", "--address <ip>")
       })
     }
   }
 
-  if (config !== undefined && lans.length > 0) {
+  // With no network at all, no-network above says it.
+  if (config !== undefined && (lans.length > 0 || links.length > 0)) {
     const relevant =
       config.devices.some((device) => device.protocol === "bacnet-ip") ||
       broadcastHost(config.bacnet.broadcastAddress) !== LIMITED_BROADCAST
@@ -285,6 +285,7 @@ export const runNetworkDoctor = Effect.fn("runNetworkDoctor")(function* (
         ...networkConfigFindings(config, lans, {
           cli,
           path,
+          links,
           addressOf: (instance) => {
             const device = heard.get(instance)
             if (device === undefined || device.network !== undefined || device.conflicts.length > 0) return undefined

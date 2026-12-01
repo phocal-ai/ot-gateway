@@ -103,7 +103,7 @@ describe("BACnet discovery from the page on a machine with two networks", () => 
       const running = yield* discoverDevices(undefined, 1).pipe(Effect.forkChild)
       yield* TestClock.adjust("12 seconds")
       const found = yield* Fiber.join(running)
-      expect(found.asked).toBe("192.168.20.255, 169.254.255.255")
+      expect(found.asked).toBe("192.168.20.255, 169.254.255.255, 255.255.255.255")
       expect(found.devices.map((device) => device.instance).toSorted((a, b) => a - b)).toEqual([2001, 2002])
     }).pipe(Effect.scoped)
   )

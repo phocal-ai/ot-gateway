@@ -610,11 +610,14 @@ describe("doctor network", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
-  it.live("with a config: a broadcast off every network fails, devices nobody answers for warn", () =>
+  it.live("with a config: devices without an address that nobody answers and a broadcast off every network warn", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
       const path = yield* writeConfig(
-        bacnetConfig({ broadcastAddress: "192.168.1.255" }, [{ deviceInstance: 2001, address: "192.168.20.31" }])
+        bacnetConfig({ broadcastAddress: "192.168.1.255" }, [
+          { deviceInstance: 2001, address: "192.168.20.31" },
+          { deviceInstance: 2002 }
+        ])
       )
       const doctor = yield* runNetworkDoctor(path, true, {
         network: network.host("10.0.0.1"),
@@ -628,16 +631,55 @@ describe("doctor network", () => {
       expect(by["bacnet"]).toMatchObject({
         status: "warn",
         code: "bacnet-no-answer",
-        next: "otg discover " + path + " --address 192.168.20.31"
+        message: expect.stringContaining("1 BACnet device without an address"),
+        next: `otg discover ${path} --address <ip>`
       })
       expect(by["bacnet.broadcastAddress"]).toMatchObject({
-        status: "fail",
+        status: "warn",
         code: "bacnet-broadcast-off-network",
         hint: expect.stringContaining("eth0 10.0.0.255, eth0.20 192.168.20.255, en7 169.254.255.255"),
-        next: `otg config unset bacnet.broadcastAddress --config ${path}`
+        next: `otg doctor network ${path}`
       })
-      expect(doctor.ok).toBe(false)
-      expect(doctor.next).toBe(`otg config unset bacnet.broadcastAddress --config ${path}`)
+      expect(doctor.ok).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.live("with a config whose devices all have their address: no answer to a broadcast is expected", () =>
+    Effect.gen(function* () {
+      const path = yield* writeConfig(
+        bacnetConfig({ broadcastAddress: "192.168.1.255" }, [{ deviceInstance: 2001, address: "10.40.0.9" }])
+      )
+      const doctor = yield* runNetworkDoctor(path, true, {
+        network: makeMemoryNetwork().host("10.0.0.1"),
+        interfaces: fieldInterfaces,
+        listen,
+        cli: "otg"
+      })
+      const by = byLabel(doctor.findings)
+      expect(by["bacnet"]).toBeUndefined()
+      expect(doctor.counts.warn).toBe(0)
+      expect(doctor.findings.at(-1)).toMatchObject({
+        status: "ok",
+        message: "bacnet.broadcastAddress 192.168.1.255: every BACnet device has its address"
+      })
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.live("counts a device that answers from an address in none of these subnets apart (a factory address)", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      yield* bacnetAt(network, "192.168.0.10", 4001)
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const doctor = yield* runNetworkDoctor(join(folder, "ot-gateway.json"), false, {
+        network: network.host("10.0.0.1"),
+        interfaces: { eth0: fieldInterfaces.eth0 },
+        listen
+      })
+      expect(byLabel(doctor.findings)["eth0"]?.message).toContain("no BACnet device answered")
+      expect(byLabel(doctor.findings)["bacnet"]?.message).toContain(
+        "1 BACnet device answered from an address in none of these subnets"
+      )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
@@ -694,15 +736,50 @@ describe("the network check of a config", () => {
       })
   )
 
-  it.effect("is ok with a broadcast of one of this machine's networks, and suggests the only one when it is off", () =>
+  it.effect("is ok with a broadcast of one of this machine's networks, and warns when one off them is relied on", () =>
     Effect.gen(function* () {
       const on = yield* parsed({ broadcastAddress: "192.168.20.255" }, [{ deviceInstance: 2001 }])
       expect(networkConfigFindings(on, vlanAndCable, options)).toEqual([
         { check: "network", status: "ok", message: "bacnet.broadcastAddress 192.168.20.255: the broadcast of eth0.20" }
       ])
       const off = yield* parsed({ broadcastAddress: "10.9.9.255" }, [{ deviceInstance: 2001 }])
-      const [failure] = networkConfigFindings(off, vlanAndCable.slice(1, 2), options)
-      expect(failure?.next).toBe("otg config set bacnet.broadcastAddress 192.168.20.255")
+      const [warning] = networkConfigFindings(off, vlanAndCable.slice(1, 2), options)
+      expect(warning).toMatchObject({
+        status: "warn",
+        code: "bacnet-broadcast-off-network",
+        hint: expect.stringContaining("eth0.20 192.168.20.255"),
+        next: "otg doctor network"
+      })
+      // Not relied on: every device has its address, or a BBMD forwards the broadcast.
+      const located = yield* parsed({ broadcastAddress: "10.9.9.255" }, [{ deviceInstance: 2001, address: "10.9.9.4" }])
+      expect(networkConfigFindings(located, vlanAndCable, options)[0]?.status).toBe("ok")
+      const bbmd = yield* parsed({ broadcastAddress: "10.9.9.255", bbmdAddress: "10.9.9.1" }, [
+        { deviceInstance: 2001 }
+      ])
+      expect(networkConfigFindings(bbmd, vlanAndCable, options)[0]).toMatchObject({
+        status: "ok",
+        message: "bacnet.broadcastAddress 10.9.9.255: with a BBMD"
+      })
+    })
+  )
+
+  it.effect("does not fail a machine on a VPN only: devices with an address are reached, ones without warn", () =>
+    Effect.gen(function* () {
+      const links = [{ name: "tailscale0", address: "100.64.0.2" }]
+      const located = yield* parsed({}, [{ deviceInstance: 2001, address: "10.9.9.4" }])
+      expect(networkConfigFindings(located, [], { ...options, links })).toEqual([
+        {
+          check: "network",
+          status: "ok",
+          message: "no LAN here, only point-to-point links (tailscale0): every BACnet device has its address"
+        }
+      ])
+      const unlocated = yield* parsed({}, [{ deviceInstance: 2001 }])
+      expect(networkConfigFindings(unlocated, [], { ...options, links })[0]).toMatchObject({
+        status: "warn",
+        code: "no-lan"
+      })
+      expect(networkConfigFindings(located, [], options)[0]).toMatchObject({ status: "fail", code: "no-network" })
     })
   )
 })

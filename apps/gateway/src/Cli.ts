@@ -784,7 +784,7 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
     yield* Console.log(ui.note(`nothing to save; ${path} is as it was`))
     return
   }
-  const network = broadcastToSave(picked, found)
+  const network = broadcastToSave(picked, found, config)
   if (network.warning !== undefined) yield* Console.log(ui.note(network.warning))
   const merged = yield* mergeDiscovered(path, fileText, picked, network.broadcast)
   const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
@@ -865,7 +865,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (picked.length === 0 && unchanged.length === 0) {
     return yield* new DiscoverError({ message: `no device with points to read answered; ${path} is as it was` })
   }
-  const network = broadcastToSave(picked, found)
+  const network = broadcastToSave(picked, found, config)
   if (network.warning !== undefined && !options.json) yield* Console.error(`note: ${network.warning}`)
   const merged = yield* mergeDiscovered(path, fileText, picked, network.broadcast)
   // Nothing new (every device named is saved already): the file stays as it is, and that is a success.

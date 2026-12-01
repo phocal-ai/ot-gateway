@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Result } from "effect"
 import type { NetworkInterfaceInfo } from "node:os"
 import {
+  alsoLimitedBroadcast,
   broadcastsOf,
   inSubnet,
   type LanInterface,
@@ -62,6 +63,14 @@ describe("lanInterfaces", () => {
     ])
   })
 
+  it("keeps a LAN bridge (br-lan) and leaves Docker's br-<id> bridges out", () => {
+    const router = {
+      "br-lan": [ipv4("192.168.1.1", "255.255.255.0")],
+      "br-3f2a9c81d0e4": [ipv4("172.18.0.1", "255.255.0.0")]
+    }
+    expect(lanInterfaces(router).map((lan) => lan.name)).toEqual(["br-lan"])
+  })
+
   it("names a 169.254 address link-local, and keeps the system's order where the names do not tell (macOS)", () => {
     const mac = {
       en0: [ipv4("192.168.1.23", "255.255.255.0")],
@@ -95,6 +104,12 @@ describe("whoIsNetworks", () => {
     const asked = Result.getOrThrow(whoIsNetworks(fallback, lans))
     expect(broadcastsOf(asked)).toEqual(["192.168.20.255", "10.20.15.255", "10.1.0.255"])
     expect(broadcastsOf([...asked, ...asked])).toHaveLength(3)
+  })
+
+  it("adds the limited broadcast when every network is asked, not for the one --interface names", () => {
+    expect(alsoLimitedBroadcast(lans)).toBe(true)
+    expect(alsoLimitedBroadcast(lans.slice(0, 1), { interface: "eth0.20" })).toBe(false)
+    expect(alsoLimitedBroadcast([])).toBe(false)
   })
 
   it("leaves a broadcast the config names, and one device asked by address, as they are", () => {

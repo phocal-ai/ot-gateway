@@ -721,7 +721,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "device",
     reportedBy: ["doctor network"],
     meaning:
-      "The config has BACnet devices, and none answered a Who-Is sent to the broadcast of every network of this machine.",
+      "The config has BACnet devices without an address, found by broadcast, and none answered a Who-Is sent to the broadcast of every network of this machine. Devices configured with an address are not expected to answer a broadcast.",
     fix: "Check that the devices are powered and on one of the networks doctor network lists (a VLAN needs its own interface on this machine), that BACnet/IP is on for them, and that devices on other subnets have a BBMD; then ask one device by its address.",
     next: "ot-gateway discover --address 192.168.1.40"
   },
@@ -730,9 +730,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "device",
     reportedBy: ["doctor", "doctor network"],
     meaning:
-      "bacnet.broadcastAddress is neither the default (255.255.255.255) nor the broadcast of a network this machine is on, so a Who-Is sent there reaches no device: the config came from another machine, or the network changed.",
-    fix: "Set it to the broadcast of the devices' network (the hint lists this machine's networks), or unset it: discover then asks every network, and devices it saves get their address.",
-    next: "ot-gateway config unset bacnet.broadcastAddress"
+      "BACnet devices without an address are found through bacnet.broadcastAddress, and it is neither the default (255.255.255.255) nor the broadcast of a network this machine is on, and no BBMD is set: the Who-Is reaches them only when a router forwards directed broadcasts to that subnet. The config may come from another machine, or the network changed; a remote directed broadcast can also be deliberate.",
+    fix: "When the devices are on one of this machine's networks, set bacnet.broadcastAddress to its broadcast (the hint and doctor network list them), or give each device its address.",
+    next: "ot-gateway doctor network"
   },
   {
     code: "bacnet-several-networks",
@@ -915,6 +915,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "timedatectl status"
   },
 
+  {
+    code: "no-lan",
+    area: "machine",
+    reportedBy: ["doctor", "doctor network"],
+    meaning:
+      "This machine has point-to-point links only (a VPN), no LAN, and the config has BACnet devices without an address: those are found by broadcast, which a point-to-point link does not carry.",
+    fix: "Give each device its address (config set devices.ID.address), or connect this machine to the devices' network.",
+    next: "ot-gateway doctor network"
+  },
   {
     code: "no-network",
     area: "machine",

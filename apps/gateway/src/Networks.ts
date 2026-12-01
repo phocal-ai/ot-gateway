@@ -40,8 +40,11 @@ export const LIMITED_BROADCAST = "255.255.255.255"
 const toNumber = (address: string) => address.split(".").reduce((value, octet) => value * 256 + Number(octet), 0)
 const toAddress = (value: number) => [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join(".")
 
-/** Interfaces of container and VM networks: the host side of Docker's bridges, their veth pairs, libvirt's. */
-const virtualInterface = /^(docker|br-|veth|virbr|cni|flannel|cali)/
+/**
+ * Interfaces of container and VM networks: the host side of Docker's bridges (`docker0`, and `br-` with the network's
+ * 12-hex id, so that a LAN bridge such as `br-lan` stays), their veth pairs, libvirt's.
+ */
+const virtualInterface = /^(docker|br-[0-9a-f]{12}$|veth|virbr|cni|flannel|cali)/
 
 /** 0 for a wired interface by its name, 2 for Wi-Fi, 1 for one whose name does not say. */
 const wiredRank = (name: string) => (/^(eth|en)/.test(name) ? 0 : name.startsWith("wl") ? 2 : 1)
@@ -152,6 +155,16 @@ export const whoIsNetworks = (
   if (broadcastHost(bacnet.broadcastAddress) !== LIMITED_BROADCAST) return Result.succeed([])
   return Result.succeed(lans)
 }
+
+/**
+ * Whether a Who-Is to `asked` also goes to the limited broadcast: when every network is asked (no `--interface`), so
+ * that a device on the default route's wire with an address outside its subnet (a factory address while it is
+ * commissioned) still answers, as it did when discovery sent only the limited broadcast.
+ */
+export const alsoLimitedBroadcast = (
+  asked: ReadonlyArray<LanInterface>,
+  options: { readonly interface?: string | undefined } = {}
+) => asked.length > 0 && options.interface === undefined
 
 /** The broadcast addresses of `lans`, each once, in their order. */
 export const broadcastsOf = (lans: ReadonlyArray<LanInterface>) => [...new Set(lans.map((lan) => lan.broadcast))]

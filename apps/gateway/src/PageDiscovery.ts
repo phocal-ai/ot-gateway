@@ -37,7 +37,14 @@ import { BacnetDevice, type GatewayConfig, monotonicMillis, type Network } from 
 import { Duration, Effect, Option, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { broadcastEndpoints, draftDevices, printable } from "./Discover.ts"
-import { type LanInterface, lanInterfaces, whoIsNetworks } from "./Networks.ts"
+import {
+  alsoLimitedBroadcast,
+  broadcastsOf,
+  type LanInterface,
+  lanInterfaces,
+  LIMITED_BROADCAST,
+  whoIsNetworks
+} from "./Networks.ts"
 import { networkInterfaces } from "node:os"
 
 /** How long reading the names of the devices that answered may take, after listening. */
@@ -132,13 +139,14 @@ export const makePageDiscovery = (deps: {
     const listen = Duration.seconds(seconds ?? DISCOVER_SECONDS.default)
     // Every network of this machine with the default broadcast, as the command asks; the config's own as it is.
     const networks = target === undefined ? Result.getOrElse(whoIsNetworks(config.bacnet, lansNow()), () => []) : []
-    const broadcasts = broadcastEndpoints(config.bacnet, networks)
+    const limited = alsoLimitedBroadcast(networks)
+    const broadcasts = broadcastEndpoints(config.bacnet, networks, limited)
     const asked =
       target !== undefined
         ? configAddress(target)
         : networks.length === 0
           ? config.bacnet.broadcastAddress
-          : networks.map((lan) => lan.broadcast).join(", ")
+          : [...broadcastsOf(networks), ...(limited ? [LIMITED_BROADCAST] : [])].join(", ")
     const started = yield* monotonicMillis
     const usesPort = gatewayUsesPort(config)
     const found = yield* deps.gate(

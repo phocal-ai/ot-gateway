@@ -17,7 +17,14 @@ import { Console, Effect, FileSystem, Option, Result, Schema, type Terminal } fr
 import { Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import { broadcastToSave, type Discovered, discoverFound, type draftDevices, printable } from "./Discover.ts"
+import {
+  broadcastToSave,
+  type DiscoverOptions,
+  type Discovered,
+  discoverFound,
+  type draftDevices,
+  printable
+} from "./Discover.ts"
 import { parseDeviceAddress } from "@ot-gateway/bacnet"
 import { folderConfigName, type FolderFiles } from "./Folder.ts"
 import { type LanInterface, lanInterfaces } from "./Networks.ts"
@@ -504,12 +511,7 @@ export const discoverInteractively = Effect.fn("discoverInteractively")(function
           validate: validDeviceAddress
         })
       }
-      const options = { wait: start.wait, lans: start.lans, interface: start.interface }
-      const found = yield* discoverFound(
-        probe,
-        undefined,
-        address === undefined ? options : { address, ...options }
-      ).pipe(
+      const found = yield* discoverFound(probe, undefined, interactiveOptions(start, address)).pipe(
         Effect.map(Option.some),
         Effect.catchTags({
           DiscoverError: (error) => Console.error(`  ${error.message}`).pipe(Effect.as(Option.none<Discovered>())),
@@ -527,6 +529,22 @@ export const discoverInteractively = Effect.fn("discoverInteractively")(function
     way = yield* nextWay(nothing)
   }
 })
+
+/**
+ * What one round of interactive discovery asks: a broadcast to every network (or the one `--interface` names), or the
+ * device at `address`, given or typed, without `--interface`, which only picks the network of a broadcast.
+ */
+export const interactiveOptions = (
+  start: {
+    readonly wait?: number | undefined
+    readonly lans?: ReadonlyArray<LanInterface> | undefined
+    readonly interface?: string | undefined
+  },
+  address: string | undefined
+): DiscoverOptions =>
+  address === undefined
+    ? { wait: start.wait, lans: start.lans, interface: start.interface }
+    : { address, wait: start.wait, lans: start.lans }
 
 /** Devices that come with no discovery: nothing found on a network. */
 const listed = (devices: ReadonlyArray<InitDevice>) => ({ devices, found: undefined })

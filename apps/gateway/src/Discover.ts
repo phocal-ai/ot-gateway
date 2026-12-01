@@ -43,7 +43,15 @@ import { basename, dirname, join } from "node:path"
 import { toCsv } from "./Csv.ts"
 import { isEde } from "./Ede.ts"
 import { printJson, shellArgument } from "./Output.ts"
-import { broadcastsOf, type LanInterface, networkOf, whoIsNetworks } from "./Networks.ts"
+import {
+  alsoLimitedBroadcast,
+  broadcastHost,
+  broadcastsOf,
+  type LanInterface,
+  LIMITED_BROADCAST,
+  networkOf,
+  whoIsNetworks
+} from "./Networks.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
@@ -332,20 +340,34 @@ const openEndpoint = (
     )
   )
 
-/** The broadcast of each of `lans`, once each, on the port the config's broadcast names (47808 unless it says). */
+/**
+ * The broadcast of each of `lans`, once each, on the port the config's broadcast names (47808 unless it says), and the
+ * limited broadcast after them with `limited` (`alsoLimitedBroadcast`).
+ */
 export const broadcastEndpoints = (
   bacnet: Pick<GatewayConfig["bacnet"], "broadcastAddress">,
-  lans: ReadonlyArray<LanInterface>
+  lans: ReadonlyArray<LanInterface>,
+  limited = false
 ): ReadonlyArray<NetAddress.InetAddress> => {
   const port = Result.match(parseDeviceAddress(bacnet.broadcastAddress), {
     onSuccess: (address) => address.port,
     onFailure: () => 47_808
   })
-  return broadcastsOf(lans).flatMap((broadcast) => {
-    const parsed = parseDeviceAddress(`${broadcast}:${port}`)
-    return Result.isSuccess(parsed) ? [parsed.success] : []
-  })
+  const broadcasts = broadcastsOf(lans)
+  return (limited && !broadcasts.includes(LIMITED_BROADCAST) ? [...broadcasts, LIMITED_BROADCAST] : broadcasts).flatMap(
+    (broadcast) => {
+      const parsed = parseDeviceAddress(`${broadcast}:${port}`)
+      return Result.isSuccess(parsed) ? [parsed.success] : []
+    }
+  )
 }
+
+/** Where a Who-Is to `asked` went, for a person: `192.168.20.255 (eth0.20), 255.255.255.255 (the default route)`. */
+export const whereAskedText = (asked: ReadonlyArray<LanInterface>, limited: boolean) =>
+  [
+    ...asked.map((lan) => `${lan.broadcast} (${lan.name})`),
+    ...(limited ? [`${LIMITED_BROADCAST} (the default route)`] : [])
+  ].join(", ")
 
 /** What to try when no device answered: by where Who-Is went (one address, the networks of this machine, a broadcast). */
 const nothingAnswered = (
@@ -384,7 +406,8 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
     const lans = options.lans ?? []
     const asked = whoIsNetworks(config.bacnet, lans, options, options.command)
     if (Result.isFailure(asked)) return yield* asked.failure
-    const broadcasts = broadcastEndpoints(config.bacnet, asked.success)
+    const limited = alsoLimitedBroadcast(asked.success, options)
+    const broadcasts = broadcastEndpoints(config.bacnet, asked.success, limited)
     const client = yield* openEndpoint(
       config,
       network,
@@ -396,9 +419,7 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
     const shown = yield* WhoIsProgress
     const whereAsked =
       options.address ??
-      (asked.success.length === 0
-        ? config.bacnet.broadcastAddress
-        : asked.success.map((lan) => `${lan.broadcast} (${lan.name})`).join(", "))
+      (asked.success.length === 0 ? config.bacnet.broadcastAddress : whereAskedText(asked.success, limited))
     const devices = yield* client
       .discover({
         within: `${seconds} seconds`,
@@ -470,32 +491,67 @@ interface PickedDevice {
   readonly address?: string | undefined
 }
 
+/** The instances of the BACnet devices without an address among `devices`: found by broadcast at run time. */
+const unlocatedInstances = (devices: ReadonlyArray<PickedDevice>) =>
+  devices.flatMap((device) =>
+    device.protocol === "bacnet-ip" && device.address === undefined && device.deviceInstance !== undefined
+      ? [device.deviceInstance]
+      : []
+  )
+
 /**
  * The `bacnet.broadcastAddress` to write with `picked` devices: none when every BACnet device has its address (the
  * gateway asks it there). One without (behind a router, or claimed from several addresses) is found by Who-Is at run
  * time, through that one broadcast: the broadcast of the network it answered on, when every such device answered on
  * the same one, or of the only network asked. Otherwise none is written, and `warning` says why.
+ *
+ * `config` is the config saved into. Its broadcast is never changed behind its back: when it names its own and the
+ * new devices need another, or when it has devices without an address of its own (found through the default route
+ * today), nothing is written and `warning` says so.
  */
 export const broadcastToSave = (
   picked: ReadonlyArray<PickedDevice>,
-  found: { readonly networks: ReadonlyMap<number, LanInterface>; readonly asked: ReadonlyArray<LanInterface> }
+  found: { readonly networks: ReadonlyMap<number, LanInterface>; readonly asked: ReadonlyArray<LanInterface> },
+  config?: {
+    readonly bacnet: Pick<GatewayConfig["bacnet"], "broadcastAddress">
+    readonly devices: ReadonlyArray<PickedDevice>
+  }
 ): { readonly broadcast?: string; readonly warning?: string } => {
-  const unlocated = picked.flatMap((device) =>
-    device.protocol === "bacnet-ip" && device.address === undefined && device.deviceInstance !== undefined
-      ? [device.deviceInstance]
-      : []
-  )
+  const unlocated = unlocatedInstances(picked)
   if (unlocated.length === 0) return {}
   const on = unlocated.map((instance) => found.networks.get(instance))
   const names = new Set(on.map((lan) => lan?.name))
   const [only] = on
-  if (only !== undefined && names.size === 1) return { broadcast: only.broadcast }
   const [asked] = found.asked
-  if (asked !== undefined && found.asked.length === 1) return { broadcast: asked.broadcast }
-  if (found.asked.length <= 1) return {}
-  return {
-    warning: `${plural(unlocated.length, "device")} without an address (${unlocated.join(", ")}) answered on more than one network, or on none of this machine's: at run time the gateway finds a device without an address through bacnet.broadcastAddress only, so set each one's address, or set bacnet.broadcastAddress to the broadcast of their network`
+  const needed =
+    only !== undefined && names.size === 1
+      ? only.broadcast
+      : asked !== undefined && found.asked.length === 1
+        ? asked.broadcast
+        : undefined
+  const which = `${plural(unlocated.length, "device")} without an address (${unlocated.join(", ")})`
+  if (needed === undefined) {
+    if (found.asked.length <= 1) return {}
+    return {
+      warning: `${which} answered on more than one network, or on none of this machine's: at run time the gateway finds a device without an address through bacnet.broadcastAddress only, so set each one's address, or set bacnet.broadcastAddress to the broadcast of their network`
+    }
   }
+  if (config === undefined) return { broadcast: needed }
+  const own = broadcastHost(config.bacnet.broadcastAddress)
+  if (own === needed) return {}
+  if (own !== LIMITED_BROADCAST) {
+    return {
+      warning: `${which} saved, but they answered on the network with broadcast ${needed}, and bacnet.broadcastAddress is ${config.bacnet.broadcastAddress}: the gateway will not find them through it, so set each one's address, or change bacnet.broadcastAddress`
+    }
+  }
+  const picks = new Set(unlocated)
+  const others = unlocatedInstances(config.devices).filter((instance) => !picks.has(instance))
+  if (others.length > 0) {
+    return {
+      warning: `${which} answered on the network with broadcast ${needed}, and the config has ${plural(others.length, "device")} without an address already (${others.join(", ")}), found through the default route's network: bacnet.broadcastAddress stays as it is, so set the new devices' addresses, or set bacnet.broadcastAddress to ${needed} when every device is on that network`
+    }
+  }
+  return { broadcast: needed }
 }
 
 type Draft = ReturnType<typeof draftDevices>[number]

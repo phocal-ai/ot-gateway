@@ -30,7 +30,14 @@ import { dirname, join, resolve } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
 import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
-import { broadcastHost, type LanInterface, lanInterfaces, LIMITED_BROADCAST } from "./Networks.ts"
+import {
+  broadcastHost,
+  type LanInterface,
+  lanInterfaces,
+  LIMITED_BROADCAST,
+  type PointToPoint,
+  pointToPointInterfaces
+} from "./Networks.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
@@ -82,6 +89,8 @@ export interface DoctorOptions {
   readonly portHolders?: (port: number) => Effect.Effect<ReadonlyArray<PortHolder>>
   /** This machine's networks (`lanInterfaces`); read from the system when not given. */
   readonly lans?: ReadonlyArray<LanInterface>
+  /** This machine's point-to-point links (`pointToPointInterfaces`); none when `lans` is given without them. */
+  readonly links?: ReadonlyArray<PointToPoint>
 }
 
 /** A process that holds a port, and its command line. */
@@ -517,10 +526,18 @@ const broadcastsText = (lans: ReadonlyArray<LanInterface>) =>
   lans.map((lan) => `${lan.name} ${lan.broadcast}`).join(", ")
 
 /**
- * The config's BACnet settings against this machine's networks, without sending anything: a `bacnet.broadcastAddress`
- * that is no network's broadcast here reaches no device (fail), and BACnet devices without an address while the
- * broadcast is the default on a machine with several networks are looked for through the default route's network
- * only, at run time (warn). `addressOf` gives a device's address when `doctor network` heard it, for the next command.
+ * The config's BACnet settings against this machine's networks, without sending anything:
+ *
+ * - no network at all, neither a LAN nor a point-to-point link: no device can be reached (fail);
+ * - point-to-point links only (a VPN), with BACnet devices without an address: those are found by broadcast, which a
+ *   link does not carry (warn);
+ * - a `bacnet.broadcastAddress` that is no network's broadcast here, while devices without an address rely on it and
+ *   no BBMD is set: a remote directed broadcast can be deliberate, so this is a warning, not a failure;
+ * - devices without an address, the default broadcast and several networks: the running gateway looks for them
+ *   through the default route's network only (warn).
+ *
+ * `links` are the point-to-point links (`pointToPointInterfaces`); `addressOf` gives a device's address when
+ * `doctor network` heard it, for the next command.
  */
 export const networkConfigFindings = (
   config: GatewayConfig,
@@ -528,59 +545,91 @@ export const networkConfigFindings = (
   options: {
     readonly cli: string
     readonly path: string
+    readonly links?: ReadonlyArray<PointToPoint>
     readonly addressOf?: (instance: number) => string | undefined
   }
 ): ReadonlyArray<Finding> => {
   const { cli, path } = options
+  const links = options.links ?? []
   const command = commandFor(cli, path)
   const setting = config.bacnet.broadcastAddress
   const broadcast = broadcastHost(setting)
   const bacnet = config.devices.filter((device): device is BacnetDevice => device.protocol === "bacnet-ip")
   const unlocated = bacnet.filter((device) => device.address === undefined)
-  if (lans.length === 0) {
+  const [first] = unlocated
+  const heard = first === undefined ? undefined : options.addressOf?.(first.deviceInstance)
+  const setAddress =
+    first !== undefined && heard !== undefined
+      ? configEdit(cli, path, `set devices.${first.id}.address ${heard}`)
+      : command("discover")
+  const withoutAddress = `${plural(unlocated.length, "BACnet device")} without an address (${named(unlocated.map((device) => device.id))})`
+  if (lans.length === 0 && links.length === 0) {
     return [
       {
         check: "network",
         status: "fail",
-        message: "this machine has no LAN with an IPv4 address: no BACnet device can be reached from here",
+        message: "this machine has no network with an IPv4 address: no BACnet device can be reached from here",
         code: "no-network",
         hint: "connect it to the devices' network (a cable, or a VLAN interface) and give it an address, by DHCP or by hand",
         next: `${cli} doctor network`
       }
     ]
   }
-  if (broadcast !== LIMITED_BROADCAST && !lans.some((lan) => lan.broadcast === broadcast)) {
-    const [only] = lans
-    return [
-      {
-        check: "network",
-        status: "fail",
-        subject: "bacnet.broadcastAddress",
-        message: `bacnet.broadcastAddress ${setting} is not the broadcast of a network this machine is on`,
-        code: "bacnet-broadcast-off-network",
-        hint: `this machine's networks: ${broadcastsText(lans)}; set the broadcast of the devices' network, or unset it so that discover asks every network`,
-        next:
-          lans.length === 1 && only !== undefined
-            ? configEdit(cli, path, `set bacnet.broadcastAddress ${only.broadcast}`)
-            : configEdit(cli, path, "unset bacnet.broadcastAddress")
-      }
-    ]
+  if (lans.length === 0) {
+    const through = links.map((link) => link.name).join(", ")
+    return unlocated.length === 0
+      ? [
+          {
+            check: "network",
+            status: "ok",
+            message: `no LAN here, only point-to-point links (${through}): every BACnet device has its address`
+          }
+        ]
+      : [
+          {
+            check: "network",
+            status: "warn",
+            message: `${withoutAddress}, and this machine has no LAN, only point-to-point links (${through}), which carry no broadcast: those devices are not found from here`,
+            code: "no-lan",
+            hint: "give each device its address, or connect this machine to the devices' network",
+            next: `${cli} doctor network`
+          }
+        ]
   }
-  if (broadcast === LIMITED_BROADCAST && lans.length > 1 && unlocated.length > 0) {
-    const [first] = unlocated
-    const heard = first === undefined ? undefined : options.addressOf?.(first.deviceInstance)
+  const onNetwork = broadcast === LIMITED_BROADCAST || lans.some((lan) => lan.broadcast === broadcast)
+  if (!onNetwork) {
+    // Devices with an address do not use the broadcast, and a BBMD forwards it to subnets of its own.
+    if (unlocated.length === 0 || config.bacnet.bbmdAddress !== undefined) {
+      return [
+        {
+          check: "network",
+          status: "ok",
+          message: `bacnet.broadcastAddress ${setting}: ${unlocated.length === 0 ? "every BACnet device has its address" : "with a BBMD"}`
+        }
+      ]
+    }
     return [
       {
         check: "network",
         status: "warn",
         subject: "bacnet.broadcastAddress",
-        message: `${plural(unlocated.length, "BACnet device")} without an address (${named(unlocated.map((device) => device.id))}), and this machine is on ${lans.length} networks: the gateway's Who-Is for them leaves through the default route's network only`,
+        message: `${withoutAddress}, and bacnet.broadcastAddress ${setting} is not the broadcast of a network this machine is on: a Who-Is for them reaches them only when a router forwards directed broadcasts to that subnet`,
+        code: "bacnet-broadcast-off-network",
+        hint: `when the devices are on one of this machine's networks, set bacnet.broadcastAddress to its broadcast (${broadcastsText(lans)}), or give each device its address`,
+        next: command("doctor network")
+      }
+    ]
+  }
+  if (broadcast === LIMITED_BROADCAST && lans.length > 1 && unlocated.length > 0) {
+    return [
+      {
+        check: "network",
+        status: "warn",
+        subject: "bacnet.broadcastAddress",
+        message: `${withoutAddress}, and this machine is on ${lans.length} networks: the gateway's Who-Is for them leaves through the default route's network only`,
         code: "bacnet-several-networks",
         hint: `give each device its address (discover lists where each one answers), or set bacnet.broadcastAddress to their network's broadcast: ${broadcastsText(lans)}`,
-        next:
-          first !== undefined && heard !== undefined
-            ? configEdit(cli, path, `set devices.${first.id}.address ${heard}`)
-            : command("discover")
+        next: setAddress
       }
     ]
   }
@@ -867,8 +916,11 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
   const hasBacnet = config.devices.some((device) => device.protocol === "bacnet-ip")
   // Whether the BACnet devices can be found from this machine's networks, before they are asked.
   if (hasBacnet) {
-    const lans = options.lans ?? lanInterfaces(networkInterfaces())
-    findings.push(...networkConfigFindings(config, lans, { cli, path }))
+    // The machine's own networks, unless a test gives them: given LANs come with the links given, or none.
+    const table = options.lans === undefined ? networkInterfaces() : {}
+    const lans = options.lans ?? lanInterfaces(table)
+    const links = options.links ?? pointToPointInterfaces(table)
+    findings.push(...networkConfigFindings(config, lans, { cli, path, links }))
   }
   if (gateway.status !== undefined || gateway.mode === "other-release") {
     // A running gateway reads the devices and holds the port: doctor does not ask them a second time.
