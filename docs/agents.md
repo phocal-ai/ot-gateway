@@ -25,6 +25,16 @@ My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user
 
 Put what you know on the second line (the devices and how they are reached, the broker, the site and building names, a points list or EDE file and where it is, "on my Mac"): the guide asks only for what is missing. It discovers BACnet devices by broadcast and asks which ones you want, never makes a point writable unless you name it with its limits, and keeps the broker password out of the config and out of the chat (you type it into `ot-gateway secret set broker-password` yourself).
 
+### Try it first
+
+For a demo or a first use case, this prompt runs the whole path in a few minutes, with or without the MCP server: it finds every BACnet device on the machine's networks, publishes their points to a broker on the same machine, checks that each point sends a value, then stops the test gateway and suggests how to go on.
+
+```text
+Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
+```
+
+No BACnet device at hand? `ot-gateway simulate bacnet` runs one on another machine on the LAN ([Try BACnet](try-bacnet.md)), and any MQTT broker on port 1883 (Mosquitto, say) does for the broker.
+
 ## Install for your agent
 
 Each of these starts the same server, `npx -y ot-gateway mcp` (Node.js 22.18 or newer). With `ot-gateway` installed globally (`npm i -g ot-gateway` or `pnpm add -g ot-gateway`), use `ot-gateway mcp` instead: it starts faster and works without the network.

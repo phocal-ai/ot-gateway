@@ -34,6 +34,14 @@ npx ot-gateway simulate bacnet
 
 It prints its objects, this machine's networks (wired first; a `169.254` address is named a direct cable) and the command to find it. `--network host` matters: Docker's port publishing (`-p 47808:47808/udp`) does not pass the broadcast Who-Is through to a container. Stop it with Ctrl+C (`docker stop ot-gateway-simulate` from another terminal).
 
+### Or let an agent take steps 2 to 4
+
+With the device running and a broker on the laptop (step 3's Mosquitto), give any agent that can run commands this prompt ([Set it up with any agent](agents.md)). It discovers the device, publishes its three points, checks that each sends a value, stops the test gateway and says how to go on:
+
+```text
+Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
+```
+
 ## 2. Find it
 
 On the other machine (the laptop), in a new folder:
