@@ -14,6 +14,7 @@ import { describe, expect, it } from "@effect/vitest"
 import {
   type DescribedDevice,
   type FoundDevice,
+  makeBacnetNetwork,
   makeSimulatedDevice,
   MAX_CONFLICTS,
   parseDeviceAddress,
@@ -41,7 +42,8 @@ import {
   pointColumn,
   withoutDeviceName,
   printable,
-  slugify
+  slugify,
+  whoIsOnEachNetwork
 } from "../src/Discover.ts"
 import { devicesFromPointsList } from "../src/PointsList.ts"
 
@@ -167,10 +169,10 @@ describe("draftDevices", () => {
   )
 })
 
-const ahu = (instance: number) =>
+const ahu = (instance: number, name = "Ventilation 2") =>
   makeSimulatedDevice({
     instance,
-    name: "Ventilation 2",
+    name,
     objects: [
       {
         objectType: "analog-input",
@@ -199,7 +201,12 @@ const fan = { id: "fan", name: "Fan", objectType: "binary-output", instance: 2 }
  */
 const run = Effect.fnUntraced(
   function* (
-    hosts: ReadonlyArray<{ readonly ip: string; readonly instance: number; readonly port?: number }>,
+    hosts: ReadonlyArray<{
+      readonly ip: string
+      readonly instance: number
+      readonly port?: number
+      readonly name?: string
+    }>,
     devices: ReadonlyArray<unknown> = [],
     options: DiscoverOptions = {},
     /** Another program on the discovering host already holds its BACnet port. */
@@ -214,9 +221,9 @@ const run = Effect.fnUntraced(
         (socket) => socket.reader
       )
     }
-    yield* Effect.forEach(hosts, ({ ip, instance, port }) =>
+    yield* Effect.forEach(hosts, ({ ip, instance, port, name }) =>
       Effect.flatMap(network.host(ip).udp({ address: ip, port: port ?? 47_808 }), (socket) =>
-        serveSimulatedDevice(socket, ahu(instance))
+        serveSimulatedDevice(socket, ahu(instance, name))
       )
     )
     const config = yield* parseConfig(
@@ -476,6 +483,90 @@ describe("discover on every network of this machine", () => {
         { deviceInstance: 2001, address: "192.168.20.31", network: "eth0.20" },
         { deviceInstance: 2002, address: "169.254.3.3", network: "en7" }
       ])
+    })
+  )
+
+  it.effect("sends each network's Who-Is from that network's own address, so a device answers on its own network", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      // A device on the cable that records where each Who-Is came from.
+      const sources: Array<string> = []
+      const device = yield* network.host("169.254.3.3").udp({ address: "169.254.3.3", port: 47_808 })
+      const reader = yield* device.reader
+      yield* reader.pull.pipe(
+        Effect.tap((batch) =>
+          Effect.sync(() => sources.push(...batch.map((datagram) => NetAddress.formatHost(datagram.address))))
+        ),
+        Effect.forever,
+        Effect.forkScoped
+      )
+      const config = yield* parseConfig(
+        JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, devices: [] })
+      )
+      const laptop = network.host("10.0.0.1")
+      const main = yield* makeBacnetNetwork(config.bacnet, laptop)
+      const asking = yield* whoIsOnEachNetwork(
+        main,
+        config.bacnet,
+        twoNetworks,
+        true,
+        { within: "1 second" },
+        laptop
+      ).pipe(Effect.forkChild)
+      yield* TestClock.adjust("2 seconds")
+      yield* Fiber.join(asking)
+      // Each network's own address, and the limited broadcast from the BACnet port.
+      expect(new Set(sources)).toEqual(new Set(["192.168.20.14", "169.254.12.7", "10.0.0.1"]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes one device on two networks of this machine for one, at the address on the wired network", () =>
+    Effect.gen(function* () {
+      // A Pi on the cable and on Wi-Fi answers on each; en7 is listed after eth0.20, so the VLAN's address wins.
+      const both = [
+        { ip: "169.254.3.3", instance: 2001 },
+        { ip: "192.168.20.31", instance: 2001 }
+      ]
+      const { draft, warnings, errors } = yield* run(both, [], { lans: twoNetworks })
+      expect(warnings).toEqual([])
+      expect(draft).toEqual({
+        devices: [
+          {
+            protocol: "bacnet-ip",
+            id: "ventilation-2",
+            deviceInstance: 2001,
+            address: "192.168.20.31",
+            points: [supplyTemp, fan]
+          }
+        ]
+      })
+      expect(errors.some((line) => line.includes("one device on several networks of this machine"))).toBe(true)
+    })
+  )
+
+  it.effect("keeps two answers for one instance a conflict when the names differ", () =>
+    Effect.gen(function* () {
+      const two = [
+        { ip: "169.254.3.3", instance: 2001, name: "Pump" },
+        { ip: "192.168.20.31", instance: 2001 }
+      ]
+      const { draft, warnings } = yield* run(two, [], { lans: twoNetworks })
+      expect(warnings).toHaveLength(1)
+      expect(draft).toEqual({
+        devices: [{ protocol: "bacnet-ip", id: "device-2001", deviceInstance: 2001, points: [] }]
+      })
+    })
+  )
+
+  it.effect("keeps two answers for one instance on one network a conflict, even with the same name", () =>
+    Effect.gen(function* () {
+      const two = [
+        { ip: "192.168.20.31", instance: 2001 },
+        { ip: "192.168.20.32", instance: 2001 }
+      ]
+      const { warnings } = yield* run(two, [], { lans: twoNetworks })
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain("Two devices may share instance 2001")
     })
   )
 

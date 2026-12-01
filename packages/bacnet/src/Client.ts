@@ -162,7 +162,8 @@ export interface DiscoverOptions {
   /**
    * Broadcast the same Who-Is to each of these instead of the client's `broadcastAddress`: the directed broadcast of
    * every network a machine is on, since one to 255.255.255.255 leaves through the default route's network only.
-   * Answers from all of them are collected in the one listening window, one entry per instance as ever.
+   * Answers from all of them are collected in the one listening window, one entry per instance as ever. None (an
+   * empty list) sends no Who-Is and only listens: for the I-Am broadcasts that answer Who-Is sent from other sockets.
    */
   readonly broadcastAddresses?: ReadonlyArray<NetAddress.InetAddress>
   /** How long to collect I-Am answers (default: the request timeout). */
@@ -789,6 +790,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     target: DeviceAddress | undefined,
     broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
   ): Effect.Effect<void, BacnetSocketError> => {
+    if (target === undefined && broadcasts !== undefined && broadcasts.length === 0) return Effect.void
     if (target !== undefined || broadcasts === undefined || broadcasts.length <= 1) {
       return sendWhoIs(whoIs, target, broadcasts?.[0])
     }
