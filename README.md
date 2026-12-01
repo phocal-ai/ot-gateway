@@ -159,6 +159,12 @@ My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user
 
 An agent without MCP that can run commands and read the web follows the same guide from its address: `Set up OT Gateway for my site: follow https://ot-gateway.vercel.app/docs/setup-guide.md`, and your site on the next line.
 
+To try it for a demo or a first use case, with BACnet devices on the network and a broker on the same machine:
+
+```text
+Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
+```
+
 The guide checks Node, shows the demo, asks about your devices and broker in one round, writes the gateway's folder with `ot-gateway init`, turns BACnet discovery, an EDE file, your points list or Modbus datasheets into the standard points list, and checks it with the CLI. Then it runs the gateway until values flow and, on request, starts it for good. It never makes a point writable unless you ask, and keeps the broker password out of the config and out of the chat. In a checkout of this repository, Claude Code has it as `/setup`.
 
 To have your agent reach for the CLI on its own, add one line to its instructions (`AGENTS.md`, `CLAUDE.md`):
