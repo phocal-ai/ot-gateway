@@ -4,6 +4,11 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.21.1 (2026-12-01)
+
+- **Discovery over a direct cable on macOS.** `discover` and `doctor network` send each network's Who-Is from that network's own address. Sent from the BACnet port, a Who-Is to a link-local broadcast left macOS with the Wi-Fi's address, so a device on the cable answered there or not at all.
+- A device on two networks of the machine (a cable and Wi-Fi) that answers on each, with the same name, vendor and model, is one device: `discover` keeps the address on the network listed first instead of warning about a duplicate.
+
 ## v0.21.0 (2026-12-01)
 
 - **Discovery asks every network.** `discover` sends Who-Is to the broadcast of every network of the machine, a direct cable's link-local one included, and says which network each device answered on (`network` in `--json`); `--interface <name>` asks one. A broadcast set in the config is used as it is. The status page's discovery does the same.
