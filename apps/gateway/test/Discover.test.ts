@@ -558,6 +558,17 @@ describe("discover on every network of this machine", () => {
     })
   )
 
+  it.effect("keeps two answers for one instance a conflict when the device gives no name", () =>
+    Effect.gen(function* () {
+      const two = [
+        { ip: "169.254.3.3", instance: 2001, name: "" },
+        { ip: "192.168.20.31", instance: 2001, name: "" }
+      ]
+      const { warnings } = yield* run(two, [], { lans: twoNetworks })
+      expect(warnings).toHaveLength(1)
+    })
+  )
+
   it.effect("keeps two answers for one instance on one network a conflict, even with the same name", () =>
     Effect.gen(function* () {
       const two = [

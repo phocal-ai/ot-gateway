@@ -272,7 +272,7 @@ type ClientFor = (address: string) => BacnetClient
  * (`limited`), and the Who-Is of any network whose socket could not be opened. The answers are merged by instance,
  * as one socket would have collected them, and `clientFor` asks each device from its own network's socket.
  */
-export const whoIsOnEachNetwork = Effect.fnUntraced(function* (
+export const whoIsOnEachNetwork = Effect.fn("Discover.whoIsOnEachNetwork")(function* (
   main: BacnetClient,
   settings: GatewayConfig["bacnet"],
   lans: ReadonlyArray<LanInterface>,
@@ -280,8 +280,13 @@ export const whoIsOnEachNetwork = Effect.fnUntraced(function* (
   options: Omit<ClientDiscoverOptions, "broadcastAddresses" | "target">,
   network?: Pick<Network, "udp">
 ) {
-  // One socket per subnet: two addresses on one network share its broadcast.
-  const subnets = lans.filter((lan, index) => lans.findIndex((other) => other.broadcast === lan.broadcast) === index)
+  // A bindAddress the operator set keeps BACnet on that interface: every Who-Is goes from it, as before.
+  const own = settings.bindAddress === "0.0.0.0" ? lans : []
+  // One socket per interface and subnet: two addresses of one interface on one network share its broadcast, while two
+  // interfaces with a link-local address each (169.254.255.255) are two networks.
+  const subnets = own.filter(
+    (lan, index) => own.findIndex((other) => other.name === lan.name && other.broadcast === lan.broadcast) === index
+  )
   const opened = yield* Effect.forEach(subnets, (lan) =>
     Effect.map(
       Effect.result(makeBacnetNetwork({ ...settings, bindAddress: lan.address, port: 0 }, network)),
@@ -289,7 +294,10 @@ export const whoIsOnEachNetwork = Effect.fnUntraced(function* (
     )
   )
   const bound = opened.flatMap(({ lan, client }) => (Result.isSuccess(client) ? [{ lan, client: client.success }] : []))
-  const unbound = opened.flatMap(({ lan, client }) => (Result.isFailure(client) ? [lan] : []))
+  const unbound = [
+    ...opened.flatMap(({ lan, client }) => (Result.isFailure(client) ? [lan] : [])),
+    ...(own.length === 0 ? lans : [])
+  ]
   yield* Effect.forEach(
     opened,
     ({ lan, client }) =>
@@ -299,22 +307,34 @@ export const whoIsOnEachNetwork = Effect.fnUntraced(function* (
     { discard: true }
   )
   const asks = [
-    main.discover({ ...options, broadcastAddresses: broadcastEndpoints(settings, unbound, limited) }),
-    ...bound.map(({ lan, client }) =>
-      client
-        .discover({ ...options, broadcastAddresses: broadcastEndpoints(settings, [lan], false) })
-        .pipe(
-          Effect.catchTag("BacnetSocketError", (error) =>
-            Console.error(`  ${lan.name}: the Who-Is could not be sent: ${error.message}`).pipe(
-              Effect.as<ReadonlyArray<FoundDevice>>([])
-            )
-          )
-        )
-    )
+    {
+      name: "the BACnet port",
+      ask: main.discover({ ...options, broadcastAddresses: broadcastEndpoints(settings, unbound, limited) })
+    },
+    ...bound.map(({ lan, client }) => ({
+      name: lan.name,
+      ask: client.discover({ ...options, broadcastAddresses: broadcastEndpoints(settings, [lan], false) })
+    }))
   ]
-  const answers = yield* Effect.all(asks, { concurrency: "unbounded" })
+  const results = yield* Effect.all(
+    asks.map(({ ask }) => Effect.result(ask)),
+    { concurrency: "unbounded" }
+  )
+  // One network that cannot be asked (no route to the limited broadcast on a cable-only machine) does not lose the
+  // others' answers; the discovery fails only when none could be asked.
+  const failures = results.flatMap((result, index) =>
+    Result.isFailure(result) ? [{ error: result.failure, name: asks[index]?.name ?? "" }] : []
+  )
+  const [first] = failures
+  if (first !== undefined && failures.length === results.length) return yield* first.error
+  yield* Effect.forEach(
+    failures,
+    ({ error, name }) =>
+      Console.error(`  ${name}: the Who-Is could not be sent: ${error.message}; the others were asked`),
+    { discard: true }
+  )
   const collector = makeDiscoveryCollector()
-  for (const device of answers.flat()) {
+  for (const device of results.flatMap((result) => (Result.isSuccess(result) ? result.success : []))) {
     collector.add(device)
     for (const other of device.conflicts) {
       const { network: _, ...rest } = device
@@ -328,28 +348,37 @@ export const whoIsOnEachNetwork = Effect.fnUntraced(function* (
   return { devices: collector.devices(), clientFor }
 })
 
-/** The name a device gives at one address, or none when its device object does not answer there. */
-const nameAt = (client: BacnetClient, target: DeviceAddress, instance: number) =>
-  Effect.map(
-    Effect.result(
-      client.readProperty(target, {
-        object: { objectType: ObjectType.device, instance },
-        property: PropertyId["object-name"]
-      })
-    ),
-    (read) => {
-      if (Result.isFailure(read)) return undefined
-      const [first] = read.success
-      return first?.type === "character-string" ? first.value : ""
+/**
+ * What a device says it is at one address: its name, vendor and model, or none when its device object does not answer
+ * there or gives no name. The same at two addresses is one device; an empty name says nothing.
+ */
+const identityAt = (client: BacnetClient, target: DeviceAddress, instance: number) =>
+  Effect.gen(function* () {
+    const object = { objectType: ObjectType.device, instance }
+    const read = (property: number) => Effect.result(client.readProperty(target, { object, property }))
+    const name = yield* read(PropertyId["object-name"])
+    if (Result.isFailure(name)) return undefined
+    const [first] = name.success
+    if (first?.type !== "character-string" || first.value === "") return undefined
+    const vendor = yield* read(PropertyId["vendor-identifier"])
+    const model = yield* read(PropertyId["model-name"])
+    return {
+      name: first.value,
+      key: JSON.stringify([
+        first.value,
+        Result.isSuccess(vendor) ? vendor.success : null,
+        Result.isSuccess(model) ? model.success : null
+      ])
     }
-  )
+  })
 
 /**
  * `device` with the one address to read it at, when every address that answered for its instance is the same
  * device on another of this machine's networks: a Pi on a cable and on Wi-Fi answers a Who-Is on each. That holds
  * when no two addresses are on one network (two devices on one network can share an instance by mistake, one device
  * has one address there), none is behind a router, and the device object of the instance answers at each address
- * with the same name. The address kept is the one on the network that comes first, wired before Wi-Fi. Otherwise
+ * with the same name (not empty), vendor and model. The address kept is the one on the network listed first
+ * (`lanInterfaces`: wired before Wi-Fi by the interface's name, which macOS does not tell apart). Otherwise
  * `device` as it is, its conflicts for the operator to settle.
  */
 export const oneDeviceOnSeveralNetworks = (
@@ -364,12 +393,13 @@ export const oneDeviceOnSeveralNetworks = (
     const on = all.map((each) => networkOf(NetAddress.formatHost(each.address), lans))
     // An address on none of this machine's networks counts as one more network, once.
     if (new Set(on.map((lan) => lan?.name)).size !== all.length) return device
-    const names = yield* Effect.forEach(
+    const identities = yield* Effect.forEach(
       all,
-      (each) => nameAt(clientFor(NetAddress.formatHost(each.address)), each, device.instance),
+      (each) => identityAt(clientFor(NetAddress.formatHost(each.address)), each, device.instance),
       { concurrency: 4 }
     )
-    if (names.some((name) => name === undefined) || new Set(names).size !== 1) return device
+    const keys = new Set(identities.map((identity) => identity?.key))
+    if (identities.some((identity) => identity === undefined) || keys.size !== 1) return device
     const rank = (index: number) => {
       const lan = on[index]
       return lan === undefined ? lans.length : lans.indexOf(lan)
@@ -378,7 +408,7 @@ export const oneDeviceOnSeveralNetworks = (
     const chosen = all[best] ?? device
     const others = all.filter((each) => each !== chosen).map(sourceText)
     yield* Console.error(
-      `  device ${device.instance}: answered at ${sourceText(chosen)} and ${others.join(", ")}, as "${printable(names[0] ?? "")}" at each: one device on several networks of this machine, read at ${sourceText(chosen)}`
+      `  device ${device.instance}: answered at ${sourceText(chosen)} and ${others.join(", ")}, as "${printable(identities[0]?.name ?? "")}" with the same vendor and model at each: taken for one device on several networks of this machine, read at ${sourceText(chosen)}. Two devices with one instance and one name would look the same: ask each with --address when that may be so`
     )
     return { ...device, address: chosen.address, conflicts: [] }
   })
