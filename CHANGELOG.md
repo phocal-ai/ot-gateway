@@ -4,6 +4,14 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.21.0 (2026-12-01)
+
+- **Discovery asks every network.** `discover` sends Who-Is to the broadcast of every network of the machine, a direct cable's link-local one included, and says which network each device answered on (`network` in `--json`); `--interface <name>` asks one. A broadcast set in the config is used as it is. The status page's discovery does the same.
+- **`doctor network`.** This machine's networks (LAN, a direct cable, a VPN link), one read-only Who-Is to each and how many BACnet devices answered, and whether the config's `bacnet.broadcastAddress` is one of them. Works without a config; the full `doctor` checks the same. New codes: `no-network`, `unknown-interface`, `bacnet-no-answer`, `bacnet-broadcast-off-network`, `bacnet-several-networks`.
+- **Devices that changed address.** `discover` names a device of the config that no longer answers at its address but answers at another one (a DHCP lease ran out, a new link-local address after a reboot), as `moved` with the `config set` command that updates it. A device whose points take commands is left to a person to check and move. The setup guide runs discovery again first when a device stops answering.
+- The setup guide stops the gateway it started for its check, ends with next steps, and the docs have a prompt to try.
+- The home page's How it works has three tabs: with AI, npm or pnpm, and Docker.
+
 ## v0.20.0 (2026-11-28)
 
 - **Exports.** `points export` writes the config's devices as a points list per protocol (`--protocol bacnet|modbus`), or with every column, the MQTT topic and whether a point takes commands (`--columns all`), or the columns every protocol shares (`--columns common`). `devices export` lists the devices, one row each; `topics export` maps every topic to its point, unit, value type and whether it is writable; `gateways export` lists the gateways a broker keeps health of. Each writes CSV or `--format json` to stdout or a file (`--output`, `--force`).
