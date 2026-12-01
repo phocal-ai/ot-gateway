@@ -26,7 +26,7 @@ The first line installs the command, without `sudo` ([`packaging/ot-gateway`](..
 Fill in the password (`ot-gateway secret set broker-password` asks for it and writes it there), then go on with the check below. With a config written elsewhere, fetch `compose.yaml` yourself:
 
 ```bash
-curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/v0.20.0/packaging/compose.yaml
+curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/v0.21.0/packaging/compose.yaml
 ```
 
 and copy `ot-gateway.json` into the folder, and `ot-gateway.env` too if the config names secrets (the broker password under `mqtt.passwordEnv`, `OTEL_*` variables). Compose reads the env file as you, so keep it yours alone: `chmod 600 ot-gateway.env`. Check the config with the gateway itself, then start it:
@@ -50,7 +50,7 @@ Without Compose, the same as one command, from the same folder:
 ```bash
 docker run -d --name ot-gateway --network host --restart unless-stopped --log-driver local \
   -v "$PWD:/etc/ot-gateway" -v ot-gateway_data:/var/lib/ot-gateway \
-  -w /var/lib/ot-gateway --env-file ot-gateway.env ghcr.io/phocal-ai/ot-gateway:v0.20.0 /etc/ot-gateway/ot-gateway.json
+  -w /var/lib/ot-gateway --env-file ot-gateway.env ghcr.io/phocal-ai/ot-gateway:v0.21.0 /etc/ot-gateway/ot-gateway.json
 ```
 
 Leave out `--env-file ot-gateway.env` when there is no such file.
@@ -67,7 +67,7 @@ npx ot-gateway init my-building         # a few questions → my-building/: ot-g
 npx ot-gateway check ot-gateway.json
 ```
 
-The CLI reads `ot-gateway.env` from the folder it runs in, as Docker Compose does, and from the folder of the config a command names, so `run`, `watch` and `discover` find the broker password there; a variable already set in the environment wins. For scripts and AI agents, every answer is a flag and `--yes` takes the defaults for the rest, so nothing is asked. Without a terminal on stdin (or with `--json`), `init` never waits for an answer: it needs the folder, `--site`, `--broker` and `--points` or `--devices` as flags, or `--yes` for the defaults; given neither, it writes nothing and exits with 2, naming the flags it needs (`"code": "missing-answers"` and `missing` in its JSON). A cancelled `init` exits 1: `npx ot-gateway init site-1 --yes --site site-1 --broker mqtts://broker.example:8883 --username gateway --points points.csv`. `--json` on `init`, `check`, `discover`, `import`, `points schema` and `status` prints the result as JSON on stdout, and a failure as `{"ok": false, "error": …}` with exit code 1; logs go to stderr. In the `--json` of `status`, `events`, `history`, `messages` and `logs`, every time stays Unix ms, for scripts, and has the same moment next to it as `<key>Local`: ISO 8601 in the CLI's machine time zone, the one its text output uses, with the UTC offset of that moment (`"at": 1795526463109, "atLocal": "2026-11-24T14:21:03.109+01:00"`). The answer names that zone as `timeZone` (IANA, such as `Europe/Vienna`; the Docker wrapper passes the host's zone into its container as `TZ`, from `/etc/timezone` or `/etc/localtime`, and a `TZ` already set wins). An agent quotes the local string to a person rather than converting the ms, since jq's `todate` gives UTC. A counter event's `from` and `to` are readings, not times, and a history bucket's `first` and `last` have no local string, to keep long series small (its start `t` has `tLocal`). `events --follow --json` and `logs --follow --json` lines have the local strings but no `timeZone`; each string carries its offset. The HTTP API (`/api/*`) answers Unix ms only. `init`'s JSON carries what it prints after the config: `notes` (where the broker password goes, what the history takes on disk, and on macOS and Windows why not Docker Compose) `next`, the commands to run next as `{"command", "description"}`, and the status page apart from them: `url` and `page`, the sentence that says what to do there (with no devices yet: add them there, or upload a points list). The text prints each description on its own line under its command. When the folder is not the working directory, every command in `next` names the config's path, so they run from where `init` ran. `check --json` carries the same `next`, `url` and `page` for a valid config (leaving out a points template when the folder has a `points.csv`), and for an invalid one `code: "invalid-config"` with every mistake in `issues: [{path, message}]` (`mqtt.url`, `devices.0.points.2.dataType`); a missing config is `code: "no-config"`. A points list's mistakes (`import`, `init --points`) are `issues: [{line, column, value, message}]`. Run over SSH, `init` adds the tunnel that opens the status page on the laptop (`ssh -L 8080:127.0.0.1:<port> <user>@<host>`, then `http://localhost:8080`); the Docker wrapper passes `SSH_CONNECTION` and `USER` into the container for it. Without `--json`, a failed command prints one line on stderr, such as `error: no points to list; points.csv was not written.`, and exits with 1 (2 for a usage mistake); only `run` and `demo` report a failed start as a log line, like the rest of their log. `init --dry-run` and `import --dry-run` write nothing: they show the config and files, or the devices, that would be written. `npx` (or `pnpm dlx`) runs the latest release; `npm install -g ot-gateway` (or `pnpm add -g ot-gateway`) keeps it installed, and then says when a newer release is out: once a day it asks the npm registry next to a command (never holding it up), keeps the answer in `~/.config/ot-gateway/update-check.json` (`$XDG_CONFIG_HOME/ot-gateway` when that is set), and prints one line on stderr after the command (a failed question is kept too, so a machine without internet asks once a day), `Update available: v0.16.3 → v0.20.0. Run npm i -g ot-gateway@latest`, with `pnpm add -g ot-gateway@0.18.0` when pnpm installed it (told by the folder the CLI is installed in, symlinks resolved; yarn and bun get theirs, npm is the fallback). For pnpm the line names the release: with pnpm's `minimumReleaseAge` set, `@latest` quietly installs an older release while the new one is younger than that, and the exact version fails with the reason instead (add `ot-gateway` to `minimumReleaseAgeExclude`, or wait). It stays off for `--json`, `mcp`, `run`, `demo`, `simulate`, `watch` and `--follow`, under `npx`, `pnpm dlx`, `bunx` and `yarn dlx`, without a terminal, in CI, in the container image (which `ot-gateway upgrade` moves instead), and with `OT_GATEWAY_NO_UPDATE_CHECK=1`. To run a gateway unattended, use Docker Compose or systemd.
+The CLI reads `ot-gateway.env` from the folder it runs in, as Docker Compose does, and from the folder of the config a command names, so `run`, `watch` and `discover` find the broker password there; a variable already set in the environment wins. For scripts and AI agents, every answer is a flag and `--yes` takes the defaults for the rest, so nothing is asked. Without a terminal on stdin (or with `--json`), `init` never waits for an answer: it needs the folder, `--site`, `--broker` and `--points` or `--devices` as flags, or `--yes` for the defaults; given neither, it writes nothing and exits with 2, naming the flags it needs (`"code": "missing-answers"` and `missing` in its JSON). A cancelled `init` exits 1: `npx ot-gateway init site-1 --yes --site site-1 --broker mqtts://broker.example:8883 --username gateway --points points.csv`. `--json` (on every command but `demo`, `run` and `simulate`; `OT_GATEWAY_JSON=1` turns it on for all of them) prints the result as JSON on stdout, and a failure as `{"ok": false, "error": …}` with exit code 1; logs go to stderr. In the `--json` of `status`, `events`, `history`, `messages` and `logs`, every time stays Unix ms, for scripts, and has the same moment next to it as `<key>Local`: ISO 8601 in the CLI's machine time zone, the one its text output uses, with the UTC offset of that moment (`"at": 1795526463109, "atLocal": "2026-11-24T14:21:03.109+01:00"`). The answer names that zone as `timeZone` (IANA, such as `Europe/Vienna`; the Docker wrapper passes the host's zone into its container as `TZ`, from `/etc/timezone` or `/etc/localtime`, and a `TZ` already set wins). An agent quotes the local string to a person rather than converting the ms, since jq's `todate` gives UTC. A counter event's `from` and `to` are readings, not times, and a history bucket's `first` and `last` have no local string, to keep long series small (its start `t` has `tLocal`). `events --follow --json` and `logs --follow --json` lines have the local strings but no `timeZone`; each string carries its offset. The HTTP API (`/api/*`) answers Unix ms only. `init`'s JSON carries what it prints after the config: `notes` (where the broker password goes, what the history takes on disk, and on macOS and Windows why not Docker Compose) `next`, the commands to run next as `{"command", "description"}`, and the status page apart from them: `url` and `page`, the sentence that says what to do there (with no devices yet: add them there, or upload a points list). The text prints each description on its own line under its command. When the folder is not the working directory, every command in `next` names the config's path, so they run from where `init` ran. `check --json` carries the same `next`, `url` and `page` for a valid config (leaving out a points template when the folder has a `points.csv`), and for an invalid one `code: "invalid-config"` with every mistake in `issues: [{path, message}]` (`mqtt.url`, `devices.0.points.2.dataType`); a missing config is `code: "no-config"`. A points list's mistakes (`import`, `init --points`) are `issues: [{line, column, value, message}]`. Run over SSH, `init` adds the tunnel that opens the status page on the laptop (`ssh -L 8080:127.0.0.1:<port> <user>@<host>`, then `http://localhost:8080`); the Docker wrapper passes `SSH_CONNECTION` and `USER` into the container for it. Without `--json`, a failed command prints one line on stderr, such as `error: no points to list; points.csv was not written.`, and exits with 1 (2 for a usage mistake); only `run` and `demo` report a failed start as a log line, like the rest of their log. `init --dry-run` and `import --dry-run` write nothing: they show the config and files, or the devices, that would be written. `npx` (or `pnpm dlx`) runs the latest release; `npm install -g ot-gateway` (or `pnpm add -g ot-gateway`) keeps it installed, and then says when a newer release is out: once a day it asks the npm registry next to a command (never holding it up), keeps the answer in `~/.config/ot-gateway/update-check.json` (`$XDG_CONFIG_HOME/ot-gateway` when that is set), and prints one line on stderr after the command (a failed question is kept too, so a machine without internet asks once a day), `Update available: v0.16.3 → v0.21.0. Run npm i -g ot-gateway@latest`, with `pnpm add -g ot-gateway@0.18.0` when pnpm installed it (told by the folder the CLI is installed in, symlinks resolved; yarn and bun get theirs, npm is the fallback). For pnpm the line names the release: with pnpm's `minimumReleaseAge` set, `@latest` quietly installs an older release while the new one is younger than that, and the exact version fails with the reason instead (add `ot-gateway` to `minimumReleaseAgeExclude`, or wait). It stays off for `--json`, `mcp`, `run`, `demo`, `simulate`, `watch` and `--follow`, under `npx`, `pnpm dlx`, `bunx` and `yarn dlx`, without a terminal, in CI, in the container image (which `ot-gateway upgrade` moves instead), and with `OT_GATEWAY_NO_UPDATE_CHECK=1`. To run a gateway unattended, use Docker Compose or systemd.
 
 ### systemd, without Docker
 
@@ -131,7 +131,7 @@ docker compose up -d --force-recreate
 
 `ot-gateway restart` in the folder does both, and waits until every point has a value again.
 
-Under systemd, you can also run `install.sh` again with the new file: it checks it before replacing the old one. To find BACnet devices for the config, stop the gateway first (both need UDP 47808), then run `node apps/gateway/src/main.ts --discover /etc/ot-gateway/gateway.json`.
+Under systemd, you can also run `install.sh` again with the new file: it checks it before replacing the old one. To find BACnet devices for the config, stop the gateway first (both need UDP 47808), then run `node apps/gateway/src/main.ts discover /etc/ot-gateway/gateway.json`.
 
 The file does not have to be edited by hand. `ot-gateway config` changes it key by key, for a person in a terminal and for an AI agent alike:
 
@@ -223,7 +223,7 @@ curl -s -X PUT http://127.0.0.1:8080/api/config/file -H 'Origin: http://127.0.0.
 Pull the release, rebuild the status page, run the installer again. It builds the new version in `/opt/ot-gateway.new`, checks the config against it, and only then swaps it in for `/opt/ot-gateway` and restarts the service; `/etc/ot-gateway` and the outbox stay. The gateway is down for the few seconds of the restart (it stops cleanly on SIGINT), and nothing waiting in the outbox is lost.
 
 ```bash
-git fetch --tags && git checkout v0.20.0
+git fetch --tags && git checkout v0.21.0
 ```
 
 ```bash
@@ -245,7 +245,7 @@ ot-gateway upgrade
 By hand, write the new tag into `compose.yaml` and recreate the container, from the folder with `compose.yaml`; going back is the same with the old one. The file keeps the tag, so a later `docker compose up -d` after a config change stays on it. The config, the outbox and the history stay, and the container stops cleanly first:
 
 ```bash
-sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-v0.20.0/' compose.yaml && docker compose up -d
+sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-v0.21.0/' compose.yaml && docker compose up -d
 ```
 
 ### From a `compose.yaml` that mounts the config file (v0.12.0 and earlier)
@@ -286,11 +286,11 @@ docker stop -t 30 ot-gateway && docker rm ot-gateway
 ```
 
 ```bash
-curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/v0.20.0/packaging/compose.yaml && docker compose create
+curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/v0.21.0/packaging/compose.yaml && docker compose create
 ```
 
 ```bash
-docker run --rm --user 0 --entrypoint sh -v /var/lib/ot-gateway:/from:ro -v ot-gateway_data:/to ghcr.io/phocal-ai/ot-gateway:v0.20.0 -c 'cp -a /from/. /to/ && chown -R 1000:1000 /to'
+docker run --rm --user 0 --entrypoint sh -v /var/lib/ot-gateway:/from:ro -v ot-gateway_data:/to ghcr.io/phocal-ai/ot-gateway:v0.21.0 -c 'cp -a /from/. /to/ && chown -R 1000:1000 /to'
 ```
 
 ```bash
@@ -335,14 +335,14 @@ sudo sed -i 's#/var/lib/plenum/#/var/lib/ot-gateway/#; s#service.namespace=plenu
 ```
 
 ```bash
-docker run --rm -v /etc/ot-gateway:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.20.0 --check /etc/ot-gateway/gateway.json
+docker run --rm -v /etc/ot-gateway:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.21.0 --check /etc/ot-gateway/gateway.json
 ```
 
 Then go on with [From the `/etc/ot-gateway` layout](#from-the-etcot-gateway-layout-v070-and-earlier), from its first step: it fetches the new `compose.yaml` and moves the config and the outbox next to it. Fetching `compose.yaml` replaces one in the same folder: carry over any change you made to it, and rename `PLENUM_TAG` to `OT_GATEWAY_TAG` in a `.env` next to it. The outbox's rows survive the move: what was waiting is delivered once the new container has the broker. `docker image rm ghcr.io/phocal-ai/plenum-gateway:v0.5.0` frees the old image.
 
 ### With systemd
 
-Stop and remove the old service (a drop-in in `plenum-gateway.service.d/` with your overrides moves to `ot-gateway.service.d/`), move the config and the outbox, then install from a v0.20.0 checkout. The installer creates the new user, rewrites the outbox's path and gives the env file to the new group:
+Stop and remove the old service (a drop-in in `plenum-gateway.service.d/` with your overrides moves to `ot-gateway.service.d/`), move the config and the outbox, then install from a v0.21.0 checkout. The installer creates the new user, rewrites the outbox's path and gives the env file to the new group:
 
 ```bash
 sudo systemctl disable --now plenum-gateway && sudo rm /etc/systemd/system/plenum-gateway.service && sudo systemctl daemon-reload
@@ -357,7 +357,7 @@ sudo sed -i 's#service.namespace=plenum#service.namespace=ot-gateway#' /etc/ot-g
 ```
 
 ```bash
-git fetch --tags && git checkout v0.20.0
+git fetch --tags && git checkout v0.21.0
 ```
 
 ```bash
@@ -375,7 +375,7 @@ sudo packaging/install.sh /etc/ot-gateway/gateway.json
 `buffer.path` holds values read while the broker was unreachable, in order, until they are delivered. It is not a history: delivered rows are deleted, and the file shrinks again after a long outage.
 
 - **Backup** is not needed for normal operation: an empty or missing file is fine, and the gateway recreates it.
-- **Disk full:** the gateway keeps publishing directly while the broker takes values, and buffers again once space is back.
+- **Disk full:** the gateway keeps publishing directly while the broker takes values, and buffers again once space is back. Delivered rows it could not delete meanwhile are deleted when it stops; if the disk is still full then, they are sent again after the restart (at least once, never lost), and the log says so.
 - **A corrupt file** is moved aside (`buffer.sqlite.corrupt-<time>`) and a new one started. Its rows were values the broker never got; delete it once you no longer need them.
 - **Deleted while running:** the gateway restores it from its open connection, rows included.
 - **Rows waiting** is on the status page and in `ot_gateway_buffer_rows`.
@@ -653,6 +653,27 @@ ot-gateway gateways points main --broker mqtts://broker.example:8883 --username 
 ```
 
 `list` reads every `+/+/$gateway/+/health` (one line per gateway: `online` with its devices, since when it runs and its last heartbeat, or `offline` with `shutdown` or `connection-lost`). `status` reads one gateway's health and exits with 1 when it is offline (`gateway-offline`), a device fails (`gateway-unhealthy`) or its health is not a message this CLI reads (`health-unreadable`: likely a newer release). `points` reads the retained `$meta` under the gateway's site and building that names it (or, from releases before `$meta` named its gateway, that belongs to one of its devices). A gateway is `site/building/id`, or its id alone when no other gateway on the broker has it (`gateway-ambiguous` names the ones that do). The broker is `--broker`, or the one in `./ot-gateway.json` (`--config` for another); with `--username` the password is read from `OT_GATEWAY_BROKER_PASSWORD`, from `ot-gateway.env` too, never from a flag. They only subscribe, so a broker user that may read `+/+/$gateway/+/health` and `+/+/+/+/$meta` is enough; a broker that refuses those subscriptions is `subscribe-refused`, not an empty list. Each waits `--wait` seconds (2 by default) for the retained messages after subscribing; `--json` gives `gateways[]` (`name`, `site`, `building`, `id`, `status`, `reason`, `contract`, `since`, `ts`, `devices[]`, `host`), `gateway` for `status`, and `points[]` (`topic`, `device`, `point`, `name`, `unit`, `writable`).
+
+## A gateway on two networks, operated over a VPN
+
+A common field setup: the gateway's machine has an uplink (its way to the broker and to you) and a second network for the building's devices, often a VLAN interface on the same port (`eth0.20`), and you work on it from a laptop elsewhere, over a VPN such as Tailscale or WireGuard. A broadcast does not cross the VPN: it carries packets to one address, never to a subnet. So run the CLI on the gateway's machine, where the BACnet network is, not on the laptop:
+
+```bash
+ssh gateway ot-gateway doctor network      # its networks, each with its subnet and broadcast, and the BACnet devices that answered on each
+ssh gateway ot-gateway discover            # Who-Is to every network of the machine; or --interface eth0.20 for that one only
+```
+
+`doctor network` needs no config. It lists each LAN (`eth0.20  192.168.20.14/24, broadcast 192.168.20.255; 12 BACnet devices answered`), the VPN link as one that reaches addresses but carries no broadcast, and with `./ot-gateway.json` (or the config named, `doctor network site-1/ot-gateway.json`) whether `bacnet.broadcastAddress` is the broadcast of one of these networks. `discover` asks every network, says which one each device answered on, and saves each device with its `address`, so the running gateway reads it there whatever network it is on.
+
+That matters because the running gateway keeps one `bacnet.broadcastAddress`. With the default, `255.255.255.255`, its Who-Is for a device without an `address` leaves through the default route's network only, the uplink here, and never reaches the VLAN: `doctor` warns about such devices (`bacnet-several-networks`) and names the `config set devices.<id>.address` to run. A broadcast in the config that is no network of this machine (a config copied from another site), while devices without an `address` rely on it and no `bbmdAddress` is set, is the warning `bacnet-broadcast-off-network`: a remote directed broadcast can be deliberate, so doctor does not fail on it.
+
+Everything else works over SSH as on the machine itself: `ssh gateway ot-gateway status`, `… events --since 1h`, `… logs --level warn`, `… read`. The status page listens on loopback; open it on the laptop through a tunnel:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 gateway
+```
+
+and `http://127.0.0.1:8080`.
 
 ## The machine
 

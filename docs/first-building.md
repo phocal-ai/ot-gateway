@@ -47,10 +47,10 @@ pnpm ot-gateway discover
 ```
 
 1. **The protocol.** BACnet/IP (the default: a Who-Is on this machine's network when the config sets none) or a Modbus TCP scan of a range (the LAN's /24 by default, read-only, as `discover modbus` does). BACnet listens at least 3 seconds and longer while new devices still answer, up to 30 (`--wait` sets the minimum). A points list is not a protocol: it goes in with `ot-gateway import` (step 3).
-2. **Which points.** It lists every point it found by name, unit and object, all ticked: untick what the gateway should not read (space toggles, `a` ticks all or none). With more than 25 points it keeps them all and says so; leave out the ones you don't need later, on the status page or in `ot-gateway.json`. Nothing else is asked: points are read every 5 seconds (or sent by the device on change), and none is writable until you make a setpoint writable on the status page or in the config. Nothing is written to a device during discovery.
+2. **Which points.** It lists every point it found by name, unit and object, all ticked: untick what the gateway should not read (space toggles, `a` ticks all or none). With more than 25 points it keeps them all and says so; leave out the ones you don't need later, on the status page or in `ot-gateway.json`. Nothing else is asked: points are read every 5 seconds (or sent by the device on change), and none takes commands until you allow it, one point at a time (`ot-gateway points allow-commands <device/point>`, or "Allow commands…" on the status page). Nothing is written to a device during discovery.
 3. **When nothing is found** (or discovery cannot run, say another BACnet program holds UDP 47808), or you untick every point, it offers the protocols again, one BACnet device by its address (`ip` or `ip:port`, for a device on another subnet or port; `--address` asks it straight away), or none for now.
 4. **What changes, then save.** When the config has devices already, it shows what the save changes on the broker, as `ot-gateway diff` does (new topics, and anything that moves). It saves after a yes: new devices after the ones there, new points of a device the config has after its own. Run it again whenever a device is added to the building.
-5. **Next.** It stops there and names the commands for what comes next: `ot-gateway read` reads every point once (`--publish` also sends the values to the broker once), `ot-gateway run` starts the gateway in this terminal, `ot-gateway up` under Docker.
+5. **Next.** It stops there and names the commands for what comes next: `ot-gateway read` reads every point once (`--publish` also sends the values to the broker once), `ot-gateway run` starts the gateway in this terminal, and `ot-gateway up` under Docker on Linux, or `ot-gateway start` in the background on macOS.
 
 Without a terminal, `discover` prints the draft as JSON and saves nothing, as before.
 
@@ -149,6 +149,7 @@ Or open the status page at <http://localhost:8080>. A device that stays `failing
 
 Once values flow, move the gateway onto a machine that stays on in the building, so it runs unattended and restarts by itself:
 
-- **Any Linux machine with Docker** (a mini PC, a NAS, an industrial PC, a server): [Docker Compose](operations.md#docker-compose-recommended) with the same `ot-gateway.json`.
+- **Any Linux machine with Docker** (a mini PC, a NAS, an industrial PC, a server): [Docker Compose](operations.md#docker-compose-recommended) with the same `ot-gateway.json`. `ot-gateway up` in the folder starts it and waits until every point has a value; `ot-gateway upgrade` moves it to a new release later.
+- **A Mac that stays on:** `ot-gateway start` runs it in the background (Docker Desktop reaches no device on the LAN); `ot-gateway stop` stops it. It does not come back after a reboot, so for a building a Linux machine is better.
 - **A Raspberry Pi:** [from a blank SD card](raspberry-pi-install.md), about an hour the first time.
 - **Without Docker:** [systemd](operations.md#systemd-without-docker).

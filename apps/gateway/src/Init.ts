@@ -13,13 +13,21 @@ import { GatewayConfig, parseConfig, Slug } from "@ot-gateway/core"
 import { parseBrokerUrl } from "@ot-gateway/mqtt"
 import { unitLabel } from "@ot-gateway/api"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { Console, Effect, FileSystem, Result, Schema, type Terminal } from "effect"
+import { Console, Effect, FileSystem, Option, Result, Schema, type Terminal } from "effect"
 import { Prompt } from "effect/cli"
-import { networkInterfaces, type NetworkInterfaceInfo } from "node:os"
+import { networkInterfaces } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import { discoverDrafts, type draftDevices, printable } from "./Discover.ts"
+import {
+  broadcastToSave,
+  type DiscoverOptions,
+  type Discovered,
+  discoverFound,
+  type draftDevices,
+  printable
+} from "./Discover.ts"
 import { parseDeviceAddress } from "@ot-gateway/bacnet"
 import { folderConfigName, type FolderFiles } from "./Folder.ts"
+import { type LanInterface, lanInterfaces } from "./Networks.ts"
 import { devicesFromFile } from "./Import.ts"
 import { shellArgument } from "./Output.ts"
 import { textInput } from "./TextInput.ts"
@@ -142,29 +150,7 @@ export const initConfig = (
   devices
 })
 
-/** An IPv4 interface on a LAN, and the broadcast address of its subnet. */
-export interface LanInterface {
-  readonly name: string
-  readonly address: string
-  readonly broadcast: string
-}
-
-const toNumber = (address: string) => address.split(".").reduce((value, octet) => value * 256 + Number(octet), 0)
-const toAddress = (value: number) => [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join(".")
-
-/** Every IPv4 LAN interface with its subnet's broadcast address (loopback and point-to-point links left out). */
-export const lanInterfaces = (
-  interfaces: Readonly<Record<string, ReadonlyArray<NetworkInterfaceInfo> | undefined>>
-): ReadonlyArray<LanInterface> =>
-  Object.entries(interfaces).flatMap(([name, addresses]) =>
-    (addresses ?? []).flatMap((info) => {
-      if (info.family !== "IPv4" || info.internal || info.netmask === "255.255.255.255") return []
-      // A contiguous netmask: the subnet holds `size` addresses, and the broadcast is its last.
-      const size = 2 ** 32 - toNumber(info.netmask)
-      const broadcast = toAddress(Math.floor(toNumber(info.address) / size) * size + size - 1)
-      return [{ name, address: info.address, broadcast }]
-    })
-  )
+export { type LanInterface, lanInterfaces } from "./Networks.ts"
 
 const slugMessage = "lowercase letters, digits, - and _, starting with a letter or digit (site-1, not Site 1)"
 
@@ -287,7 +273,10 @@ const login = Effect.fn("login")(function* (flags: InitFlags) {
  * Where Who-Is goes: the flag's address, the only LAN's broadcast address, or the one picked from several (the
  * first with `--yes`, said on stderr).
  */
-export const broadcastAddress = (lans: ReadonlyArray<LanInterface>, flags: InitFlags) => {
+export const broadcastAddress = (
+  lans: ReadonlyArray<Pick<LanInterface, "name" | "address" | "broadcast">>,
+  flags: InitFlags
+) => {
   const [only] = lans
   if (flags.broadcast !== undefined) return Effect.succeed(flags.broadcast)
   if (lans.length <= 1) return Effect.succeed(only?.broadcast ?? "255.255.255.255")
@@ -420,7 +409,7 @@ const nextWay = (nothing: string) =>
   })
 
 /** The /24 of the first LAN this machine is on, to scan for Modbus devices; a common one without a LAN. */
-export const suggestedModbusRange = (lans: ReadonlyArray<LanInterface>) => {
+export const suggestedModbusRange = (lans: ReadonlyArray<Pick<LanInterface, "address">>) => {
   const [first] = lans
   return first === undefined ? "192.168.1.0/24" : `${first.address.split(".").slice(0, 3).join(".")}.0/24`
 }
@@ -494,16 +483,29 @@ const validDeviceAddress = (value: string) =>
 export const discoverInteractively = Effect.fn("discoverInteractively")(function* (
   probe: GatewayConfig,
   modbusRange: () => string,
-  start: { readonly address?: string | undefined; readonly whoIs?: boolean; readonly wait?: number | undefined } = {}
+  start: {
+    readonly address?: string | undefined
+    readonly whoIs?: boolean
+    readonly wait?: number | undefined
+    /** This machine's networks: Who-Is goes to each (see `DiscoverOptions.lans`). */
+    readonly lans?: ReadonlyArray<LanInterface> | undefined
+    readonly interface?: string | undefined
+    /** The config saved into and the CLI as it was run: for the command that updates a moved device's address. */
+    readonly configPath?: string | undefined
+    readonly command?: string | undefined
+  } = {}
 ) {
   let address: string | undefined = start.address
   let way: Way = address !== undefined ? "address" : start.whoIs === true ? "bacnet" : yield* firstWay
+  // Where the BACnet devices picked answered, for the broadcast a device without an address needs.
+  let where: Pick<Discovered, "networks" | "asked" | "moved"> = { networks: new Map(), asked: [], moved: [] }
+  const picked = (devices: ReadonlyArray<InitDevice>) => ({ devices, ...where })
   while (true) {
-    if (way === "none") return []
+    if (way === "none") return picked([])
     let nothing = "Nothing to add."
     if (way === "modbus") {
       const devices = yield* devicesFromModbusScan(modbusRange())
-      if (devices.length > 0) return devices
+      if (devices.length > 0) return picked(devices)
       nothing = "No Modbus device to read."
     } else {
       if (way === "address" && address === undefined) {
@@ -512,18 +514,18 @@ export const discoverInteractively = Effect.fn("discoverInteractively")(function
           validate: validDeviceAddress
         })
       }
-      const drafts: ReadonlyArray<DraftedDevice> = yield* discoverDrafts(
-        probe,
-        undefined,
-        address === undefined ? { wait: start.wait } : { address, wait: start.wait }
-      ).pipe(
-        Effect.catchTag("DiscoverError", (error) =>
-          Console.error(`  ${error.message}`).pipe(Effect.as<ReadonlyArray<DraftedDevice>>([]))
-        )
+      const found = yield* discoverFound(probe, undefined, interactiveOptions(start, address)).pipe(
+        Effect.map(Option.some),
+        Effect.catchTags({
+          DiscoverError: (error) => Console.error(`  ${error.message}`).pipe(Effect.as(Option.none<Discovered>())),
+          UnknownInterface: (error) => Console.error(`  ${error.message}`).pipe(Effect.as(Option.none<Discovered>()))
+        })
       )
+      const drafts: ReadonlyArray<DraftedDevice> = Option.isSome(found) ? found.value.drafts : []
+      if (Option.isSome(found)) where = found.value
       const usable = drafts.filter((draft) => draft.points.length > 0)
-      const picked = usable.length > 0 ? yield* pickPoints(usable) : undefined
-      if (picked !== undefined) return picked
+      const kept = usable.length > 0 ? yield* pickPoints(usable) : undefined
+      if (kept !== undefined) return picked(kept)
       nothing = usable.length > 0 ? "No point picked." : "No new BACnet device or point found."
     }
     address = undefined
@@ -531,29 +533,64 @@ export const discoverInteractively = Effect.fn("discoverInteractively")(function
   }
 })
 
-/** The devices for the chosen source; discovery asks through the network in `answers`. */
+/**
+ * What one round of interactive discovery asks: a broadcast to every network (or the one `--interface` names), or the
+ * device at `address`, given or typed, without `--interface`, which only picks the network of a broadcast.
+ */
+export const interactiveOptions = (
+  start: {
+    readonly wait?: number | undefined
+    readonly lans?: ReadonlyArray<LanInterface> | undefined
+    readonly interface?: string | undefined
+    readonly configPath?: string | undefined
+    readonly command?: string | undefined
+  },
+  address: string | undefined
+): DiscoverOptions => {
+  const named = { configPath: start.configPath, command: start.command }
+  return address === undefined
+    ? { wait: start.wait, lans: start.lans, interface: start.interface, ...named }
+    : { address, wait: start.wait, lans: start.lans, ...named }
+}
+
+/** Devices that come with no discovery: nothing found on a network. */
+const listed = (devices: ReadonlyArray<InitDevice>) => ({ devices, found: undefined })
+
+/** Whether a device is reached without a broadcast: anything but a BACnet device without an address. */
+const located = (device: InitDevice) => device.protocol !== "bacnet-ip" || "address" in device
+
+/**
+ * The devices for the chosen source, and for discovery where they answered. Discovery asks with the BACnet settings
+ * in `answers`: the broadcast `--broadcast` gives, else each of this machine's networks (`lans`).
+ */
 const devicesFrom = Effect.fn("devicesFrom")(function* (
   source: DeviceSource,
   answers: InitAnswers,
   flags: InitFlags,
+  lans: () => ReadonlyArray<LanInterface>,
   modbusRange: () => string
 ) {
-  if (source === "none") return []
-  if (source === "simulated") return [simulatedDevice]
-  if (source === "list") return yield* flags.points === undefined ? devicesFromList : devicesFromFlag(flags.points)
+  if (source === "none") return listed([])
+  if (source === "simulated") return listed([simulatedDevice])
+  if (source === "list") {
+    return listed(yield* flags.points === undefined ? devicesFromList : devicesFromFlag(flags.points))
+  }
   const probe = yield* Schema.decodeUnknownEffect(GatewayConfig)(initConfig(answers, []))
-  if (flags.yes !== true) return yield* discoverInteractively(probe, modbusRange, { whoIs: true })
-  const drafts = yield* discoverDrafts(probe)
+  if (flags.yes !== true) {
+    const { devices, ...found } = yield* discoverInteractively(probe, modbusRange, { whoIs: true, lans: lans() })
+    return { devices, found }
+  }
+  const found = yield* discoverFound(probe, undefined, { lans: lans() })
   // A device needs a point: one without (no readable objects, or more than one address answered) is left out.
-  const usable = drafts.filter((draft) => draft.points.length > 0)
-  const skipped = drafts.filter((draft) => draft.points.length === 0).map((draft) => draft.id)
+  const usable = found.drafts.filter((draft) => draft.points.length > 0)
+  const skipped = found.drafts.filter((draft) => draft.points.length === 0).map((draft) => draft.id)
   if (skipped.length > 0) {
     yield* Console.error(`  left out, no points to read: ${skipped.join(", ")} (add them by hand once you know why)`)
   }
   if (usable.length > 0) {
     yield* Console.error(`  ${plural(usable.length, "device")} drafted, none writable: review their points before run`)
   }
-  return usable
+  return { devices: usable, found }
 })
 
 /**
@@ -587,20 +624,23 @@ export const runInit = Effect.fn("runInit")(function* (
   const source: DeviceSource = flags.points === undefined ? (flags.devices ?? (yes ? "simulated" : "none")) : "list"
   // Discovery reads only the BACnet settings; the names come after it.
   const answers: InitAnswers = { site: "site", building: "building", ...broker }
-  // Discovery needs the network before it can run; any other source has its devices first.
   const network = (answersSoFar: InitAnswers) =>
     broadcastAddress(lans(), flags).pipe(Effect.map((address) => ({ ...answersSoFar, broadcastAddress: address })))
-  const beforeDevices =
-    source === "discover" ? yield* network(answers) : { ...answers, broadcastAddress: flags.broadcast }
-  const devices: ReadonlyArray<InitDevice> = yield* devicesFrom(source, beforeDevices, flags, () =>
-    suggestedModbusRange(lans())
-  )
-  // A BACnet device without an address is found by broadcast at run time, so the list needs the right network too.
-  const located = (device: InitDevice) => device.protocol !== "bacnet-ip" || "address" in device
+  // Discovery asks every network of this machine (or the one --broadcast names); any other source has its devices.
+  const beforeDevices = { ...answers, broadcastAddress: flags.broadcast }
+  const { devices, found } = yield* devicesFrom(source, beforeDevices, flags, lans, () => suggestedModbusRange(lans()))
+  // A BACnet device without an address is found by broadcast at run time, so the config needs the right network:
+  // the one discovery found it on, or for a points list's device the one picked.
+  const discovered = found === undefined || flags.broadcast !== undefined ? undefined : broadcastToSave(devices, found)
+  if (discovered?.warning !== undefined) yield* Console.error(`  ${discovered.warning}`)
   const networked =
-    beforeDevices.broadcastAddress === undefined && !devices.every(located)
-      ? yield* network(beforeDevices)
-      : beforeDevices
+    beforeDevices.broadcastAddress !== undefined
+      ? beforeDevices
+      : discovered !== undefined
+        ? { ...beforeDevices, broadcastAddress: discovered.broadcast }
+        : !devices.every(located)
+          ? yield* network(beforeDevices)
+          : beforeDevices
   // The names are the first two segments of every topic: shown before they are asked, and with them after.
   const asksNames = !yes && (flags.site === undefined || flags.building === undefined)
   if (asksNames) yield* Console.error(`topics: ${topicPattern("<site>", "<building>")}`)

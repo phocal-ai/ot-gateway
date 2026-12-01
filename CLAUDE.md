@@ -20,11 +20,12 @@ pnpm gateway          # build the status page (cached), then run apps/gateway wi
 pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml out (the CLI: apps/gateway/src/Cli.ts)
 pnpm ot-gateway init . --yes --site s --broker mqtt://host:1883 --points points.csv   # the same without questions
 pnpm ot-gateway check ot-gateway.json      # validate a config without connecting
-pnpm ot-gateway doctor ot-gateway.json     # every check in order (config, broker, gateway, devices, BACnet port (another ot-gateway holding it is a warning), disk, clock), one line each and the next command (--json: findings with code, hint, next; exit 1 when one fails)
+pnpm ot-gateway doctor ot-gateway.json     # every check in order (config, broker, gateway, network (bacnet.broadcastAddress against this machine's networks), devices, BACnet port (another ot-gateway holding it is a warning), disk, clock), one line each and the next command (--json: findings with code, hint, next; exit 1 when one fails)
+pnpm ot-gateway doctor network             # this machine's networks (LAN, link-local = a direct cable, VPN = no broadcast), one Who-Is to each and the BACnet devices that answered; no config needed, with one its bacnet block too (apps/gateway/src/NetworkDoctor.ts)
 pnpm ot-gateway up                         # the folder's gateway under Docker Compose (compose.yaml written when missing), until every point has a value (down, restart; exit 1 with code, hint, next)
 pnpm ot-gateway upgrade --check            # is a newer release out (upgrade: pull, check the config with it, switch compose.yaml's tag, wait for values, roll back when they do not come)
 pnpm ot-gateway start                      # the folder's gateway in the background on this machine (macOS: Docker Desktop reaches no LAN device), until every point has a value; stop stops it (.ot-gateway.pid; apps/gateway/src/Background.ts)
-pnpm ot-gateway discover ot-gateway.json   # find devices; in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
+pnpm ot-gateway discover ot-gateway.json   # find devices (BACnet: Who-Is to every network of the machine, --interface <name> for one); in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
 pnpm ot-gateway discover modbus 192.168.1.0/24   # find Modbus TCP devices and unit ids on a range, read-only and rate-limited (--unit-ids 1-247 behind a gateway, --points-list writes draft rows)
 pnpm ot-gateway import points.csv          # add a points list's devices to ot-gateway.json (examples/points.csv)
 pnpm ot-gateway points schema              # the points list's columns (--json; --brief --json in short); points template prints a list to fill in (--protocol modbus|bacnet: only that protocol's columns)
@@ -80,7 +81,7 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 - `packages/api`: the local HTTP API's contract (`HttpApi`), shared by the gateway and the status page
 - `apps/gateway`: the runnable gateway
 - `apps/web`: the status page, Next.js and shadcn/ui as a static export (`pnpm --filter @ot-gateway/web build`) that the gateway serves; no Next server at runtime
-- `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md` and the README at build time, so edit those, never `apps/site/content/`
+- `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md`, the README and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
 - `examples/`: sample configs
 - `packaging/`: `compose.yaml` (the recommended install), the systemd unit and `install.sh`; the container image is the root `Dockerfile`
 - `docs/`: vision, the configuration reference (`configuration.md`, kept in step with the schema by `packages/core/test/ConfigDocs.test.ts`), operations and troubleshooting

@@ -337,7 +337,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["doctor"],
     meaning:
       "The device is in the config, but the running gateway does not read it: the config changed after it started.",
-    fix: "Restart the gateway so it loads the config.",
+    fix: "Restart the gateway so it loads the config: docker compose restart (or ot-gateway restart, which waits for values) in a Compose folder, ot-gateway stop and start for one that start runs, systemctl restart ot-gateway under systemd.",
     next: "docker compose restart"
   },
   {
@@ -345,7 +345,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: ["doctor"],
     meaning: "The running gateway reads a device the config no longer has: the config changed after it started.",
-    fix: "Restart the gateway so it loads the config.",
+    fix: "Restart the gateway so it loads the config: docker compose restart (or ot-gateway restart, which waits for values) in a Compose folder, ot-gateway stop and start for one that start runs, systemctl restart ot-gateway under systemd.",
     next: "docker compose restart"
   },
   {
@@ -373,7 +373,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["up", "restart"],
     meaning:
       "Docker Desktop (macOS, Windows) runs containers in a VM whose network cannot reach the building's devices by broadcast, so up stops before starting.",
-    fix: "Run the gateway with ot-gateway run on this machine, or --force for simulated devices or a broker on this machine.",
+    fix: "Run the gateway on this machine instead: ot-gateway run in a terminal, or on macOS ot-gateway start to keep it running in the background. --force starts the container anyway, for simulated devices or a broker on this machine.",
     next: "ot-gateway run"
   },
   {
@@ -582,7 +582,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "device",
     reportedBy: [...deviceReporters, ...commandReporters],
     meaning: "The device did not answer in time. For a command, the device may have applied it anyway.",
-    fix: "Modbus: the unit id (each device behind a Modbus gateway has its own), or a serial bus too slow for the poll interval. BACnet: the device instance and UDP 47808. For a command, read the point back before sending it again.",
+    fix: "Modbus: the unit id (each device behind a Modbus gateway has its own), or a serial bus too slow for the poll interval. BACnet: the device instance and UDP 47808, or a device whose address changed (DHCP, a new link-local address after a reboot): discover again, it names the new address and the command that sets it. For a command, read the point back before sending it again.",
     next: "ot-gateway read"
   },
   {
@@ -702,19 +702,46 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "bacnet-port-in-use",
     area: "device",
-    reportedBy: ["doctor"],
+    reportedBy: ["doctor", "doctor network"],
     meaning:
       "Another program on this machine holds the BACnet/IP port (UDP 47808 unless bacnet.port says otherwise). When doctor finds a read or discover at work there, or this config's gateway, it is a warning.",
-    fix: "Another ot-gateway command gives the port back when it finishes: run doctor again then. Otherwise stop the program (a second gateway, the demo or a BACnet tool), or set bacnet.port to a free port; devices that answer a broadcast on 47808 then need a fixed address.",
+    fix: "Another ot-gateway command gives the port back when it finishes: run doctor again then. Otherwise stop the program (a second gateway, the demo or a BACnet tool), or set bacnet.port to a free port; devices that answer a broadcast on 47808 then need a fixed address. doctor network sends no Who-Is while the port is held: ask a running gateway with status.",
     next: "ss -ulpn"
   },
   {
     code: "bacnet-port-unavailable",
     area: "device",
-    reportedBy: ["doctor"],
+    reportedBy: ["doctor", "doctor network"],
     meaning: "The BACnet/IP port cannot be opened for a reason other than another program holding it.",
     fix: "Is bacnet.bindAddress an address of this machine? At boot the network may not be up yet.",
     next: "ot-gateway check"
+  },
+  {
+    code: "bacnet-no-answer",
+    area: "device",
+    reportedBy: ["doctor network"],
+    meaning:
+      "The config has BACnet devices without an address, found by broadcast, and none answered a Who-Is sent to the broadcast of every network of this machine. Devices configured with an address are not expected to answer a broadcast.",
+    fix: "Check that the devices are powered and on one of the networks doctor network lists (a VLAN needs its own interface on this machine), that BACnet/IP is on for them, and that devices on other subnets have a BBMD; then ask one device by its address.",
+    next: "ot-gateway discover --address 192.168.1.40"
+  },
+  {
+    code: "bacnet-broadcast-off-network",
+    area: "device",
+    reportedBy: ["doctor", "doctor network"],
+    meaning:
+      "BACnet devices without an address are found through bacnet.broadcastAddress, and it is neither the default (255.255.255.255) nor the broadcast of a network this machine is on, and no BBMD is set: the Who-Is reaches them only when a router forwards directed broadcasts to that subnet. The config may come from another machine, or the network changed; a remote directed broadcast can also be deliberate.",
+    fix: "When the devices are on one of this machine's networks, set bacnet.broadcastAddress to its broadcast (the hint and doctor network list them), or give each device its address.",
+    next: "ot-gateway doctor network"
+  },
+  {
+    code: "bacnet-several-networks",
+    area: "device",
+    reportedBy: ["doctor", "doctor network"],
+    meaning:
+      "Some BACnet devices have no address in the config, bacnet.broadcastAddress is the default, and this machine is on several networks: the running gateway looks for those devices through the default route's network only.",
+    fix: "Give each device its address (discover lists where each one answered; config set devices.ID.address sets one), or set bacnet.broadcastAddress to the broadcast of their network.",
+    next: "ot-gateway discover"
   },
 
   // Commands
@@ -888,7 +915,33 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "timedatectl status"
   },
 
+  {
+    code: "no-lan",
+    area: "machine",
+    reportedBy: ["doctor", "doctor network"],
+    meaning:
+      "This machine has point-to-point links only (a VPN), no LAN, and the config has BACnet devices without an address: those are found by broadcast, which a point-to-point link does not carry.",
+    fix: "Give each device its address (config set devices.ID.address), or connect this machine to the devices' network.",
+    next: "ot-gateway doctor network"
+  },
+  {
+    code: "no-network",
+    area: "machine",
+    reportedBy: ["doctor", "doctor network"],
+    meaning: "This machine has no IPv4 network besides loopback, so no device can be reached from it.",
+    fix: "Connect a cable or Wi-Fi and give the interface an address (DHCP, or a fixed one). On a cable straight to one device, both ends take a 169.254 address by themselves within about a minute.",
+    next: "ot-gateway doctor network"
+  },
+
   // The command line
+  {
+    code: "unknown-interface",
+    area: "cli",
+    reportedBy: ["discover"],
+    meaning: "--interface names no network of this machine; the message lists the ones it has, each with its address.",
+    fix: "Give one of the names listed (eth0.20, en7), or leave --interface out to ask every network.",
+    next: "ot-gateway doctor network"
+  },
   {
     code: "usage",
     area: "cli",

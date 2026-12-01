@@ -61,11 +61,11 @@ const phases: ReadonlyArray<Phase> = [
     title: "Running",
     note: "the gateway reads the devices",
     steps: [
-      { number: 7, command: "docker compose up -d", does: "start it" },
+      { number: 7, command: "up", does: "start it, wait for values", retry: "code, hint, next" },
       {
         number: 8,
         command: "watch --until-values",
-        does: "wait for every point",
+        does: "see them on the broker",
         retry: "missing: then status, events, logs"
       }
     ]
@@ -257,7 +257,7 @@ const branches: ReadonlyArray<Branch> = [
     means: "The gateway is not running.",
     fix: (
       <>
-        <Mono>docker compose up -d</Mono>, and <Mono>docker compose logs gateway</Mono> when it does not stay up
+        <Mono>ot-gateway up</Mono>, and <Mono>docker compose logs gateway</Mono> when it does not stay up
       </>
     )
   },

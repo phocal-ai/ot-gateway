@@ -1,0 +1,106 @@
+# Changelog
+
+What each release of OT Gateway changed, newest first. A release is a tag on `main` (`vX.Y.Z`), published as the container image `ghcr.io/phocal-ai/ot-gateway` and the npm package `ot-gateway`. Each release's entry is also its [GitHub Release](https://github.com/phocal-ai/ot-gateway/releases)'s notes. `ot-gateway upgrade --check` says whether a newer one is out, and `ot-gateway upgrade` moves a folder's gateway to it.
+
+When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
+
+## v0.21.0 (2026-12-01)
+
+- **Discovery asks every network.** `discover` sends Who-Is to the broadcast of every network of the machine, a direct cable's link-local one included, and says which network each device answered on (`network` in `--json`); `--interface <name>` asks one. A broadcast set in the config is used as it is. The status page's discovery does the same.
+- **`doctor network`.** This machine's networks (LAN, a direct cable, a VPN link), one read-only Who-Is to each and how many BACnet devices answered, and whether the config's `bacnet.broadcastAddress` is one of them. Works without a config; the full `doctor` checks the same. New codes: `no-network`, `unknown-interface`, `bacnet-no-answer`, `bacnet-broadcast-off-network`, `bacnet-several-networks`.
+- **Devices that changed address.** `discover` names a device of the config that no longer answers at its address but answers at another one (a DHCP lease ran out, a new link-local address after a reboot), as `moved` with the `config set` command that updates it. A device whose points take commands is left to a person to check and move. The setup guide runs discovery again first when a device stops answering.
+- The setup guide stops the gateway it started for its check, ends with next steps, and the docs have a prompt to try.
+- The home page's How it works has three tabs: with AI, npm or pnpm, and Docker.
+
+## v0.20.0 (2026-11-28)
+
+- **Exports.** `points export` writes the config's devices as a points list per protocol (`--protocol bacnet|modbus`), or with every column, the MQTT topic and whether a point takes commands (`--columns all`), or the columns every protocol shares (`--columns common`). `devices export` lists the devices, one row each; `topics export` maps every topic to its point, unit, value type and whether it is writable; `gateways export` lists the gateways a broker keeps health of. Each writes CSV or `--format json` to stdout or a file (`--output`, `--force`).
+- The setup guide uses a broker on `localhost:1883` when none is named.
+
+## v0.19.2 (2026-11-28)
+
+- The Claude Code plugin runs the exact npm release it was published with, moved on every release by `scripts/release-pins.sh`.
+
+## v0.19.1 (2026-11-27)
+
+- The setup guide stops the gateway it started for the first values once setup is done.
+
+## v0.19.0 (2026-11-27)
+
+- **Set it up with any agent.** The setup guide is one file for every agent: `/setup` in Claude Code, `ot-gateway guide setup` on the command line, the `setup` prompt and `setup_guide` tool of `ot-gateway mcp`, and `/docs/setup-guide` on the docs site. [docs/agents.md](docs/agents.md) installs the MCP server in each client, and the Claude Code plugin is that server plus a skill that points at the guide.
+- **`report`.** `report draft` writes a bug in ot-gateway itself as an issue text, with site, device and point names, addresses and secrets replaced by placeholders, and names the issues that report the same already. `report send` files it after the user has read it (`--yes`, with the GitHub CLI), or prints a link to the issue form filled in.
+
+## v0.18.1 (2026-11-27)
+
+- **macOS without Docker.** `start` runs the folder's gateway in the background on the machine itself and waits until every point has a value; `stop` stops it. `init` writes no `compose.yaml` on macOS and Windows, since Docker Desktop reaches no device on the LAN.
+- `discover` lets you pick which discovered devices to save.
+- The MCP server serves the setup guide; `doctor` names the program that holds the BACnet/IP port.
+
+## v0.18.0 (2026-11-27)
+
+- **`config`.** `config get`, `set`, `unset`, `remove <device[/point]>` and `undo` read and change the config key by key, devices and points by id, checked with the gateway's schema before anything is written (`--dry-run`, `--json`). It never makes a point writable.
+- **`points allow-commands` and `points read-only`.** One point at a time takes commands on its `$set` topic, with `--min` and `--max` for a number, or stops taking them.
+- **`secret`.** `secret set broker-password` (or `edit-token --generate`) puts a secret into `ot-gateway.env`, asked without echo or read from stdin, never an argument and never printed; `secret list` says which are set, by name.
+- The MCP server gains the tools an agent lacked for these.
+
+## v0.17.3, v0.17.2, v0.17.1 (2026-11-27)
+
+- The docs and the update notice show npm and pnpm side by side, and the notice names the command of the package manager that installed the CLI.
+
+## v0.17.0 (2026-11-27)
+
+- **The fleet from the broker.** `gateways list`, `gateways status <gateway>` and `gateways points <gateway>` read every gateway's retained health and `$meta` from any machine that reaches the broker, with no config, database or server ([docs/fleet.md](docs/fleet.md)); the MCP server has them as tools.
+- An installed CLI says once a day when a newer release is out (`OT_GATEWAY_NO_UPDATE_CHECK=1` turns it off).
+- [Try BACnet](docs/try-bacnet.md) from another network over a VPN.
+
+## v0.16.3, v0.16.2, v0.16.1 (2026-11-26 to 2026-11-27)
+
+- `init` sets up the folder, broker and site; `discover` asks what to look for (BACnet/IP or a Modbus TCP scan), lets you pick points, shows the diff, saves, and ends with `read` or `start`.
+- `read` names macOS's Local Network privacy setting when a LAN device is unreachable.
+
+## v0.16.0 (2026-11-26)
+
+- **One loop from folder to values.** `read` reads every configured point once without a running gateway or broker. `write` sends a guarded command and waits for its result. `doctor` runs every check in order and names the next command. `diff` shows what a config change does on the broker before it is applied. `explain <code>` says what any code means, and `support` writes one redacted file for an issue report.
+- **Docker Compose from the CLI.** `up`, `down`, `restart` and `upgrade` run the folder's gateway under Compose and wait until values flow; `upgrade` checks the config with the new release first and goes back to the old one when values do not come.
+- **Discovery.** `discover modbus <range>` finds Modbus TCP devices and unit ids, read-only and rate-limited. `init` is the one first step.
+- **`ot-gateway mcp`:** the commands as MCP tools over stdio, each result the command's `--json`.
+- `contract` prints the MQTT contract, and `watch --check` checks what arrives against it. `points export` writes the config back as a points list. `simulate bacnet` puts a simulated BACnet device on the LAN.
+
+## v0.15.0 (2026-11-26)
+
+- **The MQTT contract** as versioned JSON Schemas ([docs/mqtt-contract.md](docs/mqtt-contract.md)).
+- Points lists as JSON too, with a JSON Schema (`points schema --json-schema`); every mistake in a list in one pass; `points template --protocol`.
+- `check --json` carries structured issues, an error code and what to run next; `broker` and `watch` fail with codes and hints; `watch --until-values`.
+- `status` and `events` say when the gateway is not running. Docs: [Headless setup](docs/headless.md) and [What the gateway needs from you](docs/inputs.md).
+
+## v0.14.0 (2026-11-25)
+
+- A status page on the network answers only its own addresses and names.
+- A BACnet device at a fixed address is refused when another device answers there, instead of being read.
+- `ot-gateway.env` carries `TZ`, so container logs show local time. Setting up on the status page works without a terminal.
+
+## v0.13.2, v0.13.1 (2026-11-24)
+
+- `probe` reads Modbus registers once and shows every type and byte order they read as. `logs` prints the running gateway's recent log lines from memory, without `docker logs`.
+- Every time in `--json` comes with the local time next to it. `events` says how the previous run ended.
+
+## v0.13.0 (2026-11-24)
+
+- **Set up in the browser.** The status page edits the gateway and broker settings, adds and tests devices, finds BACnet devices, imports a points list, allows commands with limits, and guides a first run.
+- `history`, `events --follow`, alarm events, recent failures with hints, and delivered counts in `messages`.
+
+## Earlier releases
+
+| Release        | Date       | Focus                                                                                                       |
+| -------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| v0.12.0        | 2026-11-11 | Fixes from a code audit: aggregate windows, BACnet batching, command bounds, MQTT edge cases                |
+| v0.11.0        | 2026-11-09 | The status page's Points, Messages and Settings tabs; cards open their details                              |
+| v0.10.0        | 2026-11-06 | An installed `ot-gateway` command for Docker hosts, the image runs the bundle, a cheaper hot path           |
+| v0.9.0         | 2026-11-06 | MQTT 3.1.1 next to MQTT 5, `broker` and `publish`                                                           |
+| v0.8.1, v0.8.0 | 2026-11-06 | The CLI on npm, EDE import, device profiles, `discover --address`, `init` into a folder, a history of reads |
+| v0.7.0         | 2026-11-05 | The `ot-gateway` CLI: a one-command demo, `init`, `import`, `watch`, `status`; the docs site                |
+| v0.6.0–v0.6.2  | 2026-11-04 | Renamed from Plenum, Pi power monitoring, install from a blank SD card, security audit fixes                |
+| v0.5.0         | 2026-11-04 | Modbus field quirks, shared connections, host telemetry, the Pi test plan                                   |
+| v0.4.0         | 2026-11-03 | MQTT commands, range limits, BACnet priority, the status page, the container and systemd packaging          |
+| v0.3.0         | 2026-11-03 | BACnet/IP: discovery, ReadProperty, COV subscriptions                                                       |
+| v0.2, v0.1     |            | SQLite store-and-forward, health topics, simulators and CI; the core, Schema config, Modbus TCP, MQTT       |

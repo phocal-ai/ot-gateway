@@ -11,7 +11,7 @@
  * every interface by default, so a broadcast Who-Is reaches it (on Linux a socket bound to one address does not
  * receive broadcasts). Unlike the bench's devices it is meant for the LAN, and it prints each write it takes.
  */
-import { lanInterfaces } from "./Init.ts"
+import { type LanKind, lanInterfaces } from "./Networks.ts"
 import { makeSimulatedDevice, ObjectType, PropertyId, serveSimulatedDevice, setPresentValue } from "@ot-gateway/bacnet"
 import type { SimulatedDevice } from "@ot-gateway/bacnet"
 import { describeDatagramSocketError, monotonicMillis, type Network } from "@ot-gateway/core"
@@ -120,11 +120,22 @@ export interface SimulateOptions {
   readonly port: number
 }
 
-/** What the device prints on start: what it is, where, and how to find it from another machine. */
-export const startBanner = (
-  options: SimulateOptions,
-  lans: ReadonlyArray<{ readonly name: string; readonly address: string }>
-): ReadonlyArray<string> => {
+/** A network of this machine as the banner names it. */
+export interface BannerNetwork {
+  readonly name: string
+  readonly address: string
+  readonly kind?: LanKind
+}
+
+/** A network as a line of the banner: a link-local one named for what it is, a cable with no DHCP server on it. */
+const networkLine = (lan: BannerNetwork) =>
+  `  ${lan.address} (${lan.name}${lan.kind === "link-local" ? ", a direct cable: no DHCP" : ""})`
+
+/**
+ * What the device prints on start: what it is, where (this machine's networks, wired first, as `lanInterfaces` orders
+ * them), and how to find it from another machine.
+ */
+export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<BannerNetwork>): ReadonlyArray<string> => {
   const portSuffix = options.port === 47_808 ? "" : `:${options.port}`
   const [first] = lans
   const everyInterface = options.listen === "0.0.0.0"
@@ -136,12 +147,12 @@ export const startBanner = (
     `  analog-value 1   Temperature setpoint   °C, writable, ${START_SETPOINT} to start with`,
     `  binary-input 1   Heating                on while the room is below the setpoint`,
     ...(everyInterface && lans.length > 0
-      ? [`This machine on the LAN: ${lans.map((lan) => `${lan.address} (${lan.name})`).join(", ")}`]
+      ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
       : []),
     loopback ? `Find it from this machine (a loopback address is not on the network):` : FIND_IT,
     // A broadcast reaches a socket on every interface and port 47808 only (on Linux, one bound to an address gets none).
     everyInterface && options.port === 47_808
-      ? `  npx ot-gateway discover${here === undefined ? "" : `     (or discover --address ${here} where broadcasts do not arrive)`}`
+      ? `  npx ot-gateway discover${here === undefined ? "" : `     (it asks every network; or discover --address ${here} where broadcasts do not arrive)`}`
       : `  npx ot-gateway discover --address ${here ?? "<this machine's address>"}${portSuffix}     (${
           options.port === 47_808
             ? "it listens on one address, where a broadcast Who-Is does not arrive"
@@ -167,8 +178,7 @@ const MAX_STEP_SECONDS = 10
 export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   options: SimulateOptions,
   network?: Pick<Network, "udp">,
-  lans: () => ReadonlyArray<{ readonly name: string; readonly address: string }> = () =>
-    lanInterfaces(networkInterfaces())
+  lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
 ) {
   const device = makeRoomDevice(options.instance)
   const stopped = yield* Deferred.make<never, DatagramSocket.DatagramSocketError>()

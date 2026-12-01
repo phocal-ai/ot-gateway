@@ -36,7 +36,16 @@ import {
 import { BacnetDevice, type GatewayConfig, monotonicMillis, type Network } from "@ot-gateway/core"
 import { Duration, Effect, Option, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
-import { draftDevices, printable } from "./Discover.ts"
+import { broadcastEndpoints, draftDevices, printable } from "./Discover.ts"
+import {
+  alsoLimitedBroadcast,
+  broadcastsOf,
+  type LanInterface,
+  lanInterfaces,
+  LIMITED_BROADCAST,
+  whoIsNetworks
+} from "./Networks.ts"
+import { networkInterfaces } from "node:os"
 
 /** How long reading the names of the devices that answered may take, after listening. */
 const NAMES_TIMEOUT = Duration.seconds(8)
@@ -114,7 +123,13 @@ export const makePageDiscovery = (deps: {
   readonly gate: Gate
   readonly running: () => GatewayConfig
   readonly network?: Pick<Network, "udp"> | undefined
+  /**
+   * This machine's networks: with the default broadcast, Who-Is goes to each one's broadcast, as `discover` sends
+   * it. This machine's own by default; none on a simulated network.
+   */
+  readonly lans?: (() => ReadonlyArray<LanInterface>) | undefined
 }) => {
+  const lansNow = deps.lans ?? (() => (deps.network === undefined ? lanInterfaces(networkInterfaces()) : []))
   const discoverDevices = Effect.fn("Setup.discoverDevices")(function* (
     address: string | undefined,
     seconds: number | undefined
@@ -122,7 +137,16 @@ export const makePageDiscovery = (deps: {
     const config = deps.running()
     const target = address === undefined || address.trim() === "" ? undefined : yield* parseAddress(address)
     const listen = Duration.seconds(seconds ?? DISCOVER_SECONDS.default)
-    const asked = target === undefined ? config.bacnet.broadcastAddress : configAddress(target)
+    // Every network of this machine with the default broadcast, as the command asks; the config's own as it is.
+    const networks = target === undefined ? Result.getOrElse(whoIsNetworks(config.bacnet, lansNow()), () => []) : []
+    const limited = alsoLimitedBroadcast(networks)
+    const broadcasts = broadcastEndpoints(config.bacnet, networks, limited)
+    const asked =
+      target !== undefined
+        ? configAddress(target)
+        : networks.length === 0
+          ? config.bacnet.broadcastAddress
+          : [...broadcastsOf(networks), ...(limited ? [LIMITED_BROADCAST] : [])].join(", ")
     const started = yield* monotonicMillis
     const usesPort = gatewayUsesPort(config)
     const found = yield* deps.gate(
@@ -132,7 +156,8 @@ export const makePageDiscovery = (deps: {
         const sent = yield* Effect.result(
           client.discover({
             within: listen,
-            ...(target === undefined ? {} : { target: { address: target.address } })
+            ...(target === undefined ? {} : { target: { address: target.address } }),
+            ...(broadcasts.length === 0 ? {} : { broadcastAddresses: broadcasts })
           })
         )
         // The port opened but Who-Is could not go out: no device can answer, and the note says what to do instead.
@@ -184,7 +209,9 @@ export const makePageDiscovery = (deps: {
             ? `No device answered at ${asked}. Check the address and port, that BACnet/IP is on for the device, and that no firewall drops UDP to it or from it.`
             : found.ownPort
               ? `No device answered. The BACnet port ${config.bacnet.port} is in use (by the gateway or another program), so this search listened on another port and may not hear answers to a broadcast. Ask a device at its address (ip or ip:port) instead.`
-              : `No device answered the broadcast to ${asked}. Set the BACnet broadcast address to this subnet's (e.g. 192.168.1.255), check that devices on other subnets have a BBMD, or ask a device at its address.`
+              : networks.length > 0
+                ? `No device answered on ${networks.map((lan) => lan.name).join(", ")} (Who-Is to ${asked}). Check that the devices are on one of this machine's networks and that devices on other subnets have a BBMD, or ask a device at its address.`
+                : `No device answered the broadcast to ${asked}. Set the BACnet broadcast address to this subnet's (e.g. 192.168.1.255), check that devices on other subnets have a BBMD, or ask a device at its address.`
     const finished = yield* monotonicMillis
     const result: DiscoveredDevices = {
       asked,

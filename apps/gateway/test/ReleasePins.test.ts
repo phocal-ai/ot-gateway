@@ -6,7 +6,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { execFileSync } from "node:child_process"
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -116,6 +116,36 @@ describe("release pins", () => {
       execFileSync("bash", [join(copy, "scripts/release-pins.sh"), "v99.1.0-rc.1"], { stdio: "pipe" })
       expect(moved("packaging/compose.yaml")).toContain("v99.1.0-rc.1")
       expect(moved("plugins/ot-gateway/.mcp.json")).toBe(plugin)
+    } finally {
+      rmSync(copy, { recursive: true, force: true })
+    }
+  })
+
+  it("CHANGELOG.md has an entry for the release compose.yaml pins, which the Release notes workflow publishes", () => {
+    // A prerelease may go out without notes of its own; a release needs its entry, or upgrade links an empty page.
+    if (releaseTag.includes("-")) return
+    const notes = execFileSync("bash", [repoFile("scripts/release-notes.sh"), releaseTag], { encoding: "utf8" })
+    expect(notes.trim().length).toBeGreaterThan(0)
+    expect(notes).not.toMatch(/^## /m)
+  })
+
+  it("scripts/release-notes.sh finds a tag among several patch releases, and fails without an entry", () => {
+    const copy = mkdtempSync(join(tmpdir(), "release-notes-"))
+    try {
+      const changelog = join(copy, "CHANGELOG.md")
+      writeFileSync(
+        changelog,
+        "# Changelog\n\n## v2.1.0 (2027-01-02)\n\n- Two\n\n```md\n## not a heading\n```\n\n## v2.0.2, v2.0.1 (2027-01-01)\n\n- One\n\n## v2.0.0\n\n- Zero\n"
+      )
+      const notes = (tag: string) =>
+        execFileSync("bash", [repoFile("scripts/release-notes.sh"), tag, changelog], {
+          encoding: "utf8",
+          stdio: "pipe"
+        })
+      expect(notes("v2.1.0")).toBe("- Two\n\n```md\n## not a heading\n```\n")
+      expect(notes("v2.0.1")).toBe("- One\n")
+      expect(notes("v2.0.0")).toBe("- Zero\n")
+      expect(() => notes("v2.0.10")).toThrow("Command failed")
     } finally {
       rmSync(copy, { recursive: true, force: true })
     }

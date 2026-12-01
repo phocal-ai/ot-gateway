@@ -4,6 +4,8 @@
  *   config       the file is there and describes a valid gateway (`check`)
  *   broker       a connection, the broker's limits and a message there and back (`broker`)
  *   gateway      whether this config's gateway runs, and how it is (`status`)
+ *   network      with BACnet devices: bacnet.broadcastAddress against this machine's networks, and whether a device
+ *                without an address can be found from here (no traffic; `doctor network` asks each network too)
  *   device       each device: from the running gateway when it runs, else asked directly once (a Modbus read of its
  *                first point as `probe` does it, a Who-Is for a BACnet device's instance), read-only
  *   bacnet-port  the BACnet/IP port is free for the gateway (only with BACnet devices)
@@ -23,10 +25,19 @@ import { pointWidth } from "@ot-gateway/modbus"
 import { Clock, Effect, FileSystem, Option, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { statfs } from "node:fs/promises"
+import { networkInterfaces } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
 import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
+import {
+  broadcastHost,
+  type LanInterface,
+  lanInterfaces,
+  LIMITED_BROADCAST,
+  type PointToPoint,
+  pointToPointInterfaces
+} from "./Networks.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
@@ -34,7 +45,7 @@ import { count, firstOf, named, plural } from "./Words.ts"
 import { probe, type ProbeFailure } from "./Probe.ts"
 import { fetchStatusFor, unhealthySummary } from "./StatusReport.ts"
 
-export type DoctorCheck = "config" | "broker" | "gateway" | "device" | "bacnet-port" | "disk" | "clock"
+export type DoctorCheck = "config" | "broker" | "gateway" | "network" | "device" | "bacnet-port" | "disk" | "clock"
 export type FindingStatus = "ok" | "warn" | "fail" | "skip"
 
 export interface Finding {
@@ -76,6 +87,10 @@ export interface DoctorOptions {
    * or when it finds none, the holder is not named.
    */
   readonly portHolders?: (port: number) => Effect.Effect<ReadonlyArray<PortHolder>>
+  /** This machine's networks (`lanInterfaces`); read from the system when not given. */
+  readonly lans?: ReadonlyArray<LanInterface>
+  /** This machine's point-to-point links (`pointToPointInterfaces`); none when `lans` is given without them. */
+  readonly links?: ReadonlyArray<PointToPoint>
 }
 
 /** A process that holds a port, and its command line. */
@@ -85,7 +100,7 @@ export interface PortHolder {
 }
 
 /** The commands that open the BACnet/IP port and give it back when they finish. */
-const ONE_SHOT = new Set(["read", "discover", "doctor", "probe"])
+export const ONE_SHOT = new Set(["read", "discover", "doctor", "probe"])
 /** The commands that hold it until stopped (`start` runs `run`). */
 const LASTING = new Set(["run", "demo", "simulate"])
 const ENTRY = /(^|\/)ot-gateway$|(^|\/)apps\/gateway\/src\/main\.(ts|mjs)$/
@@ -130,7 +145,7 @@ const sizeText = (bytes: number) =>
       : `${Math.round(bytes / 1024)} KiB`
 
 /** `ot-gateway <command>` with the config named only when it is not the default one in this folder. */
-const commandFor =
+export const commandFor =
   (cli: string, path: string) =>
   (command: string, rest = "") =>
     [cli, command, ...(path === defaultConfigPath ? [] : [shellArgument(path)]), ...(rest === "" ? [] : [rest])].join(
@@ -199,8 +214,7 @@ export const devicesFromStatus = (
 ): ReadonlyArray<Finding> => {
   const configured = new Map(config.devices.map((device) => [device.id, device]))
   const running = new Set(status.devices.map((device) => device.id))
-  const restart =
-    "the gateway reads its config when it starts: restart it (docker compose restart in its folder, or systemctl restart ot-gateway)"
+  const restart = `the gateway reads its config when it starts: restart it (docker compose restart, or ${cli} restart, in a Compose folder; ${cli} stop and start for one that start runs; systemctl restart ot-gateway under systemd)`
   const notLoaded = config.devices.flatMap((device): ReadonlyArray<Finding> =>
     running.has(device.id)
       ? []
@@ -501,6 +515,134 @@ const askDevices = Effect.fnUntraced(function* (
 })
 
 // ---------------------------------------------------------------------------------------------------------------
+// The network
+
+/** `ot-gateway config <verb> <key> [value]`, with `--config` when the config is not the default one in this folder. */
+export const configEdit = (cli: string, path: string, rest: string) =>
+  `${cli} config ${rest}${path === defaultConfigPath ? "" : ` --config ${shellArgument(path)}`}`
+
+/** The networks and their broadcasts in a hint: `eth0.20 192.168.20.255, en7 169.254.255.255`. */
+const broadcastsText = (lans: ReadonlyArray<LanInterface>) =>
+  lans.map((lan) => `${lan.name} ${lan.broadcast}`).join(", ")
+
+/**
+ * The config's BACnet settings against this machine's networks, without sending anything:
+ *
+ * - no network at all, neither a LAN nor a point-to-point link: no device can be reached (fail);
+ * - point-to-point links only (a VPN), with BACnet devices without an address: those are found by broadcast, which a
+ *   link does not carry (warn);
+ * - a `bacnet.broadcastAddress` that is no network's broadcast here, while devices without an address rely on it and
+ *   no BBMD is set: a remote directed broadcast can be deliberate, so this is a warning, not a failure;
+ * - devices without an address, the default broadcast and several networks: the running gateway looks for them
+ *   through the default route's network only (warn).
+ *
+ * `links` are the point-to-point links (`pointToPointInterfaces`); `addressOf` gives a device's address when
+ * `doctor network` heard it, for the next command.
+ */
+export const networkConfigFindings = (
+  config: GatewayConfig,
+  lans: ReadonlyArray<LanInterface>,
+  options: {
+    readonly cli: string
+    readonly path: string
+    readonly links?: ReadonlyArray<PointToPoint>
+    readonly addressOf?: (instance: number) => string | undefined
+  }
+): ReadonlyArray<Finding> => {
+  const { cli, path } = options
+  const links = options.links ?? []
+  const command = commandFor(cli, path)
+  const setting = config.bacnet.broadcastAddress
+  const broadcast = broadcastHost(setting)
+  const bacnet = config.devices.filter((device): device is BacnetDevice => device.protocol === "bacnet-ip")
+  const unlocated = bacnet.filter((device) => device.address === undefined)
+  const [first] = unlocated
+  const heard = first === undefined ? undefined : options.addressOf?.(first.deviceInstance)
+  const setAddress =
+    first !== undefined && heard !== undefined
+      ? configEdit(cli, path, `set devices.${first.id}.address ${heard}`)
+      : command("discover")
+  const withoutAddress = `${plural(unlocated.length, "BACnet device")} without an address (${named(unlocated.map((device) => device.id))})`
+  if (lans.length === 0 && links.length === 0) {
+    return [
+      {
+        check: "network",
+        status: "fail",
+        message: "this machine has no network with an IPv4 address: no BACnet device can be reached from here",
+        code: "no-network",
+        hint: "connect it to the devices' network (a cable, or a VLAN interface) and give it an address, by DHCP or by hand",
+        next: `${cli} doctor network`
+      }
+    ]
+  }
+  if (lans.length === 0) {
+    const through = links.map((link) => link.name).join(", ")
+    return unlocated.length === 0
+      ? [
+          {
+            check: "network",
+            status: "ok",
+            message: `no LAN here, only point-to-point links (${through}): every BACnet device has its address`
+          }
+        ]
+      : [
+          {
+            check: "network",
+            status: "warn",
+            message: `${withoutAddress}, and this machine has no LAN, only point-to-point links (${through}), which carry no broadcast: those devices are not found from here`,
+            code: "no-lan",
+            hint: "give each device its address, or connect this machine to the devices' network",
+            next: `${cli} doctor network`
+          }
+        ]
+  }
+  const onNetwork = broadcast === LIMITED_BROADCAST || lans.some((lan) => lan.broadcast === broadcast)
+  if (!onNetwork) {
+    // Devices with an address do not use the broadcast, and a BBMD forwards it to subnets of its own.
+    if (unlocated.length === 0 || config.bacnet.bbmdAddress !== undefined) {
+      return [
+        {
+          check: "network",
+          status: "ok",
+          message: `bacnet.broadcastAddress ${setting}: ${unlocated.length === 0 ? "every BACnet device has its address" : "with a BBMD"}`
+        }
+      ]
+    }
+    return [
+      {
+        check: "network",
+        status: "warn",
+        subject: "bacnet.broadcastAddress",
+        message: `${withoutAddress}, and bacnet.broadcastAddress ${setting} is not the broadcast of a network this machine is on: a Who-Is for them reaches them only when a router forwards directed broadcasts to that subnet`,
+        code: "bacnet-broadcast-off-network",
+        hint: `when the devices are on one of this machine's networks, set bacnet.broadcastAddress to its broadcast (${broadcastsText(lans)}), or give each device its address`,
+        next: command("doctor network")
+      }
+    ]
+  }
+  if (broadcast === LIMITED_BROADCAST && lans.length > 1 && unlocated.length > 0) {
+    return [
+      {
+        check: "network",
+        status: "warn",
+        subject: "bacnet.broadcastAddress",
+        message: `${withoutAddress}, and this machine is on ${lans.length} networks: the gateway's Who-Is for them leaves through the default route's network only`,
+        code: "bacnet-several-networks",
+        hint: `give each device its address (discover lists where each one answers), or set bacnet.broadcastAddress to their network's broadcast: ${broadcastsText(lans)}`,
+        next: setAddress
+      }
+    ]
+  }
+  const where =
+    broadcast === LIMITED_BROADCAST
+      ? unlocated.length === 0
+        ? "every BACnet device has its address"
+        : `this machine's only network is ${lans[0]?.name ?? "?"}`
+      : `the broadcast of ${lans.find((lan) => lan.broadcast === broadcast)?.name ?? "?"}`
+  return [{ check: "network", status: "ok", message: `bacnet.broadcastAddress ${setting}: ${where}` }]
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Disk and clock
 
 /** The folder of `path`, or the nearest one above it that exists: the buffer's folder may not be made yet. */
@@ -772,6 +914,14 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
   findings.push(gateway.finding)
 
   const hasBacnet = config.devices.some((device) => device.protocol === "bacnet-ip")
+  // Whether the BACnet devices can be found from this machine's networks, before they are asked.
+  if (hasBacnet) {
+    // The machine's own networks, unless a test gives them: given LANs come with the links given, or none.
+    const table = options.lans === undefined ? networkInterfaces() : {}
+    const lans = options.lans ?? lanInterfaces(table)
+    const links = options.links ?? pointToPointInterfaces(table)
+    findings.push(...networkConfigFindings(config, lans, { cli, path, links }))
+  }
   if (gateway.status !== undefined || gateway.mode === "other-release") {
     // A running gateway reads the devices and holds the port: doctor does not ask them a second time.
     findings.push(
@@ -826,8 +976,9 @@ export const report = (path: string, findings: ReadonlyArray<Finding>): DoctorRe
 
 const marks: Readonly<Record<FindingStatus, string>> = { ok: "✓", warn: "!", fail: "✗", skip: "–" }
 
-/** The line's label: the check, or the device's id. */
-const labelOf = (finding: Finding) => (finding.check === "device" ? (finding.subject ?? "device") : finding.check)
+/** The line's label: the check, or what it is about for a device (its id) or a network (the interface, the key). */
+const labelOf = (finding: Finding) =>
+  finding.check === "device" || finding.check === "network" ? (finding.subject ?? finding.check) : finding.check
 
 /** The worst of the statuses: a failure before a warning before ok, and skip only when all are. */
 const worst = (statuses: ReadonlyArray<FindingStatus>): FindingStatus =>

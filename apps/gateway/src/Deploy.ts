@@ -467,7 +467,8 @@ const refuseDockerDesktop = (options: DeployOptions, config: string) =>
           code: "docker-desktop",
           message: dockerDesktopNote,
           hint: "--force starts it anyway: for simulated devices or a broker on this machine",
-          next: `${options.cli} run ${shellArgument(config)}`
+          // macOS runs the gateway in the background with start; Windows has no detached process for it (Background.ts).
+          next: `${options.cli} ${options.platform === "darwin" ? "start" : "run"} ${shellArgument(config)}`
         })
       )
     : Effect.void
