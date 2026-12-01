@@ -43,6 +43,7 @@ import { basename, dirname, join } from "node:path"
 import { toCsv } from "./Csv.ts"
 import { isEde } from "./Ede.ts"
 import { printJson, shellArgument } from "./Output.ts"
+import { broadcastsOf, type LanInterface, networkOf, whoIsNetworks } from "./Networks.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
@@ -235,12 +236,13 @@ const skipOnFailure =
  * leave it out. One that several addresses answered for is not read from
  * any of them.
  */
-const describeFound = (client: BacnetClient, device: FoundDevice) =>
+const describeFound = (client: BacnetClient, device: FoundDevice, lans: ReadonlyArray<LanInterface>) =>
   Effect.gen(function* () {
     if (device.conflicts.length > 0) return [{ device, described: NOT_DESCRIBED }]
     const described = yield* describeDevice(client, device, device.instance)
+    const network = networkOf(NetAddress.formatHost(device.address), lans)
     yield* Console.error(
-      `  device ${device.instance} at ${NetAddress.formatInet(device.address)}: "${printable(described.name)}", ${plural(described.objects.length, "point")}` +
+      `  device ${device.instance} at ${NetAddress.formatInet(device.address)}${network === undefined ? "" : ` on ${network.name}`}: "${printable(described.name)}", ${plural(described.objects.length, "point")}` +
         listedNote(described)
     )
     return [{ device, described }]
@@ -279,6 +281,16 @@ export interface DiscoverOptions {
   readonly noConfig?: boolean | undefined
   /** How long to listen for answers at least, in seconds (`LISTEN_SECONDS` when undefined). */
   readonly wait?: number | undefined
+  /**
+   * This machine's networks (`lanInterfaces`). They name the network each device answered on, and with the config's
+   * default broadcast (255.255.255.255) and no `address`, Who-Is goes to each one's broadcast instead: the limited
+   * broadcast leaves through the default route's network only. None: the config's broadcast, as it is.
+   */
+  readonly lans?: ReadonlyArray<LanInterface> | undefined
+  /** Ask only the network of this interface (`discover --interface eth0.20`); one `lans` does not have fails. */
+  readonly interface?: string | undefined
+  /** How the CLI was run, for the command an error names. */
+  readonly command?: string | undefined
 }
 
 /**
@@ -320,6 +332,40 @@ const openEndpoint = (
     )
   )
 
+/** The broadcast of each of `lans`, once each, on the port the config's broadcast names (47808 unless it says). */
+export const broadcastEndpoints = (
+  bacnet: Pick<GatewayConfig["bacnet"], "broadcastAddress">,
+  lans: ReadonlyArray<LanInterface>
+): ReadonlyArray<NetAddress.InetAddress> => {
+  const port = Result.match(parseDeviceAddress(bacnet.broadcastAddress), {
+    onSuccess: (address) => address.port,
+    onFailure: () => 47_808
+  })
+  return broadcastsOf(lans).flatMap((broadcast) => {
+    const parsed = parseDeviceAddress(`${broadcast}:${port}`)
+    return Result.isSuccess(parsed) ? [parsed.success] : []
+  })
+}
+
+/** What to try when no device answered: by where Who-Is went (one address, the networks of this machine, a broadcast). */
+const nothingAnswered = (
+  config: GatewayConfig,
+  options: DiscoverOptions,
+  asked: ReadonlyArray<LanInterface>,
+  whereAsked: string
+) => {
+  const cli = options.command ?? "ot-gateway"
+  if (options.address !== undefined) {
+    return `No device answered at ${options.address}. Check the address and port, that BACnet/IP is on for the device, and that no firewall drops UDP to it or from it.`
+  }
+  if (asked.length > 0) {
+    return `No device answered on ${asked.map((lan) => lan.name).join(", ")} (Who-Is to ${whereAsked}). Check that UDP ${config.bacnet.port} is not taken by another BACnet program on this machine, that the devices are on one of these networks (${cli} doctor network lists them and asks each), and that devices on other subnets have a BBMD. With a device's address from a device list: discover --address ip[:port].`
+  }
+  return options.noConfig === true
+    ? `No device answered a broadcast to ${whereAsked}. Without a config, discover asks with the defaults: ${cli} doctor network shows this machine's networks, or ask one device: discover --address ip[:port].`
+    : `No device answered the broadcast to ${whereAsked}. Check bacnet.broadcastAddress (${cli} doctor network says whether it is one of this machine's networks), that UDP ${config.bacnet.port} is not taken by another BACnet program on this machine, and that devices on other subnets have a BBMD. With a device's address from a device list: discover --address ip[:port].`
+}
+
 /**
  * The BACnet devices that answer: their draft `devices` entries and the name each gave, by instance, with progress
  * and warnings on stderr; through `network` instead of Node's in a simulation.
@@ -330,6 +376,15 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
     if (target !== undefined && Result.isFailure(target)) {
       return yield* new DiscoverError({ message: `--address takes ip or ip:port: ${target.failure}` })
     }
+    if (options.interface !== undefined && options.address !== undefined) {
+      return yield* new DiscoverError({
+        message: `--interface asks every device on one network and --address one device: give one of them, not both`
+      })
+    }
+    const lans = options.lans ?? []
+    const asked = whoIsNetworks(config.bacnet, lans, options, options.command)
+    if (Result.isFailure(asked)) return yield* asked.failure
+    const broadcasts = broadcastEndpoints(config.bacnet, asked.success)
     const client = yield* openEndpoint(
       config,
       network,
@@ -339,23 +394,21 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
     )
     const seconds = options.wait ?? LISTEN_SECONDS
     const shown = yield* WhoIsProgress
+    const whereAsked =
+      options.address ??
+      (asked.success.length === 0
+        ? config.bacnet.broadcastAddress
+        : asked.success.map((lan) => `${lan.broadcast} (${lan.name})`).join(", "))
     const devices = yield* client
       .discover({
         within: `${seconds} seconds`,
         quiet: QUIET,
         atMost: MAX_LISTEN,
-        ...(target === undefined ? {} : { target: { address: target.success } })
+        ...(target === undefined ? {} : { target: { address: target.success } }),
+        ...(broadcasts.length === 0 ? {} : { broadcastAddresses: broadcasts })
       })
-      .pipe(shown(options.address ?? config.bacnet.broadcastAddress, seconds))
-    if (devices.length === 0) {
-      yield* Console.error(
-        options.address === undefined && options.noConfig === true
-          ? "No device answered a broadcast to 255.255.255.255. Without a config, discover asks with the defaults: write one with ot-gateway init and set bacnet.broadcastAddress to this subnet's broadcast (e.g. 192.168.1.255), or ask one device: discover --address ip[:port]."
-          : options.address === undefined
-            ? "No device answered. Set bacnet.broadcastAddress to this subnet's broadcast (e.g. 192.168.1.255), check that UDP 47808 is not taken by another BACnet program on this machine, and that devices on other subnets have a BBMD. With a device's address from a device list: discover --address ip[:port]."
-            : `No device answered at ${options.address}. Check the address and port, that BACnet/IP is on for the device, and that no firewall drops UDP to it or from it.`
-      )
-    }
+      .pipe(shown(whereAsked, seconds))
+    if (devices.length === 0) yield* Console.error(nothingAnswered(config, options, asked.success, whereAsked))
     if (devices.length >= MAX_DEVICES) {
       yield* Console.error(
         `  only the first ${MAX_DEVICES} devices that answered are listed, and possibly more answered`
@@ -382,7 +435,7 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
       device.address === undefined ? [] : [describeConfigured(client, device, device.address)]
     )
     // A few devices at once; the client keeps the requests within its invoke IDs and deadlines.
-    const described = yield* Effect.all([...fresh.map((device) => describeFound(client, device)), ...atAddress], {
+    const described = yield* Effect.all([...fresh.map((device) => describeFound(client, device, lans)), ...atAddress], {
       concurrency: 4
     })
     const existing = config.devices.map((device) => device.id)
@@ -390,7 +443,14 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
     const drafts = draftDevices(inputs, existing)
     // The name each device gave, by instance, for the overview: the draft keeps only its slug as the id.
     const names = new Map(inputs.map(({ device, described: about }) => [device.instance, printable(about.name)]))
-    return { drafts, names }
+    // The network each device answered on, where its address is in one of this machine's subnets.
+    const networks = new Map(
+      inputs.flatMap(({ device }) => {
+        const lan = networkOf(NetAddress.formatHost(device.address), lans)
+        return lan === undefined ? [] : [[device.instance, lan] as const]
+      })
+    )
+    return { drafts, names, networks, asked: asked.success }
   }).pipe(Effect.scoped)
 
 /**
@@ -399,6 +459,44 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
  */
 export const discoverDrafts = (config: GatewayConfig, network?: Pick<Network, "udp">, options: DiscoverOptions = {}) =>
   Effect.map(discoverFound(config, network, options), (found) => found.drafts)
+
+/** What a discovery found: the drafts, and the network each device answered on, by instance. */
+export type Discovered = Effect.Success<ReturnType<typeof discoverFound>>
+
+/** A device picked to save, as far as the broadcast it needs goes. */
+interface PickedDevice {
+  readonly protocol: string
+  readonly deviceInstance?: number
+  readonly address?: string | undefined
+}
+
+/**
+ * The `bacnet.broadcastAddress` to write with `picked` devices: none when every BACnet device has its address (the
+ * gateway asks it there). One without (behind a router, or claimed from several addresses) is found by Who-Is at run
+ * time, through that one broadcast: the broadcast of the network it answered on, when every such device answered on
+ * the same one, or of the only network asked. Otherwise none is written, and `warning` says why.
+ */
+export const broadcastToSave = (
+  picked: ReadonlyArray<PickedDevice>,
+  found: { readonly networks: ReadonlyMap<number, LanInterface>; readonly asked: ReadonlyArray<LanInterface> }
+): { readonly broadcast?: string; readonly warning?: string } => {
+  const unlocated = picked.flatMap((device) =>
+    device.protocol === "bacnet-ip" && device.address === undefined && device.deviceInstance !== undefined
+      ? [device.deviceInstance]
+      : []
+  )
+  if (unlocated.length === 0) return {}
+  const on = unlocated.map((instance) => found.networks.get(instance))
+  const names = new Set(on.map((lan) => lan?.name))
+  const [only] = on
+  if (only !== undefined && names.size === 1) return { broadcast: only.broadcast }
+  const [asked] = found.asked
+  if (asked !== undefined && found.asked.length === 1) return { broadcast: asked.broadcast }
+  if (found.asked.length <= 1) return {}
+  return {
+    warning: `${plural(unlocated.length, "device")} without an address (${unlocated.join(", ")}) answered on more than one network, or on none of this machine's: at run time the gateway finds a device without an address through bacnet.broadcastAddress only, so set each one's address, or set bacnet.broadcastAddress to the broadcast of their network`
+  }
+}
 
 type Draft = ReturnType<typeof draftDevices>[number]
 
@@ -411,6 +509,8 @@ export interface FoundOverview {
   readonly deviceInstance: number
   /** Where it answered; null when it is behind a router or more than one address answered for its instance. */
   readonly address: string | null
+  /** The interface of this machine whose network it answered on (`eth0`, `en7`), when its address is in one. */
+  readonly network?: string
   /** The points it has that the config does not have yet: all of them for a device new to the config. */
   readonly points: number
   /** Those points by BACnet object type: `{ "analog-input": 4, "binary-value": 2 }`. */
@@ -425,16 +525,19 @@ export interface FoundOverview {
 export const foundOverview = (
   drafts: ReadonlyArray<Draft>,
   names: ReadonlyMap<number, string>,
-  configured: ReadonlySet<string> = new Set()
+  configured: ReadonlySet<string> = new Set(),
+  networks: ReadonlyMap<number, Pick<LanInterface, "name">> = new Map()
 ): ReadonlyArray<FoundOverview> =>
   drafts.map((draft) => {
     const objectTypes: Record<string, number> = {}
     for (const point of draft.points) objectTypes[point.objectType] = (objectTypes[point.objectType] ?? 0) + 1
+    const network = networks.get(draft.deviceInstance)?.name
     return {
       id: draft.id,
       name: names.get(draft.deviceInstance) ?? "",
       deviceInstance: draft.deviceInstance,
       address: draft.address ?? null,
+      ...(network === undefined ? {} : { network }),
       points: draft.points.length,
       objectTypes,
       inConfig: configured.has(draft.id),
@@ -453,7 +556,9 @@ export const overviewLines = (found: ReadonlyArray<FoundOverview>) =>
       .map(([type, count]) => `${count} ${type}`)
       .join(", ")
     const name = device.name === "" || slugify(device.name) === device.id ? "" : ` "${device.name}"`
-    const where = device.address === null ? "" : ` at ${device.address}`
+    const where =
+      (device.address === null ? "" : ` at ${device.address}`) +
+      (device.network === undefined ? "" : ` on ${device.network}`)
     return `${device.id}${name} (instance ${device.deviceInstance}${where}): ${plural(device.points, "point")}${types === "" ? "" : ` (${types})`}${device.note === undefined ? "" : `; ${device.note}`}`
   })
 
@@ -512,7 +617,10 @@ export const discoveredJson = (
   drafts: ReadonlyArray<Draft>,
   names: ReadonlyMap<number, string>,
   configured: ReadonlySet<string>,
-  options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address"> & { readonly command?: string | undefined } = {}
+  options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address" | "interface"> & {
+    readonly command?: string | undefined
+  } = {},
+  networks: ReadonlyMap<number, Pick<LanInterface, "name">> = new Map()
 ) => {
   const cli = options.command ?? "ot-gateway"
   // The folder's config needs no naming; one device asked by address is asked the same way again.
@@ -520,7 +628,8 @@ export const discoveredJson = (
     (options.configPath === undefined || options.configPath === "ot-gateway.json"
       ? ""
       : ` ${shellArgument(options.configPath)}`) +
-    (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`)
+    (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`) +
+    (options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`)
   const usable = drafts.filter((draft) => draft.points.length > 0)
   const next =
     usable.length === 0
@@ -531,7 +640,7 @@ export const discoveredJson = (
             `${cli} discover${config} --save all`,
             `${cli} discover${config} --save ${usable.map((draft) => draft.id).join(",")}`
           ]
-  return { devices: drafts, found: foundOverview(drafts, names, configured), next }
+  return { devices: drafts, found: foundOverview(drafts, names, configured, networks), next }
 }
 
 /** `ot-gateway discover`: the drafts on stdout, with the overview and the commands that save them. */
@@ -540,8 +649,8 @@ export const discover = (
   network?: Pick<Network, "udp">,
   options: DiscoverOptions & { readonly command?: string | undefined } = {}
 ) =>
-  Effect.flatMap(discoverFound(config, network, options), ({ drafts, names }) =>
-    printJson(discoveredJson(drafts, names, new Set(config.devices.map((device) => device.id)), options))
+  Effect.flatMap(discoverFound(config, network, options), ({ drafts, names, networks }) =>
+    printJson(discoveredJson(drafts, names, new Set(config.devices.map((device) => device.id)), options, networks))
   )
 
 /** `text` with its first letter upper-cased ("flow temperature" → "Flow temperature"). */

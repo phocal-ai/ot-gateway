@@ -702,19 +702,46 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "bacnet-port-in-use",
     area: "device",
-    reportedBy: ["doctor"],
+    reportedBy: ["doctor", "doctor network"],
     meaning:
       "Another program on this machine holds the BACnet/IP port (UDP 47808 unless bacnet.port says otherwise). When doctor finds a read or discover at work there, or this config's gateway, it is a warning.",
-    fix: "Another ot-gateway command gives the port back when it finishes: run doctor again then. Otherwise stop the program (a second gateway, the demo or a BACnet tool), or set bacnet.port to a free port; devices that answer a broadcast on 47808 then need a fixed address.",
+    fix: "Another ot-gateway command gives the port back when it finishes: run doctor again then. Otherwise stop the program (a second gateway, the demo or a BACnet tool), or set bacnet.port to a free port; devices that answer a broadcast on 47808 then need a fixed address. doctor network sends no Who-Is while the port is held: ask a running gateway with status.",
     next: "ss -ulpn"
   },
   {
     code: "bacnet-port-unavailable",
     area: "device",
-    reportedBy: ["doctor"],
+    reportedBy: ["doctor", "doctor network"],
     meaning: "The BACnet/IP port cannot be opened for a reason other than another program holding it.",
     fix: "Is bacnet.bindAddress an address of this machine? At boot the network may not be up yet.",
     next: "ot-gateway check"
+  },
+  {
+    code: "bacnet-no-answer",
+    area: "device",
+    reportedBy: ["doctor network"],
+    meaning:
+      "The config has BACnet devices, and none answered a Who-Is sent to the broadcast of every network of this machine.",
+    fix: "Check that the devices are powered and on one of the networks doctor network lists (a VLAN needs its own interface on this machine), that BACnet/IP is on for them, and that devices on other subnets have a BBMD; then ask one device by its address.",
+    next: "ot-gateway discover --address 192.168.1.40"
+  },
+  {
+    code: "bacnet-broadcast-off-network",
+    area: "device",
+    reportedBy: ["doctor", "doctor network"],
+    meaning:
+      "bacnet.broadcastAddress is neither the default (255.255.255.255) nor the broadcast of a network this machine is on, so a Who-Is sent there reaches no device: the config came from another machine, or the network changed.",
+    fix: "Set it to the broadcast of the devices' network (the hint lists this machine's networks), or unset it: discover then asks every network, and devices it saves get their address.",
+    next: "ot-gateway config unset bacnet.broadcastAddress"
+  },
+  {
+    code: "bacnet-several-networks",
+    area: "device",
+    reportedBy: ["doctor", "doctor network"],
+    meaning:
+      "Some BACnet devices have no address in the config, bacnet.broadcastAddress is the default, and this machine is on several networks: the running gateway looks for those devices through the default route's network only.",
+    fix: "Give each device its address (discover lists where each one answered; config set devices.ID.address sets one), or set bacnet.broadcastAddress to the broadcast of their network.",
+    next: "ot-gateway discover"
   },
 
   // Commands
@@ -888,7 +915,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "timedatectl status"
   },
 
+  {
+    code: "no-network",
+    area: "machine",
+    reportedBy: ["doctor", "doctor network"],
+    meaning: "This machine has no IPv4 network besides loopback, so no device can be reached from it.",
+    fix: "Connect a cable or Wi-Fi and give the interface an address (DHCP, or a fixed one). On a cable straight to one device, both ends take a 169.254 address by themselves within about a minute.",
+    next: "ot-gateway doctor network"
+  },
+
   // The command line
+  {
+    code: "unknown-interface",
+    area: "cli",
+    reportedBy: ["discover"],
+    meaning: "--interface names no network of this machine; the message lists the ones it has, each with its address.",
+    fix: "Give one of the names listed (eth0.20, en7), or leave --interface out to ask every network.",
+    next: "ot-gateway doctor network"
+  },
   {
     code: "usage",
     area: "cli",

@@ -22,7 +22,9 @@ import {
 import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber, FileSystem, Result } from "effect"
 import { TestClock, TestConsole } from "effect/testing"
+import type { LanInterface } from "../src/Networks.ts"
 import {
+  broadcastToSave,
   discover,
   discoveredJson,
   type DiscoverOptions,
@@ -199,7 +201,8 @@ const run = Effect.fnUntraced(
     devices: ReadonlyArray<unknown> = [],
     options: DiscoverOptions = {},
     /** Another program on the discovering host already holds its BACnet port. */
-    portTaken = false
+    portTaken = false,
+    bacnet: object = {}
   ) {
     const network = makeMemoryNetwork()
     if (portTaken) {
@@ -215,7 +218,7 @@ const run = Effect.fnUntraced(
       )
     )
     const config = yield* parseConfig(
-      JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, devices })
+      JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, bacnet, devices })
     )
     const running = yield* discover(config, network.host("10.0.0.1"), options).pipe(Effect.forkChild)
     yield* TestClock.adjust("4 seconds")
@@ -328,6 +331,114 @@ describe("discover", () => {
       expect(warnings).toEqual([])
     })
   )
+})
+
+/** A gateway on a BACnet VLAN and a laptop's direct cable (link-local), as `lanInterfaces` gives them. */
+const twoNetworks: ReadonlyArray<LanInterface> = [
+  {
+    name: "eth0.20",
+    address: "192.168.20.14",
+    broadcast: "192.168.20.255",
+    netmask: "255.255.255.0",
+    prefix: 24,
+    kind: "lan"
+  },
+  {
+    name: "en7",
+    address: "169.254.12.7",
+    broadcast: "169.254.255.255",
+    netmask: "255.255.0.0",
+    prefix: 16,
+    kind: "link-local"
+  }
+]
+
+describe("discover on every network of this machine", () => {
+  const onBoth = [
+    { ip: "192.168.20.31", instance: 2001 },
+    { ip: "169.254.3.3", instance: 2002 }
+  ]
+
+  it.effect("sends Who-Is to each network's broadcast and says which network each device answered on", () =>
+    Effect.gen(function* () {
+      const asked = yield* run(onBoth, [], { lans: twoNetworks })
+      expect(asked.errors[0]).toContain("Who-Is to 192.168.20.255 (eth0.20), 169.254.255.255 (en7)")
+      expect(asked.found).toMatchObject([
+        { deviceInstance: 2001, address: "192.168.20.31", network: "eth0.20" },
+        { deviceInstance: 2002, address: "169.254.3.3", network: "en7" }
+      ])
+    })
+  )
+
+  it.effect("keeps a broadcast the config names, and asks one network with --interface", () =>
+    Effect.gen(function* () {
+      const named = yield* run(onBoth, [], { lans: twoNetworks }, false, { broadcastAddress: "192.168.20.255" })
+      expect(named.errors[0]).toContain("Who-Is to 192.168.20.255,")
+      const one = yield* run(onBoth, [], { lans: twoNetworks, interface: "en7" })
+      // The console is the test's: the second run's lines come after the first's.
+      expect(one.errors.some((line) => line.startsWith("Who-Is to 169.254.255.255 (en7),"))).toBe(true)
+    })
+  )
+
+  it.effect(
+    "refuses an interface this machine does not have, naming its networks, and --interface with --address",
+    () =>
+      Effect.gen(function* () {
+        const unknown = yield* run(onBoth, [], { lans: twoNetworks, interface: "eth1" }).pipe(Effect.flip)
+        expect(unknown).toMatchObject({
+          _tag: "UnknownInterface",
+          code: "unknown-interface",
+          message: "no network eth1 on this machine; its networks: eth0.20 192.168.20.14/24, en7 169.254.12.7/16"
+        })
+        const both = yield* run(onBoth, [], { lans: twoNetworks, interface: "en7", address: "169.254.3.3" }).pipe(
+          Effect.flip
+        )
+        expect(both.message).toContain("give one of them, not both")
+      })
+  )
+
+  it.effect("names doctor network when nothing answered on any of them", () =>
+    Effect.gen(function* () {
+      const { errors } = yield* run([], [], { lans: twoNetworks })
+      expect(errors.some((line) => line.includes("No device answered on eth0.20, en7"))).toBe(true)
+      expect(errors.some((line) => line.includes("doctor network"))).toBe(true)
+    })
+  )
+})
+
+/** A BACnet device picked to save, with or without its address. */
+const picked = (deviceInstance: number, address?: string) => ({
+  protocol: "bacnet-ip",
+  deviceInstance,
+  ...(address === undefined ? {} : { address })
+})
+
+describe("broadcastToSave", () => {
+  const networks = new Map<number, LanInterface>()
+  for (const [index, lan] of twoNetworks.entries()) networks.set(2001 + index, lan)
+  const device = picked
+
+  it("writes nothing when every device has its address", () => {
+    expect(broadcastToSave([device(2001, "192.168.20.31")], { networks, asked: twoNetworks })).toEqual({})
+  })
+
+  it("writes the broadcast of the network the devices without an address answered on", () => {
+    expect(broadcastToSave([device(2001), device(2003, "10.0.0.1")], { networks, asked: twoNetworks })).toEqual({
+      broadcast: "192.168.20.255"
+    })
+  })
+
+  it("writes none, and says why, when they answered on different networks", () => {
+    const saved = broadcastToSave([device(2001), device(2002)], { networks, asked: twoNetworks })
+    expect(saved.broadcast).toBeUndefined()
+    expect(saved.warning).toContain("2 devices without an address (2001, 2002)")
+  })
+
+  it("writes the only network's broadcast for a device it cannot place, as on a machine with one network", () => {
+    expect(broadcastToSave([device(4001)], { networks: new Map(), asked: twoNetworks.slice(0, 1) })).toEqual({
+      broadcast: "192.168.20.255"
+    })
+  })
 })
 
 describe("discover --address", () => {

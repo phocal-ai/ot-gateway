@@ -6,7 +6,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
-import type { NetworkInterfaceInfo } from "node:os"
 import { configSummary, withFirstRun } from "../src/Cli.ts"
 import {
   brokerNote,
@@ -24,7 +23,7 @@ import {
   initNext,
   initTarget,
   isInteractive,
-  lanInterfaces,
+  type LanInterface,
   nextSteps,
   runInit,
   simulatedDevice,
@@ -35,15 +34,6 @@ import { pointsListTemplate } from "../src/PointsSchema.ts"
 const answers = { site: "site-1", building: "building-a", brokerUrl: "mqtt://broker.lan:1883" }
 
 const decode = (config: ReturnType<typeof initConfig>) => parseConfig(JSON.stringify(config))
-
-const ipv4 = (address: string, netmask: string, internal = false): NetworkInterfaceInfo => ({
-  family: "IPv4",
-  address,
-  netmask,
-  internal,
-  mac: "00:00:00:00:00:00",
-  cidr: null
-})
 
 describe("initConfig", () => {
   it.effect("makes a valid config with a simulated device, no device, or a login", () =>
@@ -89,25 +79,6 @@ describe("initConfig", () => {
       expect(config.devices).toMatchObject([{ protocol: "bacnet-ip", id: "ventilation-2", deviceInstance: 2001 }])
     })
   )
-})
-
-describe("lanInterfaces", () => {
-  it("gives each LAN's broadcast address and leaves loopback, IPv6 and point-to-point links out", () => {
-    expect(
-      lanInterfaces({
-        lo0: [ipv4("127.0.0.1", "255.0.0.0", true)],
-        en0: [
-          ipv4("192.168.1.23", "255.255.255.0"),
-          { ...ipv4("fe80::1", "ffff:ffff:ffff:ffff::"), family: "IPv6", scopeid: 4 }
-        ],
-        en1: [ipv4("10.20.3.4", "255.255.240.0")],
-        utun0: [ipv4("100.64.0.2", "255.255.255.255")]
-      })
-    ).toEqual([
-      { name: "en0", address: "192.168.1.23", broadcast: "192.168.1.255" },
-      { name: "en1", address: "10.20.3.4", broadcast: "10.20.15.255" }
-    ])
-  })
 })
 
 describe("nextSteps", () => {
@@ -370,9 +341,16 @@ describe("runInit with flags", () => {
   )
 })
 
-const twoLans = () => [
-  { name: "eth0", address: "10.0.0.5", broadcast: "10.0.0.255" },
-  { name: "eth1", address: "192.168.7.5", broadcast: "192.168.7.255" }
+const twoLans = (): ReadonlyArray<LanInterface> => [
+  { name: "eth0", address: "10.0.0.5", broadcast: "10.0.0.255", netmask: "255.255.255.0", prefix: 24, kind: "lan" },
+  {
+    name: "eth1",
+    address: "192.168.7.5",
+    broadcast: "192.168.7.255",
+    netmask: "255.255.255.0",
+    prefix: 24,
+    kind: "lan"
+  }
 ]
 /** Fails the test (a defect) if init reads the networks when it should not need them. */
 const noLans = () => {

@@ -48,8 +48,27 @@ describe("startBanner", () => {
     const lines = startBanner(options, lans).join("\n")
     expect(lines).toContain('device 1001 "Demo room" on UDP 0.0.0.0:47808, 3 objects')
     expect(lines).toContain("analog-value 1   Temperature setpoint")
-    expect(lines).toContain("192.168.1.20 (eth0)")
-    expect(lines).toContain("npx ot-gateway discover     (or discover --address 192.168.1.20 where")
+    expect(lines).toContain("This machine on its network:\n  192.168.1.20 (eth0)")
+    expect(lines).toContain(
+      "npx ot-gateway discover     (it asks every network; or discover --address 192.168.1.20 where"
+    )
+  })
+
+  it("lists every network one per line, wired first, and names a link-local one a direct cable", () => {
+    const kit = [
+      { name: "eth0", address: "169.254.12.7", kind: "link-local" as const },
+      { name: "wlan0", address: "192.168.4.2", kind: "lan" as const }
+    ]
+    const lines = startBanner(options, kit)
+    expect(lines).toContain("This machine on its networks:")
+    expect(lines).toContain("  169.254.12.7 (eth0, a direct cable: no DHCP)")
+    expect(lines).toContain("  192.168.4.2 (wlan0)")
+    expect(lines.indexOf("  169.254.12.7 (eth0, a direct cable: no DHCP)")).toBeLessThan(
+      lines.indexOf("  192.168.4.2 (wlan0)")
+    )
+    expect(lines.join("\n")).toContain(
+      "npx ot-gateway discover     (it asks every network; or discover --address 169.254.12.7"
+    )
   })
 
   it("says a device on another port is found by its address only", () => {

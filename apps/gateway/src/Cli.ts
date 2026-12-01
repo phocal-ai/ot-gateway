@@ -5,7 +5,8 @@
  *   ot-gateway init [config]        answer a few questions, get a config (config defaults to ot-gateway.json)
  *   ot-gateway run [config]         run the gateway (config defaults to ot-gateway.json)
  *   ot-gateway check [config]       validate a config without connecting to anything
- *   ot-gateway doctor [config]      every check in order (config, broker, gateway, devices, port, disk, clock), one list
+ *   ot-gateway doctor [config]      every check in order (config, broker, gateway, network, devices, port, disk, clock)
+ *   ot-gateway doctor network [config]  this machine's networks and the BACnet devices on each, no config needed
  *   ot-gateway up [config]          start the folder's gateway with Docker Compose, wait until every point has a value
  *   ot-gateway down [config]        stop it (docker compose down)
  *   ot-gateway restart [config]     recreate its container, wait until every point has a value
@@ -64,11 +65,13 @@ import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
+import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { processesLayer, startBackground, stopBackground } from "./Background.ts"
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
 import { dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
 import {
+  broadcastToSave,
   discover,
   DiscoverError,
   discoverFound,
@@ -122,12 +125,10 @@ import { formatSecretList, formatSecretSet, listSecrets, SecretFailed, secretTar
 import { defaultConfigPath, describeUnits, importPointsList, pointsListSource } from "./Import.ts"
 import { writeFolderFiles } from "./Folder.ts"
 import {
-  broadcastAddress,
   discoverInteractively,
   initNext,
   initSummary,
   initTarget,
-  lanInterfaces,
   suggestedModbusRange,
   isInteractive,
   nextSteps,
@@ -136,6 +137,7 @@ import {
   startNowQuestion
 } from "./Init.ts"
 import { invocation } from "./Invocation.ts"
+import { type LanInterface, lanInterfaces, unknownInterface } from "./Networks.ts"
 import {
   briefPointsListSchemaJson,
   describePointsListSchema,
@@ -638,7 +640,9 @@ const configForDiscovery = Effect.fn("configForDiscovery")(function* (path: stri
     )
   )
   if (Option.isSome(loaded)) return { config: loaded.value, noConfig: false }
-  yield* Console.error(`no ${path} here: asking with the BACnet/IP defaults (UDP 47808, broadcast 255.255.255.255)`)
+  yield* Console.error(
+    `no ${path} here: asking with the BACnet/IP defaults (UDP 47808, a Who-Is to every network of this machine)`
+  )
   return { config: yield* discoveryDefaults, noConfig: true }
 })
 
@@ -750,35 +754,39 @@ const discoverModbusCommand = Command.make(
 )
 
 /**
- * `discover` for a person at a terminal: what to look for (BACnet/IP on this network, the one picked when there are
- * several, a Modbus scan, one device by address, a points list), the points to read, what the save changes on the
- * broker when the config has devices already, the save (devices it has get the new points), then the commands for
- * reading once and starting the gateway. It stops there: reading and running are their own commands.
+ * `discover` for a person at a terminal: what to look for (BACnet/IP on every network of this machine, or the one
+ * `--interface` names; a Modbus scan, one device by address, a points list), the points to read, what the save changes
+ * on the broker when the config has devices already, the save (devices it has get the new points), then the commands
+ * for reading once and starting the gateway. It stops there: reading and running are their own commands.
  */
 const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   path: string,
-  address: string | undefined,
-  ui: Ui,
-  wait: number | undefined
+  options: {
+    readonly address: string | undefined
+    readonly interface: string | undefined
+    readonly wait: number | undefined
+    readonly lans: ReadonlyArray<LanInterface>
+  },
+  ui: Ui
 ) {
   const fs = yield* FileSystem.FileSystem
   const cli = yield* invocation
   // The file as it is before any question: the save merges into it and refuses when it changed meanwhile.
   const fileText = yield* fs.readFileString(path)
   const config = yield* loadConfig(path)
-  const lans = lanInterfaces(networkInterfaces())
-  // The default broadcast reaches no device behind most routers' settings: ask on this machine's network instead.
-  const unset = config.bacnet.broadcastAddress === "255.255.255.255"
-  const broadcast = unset && address === undefined ? yield* broadcastAddress(lans, {}) : undefined
-  const asked =
-    broadcast === undefined ? config : { ...config, bacnet: { ...config.bacnet, broadcastAddress: broadcast } }
-  const picked = yield* discoverInteractively(asked, () => suggestedModbusRange(lans), { address, wait })
+  const { devices: picked, ...found } = yield* discoverInteractively(config, () => suggestedModbusRange(options.lans), {
+    address: options.address,
+    wait: options.wait,
+    lans: options.lans,
+    interface: options.interface
+  })
   if (picked.length === 0) {
     yield* Console.log(ui.note(`nothing to save; ${path} is as it was`))
     return
   }
-  const located = picked.every((device) => device.protocol !== "bacnet-ip" || "address" in device)
-  const merged = yield* mergeDiscovered(path, fileText, picked, located ? undefined : broadcast)
+  const network = broadcastToSave(picked, found)
+  if (network.warning !== undefined) yield* Console.log(ui.note(network.warning))
+  const merged = yield* mergeDiscovered(path, fileText, picked, network.broadcast)
   const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
   // A config with devices already runs somewhere, perhaps: what the save changes on the broker, as diff shows it.
   if (config.devices.length > 0) {
@@ -813,31 +821,21 @@ export const startCommand = (cli: string, argument: string, platform: string) =>
 }
 
 /**
- * `config` asking on this machine's only network when it names no broadcast of its own: the limited broadcast
- * (255.255.255.255) reaches no device behind most routers' settings. With several networks, or one device asked by
- * address, it stays as it is (the terminal asks which network; bacnet.broadcastAddress picks one for good).
- */
-const onlyNetwork = (config: GatewayConfig, address: string | undefined): GatewayConfig => {
-  const lans = lanInterfaces(networkInterfaces())
-  const [only] = lans
-  if (config.bacnet.broadcastAddress !== "255.255.255.255" || address !== undefined || lans.length !== 1) return config
-  return only === undefined ? config : { ...config, bacnet: { ...config.bacnet, broadcastAddress: only.broadcast } }
-}
-
-/**
  * `discover --save <all|ids>` for agents and scripts: discover, keep the devices the selection names (ids or
  * instances, as the overview lists them), merge them into the config as the terminal's save does, and say what was
- * added. On the machine's only network the broadcast goes to that network, as in a terminal. A dry run writes
- * nothing. The selection is checked against what answered: a name that matches no device fails, nothing saved.
+ * added. Who-Is goes to every network of this machine, as in a terminal. A dry run writes nothing. The selection is
+ * checked against what answered: a name that matches no device fails, nothing saved.
  */
 const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   path: string,
   selection: string,
   options: {
     readonly address: string | undefined
+    readonly interface: string | undefined
     readonly wait: number | undefined
     readonly dryRun: boolean
     readonly json: boolean
+    readonly lans: ReadonlyArray<LanInterface>
   }
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -849,14 +847,15 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   }
   const fileText = yield* fs.readFileString(path)
   const config = yield* loadConfig(path)
-  const asked = onlyNetwork(config, options.address)
-  const broadcast =
-    asked.bacnet.broadcastAddress === config.bacnet.broadcastAddress ? undefined : asked.bacnet.broadcastAddress
-  const { drafts, names } = yield* discoverFound(asked, undefined, {
+  const found = yield* discoverFound(config, undefined, {
     address: options.address,
+    interface: options.interface,
     wait: options.wait,
-    configPath: path
+    configPath: path,
+    lans: options.lans,
+    command: cli
   })
+  const { drafts, names } = found
   const configured = new Set(config.devices.map((device) => device.id))
   const selected = selectDrafts(drafts, selection, configured)
   if (Result.isFailure(selected)) {
@@ -866,8 +865,9 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (picked.length === 0 && unchanged.length === 0) {
     return yield* new DiscoverError({ message: `no device with points to read answered; ${path} is as it was` })
   }
-  const located = picked.every((device) => device.address !== undefined)
-  const merged = yield* mergeDiscovered(path, fileText, picked, located ? undefined : broadcast)
+  const network = broadcastToSave(picked, found)
+  if (network.warning !== undefined && !options.json) yield* Console.error(`note: ${network.warning}`)
+  const merged = yield* mergeDiscovered(path, fileText, picked, network.broadcast)
   // Nothing new (every device named is saved already): the file stays as it is, and that is a success.
   const writes = !options.dryRun && picked.length > 0
   if (writes) yield* writeMerged(path, fileText, merged)
@@ -887,11 +887,13 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     devices: foundOverview(
       drafts.filter((draft) => chosen.has(draft.id)),
       names,
-      configured
+      configured,
+      found.networks
     ),
+    ...(network.warning === undefined ? {} : { warnings: [network.warning] }),
     next: options.dryRun
       ? [
-          `${cli} discover${argument}${options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`} --save ${shellArgument(selection)}`
+          `${cli} discover${argument}${options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`}${options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`} --save ${shellArgument(selection)}`
         ]
       : next
   }
@@ -982,6 +984,13 @@ const discoverCommand = Command.make(
       ),
       Flag.optional
     ),
+    interface: Flag.String("interface").pipe(
+      Flag.withDescription(
+        "Ask only the network of this interface of this machine (eth0.20, en7), instead of every network it is on"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
     wait: Flag.Int("wait").pipe(
       Flag.withDescription(
         `Listen for BACnet devices at least this many seconds (default ${LISTEN_SECONDS}); longer while new ones still answer, at most 30`
@@ -1000,10 +1009,20 @@ const discoverCommand = Command.make(
     json: jsonFlag
   },
   // The draft is JSON already; --json makes a failure JSON too, and what --points-list wrote.
-  ({ config, pointsList, append, address, wait, save, dryRun, json }) =>
+  ({ config, pointsList, append, address, interface: iface, wait, save, dryRun, json }) =>
     Effect.gen(function* () {
       if (append && Option.isNone(pointsList)) {
         return yield* new DiscoverError({ message: "--append adds to the file --points-list names; give both" })
+      }
+      if (iface !== undefined && Option.isSome(address)) {
+        return yield* new DiscoverError({
+          message: "--interface asks every device on one network and --address one device: give one of them, not both"
+        })
+      }
+      // Every network of this machine is asked, unless the config names a broadcast or --interface one network.
+      const lans = lanInterfaces(networkInterfaces())
+      if (iface !== undefined && !lans.some((lan) => lan.name === iface)) {
+        return yield* unknownInterface(iface, lans, yield* invocation)
       }
       if (wait !== undefined && (!Number.isInteger(wait) || wait < 1 || wait > 30)) {
         return yield* new DiscoverError({ message: `--wait takes 1 to 30 seconds, not ${wait}` })
@@ -1019,9 +1038,11 @@ const discoverCommand = Command.make(
       if (save !== undefined) {
         return yield* discoverSaveSelected(config, save, {
           address: Option.getOrUndefined(address),
+          interface: iface,
           wait,
           dryRun,
-          json
+          json,
+          lans
         })
       }
       // A person at a terminal picks what to keep and saves it into the config; scripts and agents get the draft.
@@ -1031,18 +1052,24 @@ const discoverCommand = Command.make(
         if (yield* fs.exists(config)) {
           const ui = terminalUi()
           yield* Console.error(ui.header("ot-gateway discover", yield* readVersion))
-          return yield* discoverAndSave(config, Option.getOrUndefined(address), ui, wait).pipe(inColumn(ui))
+          return yield* discoverAndSave(
+            config,
+            { address: Option.getOrUndefined(address), interface: iface, wait, lans },
+            ui
+          ).pipe(inColumn(ui))
         }
         yield* Console.error(
           `no ${config} here, so the devices found are printed, not saved: ${yield* invocation} init sets up the broker and the site, then discover saves the devices you pick`
         )
       }
       const found = yield* configForDiscovery(config)
-      const decoded = onlyNetwork(found.config, Option.getOrUndefined(address))
+      const decoded = found.config
       const options = {
         address: Option.getOrUndefined(address),
+        interface: iface,
         wait,
         append,
+        lans,
         configPath: found.noConfig ? undefined : config,
         noConfig: found.noConfig,
         command: yield* invocation
@@ -1056,7 +1083,7 @@ const discoverCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "Find devices. In a terminal: choose BACnet/IP or a Modbus TCP scan (or a points list), pick the points to read, see what changes and save them into the config, then read them once or start the gateway. Otherwise (--json, a pipe, no config yet): print the BACnet devices found, an overview of each (found) and their draft entries; nothing is written until --save all or --save <ids>"
+    "Find devices. BACnet/IP asks every network of this machine (or the one --interface names; a config's own bacnet.broadcastAddress is kept). In a terminal: choose BACnet/IP or a Modbus TCP scan (or a points list), pick the points to read, see what changes and save them into the config, then read them once or start the gateway. Otherwise (--json, a pipe, no config yet): print the BACnet devices found, an overview of each (found, with the network each answered on) and their draft entries; nothing is written until --save all or --save <ids>"
   ),
   Command.withExamples([
     {
@@ -1076,7 +1103,8 @@ const discoverCommand = Command.make(
     {
       command: "ot-gateway discover --address 10.20.3.40:47809",
       description: "Ask one device whose address a device list gives"
-    }
+    },
+    { command: "ot-gateway discover --interface eth0.20", description: "Ask only the network of one interface" }
   ]),
   Command.withSubcommands([discoverModbusCommand])
 )
@@ -3209,6 +3237,49 @@ const simulateBacnetCommand = Command.make(
   ])
 )
 
+const doctorNetworkCommand = Command.make(
+  "network",
+  {
+    config: Argument.String("config").pipe(
+      Argument.withDescription(
+        "Path of the gateway's JSON config, whose bacnet block is checked too (default ot-gateway.json when it is here; none needed)"
+      ),
+      Argument.optional,
+      Argument.map(Option.getOrUndefined)
+    ),
+    all: allFlag,
+    json: jsonFlag
+  },
+  ({ config, all, json }) =>
+    Effect.gen(function* () {
+      const cli = yield* invocation
+      const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()
+      const report = yield* runNetworkDoctor(config ?? DEFAULT_CONFIG, config !== undefined, {
+        cli,
+        portHolders: (port) => udpPortHolders(port).pipe(Effect.provide(services))
+      })
+      yield* json
+        ? printJson(report)
+        : Console.log(formatDoctor(printableNetworkReport(report), { brief: process.stdout.isTTY, all, cli }))
+      const problems = doctorProblems(printableNetworkReport(report))
+      if (problems !== undefined) return yield* problems
+    })
+).pipe(
+  Command.withDescription(
+    "This machine's networks as BACnet discovery sees them, without a config: each LAN with its subnet and broadcast (a 169.254 link-local one is a direct cable), each VPN link (no broadcast), then one read-only Who-Is to every LAN in a 2-second window and how many BACnet devices answered on each. With ./ot-gateway.json or the config named, also its bacnet.broadcastAddress against these networks. Start here when discover finds nothing. --json: findings [{check, status, subject, message, code, hint, next}]. Exits with 1 when one fails"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway doctor network",
+      description: "Every network of this machine, and the BACnet devices on each"
+    },
+    {
+      command: "ot-gateway doctor network site-1/ot-gateway.json --json",
+      description: "With a config's bacnet block, as JSON"
+    }
+  ])
+)
+
 const doctorCommand = Command.make(
   "doctor",
   { config: configPath, all: allFlag, json: jsonFlag },
@@ -3228,12 +3299,14 @@ const doctorCommand = Command.make(
     })
 ).pipe(
   Command.withDescription(
-    "Run every check in order: the config, the broker (a round trip), the running gateway, each device (read-only: its first point, or a Who-Is for its instance, when the gateway does not run), the BACnet/IP port, the disk and the clock. One line per finding and the command to run next; --json: findings [{check, status, subject, message, code, hint, next}]. Exits with 1 when one fails"
+    "Run every check in order: the config, the broker (a round trip), the running gateway, with BACnet devices whether this machine's networks reach them (bacnet.broadcastAddress), each device (read-only: its first point, or a Who-Is for its instance, when the gateway does not run), the BACnet/IP port, the disk and the clock. One line per finding and the command to run next; --json: findings [{check, status, subject, message, code, hint, next}]. Exits with 1 when one fails. doctor network: this machine's networks and the BACnet devices on each"
   ),
   Command.withExamples([
     { command: "ot-gateway doctor", description: "Check ot-gateway.json in this folder and everything it names" },
-    { command: "ot-gateway doctor site-1/ot-gateway.json --json", description: "Another config, as JSON" }
-  ])
+    { command: "ot-gateway doctor site-1/ot-gateway.json --json", description: "Another config, as JSON" },
+    { command: "ot-gateway doctor network", description: "This machine's networks, and the BACnet devices on each" }
+  ]),
+  Command.withSubcommands([doctorNetworkCommand])
 )
 
 const explainCommand = Command.make(

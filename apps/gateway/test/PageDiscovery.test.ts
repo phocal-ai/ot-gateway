@@ -4,9 +4,12 @@
  * a note in plain words that says what to do instead, not the socket's own words alone.
  */
 import { describe, expect, it } from "@effect/vitest"
+import { makeSimulatedDevice, serveSimulatedDevice } from "@ot-gateway/bacnet"
 import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import * as DatagramSocket from "effect/socket/DatagramSocket"
+import { lanInterfaces } from "../src/Networks.ts"
 import { makePageDiscovery } from "../src/PageDiscovery.ts"
 
 const configText = JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://10.0.0.2:1883" }, devices: [] })
@@ -70,5 +73,38 @@ describe("BACnet discovery from the page when Who-Is cannot be sent", () => {
       expect(found.devices).toEqual([])
       expect(found.note).toContain("could not send to 10.0.0.40")
     })
+  )
+})
+
+describe("BACnet discovery from the page on a machine with two networks", () => {
+  it.effect("asks each network's broadcast, as discover does, and lists what answers on either", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      for (const [ip, instance] of [
+        ["192.168.20.31", 2001],
+        ["169.254.3.3", 2002]
+      ] as const) {
+        const socket = yield* network.host(ip).udp({ address: ip, port: 47_808 })
+        yield* serveSimulatedDevice(socket, makeSimulatedDevice({ instance, name: `room ${instance}`, objects: [] }))
+      }
+      const config = yield* parseConfig(configText)
+      const lans = lanInterfaces({
+        "eth0.20": [
+          { family: "IPv4", address: "192.168.20.14", netmask: "255.255.255.0", internal: false, mac: "", cidr: null }
+        ],
+        en7: [{ family: "IPv4", address: "169.254.12.7", netmask: "255.255.0.0", internal: false, mac: "", cidr: null }]
+      })
+      const { discoverDevices } = makePageDiscovery({
+        gate: (_target, test) => test,
+        running: () => config,
+        network: network.host("10.0.0.1"),
+        lans: () => lans
+      })
+      const running = yield* discoverDevices(undefined, 1).pipe(Effect.forkChild)
+      yield* TestClock.adjust("12 seconds")
+      const found = yield* Fiber.join(running)
+      expect(found.asked).toBe("192.168.20.255, 169.254.255.255")
+      expect(found.devices.map((device) => device.instance).toSorted((a, b) => a - b)).toEqual([2001, 2002])
+    }).pipe(Effect.scoped)
   )
 })
