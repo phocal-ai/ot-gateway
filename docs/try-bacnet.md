@@ -139,7 +139,7 @@ On macOS and Windows, run the gateway this way rather than in Docker: Docker Des
 npx ot-gateway watch
 ```
 
-`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV); so does `home/main/demo-room/temperature-setpoint`, once at the start and then whenever it is written. On every full minute come the measurements, each from the six reads of that minute:
+`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV); so does `home/main/demo-room/temperature-setpoint`, once at the start and then whenever it is written. On every full minute come the measurements: the temperature and the power from the six reads of that minute, the energy counter from the one read on the minute, the only time the gateway asks for it:
 
 ```
 home/main/demo-room/heating-energy {"value":1250.712,"ts":1796201760001,"unit":"unit:KiloW-HR"}

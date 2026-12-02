@@ -1306,85 +1306,89 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * notifications already deliver it, and publishing it too would send the
    * point once more every cycle (twice per interval in `sample` mode).
    */
-  const toPoll = Effect.gen(function* () {
+  const toPoll = Effect.fnUntraced(function* (due: ReadonlySet<string> | undefined) {
+    const wanted = due === undefined ? points : points.filter((point) => due.has(point.point.id))
     // After a timeout the device may have restarted, so what was pushed may be stale: read it all once.
-    if (cov === undefined || lostCycles > 0) return { polled: points, pushed: 0, probes: false }
+    if (cov === undefined || lostCycles > 0) return { polled: wanted, pushed: 0, probes: false }
     const pushed = cov.pushedPointIds(yield* monotonicMillis)
-    const polled = points.filter((point) => !pushed.has(point.point.id))
+    const polled = wanted.filter((point) => !pushed.has(point.point.id))
     return polled.length === 0
       ? { polled: points.slice(0, 1), pushed: pushed.size, probes: true }
       : { polled, pushed: pushed.size, probes: false }
   })
 
-  const readAll = Effect.gen(function* () {
-    const { polled, pushed, probes } = yield* toPoll
-    // Before the device is looked for, so the gauge falls to 0 as subscriptions lapse while it is unreachable.
-    if (cov !== undefined) yield* Metric.update(pushedPoints, pushed)
-    // The pipeline retries a failed cycle at once; a busy device is not asked again until its backoff ends.
-    const now = yield* monotonicMillis
-    if (now < busyUntil) {
-      const waitSeconds = Math.ceil((busyUntil - now) / 1000)
-      return yield* fail("protocol", `device is busy (${busyReason ?? "aborted"}); asking again in ${waitSeconds} s`)
-    }
-    // Taken before `locate`: finding the device again by Who-Is resets `lostCycles`, and it still needs a resync.
-    const wasLost = lostCycles > 0
-    const locatedBefore = location
-    const target = yield* locate
-    const { outcomes, requests, shrunk, timedOut, busy } = yield* readPoints(target, polled)
-    yield* report(outcomes)
-    const readings = outcomes.flatMap((outcome): ReadonlyArray<Reading> =>
-      outcome._tag === "Value"
-        ? [{ pointId: outcome.point.point.id, value: outcome.value, timestamp: outcome.timestamp }]
-        : []
-    )
-    const failedPoints = outcomes.filter((outcome) => outcome._tag === "Failed").length
-    const notReadPoints = outcomes.filter((outcome) => outcome._tag === "NotRead").length
-    yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": requests, "ot_gateway.failed_points": failedPoints })
-    yield* countPointFailures("refused", failedPoints)
-    if (busy === undefined) yield* notBusy
-    const waitSeconds = busy === undefined ? 0 : yield* backOff(busy)
-    if (polled.length > 0 && readings.length === 0) {
-      if (timedOut !== undefined) return yield* timedOut
-      if (busy !== undefined) {
-        return yield* fail("protocol", `device is busy (${busy.message}); asking again in ${waitSeconds} s`)
+  /** Read the points `due` at this tick (all when `undefined`), except those COV keeps up to date. */
+  const readDue = (due: ReadonlySet<string> | undefined) =>
+    Effect.gen(function* () {
+      const { polled, pushed, probes } = yield* toPoll(due)
+      // Before the device is looked for, so the gauge falls to 0 as subscriptions lapse while it is unreachable.
+      if (cov !== undefined) yield* Metric.update(pushedPoints, pushed)
+      // The pipeline retries a failed cycle at once; a busy device is not asked again until its backoff ends.
+      const now = yield* monotonicMillis
+      if (now < busyUntil) {
+        const waitSeconds = Math.ceil((busyUntil - now) / 1000)
+        return yield* fail("protocol", `device is busy (${busyReason ?? "aborted"}); asking again in ${waitSeconds} s`)
       }
-    }
-    // A device that answered, even with errors, is alive; with points pushed, its polled ones failing is not the device failing.
-    if (polled.length > 0 && readings.length === 0 && pushed === 0) {
-      const reasons = [...new Set(outcomes.flatMap((outcome) => (outcome._tag === "Failed" ? [outcome.reason] : [])))]
-      return yield* fail("protocol", `no point could be read (${reasons.join(", ")})`)
-    }
-    if (wasLost) {
-      cov?.resync()
-      // A device found again by Who-Is was already logged as found; one line per recovery.
-      if (target === locatedBefore) yield* Effect.log("BACnet device answers again")
-    }
-    lostCycles = 0
-    yield* countPointFailures("not_read", notReadPoints)
-    yield* regrow(shrunk || busy !== undefined)
-    // The probe answered, so the device is alive; its value came, and comes, by COV.
-    return probes ? [] : readings
-  }).pipe(
-    Effect.catchTags({
-      BacnetTimeout: (error) =>
-        Effect.suspend(() => {
-          lostCycles++
-          // Once per outage, for the device; its points are not logged one by one.
-          return lostCycles === 1
-            ? Effect.logWarning("BACnet device stopped answering").pipe(
-                Effect.annotateLogs({ error: timeoutMessage(error) })
-              )
-            : Effect.void
-        }).pipe(Effect.andThen(fail("timeout", timeoutMessage(error)))),
-      // An unreadable answer is contained per batch in `readPoints`, so it never gets here.
-      BacnetSocketError: (error) => fail("connection", error.message)
-    })
-  )
+      // Taken before `locate`: finding the device again by Who-Is resets `lostCycles`, and it still needs a resync.
+      const wasLost = lostCycles > 0
+      const locatedBefore = location
+      const target = yield* locate
+      const { outcomes, requests, shrunk, timedOut, busy } = yield* readPoints(target, polled)
+      yield* report(outcomes)
+      const readings = outcomes.flatMap((outcome): ReadonlyArray<Reading> =>
+        outcome._tag === "Value"
+          ? [{ pointId: outcome.point.point.id, value: outcome.value, timestamp: outcome.timestamp }]
+          : []
+      )
+      const failedPoints = outcomes.filter((outcome) => outcome._tag === "Failed").length
+      const notReadPoints = outcomes.filter((outcome) => outcome._tag === "NotRead").length
+      yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": requests, "ot_gateway.failed_points": failedPoints })
+      yield* countPointFailures("refused", failedPoints)
+      if (busy === undefined) yield* notBusy
+      const waitSeconds = busy === undefined ? 0 : yield* backOff(busy)
+      if (polled.length > 0 && readings.length === 0) {
+        if (timedOut !== undefined) return yield* timedOut
+        if (busy !== undefined) {
+          return yield* fail("protocol", `device is busy (${busy.message}); asking again in ${waitSeconds} s`)
+        }
+      }
+      // A device that answered, even with errors, is alive; with points pushed, its polled ones failing is not the device failing.
+      if (polled.length > 0 && readings.length === 0 && pushed === 0) {
+        const reasons = [...new Set(outcomes.flatMap((outcome) => (outcome._tag === "Failed" ? [outcome.reason] : [])))]
+        return yield* fail("protocol", `no point could be read (${reasons.join(", ")})`)
+      }
+      if (wasLost) {
+        cov?.resync()
+        // A device found again by Who-Is was already logged as found; one line per recovery.
+        if (target === locatedBefore) yield* Effect.log("BACnet device answers again")
+      }
+      lostCycles = 0
+      yield* countPointFailures("not_read", notReadPoints)
+      yield* regrow(shrunk || busy !== undefined)
+      // The probe answered, so the device is alive; its value came, and comes, by COV.
+      return probes ? [] : readings
+    }).pipe(
+      Effect.catchTags({
+        BacnetTimeout: (error) =>
+          Effect.suspend(() => {
+            lostCycles++
+            // Once per outage, for the device; its points are not logged one by one.
+            return lostCycles === 1
+              ? Effect.logWarning("BACnet device stopped answering").pipe(
+                  Effect.annotateLogs({ error: timeoutMessage(error) })
+                )
+              : Effect.void
+          }).pipe(Effect.andThen(fail("timeout", timeoutMessage(error)))),
+        // An unreadable answer is contained per batch in `readPoints`, so it never gets here.
+        BacnetSocketError: (error) => fail("connection", error.message)
+      })
+    )
 
   const driver: Driver = {
     deviceId: device.id,
     points: device.points,
-    readAll,
+    readAll: readDue(undefined),
+    readPoints: readDue,
     retriesTimeouts: true,
     ...(cov === undefined || cov.objects === 0 ? {} : { changes: cov.changes }),
     write: (pointId, value) =>

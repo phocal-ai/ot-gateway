@@ -513,6 +513,11 @@ export const PointInfo = Schema.Struct({
    * A gateway before v0.13 does not say: then `false`, so a stretch without reads shows as a gap rather than hiding one.
    */
   cov: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /**
+   * How often it is read, when less often than its device (`DeviceStatus.pollIntervalMs`): a meter sent as its
+   * reading once a minute is read only on the minute. An old read is stale only after a few of these.
+   */
+  readIntervalMs: Schema.optionalKey(Schema.Number),
   /** How its values go out: `every read`, `on change ≥ 0.5`, `aggregate every 15 min`. */
   publish: Schema.String,
   limits: Schema.optionalKey(Schema.Struct({ min: Schema.Number, max: Schema.Number })),

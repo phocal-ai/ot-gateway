@@ -14,6 +14,7 @@ import {
   makeCommandGuard,
   makeDriverRegistry,
   type Device,
+  deviceReadIntervalMs,
   type Driver,
   type GatewayConfig,
   type HealthRegistry,
@@ -184,7 +185,8 @@ const runOne = (
     site: config.site,
     building: config.building,
     gateway: config.id,
-    pollIntervalMs: device.pollIntervalMs,
+    // A device of meters read for their reading at the minute is read once a minute (`deviceReadIntervalMs`).
+    pollIntervalMs: deviceReadIntervalMs(device),
     cycleTimeoutMs: cycleTimeoutMs(device),
     ...(device.publish === undefined ? {} : { publish: device.publish }),
     traceSampleRatio: sampleRatio,

@@ -109,45 +109,49 @@ export const makeModbusDriverFromClient = (
       ? Effect.logInfo("device answers a block it refused before").pipe(Effect.annotateLogs(blockAnnotations(block)))
       : Effect.void
 
-  const readAll = Effect.gen(function* () {
-    const readings: Array<Reading> = []
-    const refusals: Array<string> = []
-    for (const block of blocks) {
-      const blockReadings = yield* readBlock(client, block).pipe(
-        Effect.retry(transientRetry),
-        Effect.tap(() => recordAnswer(block)),
-        Effect.catchTag("ModbusException", (error) =>
-          recordRefusal(block, error).pipe(
-            Effect.map((reason) => {
-              refusals.push(reason)
-              return []
-            })
+  /** Read `wanted` blocks; a block is one request, so every point in it comes along. */
+  const readBlocks = (wanted: ReadonlyArray<ReadBlock>) =>
+    Effect.gen(function* () {
+      const readings: Array<Reading> = []
+      const refusals: Array<string> = []
+      for (const block of wanted) {
+        const blockReadings = yield* readBlock(client, block).pipe(
+          Effect.retry(transientRetry),
+          Effect.tap(() => recordAnswer(block)),
+          Effect.catchTag("ModbusException", (error) =>
+            recordRefusal(block, error).pipe(
+              Effect.map((reason) => {
+                refusals.push(reason)
+                return []
+              })
+            )
           )
         )
-      )
-      readings.push(...blockReadings)
-    }
-    yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": blocks.length, "ot_gateway.refused": refusals.length })
-    if (blocks.length > 0 && refusals.length === blocks.length) {
-      return yield* new DriverError({
-        device: device.id,
-        reason: "protocol",
-        message: `device refused every read (${[...new Set(refusals)].join(", ")})`
+        readings.push(...blockReadings)
+      }
+      yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": wanted.length, "ot_gateway.refused": refusals.length })
+      if (wanted.length > 0 && refusals.length === wanted.length) {
+        return yield* new DriverError({
+          device: device.id,
+          reason: "protocol",
+          message: `device refused every read (${[...new Set(refusals)].join(", ")})`
+        })
+      }
+      return readings
+    }).pipe(
+      Effect.catchTags({
+        ModbusTimeout: (error) => fail("timeout", error.message),
+        ModbusConnectionError: (error) => fail("connection", error.message),
+        ModbusFrameError: (error) => fail("invalid-response", error.message)
       })
-    }
-    return readings
-  }).pipe(
-    Effect.catchTags({
-      ModbusTimeout: (error) => fail("timeout", error.message),
-      ModbusConnectionError: (error) => fail("connection", error.message),
-      ModbusFrameError: (error) => fail("invalid-response", error.message)
-    })
-  )
+    )
 
   return {
     deviceId: device.id,
     points: device.points,
-    readAll,
+    readAll: readBlocks(blocks),
+    readPoints: (pointIds) =>
+      readBlocks(blocks.filter((block) => block.points.some((point) => pointIds.has(point.id)))),
     write: (pointId, value) =>
       Effect.gen(function* () {
         const point = device.points.find((candidate) => candidate.id === pointId)

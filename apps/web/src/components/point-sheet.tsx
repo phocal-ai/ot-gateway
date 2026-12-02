@@ -301,7 +301,7 @@ export const PointSheet = ({
                 cov={point.cov}
                 failures={failures}
                 label={pointTitle(point)}
-                readGapMs={device === undefined ? undefined : readGapMs(device.pollIntervalMs)}
+                readGapMs={device === undefined ? undefined : readGapMs(point.readIntervalMs ?? device.pollIntervalMs)}
                 startedAt={since}
                 series={history.series.series}
                 unit={point.unit}

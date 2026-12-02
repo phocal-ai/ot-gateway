@@ -94,6 +94,18 @@ describe("Modbus driver over TCP", () => {
     }).pipe(withMetricAttributes({ device: "read-all" }))
   )
 
+  it.live("reads only the blocks of the points named, with their neighbours in a block", () =>
+    Effect.gen(function* () {
+      const { port, control } = yield* startSimulator
+      const driver = yield* makeModbusDriver(deviceOn(port))
+      const readings = yield* driver.readPoints?.(new Set(["setpoint", "alarm"])) ?? Effect.succeed([])
+
+      // setpoint's holding block brings supply-temp; the energy and door blocks are not asked for.
+      expect(readings.map((r) => r.pointId).toSorted()).toEqual(["alarm", "setpoint", "supply-temp"])
+      expect(control.requests).toBe(2)
+    })
+  )
+
   it.live("reads values sent in other byte orders, 64-bit ones included", () =>
     Effect.gen(function* () {
       const { port, bank } = yield* startSimulator
