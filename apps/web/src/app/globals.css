@@ -206,14 +206,14 @@ dialog.detail-dialog::backdrop {
 }
 
 /*
- * A list's table header that sticks below the page's stuck controls (`StickyBar`, `--list-bar`) and keeps the card's
- * top edge while it does: a line above it and rounded corners, with the rows that scroll behind it hidden outside the
- * corners. It sticks a pixel lower than the controls so its top line has room. Before it sticks, the table's clipped
- * container cuts the line and the corners off, and the card's own border shows.
+ * A list's table header that sticks right below the page's stuck controls (`StickyBar`, `--list-bar`) and keeps the
+ * card's top edge while it does: a line along its top and rounded corners, with the rows that scroll behind it hidden
+ * outside the corners. Its table starts on the card's top border (`stickyTableContainer`), so before it sticks the
+ * line and the corners lie exactly over the card's own.
  */
 .sticky-table-head {
   position: sticky;
-  top: calc(var(--list-bar, 0px) + 1px);
+  top: var(--list-bar, 0px);
   z-index: 10;
   --corner: var(--radius-xl);
 }
@@ -223,19 +223,19 @@ dialog.detail-dialog::backdrop {
 .sticky-table-head th {
   background-color: var(--card);
   box-shadow:
-    0 -1px 0 var(--border),
+    inset 0 1px 0 var(--border),
     inset 0 -1px 0 var(--border);
 }
-.sticky-table-head th:first-child,
-.sticky-table-head th:last-child {
-  position: relative;
-}
-/* The corners: a quarter of the card's rounded border on the page's background, over the cell's square corner. */
-.sticky-table-head th:first-child::before,
-.sticky-table-head th:last-child::after {
+/*
+ * The corners: a quarter of the card's rounded border on the page's background, over the header's square corner. On
+ * the header itself (sticky, so it places them), not on its first and last cells: a column hidden on a narrow screen
+ * would take its corner with it. They reach a pixel out, over the card's side border.
+ */
+.sticky-table-head::before,
+.sticky-table-head::after {
   content: "";
   position: absolute;
-  top: -1px;
+  top: 0;
   width: var(--corner);
   height: var(--corner);
   pointer-events: none;
@@ -247,11 +247,11 @@ dialog.detail-dialog::backdrop {
     var(--background) var(--corner)
   );
 }
-.sticky-table-head th:first-child::before {
+.sticky-table-head::before {
   --corner-at: 100% 100%;
   left: -1px;
 }
-.sticky-table-head th:last-child::after {
+.sticky-table-head::after {
   --corner-at: 0% 100%;
   right: -1px;
 }
