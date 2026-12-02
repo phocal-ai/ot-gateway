@@ -34,7 +34,7 @@ import {
   pointTitle
 } from "@/lib/points"
 import { alarmWhen, pointFreshness, readsOnChange } from "@/lib/glance"
-import { failureLabel, type Freshness, freshness, protocolName } from "@/lib/status"
+import { clockTime, failureLabel, type Freshness, freshness, protocolName } from "@/lib/status"
 import { canMorph, withTransition } from "@/lib/transition"
 import { useWindowRows } from "@/lib/virtual"
 
@@ -291,8 +291,8 @@ const PointsList = () => {
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Point</TableHead>
                   <TableHead className="hidden md:table-cell md:w-32 lg:w-40">Device</TableHead>
-                  <TableHead className="w-28 text-right sm:w-36">Value</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell sm:w-24">Read</TableHead>
+                  <TableHead className="w-32 text-right sm:w-36">Value</TableHead>
+                  <TableHead className="hidden text-right sm:table-cell sm:w-32">Read</TableHead>
                   <TableHead className="hidden md:table-cell md:w-40 lg:w-56 xl:w-64">Source</TableHead>
                   <TableHead className="hidden pr-4 lg:table-cell lg:w-40">Publishes</TableHead>
                 </TableRow>
@@ -343,7 +343,10 @@ const PointsList = () => {
                           value={current.value}
                         />
                       </TableCell>
-                      <TableCell className="hidden truncate text-right text-muted-foreground tabular-nums sm:table-cell">
+                      <TableCell
+                        className="hidden truncate text-right text-muted-foreground tabular-nums sm:table-cell"
+                        title={read._tag === "none" ? undefined : clockTime(read.ts, now)}
+                      >
                         <PointRead now={now} short state={read} />
                       </TableCell>
                       <TableCell

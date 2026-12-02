@@ -154,8 +154,8 @@ interface Glance {
 }
 
 /**
- * A device's latest values in one wrapping line: its alarms that are on first, then its first points, each with its
- * name (the id on hover), and how many more the Points tab has. A stale value is dimmed as on the Points tab.
+ * A device's latest values in one wrapping line: its alarm points first, on or off (`glancePoints`), then its first
+ * points, each with its name (the id on hover), and how many more the Points tab has. A stale value is dimmed as on the Points tab.
  */
 const DeviceValues = ({
   device,
@@ -1128,7 +1128,10 @@ const StatusView = () => {
   // as each came, the alarm banner and the devices' values would push the cards down one after the other.
   const laidOut = useFirstLayout(
     status !== undefined,
-    status !== undefined && catalogLoad._tag !== "loading" && (glance?.answered ?? true) && known !== undefined
+    status !== undefined &&
+      // A gateway that stops answering meanwhile: the page shows what it has, and says so, rather than wait.
+      (load._tag === "unreachable" ||
+        (catalogLoad._tag !== "loading" && (glance?.answered ?? true) && known !== undefined))
   )
 
   const openDevice = (device: string) => {

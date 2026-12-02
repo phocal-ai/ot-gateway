@@ -89,7 +89,8 @@ const kindLabels: ReadonlyArray<readonly [TopicKind, string]> = [
 const topicCount = (count: number) => `${formatNumber(count)} ${count === 1 ? "topic" : "topics"}`
 
 const MessagesPage = () => {
-  const status = statusOf(useGateway())
+  const load = useGateway()
+  const status = statusOf(load)
   const [countRange, setCountRange] = useState<MessageRange>(messageRanges[0])
   const { messages: list, failed } = useMessages(countRange, () => status?.now ?? Date.now())
   const [filter, setFilter] = useState<MessageFilter>({ query: "", kind: "all" })
@@ -187,7 +188,11 @@ const MessagesPage = () => {
       <>
         {controls}
         <p className="text-muted-foreground">
-          {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
+          {failed !== undefined
+            ? `The gateway does not answer: ${failed}`
+            : load._tag === "unreachable"
+              ? "The gateway does not answer."
+              : "Loading…"}
         </p>
       </>
     )
@@ -230,7 +235,7 @@ const MessagesPage = () => {
                   <TableHead className="hidden truncate text-right sm:table-cell sm:w-36">
                     Messages{countRange.minutes === undefined ? "" : ` (${countRange.label})`}
                   </TableHead>
-                  <TableHead className="w-24 pr-4 text-right">Sent at</TableHead>
+                  <TableHead className="w-24 pr-4 text-right sm:w-36">Sent at</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody ref={body}>
@@ -287,7 +292,10 @@ const MessagesPage = () => {
                       <TableCell className="hidden text-right tabular-nums sm:table-cell">
                         {formatNumber(message.count)}
                       </TableCell>
-                      <TableCell className="truncate pr-4 text-right text-muted-foreground tabular-nums">
+                      <TableCell
+                        className="truncate pr-4 text-right text-muted-foreground tabular-nums"
+                        title={clockTime(message.at, now)}
+                      >
                         {clockTime(message.at, now)}
                       </TableCell>
                     </TableRow>
