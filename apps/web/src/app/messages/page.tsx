@@ -181,7 +181,8 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
-  if (list === undefined)
+  // Not before the status either: it names the site and building every topic starts with, set apart in each row.
+  if (list === undefined || status === undefined)
     return (
       <>
         {controls}
@@ -215,15 +216,21 @@ const MessagesPage = () => {
               ) : null}
             </div>
           ) : (
-            <Table aria-rowcount={found.length + 1} containerClassName="overflow-clip rounded-xl">
+            <Table
+              aria-rowcount={found.length + 1}
+              // Fixed columns: the payloads and counts change every two seconds, and the rows drawn as the list
+              // scrolls; sized by their content, the columns would change width with them.
+              className="table-fixed"
+              containerClassName="overflow-clip rounded-xl"
+            >
               <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
-                  <TableHead className="pl-4">Topic</TableHead>
-                  <TableHead>Latest payload</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell">
+                  <TableHead className="w-1/2 pl-4 sm:w-2/5">Topic</TableHead>
+                  <TableHead className="truncate">Latest payload</TableHead>
+                  <TableHead className="hidden truncate text-right sm:table-cell sm:w-36">
                     Messages{countRange.minutes === undefined ? "" : ` (${countRange.label})`}
                   </TableHead>
-                  <TableHead className="pr-4 text-right">Sent at</TableHead>
+                  <TableHead className="w-24 pr-4 text-right">Sent at</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody ref={body}>
@@ -244,7 +251,7 @@ const MessagesPage = () => {
                         openRow(message.topic, event.currentTarget.querySelector<HTMLElement>("button"))
                       }}
                     >
-                      <TableCell className="max-w-56 pl-4 sm:max-w-96">
+                      <TableCell className="pl-4">
                         <button
                           aria-haspopup="dialog"
                           aria-label={`Earlier messages on ${message.topic}`}
@@ -271,7 +278,7 @@ const MessagesPage = () => {
                           ) : null}
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-40 sm:max-w-md">
+                      <TableCell>
                         <code className="block truncate font-mono text-xs" title={message.payload}>
                           {message.payload}
                           {message.truncated ? "…" : ""}
@@ -280,7 +287,7 @@ const MessagesPage = () => {
                       <TableCell className="hidden text-right tabular-nums sm:table-cell">
                         {formatNumber(message.count)}
                       </TableCell>
-                      <TableCell className="pr-4 text-right text-muted-foreground tabular-nums">
+                      <TableCell className="truncate pr-4 text-right text-muted-foreground tabular-nums">
                         {clockTime(message.at, now)}
                       </TableCell>
                     </TableRow>

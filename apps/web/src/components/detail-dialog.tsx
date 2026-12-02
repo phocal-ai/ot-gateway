@@ -4,7 +4,8 @@
  * it and shrinks back into it (the caller names the card `detail` for the frame; see `morphFrom`), and without
  * view transitions it fades in by itself. Esc, the ✕ and a click beside it close it (a form's dialog sets
  * `closeOnBackdrop` to false, so a stray click does not drop what was typed). A `header` stays at the top with the
- * title while a long body scrolls under it.
+ * title while a long body scrolls under it. Its top stays put while its body loads or grows (a list that comes, a
+ * form's error), so it grows downwards rather than being centred again and jumping up.
  */
 import { type ReactNode, useLayoutEffect, useRef } from "react"
 import { canMorph, withTransition } from "@/lib/transition"
@@ -45,7 +46,7 @@ export const DetailDialog = ({
   return (
     <dialog
       aria-label={title}
-      className={`detail-dialog ${morph ? "morphing" : ""} m-auto max-h-[85dvh] ${wide ? "w-[min(48rem,calc(100vw-2rem))]" : "w-[min(34rem,calc(100vw-2rem))]"} overflow-y-auto rounded-xl border bg-card p-0 text-card-foreground shadow-2xl outline-none`}
+      className={`detail-dialog ${morph ? "morphing" : ""} mx-auto mt-[7.5dvh] mb-auto max-h-[85dvh] ${wide ? "w-[min(48rem,calc(100vw-2rem))]" : "w-[min(34rem,calc(100vw-2rem))]"} overflow-y-auto rounded-xl border bg-card p-0 text-card-foreground shadow-2xl outline-none`}
       onCancel={(event) => {
         event.preventDefault()
         onClose()

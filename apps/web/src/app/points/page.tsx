@@ -279,6 +279,9 @@ const PointsList = () => {
           ) : (
             <Table
               aria-rowcount={found.length + 1}
+              // Fixed columns: the rows drawn change as the list scrolls or filters, and the values every two seconds;
+              // sized by their content, the columns would change width with them and move the whole table sideways.
+              className="table-fixed"
               // Clipped, not scrolled: the header sticks to the window, and the card's corners stay round.
               containerClassName="overflow-clip rounded-xl"
             >
@@ -287,11 +290,11 @@ const PointsList = () => {
               <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Point</TableHead>
-                  <TableHead className="hidden md:table-cell">Device</TableHead>
-                  <TableHead className="text-right">Value</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
-                  <TableHead className="hidden md:table-cell">Source</TableHead>
-                  <TableHead className="hidden pr-4 lg:table-cell">Publishes</TableHead>
+                  <TableHead className="hidden md:table-cell md:w-32 lg:w-40">Device</TableHead>
+                  <TableHead className="w-28 text-right sm:w-36">Value</TableHead>
+                  <TableHead className="hidden text-right sm:table-cell sm:w-24">Read</TableHead>
+                  <TableHead className="hidden md:table-cell md:w-40 lg:w-56 xl:w-64">Source</TableHead>
+                  <TableHead className="hidden pr-4 lg:table-cell lg:w-40">Publishes</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody ref={body}>
@@ -311,7 +314,7 @@ const PointsList = () => {
                       tabIndex={0}
                       {...onRow(key, index)}
                     >
-                      <TableCell className="max-w-52 pl-4 sm:max-w-72">
+                      <TableCell className="pl-4">
                         <div className="flex items-center gap-2">
                           <HealthDot device={current?.device} now={now} />
                           <span className="truncate" title={pointTitle(point)}>
@@ -327,10 +330,10 @@ const PointsList = () => {
                           {point.brick === undefined ? "" : ` · ${point.brick}`}
                         </p>
                       </TableCell>
-                      <TableCell className="hidden max-w-48 truncate font-mono text-muted-foreground md:table-cell">
+                      <TableCell className="hidden truncate font-mono text-muted-foreground md:table-cell">
                         <span title={point.device}>{point.device}</span>
                       </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
+                      <TableCell className="truncate text-right font-mono tabular-nums">
                         <PointValue
                           alarm={alarmWhen(point)}
                           now={now}
@@ -340,13 +343,19 @@ const PointsList = () => {
                           value={current.value}
                         />
                       </TableCell>
-                      <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
+                      <TableCell className="hidden truncate text-right text-muted-foreground tabular-nums sm:table-cell">
                         <PointRead now={now} short state={read} />
                       </TableCell>
-                      <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">
+                      <TableCell
+                        className="hidden truncate font-mono text-xs text-muted-foreground md:table-cell"
+                        title={point.source}
+                      >
                         {point.source}
                       </TableCell>
-                      <TableCell className="hidden pr-4 text-xs text-muted-foreground lg:table-cell">
+                      <TableCell
+                        className="hidden truncate pr-4 text-xs text-muted-foreground lg:table-cell"
+                        title={point.publish}
+                      >
                         {point.publish}
                       </TableCell>
                     </TableRow>
