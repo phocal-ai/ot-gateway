@@ -46,23 +46,26 @@ export const waveformValue = (point: SimulatedPoint, timeMs: number): number => 
   }
 }
 
+/** The points' values now. */
+const readSimulated = (points: ReadonlyArray<SimulatedPoint>) =>
+  Effect.map(Clock.currentTimeMillis, (now) =>
+    points.map((point): Reading => ({ pointId: point.id, value: waveformValue(point, now), timestamp: now }))
+  )
+
 /** Build a driver for a simulator device. Values follow the configured waveforms. */
-export const makeSimulatorDriver = (device: SimulatorDevice): Driver => ({
-  deviceId: device.id,
-  points: device.points,
-  readAll: Effect.map(Clock.currentTimeMillis, (now) =>
-    device.points.map((point): Reading => ({
-      pointId: point.id,
-      value: waveformValue(point, now),
-      timestamp: now
-    }))
-  ),
-  write: (pointId) =>
-    Effect.fail(
-      new DriverError({
-        device: device.id,
-        reason: "not-implemented",
-        message: `simulated point ${pointId} is read-only`
-      })
-    )
-})
+export const makeSimulatorDriver = (device: SimulatorDevice): Driver => {
+  return {
+    deviceId: device.id,
+    points: device.points,
+    readAll: readSimulated(device.points),
+    readPoints: (pointIds) => readSimulated(device.points.filter((point) => pointIds.has(point.id))),
+    write: (pointId) =>
+      Effect.fail(
+        new DriverError({
+          device: device.id,
+          reason: "not-implemented",
+          message: `simulated point ${pointId} is read-only`
+        })
+      )
+  }
+}

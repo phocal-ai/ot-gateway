@@ -57,7 +57,7 @@ export type PointFreshness =
   | { readonly _tag: "stale"; readonly ts: number }
 
 export const pointFreshness = (
-  point: Pick<PointInfo, "cov">,
+  point: Pick<PointInfo, "cov" | "readIntervalMs">,
   live: LivePoint,
   now: number,
   unreachable: boolean
@@ -69,7 +69,8 @@ export const pointFreshness = (
   if (device === undefined) return { _tag: "fresh", ts }
   const state = freshness(device, now)
   if (state._tag === "failing" || state._tag === "late") return { _tag: "stale", ts }
-  if (state._tag === "starting" || now - ts <= lateAfterMs(device.pollIntervalMs)) return { _tag: "fresh", ts }
+  if (state._tag === "starting" || now - ts <= lateAfterMs(point.readIntervalMs ?? device.pollIntervalMs))
+    return { _tag: "fresh", ts }
   return readsOnChange(point) ? { _tag: "unchanged", ts } : { _tag: "stale", ts }
 }
 

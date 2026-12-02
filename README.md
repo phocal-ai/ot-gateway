@@ -63,7 +63,7 @@ demo-site/building-a/pv-inverter/ac-power {"value":2.88,"min":1.649,"max":4,"avg
 demo-site/building-a/energy-meter/energy {"value":49646,"ts":1793631720005,"unit":"unit:KiloW-HR"}
 ```
 
-Every device is read every 10 seconds, on the clock (:00, :10, :20…). States (the breaker, the compressor) are sent when they change. Measurements are sent on every full minute, the way a building's are usually sent: power and temperatures as that minute's average, minimum and maximum, and the energy counters as their reading at that minute ([publish](docs/configuration.md#publish)). `discover` drafts real devices the same way.
+Every device is read every 10 seconds, on the clock (:00, :10, :20…). States (the breaker, the compressor) are sent when they change. Measurements are sent on every full minute, the way a building's are usually sent: power and temperatures as that minute's average, minimum and maximum, and the energy counters as their reading at that minute, read only then ([publish](docs/configuration.md#publish)). `discover` drafts real devices the same way.
 
 ### 2. Look around
 
