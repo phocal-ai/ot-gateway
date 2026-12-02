@@ -197,6 +197,15 @@ describe("Modbus driver over TCP", () => {
     })
   )
 
+  it.live("does not fail the device when only the blocks due at a tick are refused", () =>
+    Effect.gen(function* () {
+      const { port } = yield* startSimulator
+      const driver = yield* makeModbusDriver(deviceOn(port, [point("nowhere", "input", 900, "uint16"), supplyTemp]))
+      const readings = yield* driver.readPoints?.(new Set(["nowhere"])) ?? Effect.succeed([])
+      expect(readings).toEqual([])
+    })
+  )
+
   it.live("times out on a silent device, then reconnects once it answers again", () =>
     Effect.gen(function* () {
       const { port, control } = yield* startSimulator

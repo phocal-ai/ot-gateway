@@ -130,7 +130,8 @@ export const makeModbusDriverFromClient = (
         readings.push(...blockReadings)
       }
       yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": wanted.length, "ot_gateway.refused": refusals.length })
-      if (wanted.length > 0 && refusals.length === wanted.length) {
+      // Only every block refused is the device refusing: a few blocks due at this tick are counted and logged above.
+      if (wanted.length === blocks.length && wanted.length > 0 && refusals.length === wanted.length) {
         return yield* new DriverError({
           device: device.id,
           reason: "protocol",

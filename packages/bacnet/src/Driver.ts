@@ -1309,7 +1309,8 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
   const toPoll = Effect.fnUntraced(function* (due: ReadonlySet<string> | undefined) {
     const wanted = due === undefined ? points : points.filter((point) => due.has(point.point.id))
     // After a timeout the device may have restarted, so what was pushed may be stale: read it all once.
-    if (cov === undefined || lostCycles > 0) return { polled: wanted, pushed: 0, probes: false }
+    if (lostCycles > 0) return { polled: points, pushed: 0, probes: false }
+    if (cov === undefined) return { polled: wanted, pushed: 0, probes: false }
     const pushed = cov.pushedPointIds(yield* monotonicMillis)
     const polled = wanted.filter((point) => !pushed.has(point.point.id))
     return polled.length === 0
@@ -1352,8 +1353,9 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
           return yield* fail("protocol", `device is busy (${busy.message}); asking again in ${waitSeconds} s`)
         }
       }
-      // A device that answered, even with errors, is alive; with points pushed, its polled ones failing is not the device failing.
-      if (polled.length > 0 && readings.length === 0 && pushed === 0) {
+      // A device that answered, even with errors, is alive; with points pushed, its polled ones failing is not the device
+      // failing, nor are a few points due at this tick (`due`): each counts as refused, the device's others work.
+      if (due === undefined && polled.length > 0 && readings.length === 0 && pushed === 0) {
         const reasons = [...new Set(outcomes.flatMap((outcome) => (outcome._tag === "Failed" ? [outcome.reason] : [])))]
         return yield* fail("protocol", `no point could be read (${reasons.join(", ")})`)
       }

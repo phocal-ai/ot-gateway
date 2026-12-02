@@ -177,8 +177,8 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const covPoints = new Set(ctx.covPoints)
   /**
    * Points read less often than every tick (`readIntervalMs`: a meter sent as its reading once a minute), each with
-   * its interval, and those of them due at a tick that did not deliver them yet: read again at the next tick, so a
-   * failed read on the minute is not a minute without a value.
+   * its interval, and those of them due at a tick that did not deliver them yet: read again at the next tick. Their
+   * window closes without a value then, as any point's does when its device fails; the next one has the retry.
    */
   const sparse = new Map(
     driver.points.flatMap((p) => {
