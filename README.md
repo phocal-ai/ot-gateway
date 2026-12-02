@@ -167,6 +167,8 @@ To try it for a demo or a first use case, with BACnet devices on the network and
 Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
 ```
 
+With the Claude Code plugin, `/ot-gateway:setup-demo` runs this prompt in the current folder and keeps the gateway running with its status page at http://localhost:8080, and `/ot-gateway:teardown-demo` stops it and removes the files it wrote; both prompts are in [plugins/ot-gateway/skills](plugins/ot-gateway/skills).
+
 The guide checks Node, shows the demo, asks about your devices and broker in one round, writes the gateway's folder with `ot-gateway init`, turns BACnet discovery, an EDE file, your points list or Modbus datasheets into the standard points list, and checks it with the CLI. Then it runs the gateway until values flow and, on request, starts it for good. It never makes a point writable unless you ask, and keeps the broker password out of the config and out of the chat. In a checkout of this repository, Claude Code has it as `/setup`.
 
 To have your agent reach for the CLI on its own, add one line to its instructions (`AGENTS.md`, `CLAUDE.md`):

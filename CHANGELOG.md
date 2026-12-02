@@ -4,6 +4,11 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.1 (2026-12-02)
+
+- `simulate bacnet`'s setpoint moves on its own, 21, 22 and 20 °C in turn every 7 minutes, so its change of value shows in a demo; a written setpoint holds for 15 minutes before the schedule takes over again.
+- Claude Code plugin: /ot-gateway:setup-demo runs the demo prompt in the current folder and keeps the gateway running with the status page link; /ot-gateway:teardown-demo stops it and, after a yes, removes the files it made.
+
 ## v0.24.0 (2026-12-02)
 
 - **Setpoints on change.** `discover`, `discover --points-list`, `init` and the status page's Find BACnet devices draft analog values (setpoints) `change`, by change of value, instead of `sample` once a minute: someone sets them, rarely, and the broker has a new one within a second. Analog outputs, which a control loop moves all the time, and counters stay `sample` once a minute, whatever their object type. Discovery now knows litres, gallons, ft³, J, BTU, therms and ton-hours, and sends them as counters. Points already in a config keep what they have.

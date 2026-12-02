@@ -71,7 +71,35 @@ describe("the agent packages", () => {
     expect(skill.split("\n").length).toBeLessThan(25)
   })
 
-  it.each([".claude/skills/setup", "plugins/ot-gateway/skills/setup"])("%s is an Agent Skill", (folder) => {
+  it("the plugin's setup-demo skill is the setup guide with a demo's answers, and points at teardown-demo", () => {
+    const skill = read("plugins/ot-gateway/skills/setup-demo/SKILL.md")
+    expect(skill).toContain("`setup_guide`")
+    expect(skill).toContain("npx -y ot-gateway guide setup")
+    expect(skill).toContain("mqtt://localhost:1883")
+    expect(skill).toContain("teardown-demo")
+    expect(skill).toContain(".ot-gateway-demo.json")
+    expect(skill.split("\n").length).toBeLessThan(30)
+  })
+
+  it("the plugin's teardown-demo skill stops the gateway with the server's tools before it removes a file", () => {
+    const skill = read("plugins/ot-gateway/skills/teardown-demo/SKILL.md")
+    const tools = mcpTools.map((tool) => tool.name)
+    expect(skill).toContain(".ot-gateway-demo.json")
+    expect(skill).toContain("Never `otg down`")
+    for (const tool of ["stop", "status"]) {
+      expect(skill).toContain(`the \`${tool}\` tool`)
+      expect(tools).toContain(tool)
+    }
+    expect(skill).toContain("setup-demo")
+    expect(skill.split("\n").length).toBeLessThan(30)
+  })
+
+  it.each([
+    ".claude/skills/setup",
+    "plugins/ot-gateway/skills/setup",
+    "plugins/ot-gateway/skills/setup-demo",
+    "plugins/ot-gateway/skills/teardown-demo"
+  ])("%s is an Agent Skill", (folder) => {
     const fields = frontmatterOf(read(join(folder, "SKILL.md")))
     const name = fields.get("name") ?? ""
     expect(name).toBe(folder.split("/").at(-1))
