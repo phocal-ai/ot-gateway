@@ -2,7 +2,8 @@
 /**
  * A card's details in a dialog over the page. Opened by a view transition, it grows out of the card that opened
  * it and shrinks back into it (the caller names the card `detail` for the frame; see `morphFrom`), and without
- * view transitions it fades in by itself. Esc, the ✕ and a click beside it close it.
+ * view transitions it fades in by itself. Esc, the ✕ and a click beside it close it (a form's dialog sets
+ * `closeOnBackdrop` to false, so a stray click does not drop what was typed).
  */
 import { type ReactNode, useLayoutEffect, useRef } from "react"
 import { canMorph, withTransition } from "@/lib/transition"
@@ -15,6 +16,7 @@ export const DetailDialog = ({
   morph,
   wide = false,
   onClose,
+  closeOnBackdrop = true,
   children
 }: {
   readonly title: string
@@ -23,6 +25,8 @@ export const DetailDialog = ({
   /** Opened by a view transition, which animates it; otherwise it animates by itself. */
   readonly morph: boolean
   readonly onClose: () => void
+  /** A click beside the dialog closes it; true by default. */
+  readonly closeOnBackdrop?: boolean
   readonly children: ReactNode
 }) => {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -42,8 +46,19 @@ export const DetailDialog = ({
         event.preventDefault()
         onClose()
       }}
+      onClose={() => {
+        // Closed by the browser while still shown here (a second Esc is not cancelable in Chromium): tell the
+        // caller, and open again if it keeps the dialog (a form while it saves), so the page never goes inert. The
+        // close of an unmount (the ref is gone by then) is no news.
+        if (dialog.current === null) return
+        onClose()
+        requestAnimationFrame(() => {
+          const element = dialog.current
+          if (element !== null && element.isConnected && !element.open) element.showModal()
+        })
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (closeOnBackdrop && event.target === event.currentTarget) onClose()
       }}
       ref={dialog}
       style={{ viewTransitionName: NAME }}
