@@ -4,7 +4,7 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
-## Unreleased
+## v0.23.0 (2026-12-02)
 
 - **Measurements on an interval, events by change of value.** `discover`, `discover --points-list`, `init` and the status page's Find BACnet devices draft every device read every 10 s, and each point by what it is: on and off, alarms and modes (binary and multi-state objects) `change`; temperatures, power and other analog inputs `aggregate` once a minute; counters (energy, m³, run hours), analog values and outputs `sample` once a minute. Discovery now knows MWh and m³. The setup guide recommends the same.
 - **Change of value only for points that send on change.** A BACnet point that publishes on a timer (`sample` with `intervalMs`, or `aggregate`) is no longer subscribed to by COV: it is read every `pollIntervalMs`, so its window holds a read on every tick. A setup with `cov` on and such points notices this: they are polled now, their `$meta` no longer says `"cov": true`, and an aggregate's `count` is the reads of the window instead of the notifications.
