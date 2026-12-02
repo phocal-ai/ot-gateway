@@ -5,15 +5,17 @@
  * subscribed to `site/building/#` receives it. Polls `/api/messages` every two seconds while open (the Status page
  * does not ask for it); the gateway keeps at most 2,000 topics. Search and a kind filter narrow the list, and only
  * the rows on screen are drawn. The Messages column counts since the gateway started, or over the last 15 or 60
- * minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). Read-only.
+ * minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). A row opens the topic's earlier
+ * messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
  */
-import type { Messages } from "@ot-gateway/api"
+import type { Messages, MessageStatus } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { POLL_MS, statusOf } from "@/components/live"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { TopicMessagesDialog } from "@/components/topic-messages"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
@@ -90,6 +92,10 @@ const MessagesPage = () => {
   const [countRange, setCountRange] = useState<MessageRange>(messageRanges[0])
   const { messages: list, failed } = useMessages(countRange, () => status?.now ?? Date.now())
   const [filter, setFilter] = useState<MessageFilter>({ query: "", kind: "all" })
+  /** The row whose dialog is open, as it was when opened. */
+  const [opened, setOpened] = useState<MessageStatus | undefined>(undefined)
+  /** The button that opened the dialog, focused again when it closes. */
+  const opener = useRef<HTMLElement | null>(null)
   const filtered = filter.query !== "" || filter.kind !== "all"
   const all = list?.messages ?? []
   const found = useMemo(() => all.filter((message) => matchesMessage(message, filter)), [all, filter])
@@ -107,6 +113,18 @@ const MessagesPage = () => {
 
   const prefix = status === undefined ? "" : `${status.site}/${status.building}/`
   const now = status?.now ?? Date.now()
+  // The row as the latest answer has it, or as it was opened while its topic is out of the list (a search).
+  const openMessage =
+    opened === undefined ? undefined : (all.find((message) => message.topic === opened.topic) ?? opened)
+  const openRow = (message: MessageStatus, button: HTMLElement | null) => {
+    opener.current = button
+    setOpened(message)
+  }
+  const closeRow = () => {
+    setOpened(undefined)
+    // The row may have scrolled out of the drawn ones; then focus stays where the dialog left it.
+    if (opener.current?.isConnected === true) opener.current.focus({ preventScroll: true })
+  }
 
   if (list === undefined)
     return (
@@ -214,12 +232,28 @@ const MessagesPage = () => {
                   const kind = topicKind(message.topic)
                   const relative = message.topic.startsWith(prefix) ? message.topic.slice(prefix.length) : message.topic
                   return (
-                    <TableRow aria-rowindex={index + 2} className="h-14" data-row={index} key={message.topic}>
+                    <TableRow
+                      aria-rowindex={index + 2}
+                      className="h-14 cursor-pointer"
+                      data-row={index}
+                      key={message.topic}
+                      onClick={(event) => openRow(message, event.currentTarget.querySelector<HTMLElement>("button"))}
+                    >
                       <TableCell className="max-w-56 pl-4 sm:max-w-96">
-                        <p className="truncate font-mono text-xs" title={message.topic}>
+                        <button
+                          aria-haspopup="dialog"
+                          aria-label={`Earlier messages on ${message.topic}`}
+                          className="block max-w-full truncate rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            openRow(message, event.currentTarget)
+                          }}
+                          title={`${message.topic}: show earlier messages`}
+                          type="button"
+                        >
                           <span className="text-muted-foreground">{prefix}</span>
                           {relative}
-                        </p>
+                        </button>
                         <div className="mt-1 flex gap-1">
                           <Badge variant={kindBadge[kind]}>{kind}</Badge>
                           {message.retained ? (
@@ -257,6 +291,16 @@ const MessagesPage = () => {
       </Card>
       {found.length === 0 ? null : <p className="text-sm text-muted-foreground">{totalsNote(found, status?.buffer)}</p>}
       <p className="text-sm text-muted-foreground">{countsNote(list, status?.since)}</p>
+      {openMessage === undefined ? null : (
+        <TopicMessagesDialog
+          message={openMessage}
+          minutes={countRange.minutes}
+          now={now}
+          onClose={closeRow}
+          prefix={prefix}
+          since={list.window?.from}
+        />
+      )}
       {list.droppedTopics > 0 ? (
         <p className="text-sm text-muted-foreground">
           {formatNumber(list.droppedTopics)} more topics are not shown, and search does not find them: the gateway keeps

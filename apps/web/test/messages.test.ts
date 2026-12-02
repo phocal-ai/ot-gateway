@@ -1,6 +1,14 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { MessageStatus } from "@ot-gateway/api"
-import { countKinds, countsNote, matchesMessage, messageRanges, totalsNote, windowSince } from "../src/lib/messages.ts"
+import {
+  countKinds,
+  countsNote,
+  matchesMessage,
+  messageRanges,
+  topicHistoryNote,
+  totalsNote,
+  windowSince
+} from "../src/lib/messages.ts"
 
 const counted = (topic: string, count: number, delivered: number, notSent = 0): MessageStatus => ({
   topic,
@@ -106,5 +114,16 @@ describe("countKinds", () => {
     expect(counts.get("metadata")).toBe(1)
     expect(counts.get("health")).toBe(1)
     expect(counts.has("command result")).toBe(false)
+  })
+})
+
+describe("topicHistoryNote", () => {
+  it("says how many of the row's messages are shown, and why earlier ones are missing", () => {
+    expect(topicHistoryNote(14, 14, 100, undefined)).toBe("All 14 messages since the gateway started, newest first.")
+    expect(topicHistoryNote(1, 1, 100, 15)).toBe("The only message in the last 15 minutes, newest first.")
+    expect(topicHistoryNote(100, 1_248, 100, undefined)).toBe(
+      "The last 100 of 1,248 messages since the gateway started, newest first: the gateway keeps the last 100 per topic."
+    )
+    expect(topicHistoryNote(0, 3, 100, 60)).toBe("No message kept in the last 60 minutes.")
   })
 })

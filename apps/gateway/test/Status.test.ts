@@ -434,6 +434,29 @@ describe("status", () => {
     })
   )
 
+  it.effect("keeps a topic's earlier messages, newest first, and forgets them when the topic is cleared", () =>
+    Effect.gen(function* () {
+      const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
+      state.recordPublish("s/b/meter/power", '{"value":1,"ts":10}', { retained: false, at: 10 })
+      state.recordPublish("s/b/meter/power", '{"value":2,"ts":20}', { retained: false, at: 20 })
+      // Another site's topic is not the gateway's and is not kept.
+      state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 30 })
+      expect(yield* state.topicMessages("s/b/meter/power")).toEqual({
+        topic: "s/b/meter/power",
+        messages: [
+          { payload: '{"value":2,"ts":20}', truncated: false, at: 20 },
+          { payload: '{"value":1,"ts":10}', truncated: false, at: 10 }
+        ],
+        kept: 100
+      })
+      expect((yield* state.topicMessages("s/b/meter/power", 15)).messages.map((message) => message.at)).toEqual([20])
+      expect((yield* state.topicMessages("other/site/meter/power")).messages).toEqual([])
+      state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
+      state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
+      expect((yield* state.topicMessages("s/b/meter/old/$meta")).messages).toEqual([])
+    })
+  )
+
   it.effect("forgets a topic cleared with an empty retained message", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
