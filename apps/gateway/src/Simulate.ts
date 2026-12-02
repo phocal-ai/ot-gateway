@@ -46,7 +46,7 @@ export const HEATING_POWER_KW = 2
 /** Where the heating's energy counter starts, in kWh: a meter that has run for a while. */
 export const START_ENERGY_KWH = 1250
 
-/** The heating's energy counter `seconds` later, in kWh (shown to the Wh, as a meter's register shows it). */
+/** The heating's energy counter `seconds` later, in kWh. */
 export const stepEnergy = (energyKWh: number, heating: boolean, seconds: number): number =>
   heating ? energyKWh + (HEATING_POWER_KW * seconds) / 3600 : energyKWh
 
@@ -110,7 +110,10 @@ export const roomSetpoint = (device: SimulatedDevice): number => {
   return value?.type === "real" ? value.value : START_SETPOINT
 }
 
-/** Put `state` and the energy counter into the device's objects (subscribers hear of each change). */
+/**
+ * Put `state` and the energy counter into the device's objects (subscribers hear of each change), the counter to the
+ * Wh, as a meter's register shows it.
+ */
 export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: number) => {
   setPresentValue(device, ROOM_OBJECTS.temperature, { type: "real", value: state.temperature })
   setPresentValue(device, ROOM_OBJECTS.heating, { type: "enumerated", value: state.heating ? 1 : 0 })

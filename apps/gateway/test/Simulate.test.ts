@@ -55,7 +55,7 @@ const options: SimulateOptions = { instance: 1001, listen: "0.0.0.0", port: 47_8
 const lans = [{ name: "eth0", address: "192.168.1.20" }]
 
 describe("startBanner", () => {
-  it("names the device, its three objects, this machine's address and the command that finds it", () => {
+  it("names the device, its five objects, this machine's address and the command that finds it", () => {
     const lines = startBanner(options, lans).join("\n")
     expect(lines).toContain('device 1001 "Demo room" on UDP 0.0.0.0:47808, 5 objects')
     expect(lines).toContain("analog-value 1   Temperature setpoint")

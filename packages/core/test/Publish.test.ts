@@ -229,6 +229,29 @@ describe("runDevice publish modes", () => {
     })
   )
 
+  it.effect("does not hold a window longer than half of it for a slow read on its tick", () =>
+    Effect.gen(function* () {
+      let calls = 0
+      const base = reading([1, 2, 3])
+      // Every read after the first takes 8 s.
+      const driver: Driver = {
+        ...base,
+        readAll: Effect.suspend(() => (calls++ === 0 ? base.readAll : Effect.andThen(Effect.sleep(8000), base.readAll)))
+      }
+      const { values } = yield* run(
+        { pollIntervalMs: 10_000, publish: { mode: "sample", intervalMs: 10_000 } },
+        driver,
+        26_000
+      )
+      // The window closing at 10 s waits until 15 s and sends the read from 0 s; the read started at 10 s, done at
+      // 18 s, goes out with the window at 20 s.
+      expect(values.map((v) => [v.value, v.ts])).toEqual([
+        [1, 0],
+        [2, 18_000]
+      ])
+    })
+  )
+
   it.effect("sends a clock-aligned aggregate per window in aggregate mode", () =>
     Effect.gen(function* () {
       const { values } = yield* run(

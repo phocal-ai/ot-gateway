@@ -367,7 +367,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         return nothing
       }
       case "aggregate": {
-        const atMono = yield* monotonicMillis
+        // A polled value counts from its cycle's start, the tick it was read on, so the read's latency is not
+        // credited to the value before it (nor, on a closing tick, to the window it closes).
+        const atMono = polledSince === undefined ? yield* monotonicMillis : Number(polledSince / 1_000_000n)
         windows.set(point.id, addReading(windows.get(point.id) ?? openWindow(atMono), value, atMono, reading.timestamp))
         return nothing
       }
@@ -444,8 +446,8 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * to it (a broker that is down would make each wait for the publish timeout), and the failure is reported once,
    * after the loop. A sample point whose latest value was not sent keeps it fresh, so the next boundary offers it.
    */
-  const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number) {
-    const atMono = yield* monotonicMillis
+  /** Closes the `intervalMs` windows labelled to `endMs`, at `atMono`, the monotonic instant of their closing tick. */
+  const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number, atMono: number) {
     let failed: PublishError | undefined
     for (const point of driver.points) {
       const policy = policyOf(point.id)
@@ -621,14 +623,19 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   }).pipe(Effect.forever)
 
   /**
-   * A window that closes on a read's tick waits for that read (a cycle ends within its deadline), so the value read
-   * at hh:mm:00 is the one a minute's window ends with: the meter reading at the full minute, not the one before.
+   * A window that closes on a read's tick waits for that read, so the value read at hh:mm:00 is the one a minute's
+   * window ends with: the meter reading at the full minute, not the one before. It waits half the window at most
+   * (or the cycle's deadline, if shorter), so a slow device cannot hold the next window's close: the window then
+   * closes without that read, which goes into the next one. A cycle that slow shows in the poll duration metric, and
+   * one that hangs fails the device with `cycle-timeout`.
    */
-  const readOnTick = (endMs: number) => {
+  const readOnTick = (endMs: number, intervalMs: number) => {
     const pending = nextRead
     return pending === undefined || pending.at !== endMs
       ? Effect.void
-      : Deferred.await(pending.done).pipe(Effect.timeoutOrElse({ duration: deadlineMs, orElse: () => Effect.void }))
+      : Deferred.await(pending.done).pipe(
+          Effect.timeoutOrElse({ duration: Math.min(deadlineMs, intervalMs / 2), orElse: () => Effect.void })
+        )
   }
   // A broker outage fails every pushed value: each is counted, and logged only if publishing was not failing yet.
   const pushLost = (message: string, annotations: Record<string, unknown>) =>
@@ -675,8 +682,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       const endMs = windowEnd(Math.max(now, closedUpTo), intervalMs)
       closedUpTo = endMs
       yield* Effect.sleep(endMs - now)
-      yield* readOnTick(endMs)
-      yield* handling.withPermit(closeWindows(intervalMs, endMs)).pipe(
+      const tickMono = yield* monotonicMillis
+      yield* readOnTick(endMs, intervalMs)
+      yield* handling.withPermit(closeWindows(intervalMs, endMs, tickMono)).pipe(
         deadline("publish-window"),
         Effect.catchTags({
           PublishError: (error) => pushLost("publishing a window failed", { topic: error.topic, error: error.message }),
