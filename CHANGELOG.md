@@ -4,6 +4,13 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.22.0 (2026-12-02)
+
+- **Reads on the clock.** Every device, whatever its protocol, is read on clock ticks counted in UTC from midnight, as cron runs: every 5 s at :00, :05, :10, every minute at hh:mm:00, after one read at start. A publish window that closes on a tick waits for that tick's read, so a minute's `sample` is the value read on the full minute and an aggregate's `last` is that read. An existing setup reads at the same rate as before, only on different instants; choose a `pollIntervalMs` that divides a day ([configuration](docs/configuration.md#reads-on-the-clock)).
+- **A topic's earlier messages.** The gateway keeps the last messages per topic in memory (100 each, up to 200 topics, payloads cut to 1,000 characters) and serves them on `/api/messages/topic`. A row on the status page's Messages tab opens them, newest first, with each one's time and the gap to the one before.
+- **Settings in a dialog.** Edit on the status page's Gateway and Broker cards opens the form in a dialog, so the cards never move. The Status page and BACnet/IP cards are gone from the Settings tab; the BACnet/IP form still opens from Find BACnet devices.
+- `simulate bacnet` gains a heating power and an energy counter, and [Try BACnet](docs/try-bacnet.md) publishes them the way a meter is. The demo reads every device every 5 s and sends meters once a minute.
+
 ## v0.21.1 (2026-12-01)
 
 - **Discovery over a direct cable on macOS.** `discover` and `doctor network` send each network's Who-Is from that network's own address. Sent from the BACnet port, a Who-Is to a link-local broadcast left macOS with the Wi-Fi's address, so a device on the cable answered there or not at all.
