@@ -125,7 +125,7 @@ demo-room/heating-energy        1250.4 kWh
 5 points of 1 device read in 42 ms
 ```
 
-`read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
+The setpoint may read 22 or 20 instead, depending on where its schedule is. `read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
 
 ## 4. Run it
 

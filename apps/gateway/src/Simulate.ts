@@ -10,7 +10,7 @@
  *
  * so a written setpoint shows within seconds: the heating switches and the temperature follows. Left alone, the
  * heating switches on and off every few minutes around the setpoint, an event sent by change of value, and the
- * setpoint itself moves between 20, 21 and 22 °C every 7 minutes (`SETPOINT_PROGRAM`), another one. Power and
+ * setpoint itself moves through 21, 22 and 20 °C in turn every 7 minutes (`SETPOINT_PROGRAM`), another one. Power and
  * energy are there to try what a meter's points want: the power as a minute's average, the counter as its reading
  * once a minute. It answers Who-Is,
  * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
@@ -196,7 +196,7 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
   return [
     `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
     `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
-    `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min`,
+    `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
     `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
     `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
     `  analog-input 3   Heating energy         kWh, a meter's counter`,
@@ -262,10 +262,14 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
     const now = yield* monotonicMillis
     const seconds = Math.min(MAX_STEP_SECONDS, Math.max(0, (now - last) / 1000))
     last = now
-    const writes = takeWrites(device)
-    for (const line of writes) yield* Console.log(line)
     // A written setpoint holds a while; otherwise the schedule moves on.
-    if (writes.some((line) => line.includes(ROOM_OBJECTS.setpoint.name))) setpointUntil = now + WRITTEN_HOLD_MS
+    const setpointWritten = device.writes.some(
+      (write) =>
+        write.object.objectType === ObjectType[ROOM_OBJECTS.setpoint.objectType] &&
+        write.object.instance === ROOM_OBJECTS.setpoint.instance
+    )
+    if (setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
+    for (const line of takeWrites(device)) yield* Console.log(line)
     if (now >= setpointUntil) {
       const setpoint = nextScheduledSetpoint(roomSetpoint(device))
       setPresentValue(device, ROOM_OBJECTS.setpoint, { type: "real", value: setpoint })
