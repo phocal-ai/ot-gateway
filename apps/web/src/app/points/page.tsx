@@ -20,7 +20,15 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { StickyBar } from "@/components/sticky-bar"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  stickyTableContainer,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
   devicesById,
@@ -277,14 +285,10 @@ const PointsList = () => {
               ) : null}
             </div>
           ) : (
-            <Table
-              aria-rowcount={found.length + 1}
-              // Clipped, not scrolled: the header sticks to the window, and the card's corners stay round.
-              containerClassName="overflow-clip rounded-xl"
-            >
-              {/* Sticks right below the search and filters, so a long list keeps its column names; its line is a
-                  shadow, as a table border would scroll away under it. */}
-              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+            <Table aria-rowcount={found.length + 1} containerClassName={stickyTableContainer}>
+              {/* Sticks right below the search and filters, so a long list keeps its column names, with the card's
+                  rounded top edge (`.sticky-table-head` in globals.css). */}
+              <TableHeader className="sticky-table-head">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Point</TableHead>
                   <TableHead className="hidden md:table-cell">Device</TableHead>
