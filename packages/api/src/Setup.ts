@@ -179,8 +179,8 @@ export const DiscoveredObject = Schema.Struct({
   /** Its present value, when it was read. */
   value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
   /**
-   * How the point would go out, as discover drafts it: a state or a setpoint (a value or output) on change, a
-   * measurement once a minute (`aggregate` for an input, `sample` for a counter), `intervalMs` with it.
+   * How the point would go out, as discover drafts it: a state or a setpoint (an analog value) on change, a
+   * measurement once a minute (`aggregate` for an input, `sample` for a counter or an output), `intervalMs` with it.
    */
   publish: Schema.optionalKey(
     Schema.Struct({
