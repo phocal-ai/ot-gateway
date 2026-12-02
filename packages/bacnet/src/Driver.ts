@@ -22,8 +22,8 @@
  *   after several the device is looked up again, in case it moved.
  * - **Change of value** (`cov`, on by default): every object with a
  *   present-value point that does not publish on a timer (a measurement
- *   sent as a window or once per interval is read on every tick) gets an unconfirmed COV subscription (clause 13.14),
- *   renewed before it runs out. While its notifications arrive, the polling
+ *   sent as a window or once per interval is read on every tick) gets an
+ *   unconfirmed COV subscription (clause 13.14), renewed before it runs out. While its notifications arrive, the polling
  *   cycle skips the object's present-value points; an object the device
  *   refuses, or that goes quiet, is polled again. When every point is pushed,
  *   the cycle reads one only to see that the device still answers, and does

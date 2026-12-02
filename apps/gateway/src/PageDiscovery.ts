@@ -309,12 +309,14 @@ export const makePageDiscovery = (deps: {
         id: point.id,
         ...(point.unit === undefined ? {} : { unit: point.unit }),
         ...(typeof value === "number" || typeof value === "boolean" ? { value } : {}),
-        publish:
-          point.publish.mode === "change"
-            ? { mode: "change" }
-            : point.publish.intervalMs === undefined
-              ? { mode: point.publish.mode }
-              : { mode: point.publish.mode, intervalMs: point.publish.intervalMs },
+        ...(point.publish === undefined
+          ? {}
+          : {
+              publish:
+                point.publish.mode === "change" || point.publish.intervalMs === undefined
+                  ? { mode: point.publish.mode }
+                  : { mode: point.publish.mode, intervalMs: point.publish.intervalMs }
+            }),
         configured: has(point.objectType, point.instance)
       }
     })

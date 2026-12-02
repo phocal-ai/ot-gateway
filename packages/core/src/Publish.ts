@@ -79,8 +79,8 @@ export const windowIntervalMs = (publish: Publish): number | undefined =>
 /**
  * Whether a point takes its values by BACnet change of value when its device subscribes (`cov`): a point that
  * publishes on a timer (`sample` with an interval, `aggregate`) is read on every tick instead, so its window holds
- * a read every `pollIntervalMs` whatever the device notifies. Change of value is for events: states, alarms,
- * setpoints, and points sent on every read.
+ * a read every `pollIntervalMs` whatever the device notifies. Change of value is for events (states, alarms,
+ * modes) and for points sent on every read.
  */
 export const takesChangeOfValue = (device: Publish | undefined, point: Parameters<typeof publishOf>[1]): boolean =>
   windowIntervalMs(publishOf(device, point)) === undefined

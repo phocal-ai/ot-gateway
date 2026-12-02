@@ -20,7 +20,7 @@ import {
   parseDeviceAddress,
   serveSimulatedDevice
 } from "@ot-gateway/bacnet"
-import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
+import { type BacnetDevice, makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber, FileSystem, Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { TestClock, TestConsole } from "effect/testing"
@@ -85,6 +85,23 @@ describe("printable", () => {
     expect(printable("x".repeat(500))).toHaveLength(120)
   })
 })
+
+/** Device 2001 as the config has it, with `device`'s keys. */
+const configuredAhu = (device: object) =>
+  Effect.map(
+    parseConfig(
+      JSON.stringify({
+        site: "s",
+        building: "b",
+        mqtt: { url: "mqtt://broker" },
+        devices: [{ protocol: "bacnet-ip", id: "ahu", deviceInstance: 2001, points: [fan], ...device }]
+      })
+    ),
+    (config) => {
+      const [ahu] = config.devices
+      return ahu?.protocol === "bacnet-ip" ? ahu : undefined
+    }
+  )
 
 describe("draftDevices", () => {
   it("keeps ids unique, falls back to type and instance, and gives addresses only on this network", () => {
@@ -163,6 +180,26 @@ describe("draftDevices", () => {
       { protocol: "bacnet-ip", id: "device-3001", deviceInstance: 3001, pollIntervalMs: 10_000, points: [] }
     ])
   })
+
+  it.effect("sends new points of a device in the config as its others when it says how or is read slowly", () =>
+    Effect.gen(function* () {
+      const objects = [{ objectType: "analog-input" as const, instance: 1, name: "Supply" }]
+      const draftFor = (device: BacnetDevice | undefined) => {
+        const input = found(2001, "10.0.0.5", { name: "AHU", listed: 1, objects })
+        const [draft] = draftDevices([device === undefined ? input : { ...input, configured: device }])
+        return draft
+      }
+      // Read every 5 s, sent on every read: the point is drafted like any other, and the device keeps its interval.
+      const plain = draftFor(yield* configuredAhu({}))
+      expect(plain?.pollIntervalMs).toBeUndefined()
+      expect(plain?.points[0]?.publish).toEqual({ mode: "aggregate", intervalMs: 60_000 })
+      // A device that says how its points go out, or is read less often than a drafted window: as its others.
+      const fifteen = yield* configuredAhu({ publish: { mode: "aggregate", intervalMs: 900_000 } })
+      expect(draftFor(fifteen)?.points[0]?.publish).toBeUndefined()
+      const slow = yield* configuredAhu({ pollIntervalMs: 300_000 })
+      expect(draftFor(slow)?.points[0]?.publish).toBeUndefined()
+    })
+  )
 
   it("leaves the address out for a device that more than one address answered for", () => {
     const [draft] = draftDevices([

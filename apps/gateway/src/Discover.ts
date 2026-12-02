@@ -58,7 +58,7 @@ import {
   whoIsNetworks
 } from "./Networks.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
-import { DRAFT_POLL_INTERVAL_MS, draftPublishFor } from "./PublishDefaults.ts"
+import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS, draftPublishFor } from "./PublishDefaults.ts"
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
 
@@ -163,6 +163,11 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
     const address = configured === undefined ? addressOf(device) : configured.address
     const pointIds = new Set(configured?.points.map((point) => point.id))
     const objects = configured === undefined ? described.objects : notConfigured(configured, described.objects)
+    // New points of a device in the config are sent as its others are when it says how (its `publish`), or when it is
+    // read less often than a drafted window, which may not be shorter than its interval.
+    const drafted =
+      configured === undefined ||
+      (configured.publish === undefined && configured.pollIntervalMs <= DRAFT_PUBLISH_INTERVAL_MS)
     return {
       protocol: "bacnet-ip" as const,
       id,
@@ -176,7 +181,7 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
           id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
           name: object.name === "" ? fallback : withoutDeviceName(object.name, described.name || id),
           ...(object.unit === undefined ? {} : { unit: object.unit }),
-          publish: draftPublishFor(object.objectType, object.unit),
+          ...(drafted ? { publish: draftPublishFor(object.objectType, object.unit) } : {}),
           objectType: object.objectType,
           instance: object.instance
         }
@@ -1043,8 +1048,8 @@ export const draftRows = (drafts: ReadonlyArray<Draft>) =>
       pointColumn(point),
       point.unit ?? "",
       draft.pollIntervalMs === undefined ? "" : String(draft.pollIntervalMs / 1000),
-      point.publish.mode,
-      point.publish.mode === "change" || point.publish.intervalMs === undefined
+      point.publish?.mode ?? "",
+      point.publish === undefined || point.publish.mode === "change" || point.publish.intervalMs === undefined
         ? ""
         : String(point.publish.intervalMs / 1000),
       String(draft.deviceInstance),

@@ -31,6 +31,10 @@ const heatPump = (name = "heat-pump", objects: DescribedDevice["objects"] = []) 
     ])
   )
 
+/** A hand-written list with one row of heat pump 2001, read every `interval` seconds. */
+const listed = (interval: string) =>
+  `device,point,interval_s,device_instance,object_type,object_instance\nHeat Pump,Vorlauf,${interval},2001,analog-input,1\n`
+
 const append = (text: string, rows: ReadonlyArray<ReadonlyArray<string>>) =>
   Result.getOrThrow(appendToPointsList(text, draftColumns, rows))
 
@@ -102,9 +106,26 @@ describe("appendToPointsList", () => {
     const result = append(byHand, heatPump())
     expect(result).toMatchObject({ added: 1, skipped: 1 })
     expect(result.text.split("\n")[2]).toBe(
-      "Heat Pump,Compressor running,2001,binary-input,1,,10,change,,127.0.0.1:47809"
+      "Heat Pump,Compressor running,2001,binary-input,1,,,change,,127.0.0.1:47809"
     )
   })
+
+  it("reads a device's new objects at the list's interval for it, so import takes the device's rows together", () =>
+    Effect.gen(function* () {
+      const thirty = append(listed("30"), heatPump())
+      expect(thirty.text.split("\n")[2]).toBe(
+        "Heat Pump,Compressor running,30,2001,binary-input,1,,change,,127.0.0.1:47809"
+      )
+      expect((yield* devicesFromPointsList(thirty.text))[0]?.pollIntervalMs).toBe(30_000)
+      // Read every 5 minutes: a drafted minute's window would be shorter, so the row is sent as its device is.
+      const slow = append(
+        listed("300"),
+        heatPump("heat-pump", [{ objectType: "analog-input", instance: 2, name: "Return", unit: "unit:DEG_C" }])
+      )
+      expect(slow.text.split("\n")[2]).toBe("Heat Pump,Return,300,2001,analog-input,2,unit:DEG_C,,,127.0.0.1:47809")
+      const [device] = yield* devicesFromPointsList(slow.text)
+      expect(device?.points.map((point) => point.publish)).toEqual([undefined, undefined])
+    }).pipe(Effect.runSync))
 
   it("renames a discovered device whose name the list gives another device, so import keeps them apart", () =>
     Effect.gen(function* () {

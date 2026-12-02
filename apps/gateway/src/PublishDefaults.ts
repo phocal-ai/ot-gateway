@@ -6,8 +6,8 @@
  * - **Measurements** (analog objects: temperatures, power, flow) are read every `DRAFT_POLL_INTERVAL_MS`, on the
  *   clock, and sent once per `DRAFT_PUBLISH_INTERVAL_MS`: an input as the minute's aggregate (average, minimum,
  *   maximum, last), a value or output (a setpoint, a command) as its value at the minute.
- * - **Counters** (energy in Wh, kWh, MWh) are sent as their reading at the minute, never averaged: a meter's reading
- *   is what a consumer subtracts.
+ * - **Counters** (energy in Wh, kWh, MWh or J, volume in m³, run hours) are sent as their reading at the minute,
+ *   never averaged: a meter's reading is what a consumer subtracts.
  *
  * A point that publishes on a timer is not subscribed to by change of value (`takesChangeOfValue` in core), so its
  * window holds a read on every tick.
@@ -20,10 +20,27 @@ export const DRAFT_POLL_INTERVAL_MS = 10_000
 /** How often a drafted measurement is sent: once a minute, on the minute. */
 export const DRAFT_PUBLISH_INTERVAL_MS = 60_000
 
-/** Energy units, in QUDT and as a points list may write them, in lower case: a counter, sent as its reading. */
-const counterUnits = new Set(["unit:w-hr", "unit:kilow-hr", "unit:megaw-hr", "wh", "kwh", "mwh"])
+/**
+ * Units of counters, in QUDT and as a points list may write them, in lower case: energy, volume (gas and water
+ * meters) and run hours. A counter is sent as its reading.
+ */
+const counterUnits = new Set([
+  "unit:w-hr",
+  "unit:kilow-hr",
+  "unit:megaw-hr",
+  "unit:kiloj",
+  "unit:megaj",
+  "unit:gigaj",
+  "unit:m3",
+  "unit:hr",
+  "wh",
+  "kwh",
+  "mwh",
+  "m³",
+  "m3"
+])
 
-/** Whether `unit` is a counter's: energy, which is sent as the meter's reading. */
+/** Whether `unit` is a counter's: energy, volume or run hours, which is sent as the meter's reading. */
 export const isCounterUnit = (unit: string | undefined) => unit !== undefined && counterUnits.has(unit.toLowerCase())
 
 /** Object types whose present value is a state, not a measurement: binary and multi-state ones. */

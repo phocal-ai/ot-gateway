@@ -170,11 +170,35 @@ describe("simulateBacnet", () => {
             pollIntervalMs: 10_000,
             points: [
               // Measurements read every 10 s and sent once a minute; the heating's on and off by change of value.
-              { name: "Room temperature", unit: "unit:DEG_C", publish: aggregate, objectType: "analog-input" },
-              { name: "Temperature setpoint", unit: "unit:DEG_C", publish: minute, objectType: "analog-value" },
+              {
+                name: "Room temperature",
+                unit: "unit:DEG_C",
+                publish: aggregate,
+                objectType: "analog-input",
+                instance: 1
+              },
+              {
+                name: "Temperature setpoint",
+                unit: "unit:DEG_C",
+                publish: minute,
+                objectType: "analog-value",
+                instance: 1
+              },
               { name: "Heating", publish: { mode: "change" }, objectType: "binary-input", instance: 1 },
-              { name: "Heating power", unit: "unit:KiloW", publish: aggregate, objectType: "analog-input" },
-              { name: "Heating energy", unit: "unit:KiloW-HR", publish: minute, objectType: "analog-input" }
+              {
+                name: "Heating power",
+                unit: "unit:KiloW",
+                publish: aggregate,
+                objectType: "analog-input",
+                instance: 2
+              },
+              {
+                name: "Heating energy",
+                unit: "unit:KiloW-HR",
+                publish: minute,
+                objectType: "analog-input",
+                instance: 3
+              }
             ]
           }
         ]

@@ -18,7 +18,8 @@ describe("draftPublishFor", () => {
   })
 
   it("knows energy units in QUDT and as a list writes them", () => {
-    expect(["unit:W-HR", "unit:KiloW-HR", "unit:MegaW-HR", "kWh", "Wh", "MWh"].every(isCounterUnit)).toBe(true)
+    const counters = ["unit:W-HR", "unit:KiloW-HR", "unit:MegaW-HR", "kWh", "Wh", "MWh", "unit:M3", "m³", "unit:HR"]
+    expect(counters.every(isCounterUnit)).toBe(true)
     expect(["unit:KiloW", "kW", "unit:DEG_C", undefined].some(isCounterUnit)).toBe(false)
   })
 })
