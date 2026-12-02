@@ -19,6 +19,7 @@ import { PointRead, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { StickyBar } from "@/components/sticky-bar"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
@@ -226,38 +227,40 @@ const PointsList = () => {
     )
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 flex-1 basis-64">
-          <input
-            aria-label="Search points"
-            // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
-            className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
-            onChange={(event) => setFilter({ query: event.target.value })}
-            placeholder="Search by id, name, topic, register, Brick class…"
-            type="search"
-            value={filter.query}
+      <StickyBar>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-0 flex-1 basis-64">
+            <input
+              aria-label="Search points"
+              // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
+              className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+              onChange={(event) => setFilter({ query: event.target.value })}
+              placeholder="Search by id, name, topic, register, Brick class…"
+              type="search"
+              value={filter.query}
+            />
+            {filter.query === "" ? null : (
+              <button
+                className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
+                onClick={() => setFilter({ query: "" })}
+                type="button"
+              >
+                <span aria-hidden="true">✕</span>
+                Reset
+              </button>
+            )}
+          </div>
+          <Combobox
+            className="w-full sm:w-56"
+            emptyText="No device found."
+            label="Device"
+            onChange={(device) => setFilter({ device })}
+            options={deviceOptions}
+            searchPlaceholder="Search devices…"
+            value={filter.device}
           />
-          {filter.query === "" ? null : (
-            <button
-              className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
-              onClick={() => setFilter({ query: "" })}
-              type="button"
-            >
-              <span aria-hidden="true">✕</span>
-              Reset
-            </button>
-          )}
         </div>
-        <Combobox
-          className="w-full sm:w-56"
-          emptyText="No device found."
-          label="Device"
-          onChange={(device) => setFilter({ device })}
-          options={deviceOptions}
-          searchPlaceholder="Search devices…"
-          value={filter.device}
-        />
-      </div>
+      </StickyBar>
       <Card className="py-0">
         <CardContent className="px-0">
           {found.length === 0 ? (
@@ -279,9 +282,9 @@ const PointsList = () => {
               // Clipped, not scrolled: the header sticks to the window, and the card's corners stay round.
               containerClassName="overflow-clip rounded-xl"
             >
-              {/* Sticks to the window's top, so a long list keeps its column names; its line is a shadow, as a
-                  table border would scroll away under it. */}
-              <TableHeader className="sticky top-0 z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+              {/* Sticks right below the search and filters, so a long list keeps its column names; its line is a
+                  shadow, as a table border would scroll away under it. */}
+              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Point</TableHead>
                   <TableHead className="hidden md:table-cell">Device</TableHead>

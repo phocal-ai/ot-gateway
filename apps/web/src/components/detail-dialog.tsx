@@ -3,7 +3,8 @@
  * A card's details in a dialog over the page. Opened by a view transition, it grows out of the card that opened
  * it and shrinks back into it (the caller names the card `detail` for the frame; see `morphFrom`), and without
  * view transitions it fades in by itself. Esc, the ✕ and a click beside it close it (a form's dialog sets
- * `closeOnBackdrop` to false, so a stray click does not drop what was typed).
+ * `closeOnBackdrop` to false, so a stray click does not drop what was typed). A `header` stays at the top with the
+ * title while a long body scrolls under it.
  */
 import { type ReactNode, useLayoutEffect, useRef } from "react"
 import { canMorph, withTransition } from "@/lib/transition"
@@ -17,6 +18,7 @@ export const DetailDialog = ({
   wide = false,
   onClose,
   closeOnBackdrop = true,
+  header,
   children
 }: {
   readonly title: string
@@ -27,6 +29,8 @@ export const DetailDialog = ({
   readonly onClose: () => void
   /** A click beside the dialog closes it; true by default. */
   readonly closeOnBackdrop?: boolean
+  /** Below the title, fixed with it while the body scrolls: a list's note and search. */
+  readonly header?: ReactNode
   readonly children: ReactNode
 }) => {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -64,7 +68,9 @@ export const DetailDialog = ({
       style={{ viewTransitionName: NAME }}
       tabIndex={-1}
     >
-      <div className="flex flex-col gap-5 p-6">
+      <div
+        className={`flex flex-col gap-5 px-6 pt-6 ${header === undefined ? "" : "sticky top-0 z-10 border-b bg-card pb-4"}`}
+      >
         <div className="flex items-start justify-between gap-4">
           <h2 className="min-w-0 text-lg font-semibold break-words">{title}</h2>
           <button
@@ -77,8 +83,9 @@ export const DetailDialog = ({
             ✕
           </button>
         </div>
-        {children}
+        {header}
       </div>
+      <div className={`flex flex-col gap-5 px-6 pb-6 ${header === undefined ? "pt-5" : "pt-4"}`}>{children}</div>
     </dialog>
   )
 }

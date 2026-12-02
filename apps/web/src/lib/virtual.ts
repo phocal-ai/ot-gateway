@@ -29,6 +29,16 @@ export const visibleRange = (view: {
   return { start, end: Math.max(start, end) }
 }
 
+/**
+ * How much of the window's top is covered while the list scrolls: the page's sticky controls (`--list-bar`, set by
+ * `StickyBar`) and the table's sticky header right above `body`.
+ */
+const coveredTop = (body: HTMLElement) => {
+  const bar = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-bar"))
+  const header = body.previousElementSibling?.getBoundingClientRect().height ?? 0
+  return (Number.isNaN(bar) ? 0 : bar) + header
+}
+
 /** Rows drawn beyond the window on each side. */
 const OVERSCAN = 8
 
@@ -89,7 +99,7 @@ export const useWindowRows = (count: number, estimatedRowHeight: number) => {
       const element = body.current
       if (element === null) return
       const top = element.getBoundingClientRect().top + index * rowHeight.current
-      if (top < 0 || top + rowHeight.current > window.innerHeight) {
+      if (top < coveredTop(element) || top + rowHeight.current > window.innerHeight) {
         window.scrollBy({ top: top - window.innerHeight / 2 + rowHeight.current / 2 })
       }
       measure()
