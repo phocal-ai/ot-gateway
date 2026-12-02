@@ -8,8 +8,10 @@
  * - `analog-input 2` "Heating power" (kW, read-only), `HEATING_POWER_KW` while the heating runs, else 0
  * - `analog-input 3` "Heating energy" (kWh, read-only), a meter's counter of what the heating used
  *
- * so a written setpoint shows within seconds: the heating switches and the temperature follows. Power and energy are
- * there to try what a meter's points want: the power as a minute's average, the counter as its reading once a minute. It answers Who-Is,
+ * so a written setpoint shows within seconds: the heating switches and the temperature follows. Left alone, the
+ * heating switches on and off every few minutes around the setpoint, an event sent by change of value. Power and
+ * energy are there to try what a meter's points want: the power as a minute's average, the counter as its reading
+ * once a minute. It answers Who-Is,
  * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
  * every interface by default, so a broadcast Who-Is reaches it (on Linux a socket bound to one address does not
  * receive broadcasts). Unlike the bench's devices it is meant for the LAN, and it prints each write it takes.
@@ -30,12 +32,16 @@ export interface RoomState {
   readonly heating: boolean
 }
 
-/** How far below the setpoint the heating switches on, and above it off, in K. */
-export const HYSTERESIS = 0.3
-/** How fast the heating warms the room, in K per second: a written setpoint 3 K up shows in about a minute. */
-export const HEATING_RATE = 0.05
-/** How fast the room cools with the heating off, in K per second, down to `COLDEST`. */
-export const COOLING_RATE = 0.02
+/**
+ * How far below the setpoint the heating switches on, and above it off, in K. With the rates below, the heating
+ * runs for about 100 s and rests for about 200 s: it switches every few minutes, as a thermostat does, so a change of
+ * value shows on the broker between the measurements sent once a minute.
+ */
+export const HYSTERESIS = 0.5
+/** How fast the heating warms the room, in K per second: 0.6 K a minute. */
+export const HEATING_RATE = 0.01
+/** How fast the room cools with the heating off, in K per second, down to `COLDEST`: 0.3 K a minute. */
+export const COOLING_RATE = 0.005
 /** Where the room stops cooling, in °C: the heating is off, not the building. */
 export const COLDEST = 12
 /** Where it stops warming, in °C, whatever the setpoint. */
@@ -64,7 +70,8 @@ export const stepRoom = (state: RoomState, setpoint: number, seconds: number): R
   const moved = heating
     ? Math.min(WARMEST, state.temperature + HEATING_RATE * seconds)
     : Math.max(COLDEST, state.temperature - COOLING_RATE * seconds)
-  return { temperature: Math.round(moved * 100) / 100, heating }
+  // To the mK, not the shown hundredth: rounding each 1 s step to 0.01 K would turn 0.005 K into 0.01 K.
+  return { temperature: Math.round(moved * 1000) / 1000, heating }
 }
 
 /** The three objects, as `discover` finds them. */
@@ -115,7 +122,7 @@ export const roomSetpoint = (device: SimulatedDevice): number => {
  * Wh, as a meter's register shows it.
  */
 export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: number) => {
-  setPresentValue(device, ROOM_OBJECTS.temperature, { type: "real", value: state.temperature })
+  setPresentValue(device, ROOM_OBJECTS.temperature, { type: "real", value: Math.round(state.temperature * 100) / 100 })
   setPresentValue(device, ROOM_OBJECTS.heating, { type: "enumerated", value: state.heating ? 1 : 0 })
   setPresentValue(device, ROOM_OBJECTS.power, { type: "real", value: state.heating ? HEATING_POWER_KW : 0 })
   setPresentValue(device, ROOM_OBJECTS.energy, { type: "real", value: Math.round(energyKWh * 1000) / 1000 })
@@ -172,7 +179,7 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
     `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
     `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
     `  analog-value 1   Temperature setpoint   °C, writable, ${START_SETPOINT} to start with`,
-    `  binary-input 1   Heating                on while the room is below the setpoint`,
+    `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
     `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
     `  analog-input 3   Heating energy         kWh, a meter's counter`,
     ...(everyInterface && lans.length > 0

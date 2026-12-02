@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing"
 import {
   addReading,
   closeWindow,
+  covPointIds,
   DriverError,
   interruptWindow,
   makeMemoryPublisher,
@@ -11,6 +12,7 @@ import {
   parseConfig,
   publishOf,
   runDevice,
+  takesChangeOfValue,
   windowEnd
 } from "../src/index.ts"
 import type { AnyPoint, DeviceContext, Driver, Publish } from "../src/index.ts"
@@ -22,6 +24,39 @@ describe("publish modes, the pure part", () => {
     expect(publishOf(device, { deadband: 0.5 })).toEqual({ mode: "change", deadband: 0.5 })
     expect(publishOf(device, {})).toEqual(device)
     expect(publishOf(undefined, {})).toEqual({ mode: "sample" })
+  })
+
+  it("asks for change of value only for points that do not publish on a timer", () => {
+    const minute: Publish = { mode: "aggregate", intervalMs: 60_000 }
+    expect(takesChangeOfValue(undefined, {})).toBe(true)
+    expect(takesChangeOfValue(undefined, { deadband: 0.2 })).toBe(true)
+    expect(takesChangeOfValue(undefined, { publish: { mode: "sample", intervalMs: 60_000 } })).toBe(false)
+    expect(takesChangeOfValue(minute, {})).toBe(false)
+    expect(takesChangeOfValue(minute, { publish: { mode: "change" } })).toBe(true)
+    const config = Effect.runSync(
+      parseConfig(
+        JSON.stringify({
+          site: "s",
+          building: "b",
+          mqtt: { url: "mqtt://broker" },
+          devices: [
+            {
+              protocol: "bacnet-ip",
+              id: "room",
+              deviceInstance: 1001,
+              pollIntervalMs: 10_000,
+              points: [
+                { id: "temperature", name: "T", objectType: "analog-input", instance: 1, publish: minute },
+                { id: "heating", name: "H", objectType: "binary-input", instance: 1, publish: { mode: "change" } },
+                { id: "status", name: "S", objectType: "binary-input", instance: 2 }
+              ]
+            }
+          ]
+        })
+      )
+    )
+    const [room] = config.devices
+    expect(room === undefined ? [] : covPointIds(room)).toEqual(["heating", "status"])
   })
 
   it("aligns windows to the clock", () => {

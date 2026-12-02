@@ -206,6 +206,20 @@ describe("change of value, over time", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("reads a point that publishes on a timer on every cycle, and subscribes only to the others", () =>
+    Effect.gen(function* () {
+      const heating = { ...point("heating", 2), objectType: "binary-input" }
+      const measured = { ...supplyTemp, publish: { mode: "aggregate" as const, intervalMs: 60_000 } }
+      const { notify, poll, subscribed, firstPoll } = yield* start([measured, heating], "10.0.0.5")
+      expect(firstPoll).toEqual(["supply-temp", "heating"])
+      expect(subscribed()).toEqual([{ at: "10.0.0.5:47808", instance: 2, cancel: false }])
+      // A notification about the measured object is not a reading of it: it is read on the tick.
+      notify(21)
+      yield* settle
+      expect(yield* poll).toEqual(["supply-temp", "heating"])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("ignores a notification from another address or about another device", () =>
     Effect.gen(function* () {
       const { notify, pushed, poll } = yield* start([supplyTemp, objectType], "10.0.0.5")

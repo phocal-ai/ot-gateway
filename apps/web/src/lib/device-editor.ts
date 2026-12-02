@@ -654,7 +654,8 @@ export const pickedByDefault = (object: DiscoveredObject) =>
 
 /**
  * A new BACnet device for the form from a discovered one: its instance and address, an id from its name, and a point
- * for each object picked, with the name and unit the device gave. Nothing is writable: that is a decision for later.
+ * for each object picked, with the name and unit the device gave, read and sent as discover drafts it (states on
+ * change, measurements read every 10 s and sent once a minute). Nothing is writable: that is a decision for later.
  */
 export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<string>): DeviceDraft => ({
   ...newDevice("bacnet-ip"),
@@ -662,6 +663,7 @@ export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<s
   autoId: false,
   deviceInstance: String(found.instance),
   address: found.address,
+  intervalSeconds: seconds(found.pollIntervalMs),
   points: found.objects
     .filter((object) => picked.has(objectKey(object)))
     .map((object) => ({
@@ -671,6 +673,8 @@ export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<s
       autoId: false,
       unit: unitShown(object.unit ?? ""),
       objectType: object.objectType,
-      instance: String(object.instance)
+      instance: String(object.instance),
+      publish: object.publish?.mode ?? "",
+      publishSeconds: seconds(object.publish?.intervalMs)
     }))
 })

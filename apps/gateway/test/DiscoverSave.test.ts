@@ -37,6 +37,7 @@ const newPoint: DraftedDevice = {
       id: "temperature-setpoint",
       name: "Temperature setpoint",
       unit: "unit:DEG_C",
+      publish: { mode: "sample", intervalMs: 60_000 },
       objectType: "analog-value",
       instance: 1
     }
@@ -47,7 +48,15 @@ const newDevice: DraftedDevice = {
   protocol: "bacnet-ip",
   id: "ahu-1",
   deviceInstance: 2001,
-  points: [{ id: "supply-temp", name: "Supply temp", objectType: "analog-input", instance: 1 }]
+  points: [
+    {
+      id: "supply-temp",
+      name: "Supply temp",
+      publish: { mode: "aggregate", intervalMs: 60_000 },
+      objectType: "analog-input",
+      instance: 1
+    }
+  ]
 }
 
 describe("mergeDevices", () => {
@@ -104,7 +113,15 @@ describe("mergeDiscovered and writeMerged", () => {
       const before = yield* fs.readFileString(path)
       const duplicate: DraftedDevice = {
         ...newPoint,
-        points: [{ id: "room-temperature", name: "Room temperature", objectType: "analog-value", instance: 9 }]
+        points: [
+          {
+            id: "room-temperature",
+            name: "Room temperature",
+            publish: { mode: "sample", intervalMs: 60_000 },
+            objectType: "analog-value",
+            instance: 9
+          }
+        ]
       }
       const refused = yield* mergeDiscovered(path, before, [duplicate]).pipe(Effect.flip)
       expect(refused.message).toContain("nothing was saved")
@@ -144,7 +161,7 @@ describe("savedLines", () => {
       const fileText = JSON.stringify(base)
       const merged = yield* mergeDiscovered("ot-gateway.json", fileText, [newPoint, simulatedDevice])
       expect(savedLines(merged.config, merged.added, merged.extended)).toEqual([
-        "✔ Added sim-1: read every 2 s, none writable",
+        "✔ Added sim-1: read every 10 s, none writable",
         "✔ Added points to demo-room: read every 5 s, none writable",
         "  a setpoint takes commands after ot-gateway points allow-commands <device/point>"
       ])

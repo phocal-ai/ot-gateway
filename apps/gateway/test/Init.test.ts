@@ -267,7 +267,7 @@ describe("initNext", () => {
   it.effect("says what the history costs on disk, and nothing about it without one", () =>
     Effect.gen(function* () {
       const simulated = yield* decode(initConfig(answers, [simulatedDevice]))
-      expect(initNext("ot-gateway.json", simulated).notes.join("\n")).toContain("about 6 MB on disk for these points")
+      expect(initNext("ot-gateway.json", simulated).notes.join("\n")).toContain("about 2 MB on disk for these points")
       const empty = yield* decode(initConfig(answers, []))
       expect(initNext("ot-gateway.json", empty).notes.join("\n")).toContain("50 B per read")
       const none = yield* decode(initConfig(answers, [], { history: false }))
@@ -280,8 +280,8 @@ describe("historyDiskBytes", () => {
   it.effect("is a day of every read plus the per-minute values of every point for the retention", () =>
     Effect.gen(function* () {
       const config = yield* decode(initConfig(answers, [simulatedDevice]))
-      // Two points read every 2 s: 43,200 reads a day each, and 7 days of minutes each.
-      expect(historyDiskBytes(config)).toBe(2 * 43_200 * 50 + 2 * 1440 * 7 * 70)
+      // Two points read every 10 s: 8,640 reads a day each, and 7 days of minutes each.
+      expect(historyDiskBytes(config)).toBe(2 * 8640 * 50 + 2 * 1440 * 7 * 70)
     })
   )
 })
@@ -449,10 +449,10 @@ describe("configSummary", () => {
             protocol: "simulator",
             points: 2,
             writable: 0,
-            pollIntervalMs: 2000,
+            pollIntervalMs: 10_000,
             covPoints: [],
             alarmPoints: [],
-            reading: "every 2000 ms"
+            reading: "every 10000 ms"
           }
         ]
       })
@@ -503,13 +503,21 @@ const room: DraftedDevice = {
   deviceInstance: 1001,
   address: "192.168.0.171",
   points: [
-    { id: "room-temperature", name: "Room temperature", unit: "unit:DEG_C", objectType: "analog-input", instance: 1 },
-    { id: "heating", name: "Heating", objectType: "binary-input", instance: 1 },
-    { id: "fan", name: "Fan", objectType: "binary-value", instance: 2 },
+    {
+      id: "room-temperature",
+      name: "Room temperature",
+      unit: "unit:DEG_C",
+      publish: { mode: "aggregate", intervalMs: 60_000 },
+      objectType: "analog-input",
+      instance: 1
+    },
+    { id: "heating", name: "Heating", publish: { mode: "change" }, objectType: "binary-input", instance: 1 },
+    { id: "fan", name: "Fan", publish: { mode: "change" }, objectType: "binary-value", instance: 2 },
     {
       id: "temperature-setpoint",
       name: "Temperature setpoint",
       unit: "unit:DEG_C",
+      publish: { mode: "sample", intervalMs: 60_000 },
       objectType: "analog-value",
       instance: 1
     }
