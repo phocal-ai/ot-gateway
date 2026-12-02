@@ -14,6 +14,8 @@ import {
   HEATING_POWER_KW,
   HYSTERESIS,
   makeRoomDevice,
+  nextScheduledSetpoint,
+  SETPOINT_PERIOD_MS,
   simulateBacnet,
   type SimulateOptions,
   START,
@@ -72,6 +74,15 @@ const options: SimulateOptions = { instance: 1001, listen: "0.0.0.0", port: 47_8
 const aggregate = { mode: "aggregate", intervalMs: 60_000 }
 const minute = { mode: "sample", intervalMs: 60_000 }
 const lans = [{ name: "eth0", address: "192.168.1.20" }]
+
+describe("nextScheduledSetpoint", () => {
+  it("moves through 21, 22 and 20 °C in turn, and from a written setpoint back to the first", () => {
+    expect(nextScheduledSetpoint(21)).toBe(22)
+    expect(nextScheduledSetpoint(22)).toBe(20)
+    expect(nextScheduledSetpoint(20)).toBe(21)
+    expect(nextScheduledSetpoint(24)).toBe(21)
+  })
+})
 
 describe("startBanner", () => {
   it("names the device, its five objects, this machine's address and the command that finds it", () => {
@@ -246,6 +257,29 @@ describe("simulateBacnet", () => {
       const lines = (yield* TestConsole.logLines).map(String)
       expect(lines).toContain("write: Temperature setpoint set to 24 °C (priority 8)")
       expect(lines.some((line) => line.startsWith("heating off at 24."))).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
+  )
+
+  it.effect("moves its setpoint on its own every 7 minutes, and holds a written one for 15", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      yield* simulateBacnet(options, network.host("10.0.2.1"), () => lans).pipe(Effect.forkScoped)
+      yield* TestClock.adjust("1 second")
+      const client = yield* makeBacnetNetwork((yield* gatewayConfig).bacnet, network.host("10.0.0.1"))
+      const driver = yield* makeBacnetDriverFromClient(room, client)
+      const setpoint = Effect.map(driver.readAll, (readings) => readings.find((r) => r.pointId === "setpoint")?.value)
+
+      yield* TestClock.adjust(SETPOINT_PERIOD_MS - 2000)
+      expect(yield* setpoint).toBe(START_SETPOINT)
+      yield* TestClock.adjust("2 seconds")
+      expect(yield* setpoint).toBe(22)
+      expect((yield* TestConsole.logLines).map(String)).toContain("setpoint 22 °C (schedule)")
+
+      yield* driver.write("setpoint", 24)
+      yield* TestClock.adjust("14 minutes")
+      expect(yield* setpoint).toBe(24)
+      yield* TestClock.adjust("2 minutes")
+      expect(yield* setpoint).toBe(21)
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
 

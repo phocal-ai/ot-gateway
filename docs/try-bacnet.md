@@ -9,12 +9,12 @@ The demo runs everything on one machine. To try BACnet/IP the way it works in a 
 | Object           | Name                 | What it does                                                                                 |
 | ---------------- | -------------------- | -------------------------------------------------------------------------------------------- |
 | `analog-input 1` | Room temperature     | °C, read-only. Rises 0.6 K a minute while the heating runs, falls 0.3 K a minute otherwise   |
-| `analog-value 1` | Temperature setpoint | °C, writable, 21 to start with                                                               |
+| `analog-value 1` | Temperature setpoint | °C, writable; 21, 22 and 20 in turn every 7 minutes, a written one holds for 15              |
 | `binary-input 1` | Heating              | Read-only. On below the setpoint by 0.5 K, off above it by 0.5 K: switches every few minutes |
 | `analog-input 2` | Heating power        | kW, read-only. 2 while the heating runs, 0 otherwise                                         |
 | `analog-input 3` | Heating energy       | kWh, read-only. A meter's counter of what the heating used, from 1250                        |
 
-Left alone, the heating runs for about a minute and a half and rests for about three, as a thermostat does: an event, which the gateway gets by change of value within a second, as it gets a new setpoint. Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Temperature, power and energy are measurements, read every 10 s and sent once a minute: the temperature and the power as the minute's average, minimum and maximum, the energy counter as its reading at the minute ([step 4](#4-run-it)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
+Left alone, the heating runs for about a minute and a half and rests for about three, as a thermostat does: an event, which the gateway gets by change of value within a second, as it gets a new setpoint. The setpoint moves on its own too, as a building's schedule moves it: 21, 22 and 20 °C in turn, every 7 minutes. Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Temperature, power and energy are measurements, read every 10 s and sent once a minute: the temperature and the power as the minute's average, minimum and maximum, the energy counter as its reading at the minute ([step 4](#4-run-it)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
 
 ## 1. Start the device
 
@@ -125,7 +125,7 @@ demo-room/heating-energy        1250.4 kWh
 5 points of 1 device read in 42 ms
 ```
 
-`read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
+The setpoint may read 22 or 20 instead, depending on where its schedule is. `read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
 
 ## 4. Run it
 
@@ -139,7 +139,7 @@ On macOS and Windows, run the gateway this way rather than in Docker: Docker Des
 npx ot-gateway watch
 ```
 
-`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV); so does `home/main/demo-room/temperature-setpoint`, once at the start and then whenever it is written. On every full minute come the measurements: the temperature and the power from the six reads of that minute, the energy counter from the one read on the minute, the only time the gateway asks for it:
+`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV); so does `home/main/demo-room/temperature-setpoint`, once at the start, every 7 minutes as it moves on its own, and whenever it is written. On every full minute come the measurements: the temperature and the power from the six reads of that minute, the energy counter from the one read on the minute, the only time the gateway asks for it:
 
 ```
 home/main/demo-room/heating-energy {"value":1250.712,"ts":1796201760001,"unit":"unit:KiloW-HR"}
