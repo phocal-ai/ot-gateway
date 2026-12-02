@@ -77,13 +77,16 @@ describe("the agent packages", () => {
     expect(skill).toContain("npx -y ot-gateway guide setup")
     expect(skill).toContain("mqtt://localhost:1883")
     expect(skill).toContain("teardown-demo")
+    expect(skill).toContain(".ot-gateway-demo.json")
     expect(skill.split("\n").length).toBeLessThan(30)
   })
 
   it("the plugin's teardown-demo skill stops the gateway with the server's tools before it removes a file", () => {
     const skill = read("plugins/ot-gateway/skills/teardown-demo/SKILL.md")
     const tools = mcpTools.map((tool) => tool.name)
-    for (const tool of ["stop", "down", "status"]) {
+    expect(skill).toContain(".ot-gateway-demo.json")
+    expect(skill).toContain("Never `otg down`")
+    for (const tool of ["stop", "status"]) {
       expect(skill).toContain(`the \`${tool}\` tool`)
       expect(tools).toContain(tool)
     }
