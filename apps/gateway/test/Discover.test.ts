@@ -170,7 +170,7 @@ describe("draftDevices", () => {
           {
             id: "setpoint",
             name: "Setpoint",
-            publish: { mode: "sample", intervalMs: 60_000 },
+            publish: { mode: "change" },
             objectType: "analog-value",
             instance: 9
           }
