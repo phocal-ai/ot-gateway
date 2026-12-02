@@ -8,7 +8,7 @@
  * minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). A row opens the topic's earlier
  * messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
  */
-import type { Messages, MessageStatus } from "@ot-gateway/api"
+import type { Messages } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { POLL_MS, statusOf } from "@/components/live"
@@ -92,8 +92,8 @@ const MessagesPage = () => {
   const [countRange, setCountRange] = useState<MessageRange>(messageRanges[0])
   const { messages: list, failed } = useMessages(countRange, () => status?.now ?? Date.now())
   const [filter, setFilter] = useState<MessageFilter>({ query: "", kind: "all" })
-  /** The row whose dialog is open, as it was when opened. */
-  const [opened, setOpened] = useState<MessageStatus | undefined>(undefined)
+  /** The topic whose dialog is open. */
+  const [openTopic, setOpenTopic] = useState<string | undefined>(undefined)
   /** The button that opened the dialog, focused again when it closes. */
   const opener = useRef<HTMLElement | null>(null)
   const filtered = filter.query !== "" || filter.kind !== "all"
@@ -113,15 +113,12 @@ const MessagesPage = () => {
 
   const prefix = status === undefined ? "" : `${status.site}/${status.building}/`
   const now = status?.now ?? Date.now()
-  // The row as the latest answer has it, or as it was opened while its topic is out of the list (a search).
-  const openMessage =
-    opened === undefined ? undefined : (all.find((message) => message.topic === opened.topic) ?? opened)
-  const openRow = (message: MessageStatus, button: HTMLElement | null) => {
+  const openRow = (topic: string, button: HTMLElement | null) => {
     opener.current = button
-    setOpened(message)
+    setOpenTopic(topic)
   }
   const closeRow = () => {
-    setOpened(undefined)
+    setOpenTopic(undefined)
     // The row may have scrolled out of the drawn ones; then focus stays where the dialog left it.
     if (opener.current?.isConnected === true) opener.current.focus({ preventScroll: true })
   }
@@ -237,7 +234,11 @@ const MessagesPage = () => {
                       className="h-14 cursor-pointer"
                       data-row={index}
                       key={message.topic}
-                      onClick={(event) => openRow(message, event.currentTarget.querySelector<HTMLElement>("button"))}
+                      onClick={(event) => {
+                        // A drag to select a payload or topic and copy it is no click on the row.
+                        if (window.getSelection()?.isCollapsed === false) return
+                        openRow(message.topic, event.currentTarget.querySelector<HTMLElement>("button"))
+                      }}
                     >
                       <TableCell className="max-w-56 pl-4 sm:max-w-96">
                         <button
@@ -246,7 +247,7 @@ const MessagesPage = () => {
                           className="block max-w-full truncate rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(event) => {
                             event.stopPropagation()
-                            openRow(message, event.currentTarget)
+                            openRow(message.topic, event.currentTarget)
                           }}
                           title={`${message.topic}: show earlier messages`}
                           type="button"
@@ -291,14 +292,15 @@ const MessagesPage = () => {
       </Card>
       {found.length === 0 ? null : <p className="text-sm text-muted-foreground">{totalsNote(found, status?.buffer)}</p>}
       <p className="text-sm text-muted-foreground">{countsNote(list, status?.since)}</p>
-      {openMessage === undefined ? null : (
+      {openTopic === undefined ? null : (
         <TopicMessagesDialog
-          message={openMessage}
+          count={all.find((message) => message.topic === openTopic)?.count}
           minutes={countRange.minutes}
           now={now}
           onClose={closeRow}
           prefix={prefix}
           since={list.window?.from}
+          topic={openTopic}
         />
       )}
       {list.droppedTopics > 0 ? (

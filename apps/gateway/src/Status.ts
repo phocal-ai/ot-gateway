@@ -242,7 +242,7 @@ export const makeStatusState = (
         previous.at = message.at
         previous.count++
         perMinute.published(topic, monotonicMs())
-        history.record(topic, payload, message.at)
+        history.record(topic, payload, message.at, monotonicMs())
       } else if (latest.size < MAX_TOPICS) {
         latest.set(topic, {
           payload,
@@ -254,7 +254,7 @@ export const makeStatusState = (
           lost: 0
         })
         perMinute.published(topic, monotonicMs())
-        history.record(topic, payload, message.at)
+        history.record(topic, payload, message.at, monotonicMs())
       } else if (droppedTopics.size < MAX_TOPICS) droppedTopics.add(topic)
       const rest = topic.slice(prefix.length)
       const slash = rest.indexOf("/")
@@ -464,7 +464,13 @@ export const makeStatusState = (
           window: { from: now - (nowMono - window.fromMs), to: now }
         }
       }),
-    topicMessages: (topic, from) => Effect.sync(() => ({ topic, ...history.list(topic, from) })),
+    topicMessages: (topic, from) =>
+      Effect.map(Clock.currentTimeMillis, (now) => ({
+        topic,
+        // `from` is on the gateway's wall clock (a window's start, from its answer): measured back from now on the
+        // monotonic one, so a clock step since does not move it.
+        ...history.list(topic, from === undefined ? undefined : monotonicMs() - (now - from))
+      })),
     points: Effect.succeed(catalog),
     config: Effect.succeed(settings)
   }

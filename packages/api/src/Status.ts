@@ -362,13 +362,15 @@ export const TopicMessage = Schema.Struct({
   payload: Schema.String,
   truncated: Schema.Boolean,
   /** Unix ms it was published at, from the gateway's wall clock. */
-  at: Schema.Number
+  at: Schema.Number,
+  /** Ms after the message kept before it, on the gateway's monotonic clock; absent on the oldest kept. */
+  afterMs: Schema.optionalKey(Schema.Number)
 })
 export type TopicMessage = typeof TopicMessage.Type
 
 /**
  * The messages the gateway keeps for one topic (`/api/messages/topic`), newest first: the last ones it published,
- * from `since` when asked. Kept in memory since the gateway started, at most `kept` per topic (100 on a site of up to
+ * from `since` when asked (measured back from now on the gateway's monotonic clock, so a clock step does not move it). Kept in memory since the gateway started, at most `kept` per topic (100 on a site of up to
  * 200 topics, fewer on a larger one, at least 10). An unknown topic has none.
  */
 export const TopicMessages = Schema.Struct({

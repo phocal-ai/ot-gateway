@@ -1,11 +1,11 @@
 "use client"
 /**
  * One topic's earlier messages in a dialog over the Messages tab: what the gateway published on it, newest first, with
- * the time each went out and how long after the one before. Polls `/api/messages/topic` every two seconds while open,
+ * the time each went out and how long after the one before (on the gateway's monotonic clock). Polls `/api/messages/topic` every two seconds while open,
  * from the start of the tab's time range (`since`, the window the row's count covers) when it has one. The gateway
  * keeps the last messages per topic in memory, so a busy topic shows its latest ones and says how many are not kept.
  */
-import type { MessageStatus, TopicMessages } from "@ot-gateway/api"
+import type { TopicMessages } from "@ot-gateway/api"
 import { useEffect, useRef, useState } from "react"
 import { DetailDialog } from "@/components/detail-dialog"
 import { POLL_MS } from "@/components/live"
@@ -44,15 +44,17 @@ const useTopicMessages = (topic: string, since: number | undefined, minutes: num
 }
 
 export const TopicMessagesDialog = ({
-  message,
+  topic,
+  count,
   prefix,
   since,
   minutes,
   now,
   onClose
 }: {
-  /** The row's latest message: its topic, and how many it counts in the tab's range. */
-  readonly message: MessageStatus
+  readonly topic: string
+  /** How many messages the row counts in the tab's range; undefined when the row is not listed now. */
+  readonly count: number | undefined
   /** `site/building/`, left out of the title. */
   readonly prefix: string
   /** Unix ms the tab's range starts at, undefined since the start. */
@@ -63,11 +65,11 @@ export const TopicMessagesDialog = ({
   readonly now: number
   readonly onClose: () => void
 }) => {
-  const { answer, failed } = useTopicMessages(message.topic, since, minutes)
-  const relative = message.topic.startsWith(prefix) ? message.topic.slice(prefix.length) : message.topic
+  const { answer, failed } = useTopicMessages(topic, since, minutes)
+  const relative = topic.startsWith(prefix) ? topic.slice(prefix.length) : topic
   return (
     <DetailDialog morph={false} onClose={onClose} title={relative} wide>
-      <p className="-mt-3 font-mono text-xs break-all text-muted-foreground">{message.topic}</p>
+      <p className="-mt-3 font-mono text-xs break-all text-muted-foreground">{topic}</p>
       {answer === undefined ? (
         <p className="text-sm text-muted-foreground">
           {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
@@ -75,12 +77,11 @@ export const TopicMessagesDialog = ({
       ) : (
         <>
           <p className="text-sm text-muted-foreground" aria-live="polite">
-            {topicHistoryNote(answer.messages.length, message.count, answer.kept, minutes)}
+            {topicHistoryNote(answer.messages.length, count, answer.kept, minutes)}
           </p>
           {answer.messages.length === 0 ? null : (
             <ol aria-label={`Messages on ${relative}, newest first`} className="flex flex-col divide-y">
               {answer.messages.map((kept, index) => {
-                const before = answer.messages[index + 1]
                 return (
                   <li
                     className="grid grid-cols-1 gap-x-4 gap-y-1 py-2.5 first:pt-0 sm:grid-cols-[7.5rem_minmax(0,1fr)]"
@@ -89,9 +90,9 @@ export const TopicMessagesDialog = ({
                   >
                     <p className="text-sm tabular-nums">
                       <time dateTime={new Date(kept.at).toISOString()}>{clockTime(kept.at, now)}</time>
-                      {before === undefined ? null : (
+                      {kept.afterMs === undefined ? null : (
                         <span className="ml-2 text-xs text-muted-foreground sm:ml-0 sm:block">
-                          {duration(kept.at - before.at)} after
+                          {duration(kept.afterMs)} after
                         </span>
                       )}
                     </p>

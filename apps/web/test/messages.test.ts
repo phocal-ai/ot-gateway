@@ -118,12 +118,16 @@ describe("countKinds", () => {
 })
 
 describe("topicHistoryNote", () => {
-  it("says how many of the row's messages are shown, and why earlier ones are missing", () => {
+  it("says how many of the row's messages are shown, and that earlier ones are not kept only when that is why", () => {
     expect(topicHistoryNote(14, 14, 100, undefined)).toBe("All 14 messages since the gateway started, newest first.")
     expect(topicHistoryNote(1, 1, 100, 15)).toBe("The only message in the last 15 minutes, newest first.")
     expect(topicHistoryNote(100, 1_248, 100, undefined)).toBe(
       "The last 100 of 1,248 messages since the gateway started, newest first: the gateway keeps the last 100 per topic."
     )
+    // Fewer than the row counts but fewer than a topic keeps too: the window's edge, not the limit.
+    expect(topicHistoryNote(3, 5, 100, 15)).toBe("The last 3 of 5 messages in the last 15 minutes, newest first.")
+    // The row is not listed now: no count to compare with.
+    expect(topicHistoryNote(2, undefined, 100, 15)).toBe("2 messages in the last 15 minutes, newest first.")
     expect(topicHistoryNote(0, 3, 100, 60)).toBe("No message kept in the last 60 minutes.")
   })
 })

@@ -97,13 +97,21 @@ export const totalsNote = (messages: ReadonlyArray<MessageStatus>, buffer?: { re
 
 /**
  * Above a topic's messages in its dialog: how many are shown of how many the row counts (`count`, since the start or
- * in the range's window), newest first, and why earlier ones are missing: the gateway keeps the last `kept` per topic.
- * `minutes` is the range's, undefined since the start.
+ * in the range's window; undefined when the row is not listed now), newest first, and, when the dialog shows as many
+ * as a topic keeps (`kept`), that earlier ones are not kept. `minutes` is the range's, undefined since the start.
  */
-export const topicHistoryNote = (shown: number, count: number, kept: number, minutes: number | undefined) => {
+export const topicHistoryNote = (
+  shown: number,
+  count: number | undefined,
+  kept: number,
+  minutes: number | undefined
+) => {
   const when = minutes === undefined ? "since the gateway started" : `in the last ${minutes} minutes`
   if (shown === 0) return `No message kept ${when}.`
-  if (shown >= count)
+  const full = shown >= kept ? `: the gateway keeps the last ${formatNumber(kept)} per topic` : ""
+  if (count === undefined || shown > count)
+    return `${plural(shown, "message", "messages")} ${when}, newest first${full}.`
+  if (shown === count)
     return `${count === 1 ? "The only message" : `All ${formatNumber(count)} messages`} ${when}, newest first.`
-  return `The last ${formatNumber(shown)} of ${plural(count, "message", "messages")} ${when}, newest first: the gateway keeps the last ${formatNumber(kept)} per topic.`
+  return `The last ${formatNumber(shown)} of ${plural(count, "message", "messages")} ${when}, newest first${full}.`
 }

@@ -436,20 +436,31 @@ describe("status", () => {
 
   it.effect("keeps a topic's earlier messages, newest first, and forgets them when the topic is cleared", () =>
     Effect.gen(function* () {
-      const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
+      let monotonic = 1_000
+      const state = makeStatusState(
+        yield* config,
+        makeHealthRegistry(["meter"]),
+        0,
+        undefined,
+        0,
+        undefined,
+        () => monotonic
+      )
       state.recordPublish("s/b/meter/power", '{"value":1,"ts":10}', { retained: false, at: 10 })
+      monotonic = 2_000
       state.recordPublish("s/b/meter/power", '{"value":2,"ts":20}', { retained: false, at: 20 })
       // Another site's topic is not the gateway's and is not kept.
       state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 30 })
       expect(yield* state.topicMessages("s/b/meter/power")).toEqual({
         topic: "s/b/meter/power",
         messages: [
-          { payload: '{"value":2,"ts":20}', truncated: false, at: 20 },
+          { payload: '{"value":2,"ts":20}', truncated: false, at: 20, afterMs: 1_000 },
           { payload: '{"value":1,"ts":10}', truncated: false, at: 10 }
         ],
         kept: 100
       })
-      expect((yield* state.topicMessages("s/b/meter/power", 15)).messages.map((message) => message.at)).toEqual([20])
+      // The wall clock (the TestClock's 0) is 500 ms past `since`: measured back on the monotonic clock, from 1,500.
+      expect((yield* state.topicMessages("s/b/meter/power", -500)).messages.map((message) => message.at)).toEqual([20])
       expect((yield* state.topicMessages("other/site/meter/power")).messages).toEqual([])
       state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
       state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
