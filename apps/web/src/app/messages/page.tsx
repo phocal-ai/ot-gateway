@@ -17,7 +17,15 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { StickyBar } from "@/components/sticky-bar"
 import { TopicMessagesDialog } from "@/components/topic-messages"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  stickyTableContainer,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
   countKinds,
@@ -215,8 +223,8 @@ const MessagesPage = () => {
               ) : null}
             </div>
           ) : (
-            <Table aria-rowcount={found.length + 1} containerClassName="overflow-clip rounded-xl">
-              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+            <Table aria-rowcount={found.length + 1} containerClassName={stickyTableContainer}>
+              <TableHeader className="sticky-table-head">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Topic</TableHead>
                   <TableHead>Latest payload</TableHead>

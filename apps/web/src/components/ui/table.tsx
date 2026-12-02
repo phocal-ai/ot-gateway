@@ -1,6 +1,14 @@
 import type * as React from "react"
 import { cn } from "@/lib/utils"
 
+/**
+ * The container of a table whose header sticks (`.sticky-table-head`): clipped, not scrolled, so the card's corners
+ * stay round. It lies over the card's border, a pixel out on every side, with the table on the top border and a pixel
+ * in at the sides and bottom: the header draws the border's top line and rounded corners over the card's, and the
+ * rows' clip follows the border's outer edge.
+ */
+export const stickyTableContainer = "-m-px w-[calc(100%+2px)] overflow-clip rounded-xl p-px pt-0"
+
 /** shadcn/ui Table (new-york). */
 /**
  * `containerClassName` replaces the container's horizontal scrolling, for a table whose header sticks to the
