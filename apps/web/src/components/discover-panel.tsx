@@ -118,7 +118,7 @@ export const DiscoverPanel = ({
   /** The device to add, with the objects ticked as its points: opened in the device form. */
   readonly onPicked: (draft: DeviceDraft) => void
   readonly onCancel: () => void
-  /** Open the BACnet/IP card's form: when no device answered, its port or broadcast address may be what to change. */
+  /** Open the BACnet/IP settings' form: when no device answered, its port or broadcast address may be what to change. */
   readonly onBacnetSettings: () => void
 }) => {
   const [address, setAddress] = useState("")

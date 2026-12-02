@@ -2,17 +2,19 @@
 
 /**
  * The Settings tab: the gateway's running config (`/api/config`), every default filled in. When the gateway lets
- * this page edit (`/api/config/edit`), the Gateway, Broker and BACnet/IP cards have an Edit button
+ * this page edit (`/api/config/edit`), the Gateway and Broker cards have an Edit button
  * (components/settings-editor.tsx), and the Devices card adds a Modbus TCP or BACnet/IP device, edits or removes one
  * (components/device-editor.tsx), finds BACnet devices and picks their objects (components/discover-panel.tsx), or
  * adds the devices of an uploaded points list or EDE file (components/import-panel.tsx). Every save writes the config
  * file and the gateway applies it without a restart; the saved note stays until it is dismissed or the next edit
  * starts, so nothing moves under the pointer, and while the setup guide runs, it links back to it.
- * When it does not let the page edit, the page says why and what to change.
+ * When it does not let the page edit, the page says why and what to change. A card's Edit opens its form in a dialog
+ * over the page, so the cards never move. The status page's own block and the BACnet/IP block have no card for now;
+ * the BACnet/IP form opens from Find BACnet devices, where a port or broadcast address may be what to change.
  *
  * Links open a panel: `?add=modbus-tcp` or `?add=bacnet-ip` (a new device), `?edit=<device id>`, `?find=1`,
- * `?upload=1`, `?broker=1` opens the Broker card's form and `?bacnet=1` the BACnet/IP card's. A panel or form opened
- * this way, or from another panel, is scrolled into view with its first field focused.
+ * `?upload=1`, `?broker=1` opens the Broker form and `?bacnet=1` the BACnet/IP form. A panel opened this way, or from
+ * another panel, is scrolled into view with its first field focused.
  */
 import type { ConfigEntry, ConfigView, EditStatus } from "@ot-gateway/api"
 import Link from "next/link"
@@ -20,7 +22,7 @@ import { useEffect, useRef, useState } from "react"
 import { DeviceEditor } from "@/components/device-editor"
 import { DiscoverPanel } from "@/components/discover-panel"
 import { ImportPanel } from "@/components/import-panel"
-import { EditForm } from "@/components/settings-editor"
+import { EditDialog } from "@/components/settings-editor"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -256,9 +258,14 @@ const SavedNote = ({
     </div>
   ) : null
 
-/** What the BACnet/IP card says while no device uses BACnet, so the gateway opens no BACnet port yet. */
-const BACNET_UNUSED =
-  "No BACnet device yet: the gateway opens its BACnet/IP port with the first one. Find BACnet devices already uses these settings; Edit shows them."
+/**
+ * Blocks the Settings tab shows no card for, for now: `status` is changed in the config file, and the BACnet/IP form
+ * opens from Find BACnet devices (and `?bacnet=1`).
+ */
+const hidden: ReadonlySet<string> = new Set(["status", "bacnet"])
+
+/** The id of a card's Edit button. */
+const editButtonId = (card: EditCard) => `settings-edit-${card}`
 
 const SettingsPage = () => {
   const [reload, setReload] = useState(0)
@@ -268,6 +275,8 @@ const SettingsPage = () => {
   const [panel, setPanel] = useState<DevicePanel | undefined>(undefined)
   const [saved, setSaved] = useState<Saved | undefined>(undefined)
   const reveal = useReveal()
+  /** What had the focus when a dialog opened (its Edit button, or Find BACnet devices' button): it gets it back. */
+  const opener = useRef<HTMLElement | null>(null)
 
   // A link's panel, once the page knows it may edit and shows the Devices card.
   const linked = useRef(false)
@@ -279,7 +288,6 @@ const SettingsPage = () => {
     if (card !== undefined) {
       setEditing(card)
       window.history.replaceState(null, "", window.location.pathname)
-      reveal(cardElementId(card))
       return
     }
     const fromLink = panelFromLink(window.location.search)
@@ -300,7 +308,7 @@ const SettingsPage = () => {
   const { sections, devices } = load.config
   const present = new Set(sections.map((section) => section.key))
   const canEdit = edit?.enabled === true
-  const open = editing !== undefined || panel !== undefined
+  const open = panel !== undefined
   const done = (card: string) => (message: string | undefined) => {
     setEditing(undefined)
     setPanel(undefined)
@@ -314,14 +322,24 @@ const SettingsPage = () => {
     reveal(cardElementId("devices"))
   }
   const openCard = (card: EditCard) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setSaved(undefined)
-    setPanel(undefined)
     setEditing(card)
-    reveal(cardElementId(card))
+  }
+  /** A card's dialog closed: its saved note goes on the card (the BACnet/IP form's, which has none, on Devices). */
+  const closeCard = (card: EditCard) => (message: string | undefined) => {
+    setEditing(undefined)
+    // The page behind the dialog stays as it was; the focus goes back to what opened it (a link: the card's Edit).
+    const back = opener.current?.isConnected === true ? opener.current : document.getElementById(editButtonId(card))
+    opener.current = null
+    requestAnimationFrame(() => back?.focus({ preventScroll: true }))
+    if (message === undefined) return
+    // Find BACnet devices' answer was for the settings before: closed, so the next search uses the new ones.
+    if (card === "bacnet") setPanel(undefined)
+    setSaved({ card: hidden.has(card) ? "devices" : card, message })
+    setReload((count) => count + 1)
   }
   const dismissSaved = () => setSaved(undefined)
-  /** The BACnet/IP settings show as a card of their own only while a BACnet device uses them; editing, always. */
-  const bacnetCard = canEdit && !present.has("bacnet")
   return (
     <>
       <div className="grid max-w-3xl gap-2 text-sm">
@@ -365,46 +383,47 @@ const SettingsPage = () => {
         ) : null}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
-        {[...sections, ...(bacnetCard ? [{ key: "bacnet", entries: undefined }] : [])].map((section) => {
-          const card = editable(section.key)
-          return (
-            <Card className="scroll-mt-4" id={cardElementId(section.key)} key={section.key}>
-              <CardHeader className="flex items-center justify-between gap-2">
-                <CardTitle>{sectionTitle(section.key)}</CardTitle>
-                {card !== undefined && canEdit && !open ? (
-                  <Button size="sm" variant="outline" className="-my-2" onClick={() => openCard(card)}>
-                    Edit
-                  </Button>
-                ) : null}
-              </CardHeader>
-              <CardContent>
-                <SavedNote saved={saved} card={section.key} onDismiss={dismissSaved} />
-                {card !== undefined && editing === card && edit !== undefined ? (
-                  <EditForm card={card} edit={edit} onDone={done(card)} />
-                ) : section.entries === undefined ? (
-                  <p className="text-sm text-muted-foreground">{BACNET_UNUSED}</p>
-                ) : (
-                  <>
-                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
-                      {splitTuning(section.entries).main.map((entry) => (
-                        <SettingRow key={entry.key} entry={entry} />
-                      ))}
-                      {section.key === "mqtt" && edit?.password !== undefined ? (
-                        <div className="contents">
-                          <dt className="text-muted-foreground">Password</dt>
-                          <dd className="min-w-0 text-right break-words">
-                            {edit.password.set ? "set" : "not set"} ({edit.password.variable})
-                          </dd>
-                        </div>
-                      ) : null}
-                    </dl>
-                    <Advanced entries={splitTuning(section.entries).advanced} />
-                  </>
-                )}
-              </CardContent>
-            </Card>
-          )
-        })}
+        {sections
+          .filter((section) => !hidden.has(section.key))
+          .map((section) => {
+            const card = editable(section.key)
+            return (
+              <Card className="scroll-mt-4" id={cardElementId(section.key)} key={section.key}>
+                <CardHeader className="flex items-center justify-between gap-2">
+                  <CardTitle>{sectionTitle(section.key)}</CardTitle>
+                  {/* Not while a Devices form is open: a save here would change the file under it. */}
+                  {card !== undefined && canEdit && !open ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="-my-2"
+                      id={editButtonId(card)}
+                      onClick={() => openCard(card)}
+                    >
+                      Edit
+                    </Button>
+                  ) : null}
+                </CardHeader>
+                <CardContent>
+                  <SavedNote saved={saved} card={section.key} onDismiss={dismissSaved} />
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+                    {splitTuning(section.entries).main.map((entry) => (
+                      <SettingRow key={entry.key} entry={entry} />
+                    ))}
+                    {section.key === "mqtt" && edit?.password !== undefined ? (
+                      <div className="contents">
+                        <dt className="text-muted-foreground">Password</dt>
+                        <dd className="min-w-0 text-right break-words">
+                          {edit.password.set ? "set" : "not set"} ({edit.password.variable})
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  <Advanced entries={splitTuning(section.entries).advanced} />
+                </CardContent>
+              </Card>
+            )
+          })}
         {offWhenMissing
           .filter(([key]) => !present.has(key))
           .map(([key, text]) => (
@@ -555,6 +574,9 @@ const SettingsPage = () => {
           </Table>
         )}
       </Card>
+      {editing !== undefined && edit !== undefined ? (
+        <EditDialog card={editing} edit={edit} key={editing} onDone={closeCard(editing)} />
+      ) : null}
     </>
   )
 }
