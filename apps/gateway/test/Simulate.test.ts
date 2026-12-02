@@ -169,7 +169,8 @@ describe("simulateBacnet", () => {
             address: "10.0.2.1",
             pollIntervalMs: 10_000,
             points: [
-              // Measurements read every 10 s and sent once a minute; the heating's on and off by change of value.
+              // Measurements read every 10 s and sent once a minute; the setpoint and the heating's on and off by change
+              // of value.
               {
                 name: "Room temperature",
                 unit: "unit:DEG_C",
@@ -180,7 +181,7 @@ describe("simulateBacnet", () => {
               {
                 name: "Temperature setpoint",
                 unit: "unit:DEG_C",
-                publish: minute,
+                publish: { mode: "change" },
                 objectType: "analog-value",
                 instance: 1
               },

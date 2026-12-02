@@ -14,7 +14,7 @@ The demo runs everything on one machine. To try BACnet/IP the way it works in a 
 | `analog-input 2` | Heating power        | kW, read-only. 2 while the heating runs, 0 otherwise                                         |
 | `analog-input 3` | Heating energy       | kWh, read-only. A meter's counter of what the heating used, from 1250                        |
 
-Left alone, the heating runs for about a minute and a half and rests for about three, as a thermostat does: an event, which the gateway gets by change of value within a second. Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Temperature, power and energy are measurements, read every 10 s and sent once a minute: the temperature and the power as the minute's average, minimum and maximum, the energy counter as its reading at the minute ([step 4](#4-run-it)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
+Left alone, the heating runs for about a minute and a half and rests for about three, as a thermostat does: an event, which the gateway gets by change of value within a second, as it gets a new setpoint. Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Temperature, power and energy are measurements, read every 10 s and sent once a minute: the temperature and the power as the minute's average, minimum and maximum, the energy counter as its reading at the minute ([step 4](#4-run-it)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
 
 ## 1. Start the device
 
@@ -56,7 +56,7 @@ mkdir demo-room && cd demo-room
 npx ot-gateway discover --points-list points.csv
 ```
 
-It sends Who-Is to the broadcast of every network the laptop is on (Wi-Fi and a cable alike), lists what answers and on which network (`device 1001 at 192.168.1.20:47808: "Demo room", 5 points`) and writes its five points to `points.csv`, with the device's address and how each is read and sent: `interval_s` 10 for the device; `aggregate` once a minute (`publish_s` 60) for the temperature and the power, `sample` once a minute for the setpoint and the energy counter, `change` for the heating. `--interface en7` asks one network only. If nothing answers, `npx ot-gateway doctor network` lists the laptop's networks and how many BACnet devices answered on each; or ask the device by its address, which the device printed when it started: `npx ot-gateway discover --address 192.168.1.20 --points-list points.csv`. [When it does not work](#when-it-does-not-work) has the usual causes.
+It sends Who-Is to the broadcast of every network the laptop is on (Wi-Fi and a cable alike), lists what answers and on which network (`device 1001 at 192.168.1.20:47808: "Demo room", 5 points`) and writes its five points to `points.csv`, with the device's address and how each is read and sent: `interval_s` 10 for the device; `aggregate` once a minute (`publish_s` 60) for the temperature and the power, `sample` once a minute for the energy counter, `change` for the setpoint and the heating. `--interface en7` asks one network only. If nothing answers, `npx ot-gateway doctor network` lists the laptop's networks and how many BACnet devices answered on each; or ask the device by its address, which the device printed when it started: `npx ot-gateway discover --address 192.168.1.20 --points-list points.csv`. [When it does not work](#when-it-does-not-work) has the usual causes.
 
 ## 3. A broker and a config
 
@@ -139,7 +139,7 @@ On macOS and Windows, run the gateway this way rather than in Docker: Docker Des
 npx ot-gateway watch
 ```
 
-`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV). On every full minute come the measurements, each from the six reads of that minute:
+`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV); so does `home/main/demo-room/temperature-setpoint`, once at the start and then whenever it is written. On every full minute come the measurements, each from the six reads of that minute:
 
 ```
 home/main/demo-room/heating-energy {"value":1250.712,"ts":1796201760001,"unit":"unit:KiloW-HR"}

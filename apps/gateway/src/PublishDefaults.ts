@@ -1,11 +1,11 @@
 /**
  * How a drafted point is read and sent, from what discovery knows of it: its BACnet object type and its unit.
  *
- * - **Events** (binary and multi-state objects: on/off, run status, alarms, modes) go out when they change, by
- *   BACnet change of value where the device offers it, so a switch is on the broker within a second.
- * - **Measurements** (analog objects: temperatures, power, flow) are read every `DRAFT_POLL_INTERVAL_MS`, on the
- *   clock, and sent once per `DRAFT_PUBLISH_INTERVAL_MS`: an input as the minute's aggregate (average, minimum,
- *   maximum, last), a value or output (a setpoint, a command) as its value at the minute.
+ * - **Events** (binary and multi-state objects: on/off, run status, alarms, modes) and **setpoints** (analog values
+ *   and outputs: what an operator or a controller set) go out when they change, by BACnet change of value where the
+ *   device offers it, so a switch or a new setpoint is on the broker within a second.
+ * - **Measurements** (analog inputs: temperatures, power, flow) are read every `DRAFT_POLL_INTERVAL_MS`, on the
+ *   clock, and sent once per `DRAFT_PUBLISH_INTERVAL_MS` as the minute's aggregate (average, minimum, maximum, last).
  * - **Counters** (energy in Wh, kWh, MWh or J, volume in m³, run hours) are sent as their reading at the minute,
  *   never averaged: a meter's reading is what a consumer subtracts.
  *
@@ -43,14 +43,9 @@ const counterUnits = new Set([
 /** Whether `unit` is a counter's: energy, volume or run hours, which is sent as the meter's reading. */
 export const isCounterUnit = (unit: string | undefined) => unit !== undefined && counterUnits.has(unit.toLowerCase())
 
-/** Object types whose present value is a state, not a measurement: binary and multi-state ones. */
-const isStateType = (objectType: string) => objectType.startsWith("binary-") || objectType.startsWith("multi-state-")
-
 /** The publish mode a drafted BACnet point gets (see the module comment). */
 export const draftPublishFor = (objectType: string, unit: string | undefined): Publish => {
-  if (isStateType(objectType)) return { mode: "change" }
-  if (isCounterUnit(unit) || objectType !== "analog-input") {
-    return { mode: "sample", intervalMs: DRAFT_PUBLISH_INTERVAL_MS }
-  }
-  return { mode: "aggregate", intervalMs: DRAFT_PUBLISH_INTERVAL_MS }
+  if (isCounterUnit(unit)) return { mode: "sample", intervalMs: DRAFT_PUBLISH_INTERVAL_MS }
+  if (objectType === "analog-input") return { mode: "aggregate", intervalMs: DRAFT_PUBLISH_INTERVAL_MS }
+  return { mode: "change" }
 }
