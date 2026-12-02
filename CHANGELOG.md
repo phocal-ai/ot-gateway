@@ -4,6 +4,11 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.2 (2026-12-02)
+
+- Status page: on the Messages and Points tabs, the search, the filters and the table header stay at the top while a long list scrolls; on a phone the Messages range and kind filter share one line. The Messages tab's intro paragraph is gone.
+- Status page: a topic's earlier messages keep their title, note and a new search over the payloads fixed while up to 100 messages scroll under them, and a long payload scrolls in its own box.
+
 ## v0.24.1 (2026-12-02)
 
 - `simulate bacnet`'s setpoint moves on its own, 21, 22 and 20 °C in turn every 7 minutes, so its change of value shows in a demo; a written setpoint holds for 15 minutes before the schedule takes over again.

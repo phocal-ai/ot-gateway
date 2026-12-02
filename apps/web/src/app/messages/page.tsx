@@ -3,10 +3,10 @@
 /**
  * The Messages tab: what the gateway publishes to the broker, the latest message on each topic, as a client
  * subscribed to `site/building/#` receives it. Polls `/api/messages` every two seconds while open (the Status page
- * does not ask for it); the gateway keeps at most 2,000 topics. Search and a kind filter narrow the list, and only
- * the rows on screen are drawn. The Messages column counts since the gateway started, or over the last 15 or 60
- * minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). A row opens the topic's earlier
- * messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
+ * does not ask for it); the gateway keeps at most 2,000 topics. Search and a kind filter, stuck to the top while the
+ * list scrolls, narrow the list, and only the rows on screen are drawn. The Messages column counts since the gateway
+ * started, or over the last 15 or 60 minutes (`/api/messages/window`, the most the gateway keeps per-minute counts
+ * for). A row opens the topic's earlier messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
  */
 import type { Messages } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -15,6 +15,7 @@ import { POLL_MS, statusOf } from "@/components/live"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { StickyBar } from "@/components/sticky-bar"
 import { TopicMessagesDialog } from "@/components/topic-messages"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
@@ -123,21 +124,9 @@ const MessagesPage = () => {
     if (opener.current?.isConnected === true) opener.current.focus({ preventScroll: true })
   }
 
-  if (list === undefined)
-    return (
-      <p className="text-muted-foreground">
-        {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
-      </p>
-    )
-  return (
-    <>
-      <p className="max-w-3xl text-sm text-muted-foreground">
-        The latest message on each topic the gateway publishes: what a client subscribed to{" "}
-        <code className="font-mono">{prefix}#</code> receives. A value goes to{" "}
-        <code className="font-mono">site/building/device/point</code> as its publish mode says, its metadata to{" "}
-        <code className="font-mono">…/$meta</code>, and the gateway&apos;s health to{" "}
-        <code className="font-mono">…/$gateway/{status?.id ?? "id"}/health</code>.
-      </p>
+  // Drawn while a new range loads too, so the controls stay where they are and the clicked range keeps focus.
+  const controls = (
+    <StickyBar>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1 basis-64">
           <input
@@ -179,8 +168,9 @@ const MessagesPage = () => {
             </button>
           ))}
         </div>
+        {/* Beside the range on a phone, so the stuck controls take two lines of the screen, not three. */}
         <Combobox
-          className="w-full sm:w-56"
+          className="min-w-0 flex-1 sm:w-56 sm:flex-none"
           emptyText="No kind found."
           label="Kind"
           onChange={(kind) => setFilter({ ...filter, kind: kindOf(kind) ?? "all" })}
@@ -189,6 +179,20 @@ const MessagesPage = () => {
           value={filter.kind}
         />
       </div>
+    </StickyBar>
+  )
+  if (list === undefined)
+    return (
+      <>
+        {controls}
+        <p className="text-muted-foreground">
+          {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
+        </p>
+      </>
+    )
+  return (
+    <>
+      {controls}
       <Card className="py-0">
         <CardContent className="px-0">
           {found.length === 0 ? (
@@ -212,7 +216,7 @@ const MessagesPage = () => {
             </div>
           ) : (
             <Table aria-rowcount={found.length + 1} containerClassName="overflow-clip rounded-xl">
-              <TableHeader className="sticky top-0 z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Topic</TableHead>
                   <TableHead>Latest payload</TableHead>
