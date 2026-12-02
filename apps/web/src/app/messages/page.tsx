@@ -17,7 +17,15 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { StickyBar } from "@/components/sticky-bar"
 import { TopicMessagesDialog } from "@/components/topic-messages"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  stickyTableContainer,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
   countKinds,
@@ -226,16 +234,24 @@ const MessagesPage = () => {
               // Fixed columns: the payloads and counts change every two seconds, and the rows drawn as the list
               // scrolls; sized by their content, the columns would change width with them.
               className="table-fixed"
-              containerClassName="overflow-clip rounded-xl"
+              containerClassName={stickyTableContainer}
             >
-              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+              {/* The widths on columns rather than on the header's cells: the header's corners (its ::before and
+                  ::after) keep a fixed table from reading widths off its first row. */}
+              <colgroup>
+                <col className="w-1/2 sm:w-2/5" />
+                <col />
+                <col className="hidden sm:table-column sm:w-36" />
+                <col className="w-24 sm:w-36" />
+              </colgroup>
+              <TableHeader className="sticky-table-head">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
-                  <TableHead className="w-1/2 pl-4 sm:w-2/5">Topic</TableHead>
+                  <TableHead className="pl-4">Topic</TableHead>
                   <TableHead className="truncate">Latest payload</TableHead>
-                  <TableHead className="hidden truncate text-right sm:table-cell sm:w-36">
+                  <TableHead className="hidden truncate text-right sm:table-cell">
                     Messages{countRange.minutes === undefined ? "" : ` (${countRange.label})`}
                   </TableHead>
-                  <TableHead className="w-24 pr-4 text-right sm:w-36">Sent at</TableHead>
+                  <TableHead className="pr-4 text-right">Sent at</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody ref={body}>

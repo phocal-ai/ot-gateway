@@ -20,7 +20,15 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { StickyBar } from "@/components/sticky-bar"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  stickyTableContainer,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
   devicesById,
@@ -282,19 +290,28 @@ const PointsList = () => {
               // Fixed columns: the rows drawn change as the list scrolls or filters, and the values every two seconds;
               // sized by their content, the columns would change width with them and move the whole table sideways.
               className="table-fixed"
-              // Clipped, not scrolled: the header sticks to the window, and the card's corners stay round.
-              containerClassName="overflow-clip rounded-xl"
+              containerClassName={stickyTableContainer}
             >
-              {/* Sticks right below the search and filters, so a long list keeps its column names; its line is a
-                  shadow, as a table border would scroll away under it. */}
-              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+              {/* Sticks right below the search and filters, so a long list keeps its column names, with the card's
+                  rounded top edge (`.sticky-table-head` in globals.css). */}
+              {/* The widths on columns rather than on the header's cells: the header's corners (its ::before and
+                  ::after) keep a fixed table from reading widths off its first row. */}
+              <colgroup>
+                <col />
+                <col className="hidden md:table-column md:w-32 lg:w-40" />
+                <col className="w-32 sm:w-36" />
+                <col className="hidden sm:table-column sm:w-32" />
+                <col className="hidden md:table-column md:w-40 lg:w-56 xl:w-64" />
+                <col className="hidden lg:table-column lg:w-40" />
+              </colgroup>
+              <TableHeader className="sticky-table-head">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Point</TableHead>
-                  <TableHead className="hidden md:table-cell md:w-32 lg:w-40">Device</TableHead>
-                  <TableHead className="w-32 text-right sm:w-36">Value</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell sm:w-32">Read</TableHead>
-                  <TableHead className="hidden md:table-cell md:w-40 lg:w-56 xl:w-64">Source</TableHead>
-                  <TableHead className="hidden pr-4 lg:table-cell lg:w-40">Publishes</TableHead>
+                  <TableHead className="hidden md:table-cell">Device</TableHead>
+                  <TableHead className="text-right">Value</TableHead>
+                  <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
+                  <TableHead className="hidden md:table-cell">Source</TableHead>
+                  <TableHead className="hidden pr-4 lg:table-cell">Publishes</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody ref={body}>
