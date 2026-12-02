@@ -353,6 +353,34 @@ export const Messages = Schema.Struct({
 })
 export type Messages = typeof Messages.Type
 
+/** How much of each earlier payload `/api/messages/topic` keeps: the latest one (`/api/messages`) keeps 2,000. */
+export const MESSAGE_HISTORY_PAYLOAD = 1_000
+
+/** One earlier message on a topic. */
+export const TopicMessage = Schema.Struct({
+  /** The payload, cut to its first `MESSAGE_HISTORY_PAYLOAD` characters (`truncated` says so). */
+  payload: Schema.String,
+  truncated: Schema.Boolean,
+  /** Unix ms it was published at, from the gateway's wall clock. */
+  at: Schema.Number,
+  /** Ms after the message kept before it, on the gateway's monotonic clock; absent on the oldest kept. */
+  afterMs: Schema.optionalKey(Schema.Number)
+})
+export type TopicMessage = typeof TopicMessage.Type
+
+/**
+ * The messages the gateway keeps for one topic (`/api/messages/topic`), newest first: the last ones it published,
+ * from `since` when asked (measured back from now on the gateway's monotonic clock, so a clock step does not move it). Kept in memory since the gateway started, at most `kept` per topic (100 on a site of up to
+ * 200 topics, fewer on a larger one, at least 10). An unknown topic has none.
+ */
+export const TopicMessages = Schema.Struct({
+  topic: Schema.String,
+  messages: Schema.Array(TopicMessage),
+  /** How many messages the gateway keeps per topic right now. */
+  kept: Schema.Number
+})
+export type TopicMessages = typeof TopicMessages.Type
+
 /** What a topic carries: a point's value, its `$meta`, the gateway's health, a command's result, or something else. */
 export type TopicKind = "value" | "metadata" | "health" | "command result" | "other"
 
@@ -979,6 +1007,17 @@ export class StatusGroup extends HttpApiGroup.make("status")
         since: Schema.FiniteFromString
       },
       success: Messages
+    })
+  )
+  .add(
+    HttpApiEndpoint.get("topicMessages", "/api/messages/topic", {
+      query: {
+        /** The full topic (`site/building/device/point`). */
+        topic: Schema.String,
+        /** Unix ms: only the messages published at or after it. */
+        since: Schema.optional(Schema.FiniteFromString)
+      },
+      success: TopicMessages
     })
   )
   .add(HttpApiEndpoint.get("points", "/api/points", { success: PointCatalog }))

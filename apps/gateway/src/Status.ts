@@ -23,6 +23,7 @@ import {
   MAX_VALUES_PER_REQUEST,
   MESSAGE_WINDOW_MINUTES,
   type Messages,
+  type TopicMessages,
   OtGatewayApi,
   type PointCatalog,
   type PointReadings,
@@ -38,6 +39,7 @@ import { isLoopbackAddress, isReadOnlyMethod, writeRefusal } from "./EditGuard.t
 import { GatewayEvents } from "./Events.ts"
 import { GatewayLogs, makeGatewayLogs } from "./LogRing.ts"
 import type { HostSnapshot } from "./Host.ts"
+import { makeMessageHistory } from "./MessageHistory.ts"
 import { makeMessageMinutes } from "./MessageWindow.ts"
 import { pointCatalog } from "./PointCatalog.ts"
 import { pointsListFormat } from "./PointsSchema.ts"
@@ -171,6 +173,8 @@ export interface StatusState {
   readonly messages: Effect.Effect<Messages>
   /** The messages per topic from Unix ms `since` (in whole minutes, the last hour at most), not since start. */
   readonly messagesWindow: (since: number) => Effect.Effect<Messages>
+  /** The last messages kept for one topic, newest first, from Unix ms `since` when given (MessageHistory.ts). */
+  readonly topicMessages: (topic: string, since?: number) => Effect.Effect<TopicMessages>
   /** Every configured point with its topic, source and publish mode: built once, the config does not change. */
   readonly points: Effect.Effect<PointCatalog>
   /** The running config without its points, for the Settings tab: built once. */
@@ -207,6 +211,8 @@ export const makeStatusState = (
   const droppedTopics = new Set<string>()
   /** Per kept topic, the messages of each of the last 60 minutes (MessageWindow.ts). */
   const perMinute = makeMessageMinutes(MESSAGE_WINDOW_MINUTES)
+  /** Per kept topic, its last messages (MessageHistory.ts). */
+  const history = makeMessageHistory()
   const commands: Array<CommandStatus> = []
   let broker: { readonly at: number; readonly connection: BrokerConnection } | undefined
   let brokerDown: { readonly since: number; readonly error: string } | undefined
@@ -226,6 +232,7 @@ export const makeStatusState = (
       if (message.retained && payload === "") {
         latest.delete(topic)
         perMinute.remove(topic)
+        history.remove(topic)
         return
       }
       const previous = latest.get(topic)
@@ -235,6 +242,7 @@ export const makeStatusState = (
         previous.at = message.at
         previous.count++
         perMinute.published(topic, monotonicMs())
+        history.record(topic, payload, message.at, monotonicMs())
       } else if (latest.size < MAX_TOPICS) {
         latest.set(topic, {
           payload,
@@ -246,6 +254,7 @@ export const makeStatusState = (
           lost: 0
         })
         perMinute.published(topic, monotonicMs())
+        history.record(topic, payload, message.at, monotonicMs())
       } else if (droppedTopics.size < MAX_TOPICS) droppedTopics.add(topic)
       const rest = topic.slice(prefix.length)
       const slash = rest.indexOf("/")
@@ -455,6 +464,13 @@ export const makeStatusState = (
           window: { from: now - (nowMono - window.fromMs), to: now }
         }
       }),
+    topicMessages: (topic, from) =>
+      Effect.map(Clock.currentTimeMillis, (now) => ({
+        topic,
+        // `from` is on the gateway's wall clock (a window's start, from its answer): measured back from now on the
+        // monotonic one, so a clock step since does not move it.
+        ...history.list(topic, from === undefined ? undefined : monotonicMs() - (now - from))
+      })),
     points: Effect.succeed(catalog),
     config: Effect.succeed(settings)
   }
@@ -479,6 +495,7 @@ export const switchableStatus = (initial: StatusState) => {
     values: (keys) => Effect.suspend(() => current.values(keys)),
     messages: Effect.suspend(() => current.messages),
     messagesWindow: (since) => Effect.suspend(() => current.messagesWindow(since)),
+    topicMessages: (topic, since) => Effect.suspend(() => current.topicMessages(topic, since)),
     points: Effect.suspend(() => current.points),
     config: Effect.suspend(() => current.config)
   }
@@ -577,6 +594,7 @@ export const serveStatus = (
             .handle("events", ({ query }) => events.log(query))
             .handle("messages", () => state.messages)
             .handle("messagesWindow", ({ query }) => state.messagesWindow(query.since))
+            .handle("topicMessages", ({ query }) => state.topicMessages(query.topic, query.since))
             .handle("points", () => state.points)
             .handle("config", () => state.config)
             .handle("history", ({ query }) => history(query))
