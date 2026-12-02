@@ -123,17 +123,23 @@ export const activeAlarms = (
 ): ReadonlyArray<PointInfo> => points.filter((point) => alarmActive(point, readings.get(pointKey(point))?.value))
 
 /**
- * What a device row shows: its alarms that are on first, then its points in config order, `max` in all, and how many
- * are left for the Points tab.
+ * What a device row shows: its alarm points first, on or off, then its other points, each in config order, `max` in
+ * all, and how many are left for the Points tab. The order does not follow the values, so an alarm that trips or
+ * clears changes its value in place rather than moving the values beside it. Only a device with more alarm points
+ * than `max` puts the ones that are on first, so none of them is left out.
  */
 export const glancePoints = (
   points: ReadonlyArray<PointInfo>,
   readings: ReadonlyMap<string, PointReading>,
   max: number = GLANCE_POINTS
 ): { readonly shown: ReadonlyArray<PointInfo>; readonly more: number } => {
-  const alarms = activeAlarms(points, readings)
-  const rest = points.filter((point) => !alarms.includes(point))
-  const shown = [...alarms, ...rest.slice(0, Math.max(0, max - alarms.length))]
+  const alarms = points.filter(isAlarm)
+  const rest = points.filter((point) => !isAlarm(point))
+  const first = [...alarms, ...rest].slice(0, max)
+  const active = activeAlarms(alarms, readings)
+  const shown = active.every((point) => first.includes(point))
+    ? first
+    : [...active, ...alarms.filter((point) => !active.includes(point)), ...rest].slice(0, max)
   return { shown, more: points.length - shown.length }
 }
 
