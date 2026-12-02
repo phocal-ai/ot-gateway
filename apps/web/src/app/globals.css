@@ -204,3 +204,54 @@ dialog.detail-dialog::backdrop {
     transform: translateY(-4px) scale(0.98);
   }
 }
+
+/*
+ * A list's table header that sticks below the page's stuck controls (`StickyBar`, `--list-bar`) and keeps the card's
+ * top edge while it does: a line above it and rounded corners, with the rows that scroll behind it hidden outside the
+ * corners. It sticks a pixel lower than the controls so its top line has room. Before it sticks, the table's clipped
+ * container cuts the line and the corners off, and the card's own border shows.
+ */
+.sticky-table-head {
+  position: sticky;
+  top: calc(var(--list-bar, 0px) + 1px);
+  z-index: 10;
+  --corner: var(--radius-xl);
+}
+.sticky-table-head tr {
+  border: 0;
+}
+.sticky-table-head th {
+  background-color: var(--card);
+  box-shadow:
+    0 -1px 0 var(--border),
+    inset 0 -1px 0 var(--border);
+}
+.sticky-table-head th:first-child,
+.sticky-table-head th:last-child {
+  position: relative;
+}
+/* The corners: a quarter of the card's rounded border on the page's background, over the cell's square corner. */
+.sticky-table-head th:first-child::before,
+.sticky-table-head th:last-child::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  width: var(--corner);
+  height: var(--corner);
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--corner-at),
+    var(--card) calc(var(--corner) - 1px),
+    var(--border) calc(var(--corner) - 1px),
+    var(--border) var(--corner),
+    var(--background) var(--corner)
+  );
+}
+.sticky-table-head th:first-child::before {
+  --corner-at: 100% 100%;
+  left: -1px;
+}
+.sticky-table-head th:last-child::after {
+  --corner-at: 0% 100%;
+  right: -1px;
+}

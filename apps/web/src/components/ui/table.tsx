@@ -6,6 +6,13 @@ import { cn } from "@/lib/utils"
  * `containerClassName` replaces the container's horizontal scrolling, for a table whose header sticks to the
  * window: a scrolling container would hold it instead.
  */
+/**
+ * The container of a table whose header sticks (`.sticky-table-head`): clipped, not scrolled, so the card's corners
+ * stay round, and a pixel wider on each side, over the card's border, so the stuck header can draw that border's
+ * rounded corners over it.
+ */
+export const stickyTableContainer = "-mx-px w-[calc(100%+2px)] overflow-clip rounded-xl px-px"
+
 export const Table = ({
   className,
   containerClassName = "overflow-x-auto",
