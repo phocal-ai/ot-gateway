@@ -20,13 +20,18 @@ export interface MessageFilter {
 
 export const matchesMessage = (message: MessageStatus, filter: MessageFilter) => {
   if (filter.kind !== "all" && topicKind(message.topic) !== filter.kind) return false
-  const words = filter.query
+  return matchesWords(`${message.topic} ${message.payload}`, filter.query)
+}
+
+/** Whether `text` holds every word of `query`, in any case and order; an empty query matches everything. */
+export const matchesWords = (text: string, query: string) => {
+  const words = query
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== "")
   if (words.length === 0) return true
-  const text = `${message.topic} ${message.payload}`.toLowerCase()
-  return words.every((word) => text.includes(word))
+  const lower = text.toLowerCase()
+  return words.every((word) => lower.includes(word))
 }
 
 /**

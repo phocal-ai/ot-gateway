@@ -4,6 +4,7 @@ import {
   countKinds,
   countsNote,
   matchesMessage,
+  matchesWords,
   messageRanges,
   topicHistoryNote,
   totalsNote,
@@ -84,6 +85,18 @@ const message = (topic: string, payload = "{}"): MessageStatus => ({
 const value = message("site/hq/ahu-1/supply-temp", '{"value":21.5}')
 const meta = message("site/hq/ahu-1/supply-temp/$meta", '{"unit":"unit:DEG_C"}')
 const health = message("site/hq/$gateway/gw-1/health", '{"status":"online"}')
+
+describe("matchesWords", () => {
+  it("matches everything with an empty or blank query", () => {
+    expect(matchesWords('{"value":21.5}', "")).toBe(true)
+    expect(matchesWords('{"value":21.5}', "   ")).toBe(true)
+  })
+
+  it("needs every word, in any case and order", () => {
+    expect(matchesWords('{"value":21.5,"unit":"unit:DEG_C"}', "deg_c 21.5")).toBe(true)
+    expect(matchesWords('{"value":21.5,"unit":"unit:DEG_C"}', "deg_c 22")).toBe(false)
+  })
+})
 
 describe("matchesMessage", () => {
   it("keeps everything with no query and every kind", () => {

@@ -4,12 +4,15 @@
  * the time each went out and how long after the one before (on the gateway's monotonic clock). Polls `/api/messages/topic` every two seconds while open,
  * from the start of the tab's time range (`since`, the window the row's count covers) when it has one. The gateway
  * keeps the last messages per topic in memory, so a busy topic shows its latest ones and says how many are not kept.
+ * The topic, the note and a search over the payloads stay at the top while the messages scroll, and a long payload
+ * scrolls in its own box rather than pushing the others out of sight.
  */
 import type { TopicMessages } from "@ot-gateway/api"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { DetailDialog } from "@/components/detail-dialog"
 import { POLL_MS } from "@/components/live"
-import { topicHistoryNote } from "@/lib/messages"
+import { formatNumber } from "@/lib/format"
+import { matchesWords, topicHistoryNote } from "@/lib/messages"
 import { clockTime, duration, fetchTopicMessages, settle } from "@/lib/status"
 
 /**
@@ -66,46 +69,89 @@ export const TopicMessagesDialog = ({
   readonly onClose: () => void
 }) => {
   const { answer, failed } = useTopicMessages(topic, since, minutes)
+  const [query, setQuery] = useState("")
   const relative = topic.startsWith(prefix) ? topic.slice(prefix.length) : topic
-  return (
-    <DetailDialog morph={false} onClose={onClose} title={relative} wide>
+  const all = answer?.messages
+  const found = useMemo(() => (all ?? []).filter((kept) => matchesWords(kept.payload, query)), [all, query])
+  const header = (
+    <>
       <p className="-mt-3 font-mono text-xs break-all text-muted-foreground">{topic}</p>
       {answer === undefined ? (
         <p className="text-sm text-muted-foreground">
           {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
         </p>
       ) : (
-        <>
-          <p className="text-sm text-muted-foreground" aria-live="polite">
-            {topicHistoryNote(answer.messages.length, count, answer.kept, minutes)}
-          </p>
-          {answer.messages.length === 0 ? null : (
-            <ol aria-label={`Messages on ${relative}, newest first`} className="flex flex-col divide-y">
-              {answer.messages.map((kept, index) => {
-                return (
-                  <li
-                    className="grid grid-cols-1 gap-x-4 gap-y-1 py-2.5 first:pt-0 sm:grid-cols-[7.5rem_minmax(0,1fr)]"
-                    // Plain text with no state of its own: a row may take another message's place.
-                    key={index}
-                  >
-                    <p className="text-sm tabular-nums">
-                      <time dateTime={new Date(kept.at).toISOString()}>{clockTime(kept.at, now)}</time>
-                      {kept.afterMs === undefined ? null : (
-                        <span className="ml-2 text-xs text-muted-foreground sm:ml-0 sm:block">
-                          {duration(kept.afterMs)} after
-                        </span>
-                      )}
-                    </p>
-                    <code className="font-mono text-xs break-all whitespace-pre-wrap">
-                      {kept.payload === "" ? <span className="text-muted-foreground">(empty)</span> : kept.payload}
-                      {kept.truncated ? "…" : ""}
-                    </code>
-                  </li>
-                )
-              })}
-            </ol>
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {topicHistoryNote(answer.messages.length, count, answer.kept, minutes)}
+        </p>
+      )}
+      {answer === undefined || (answer.messages.length < 2 && query === "") ? null : (
+        <div className="flex items-center gap-3">
+          <div className="relative min-w-0 flex-1">
+            <input
+              aria-label="Search payloads"
+              className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${query === "" ? "" : "pr-20"}`}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                // Esc clears a search first; the next one closes the dialog.
+                if (event.key !== "Escape" || query === "") return
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery("")
+              }}
+              placeholder="Search payloads…"
+              type="search"
+              value={query}
+            />
+            {query === "" ? null : (
+              <button
+                className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
+                onClick={() => setQuery("")}
+                type="button"
+              >
+                <span aria-hidden="true">✕</span>
+                Reset
+              </button>
+            )}
+          </div>
+          {query === "" ? null : (
+            <p aria-live="polite" className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+              {formatNumber(found.length)} of {formatNumber(answer.messages.length)}
+            </p>
           )}
-        </>
+        </div>
+      )}
+    </>
+  )
+  return (
+    <DetailDialog header={header} morph={false} onClose={onClose} title={relative} wide>
+      {answer === undefined || answer.messages.length === 0 ? null : found.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No message matches.</p>
+      ) : (
+        <ol aria-label={`Messages on ${relative}, newest first`} className="-mt-2.5 flex flex-col divide-y">
+          {found.map((kept, index) => {
+            return (
+              <li
+                className="grid grid-cols-1 gap-x-4 gap-y-1 py-2.5 sm:grid-cols-[7.5rem_minmax(0,1fr)]"
+                // Plain text with no state of its own: a row may take another message's place.
+                key={index}
+              >
+                <p className="text-sm tabular-nums">
+                  <time dateTime={new Date(kept.at).toISOString()}>{clockTime(kept.at, now)}</time>
+                  {kept.afterMs === undefined ? null : (
+                    <span className="ml-2 text-xs text-muted-foreground sm:ml-0 sm:block">
+                      {duration(kept.afterMs)} after
+                    </span>
+                  )}
+                </p>
+                <code className="max-h-40 overflow-y-auto font-mono text-xs break-all whitespace-pre-wrap">
+                  {kept.payload === "" ? <span className="text-muted-foreground">(empty)</span> : kept.payload}
+                  {kept.truncated ? "…" : ""}
+                </code>
+              </li>
+            )
+          })}
+        </ol>
       )}
     </DetailDialog>
   )
