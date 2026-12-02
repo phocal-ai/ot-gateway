@@ -55,9 +55,11 @@ export const qudtUnits: ReadonlyMap<number, string> = new Map([
   [71, "unit:HR"],
   [72, "unit:MIN"],
   [73, "unit:SEC"],
+  [80, "unit:M3"],
   [96, "unit:PPM"],
   [98, "unit:PERCENT"],
-  [104, "unit:REV-PER-MIN"]
+  [104, "unit:REV-PER-MIN"],
+  [146, "unit:MegaW-HR"]
 ])
 
 /** QUDT to BACnetEngineeringUnits for simulated devices: `qudtUnits` turned around, so the two cannot drift. */

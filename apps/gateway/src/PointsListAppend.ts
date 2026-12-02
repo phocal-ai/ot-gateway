@@ -129,11 +129,15 @@ export const appendToPointsList = (
   // What the list has: device names by slug, device instances, points by name and BACnet objects.
   const names = new Map<string, string>()
   const instances = new Map<string, string>()
+  /** Each listed device's `interval_s`, which import wants the same on all its rows. */
+  const intervals = new Map<string, string>()
   for (const fields of records.map((record) => record.fields)) {
     const device = field(fields, "device")
     const slug = slugify(device)
     if (slug === "") continue
     if (!names.has(slug)) names.set(slug, device)
+    const interval = field(fields, "interval_s")
+    if (interval !== "" && !intervals.has(slug)) intervals.set(slug, interval)
     const instance = field(fields, "device_instance")
     if (instance !== "" && !instances.has(slug)) instances.set(slug, instance)
   }
@@ -171,13 +175,34 @@ export const appendToPointsList = (
     return name
   }
 
+  const listedDevices = new Set(names.keys())
+  /**
+   * A new row of a device the list has already: read at the list's interval for it, not the drafted one, and sent
+   * as its device is when a drafted window would be shorter than that interval.
+   */
+  const joined = (fields: ReadonlyArray<string>, device: string): ReadonlyArray<string> => {
+    const slug = slugify(device)
+    if (!listedDevices.has(slug)) return fields
+    const interval = intervals.get(slug) ?? ""
+    const window = Number(given(fields, "publish_s"))
+    const tooShort = interval !== "" && window > 0 && window < Number(interval)
+    return columns.map((column, index) =>
+      column === "interval_s"
+        ? interval
+        : tooShort && (column === "publish" || column === "publish_s")
+          ? ""
+          : (fields[index] ?? "")
+    )
+  }
+
   const newColumns = columns.filter((column) => !header.includes(column))
   const target = [...header, ...newColumns]
   const added: Array<ReadonlyArray<string>> = []
   let skipped = 0
-  for (const fields of rows) {
-    const instance = given(fields, "device_instance")
-    const device = nameFor(given(fields, "device"), instance)
+  for (const drafted of rows) {
+    const instance = given(drafted, "device_instance")
+    const device = nameFor(given(drafted, "device"), instance)
+    const fields = joined(drafted, device)
     const point = pointKey(device, given(fields, "point"))
     const [objectType, objectInstance] = [given(fields, "object_type"), given(fields, "object_instance")]
     const object =

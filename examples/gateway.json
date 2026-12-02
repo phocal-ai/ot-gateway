@@ -17,7 +17,7 @@
     {
       "protocol": "simulator",
       "id": "pv-inverter",
-      "pollIntervalMs": 5000,
+      "pollIntervalMs": 10000,
       "points": [
         {
           "id": "ac-power",
@@ -53,12 +53,13 @@
       "id": "energy-meter",
       "host": "127.0.0.1",
       "unitId": 1,
-      "pollIntervalMs": 5000,
+      "pollIntervalMs": 10000,
       "points": [
         {
           "id": "active-power",
           "name": "Energy meter active power",
           "unit": "unit:KiloW",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "table": "holding",
           "address": 100,
           "dataType": "float32",
@@ -83,6 +84,7 @@
         {
           "id": "breaker-tripped",
           "name": "Main breaker tripped",
+          "publish": { "mode": "change" },
           "table": "discrete",
           "address": 0,
           "dataType": "bool",
@@ -99,13 +101,13 @@
       "id": "heat-pump",
       "deviceInstance": 2001,
       "address": "127.0.0.1:47809",
-      "pollIntervalMs": 5000,
+      "pollIntervalMs": 10000,
       "points": [
         {
           "id": "flow-temp",
           "name": "Heat pump flow temperature",
           "unit": "unit:DEG_C",
-          "deadband": 0.2,
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
           "instance": 1,
           "semantics": {
@@ -117,7 +119,7 @@
           "id": "return-temp",
           "name": "Heat pump return temperature",
           "unit": "unit:DEG_C",
-          "deadband": 0.2,
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
           "instance": 2,
           "semantics": {
@@ -128,6 +130,7 @@
         {
           "id": "compressor-running",
           "name": "Heat pump compressor running",
+          "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 1,
           "semantics": {

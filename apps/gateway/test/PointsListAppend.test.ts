@@ -31,6 +31,10 @@ const heatPump = (name = "heat-pump", objects: DescribedDevice["objects"] = []) 
     ])
   )
 
+/** A hand-written list with one row of heat pump 2001, read every `interval` seconds. */
+const listed = (interval: string) =>
+  `device,point,interval_s,device_instance,object_type,object_instance\nHeat Pump,Vorlauf,${interval},2001,analog-input,1\n`
+
 const append = (text: string, rows: ReadonlyArray<ReadonlyArray<string>>) =>
   Result.getOrThrow(appendToPointsList(text, draftColumns, rows))
 
@@ -52,11 +56,11 @@ describe("appendToPointsList", () => {
       const result = append(modbusList, heatPump())
       expect(result).toMatchObject({ added: 2, devices: 1, skipped: 0 })
       expect(result.text.split("\n")).toEqual([
-        "device,point,unit,host,register,type,publish,device_instance,address,object_type,object_instance",
-        "boiler,Supply temperature,°C,10.0.1.5,100,int16,,,,,",
-        "boiler,Return temperature,°C,10.0.1.5,101,int16,,,,,",
-        "heat-pump,Flow temperature,unit:DEG_C,,,,sample,2001,127.0.0.1:47809,analog-input,1",
-        "heat-pump,Compressor running,,,,,sample,2001,127.0.0.1:47809,binary-input,1",
+        "device,point,unit,host,register,type,interval_s,publish,publish_s,device_instance,address,object_type,object_instance",
+        "boiler,Supply temperature,°C,10.0.1.5,100,int16,,,,,,,",
+        "boiler,Return temperature,°C,10.0.1.5,101,int16,,,,,,,",
+        "heat-pump,Flow temperature,unit:DEG_C,,,,10,aggregate,60,2001,127.0.0.1:47809,analog-input,1",
+        "heat-pump,Compressor running,,,,,10,change,,2001,127.0.0.1:47809,binary-input,1",
         ""
       ])
       const devices = yield* devicesFromPointsList(result.text)
@@ -74,9 +78,9 @@ describe("appendToPointsList", () => {
         heatPump("heat-pump", [{ objectType: "analog-input", instance: 1, name: "Supply, temp" }])
       )
       expect(result.text).toBe(
-        "﻿Device Name;Name;Unit;IP;Register;Data Type;publish;device_instance;address;object_type;object_instance\r\n" +
-          "boiler;Supply temperature;°C;10.0.1.5;100;int16;;;;;\r\n" +
-          'heat-pump;"Supply, temp";;;;;sample;2001;127.0.0.1:47809;analog-input;1\r\n'
+        "﻿Device Name;Name;Unit;IP;Register;Data Type;interval_s;publish;publish_s;device_instance;address;object_type;object_instance\r\n" +
+          "boiler;Supply temperature;°C;10.0.1.5;100;int16;;;;;;;\r\n" +
+          'heat-pump;"Supply, temp";;;;;10;aggregate;60;2001;127.0.0.1:47809;analog-input;1\r\n'
       )
       const devices = yield* devicesFromPointsList(result.text)
       expect(devices[1]?.points.map((point) => point.name)).toEqual(["Supply, temp"])
@@ -101,8 +105,27 @@ describe("appendToPointsList", () => {
     const byHand = "device,point,device_instance,object_type,object_instance\nHeat Pump,Vorlauf,2001,analog-input,1\n"
     const result = append(byHand, heatPump())
     expect(result).toMatchObject({ added: 1, skipped: 1 })
-    expect(result.text.split("\n")[2]).toBe("Heat Pump,Compressor running,2001,binary-input,1,,sample,127.0.0.1:47809")
+    expect(result.text.split("\n")[2]).toBe(
+      "Heat Pump,Compressor running,2001,binary-input,1,,,change,,127.0.0.1:47809"
+    )
   })
+
+  it("reads a device's new objects at the list's interval for it, so import takes the device's rows together", () =>
+    Effect.gen(function* () {
+      const thirty = append(listed("30"), heatPump())
+      expect(thirty.text.split("\n")[2]).toBe(
+        "Heat Pump,Compressor running,30,2001,binary-input,1,,change,,127.0.0.1:47809"
+      )
+      expect((yield* devicesFromPointsList(thirty.text))[0]?.pollIntervalMs).toBe(30_000)
+      // Read every 5 minutes: a drafted minute's window would be shorter, so the row is sent as its device is.
+      const slow = append(
+        listed("300"),
+        heatPump("heat-pump", [{ objectType: "analog-input", instance: 2, name: "Return", unit: "unit:DEG_C" }])
+      )
+      expect(slow.text.split("\n")[2]).toBe("Heat Pump,Return,300,2001,analog-input,2,unit:DEG_C,,,127.0.0.1:47809")
+      const [device] = yield* devicesFromPointsList(slow.text)
+      expect(device?.points.map((point) => point.publish)).toEqual([undefined, undefined])
+    }).pipe(Effect.runSync))
 
   it("renames a discovered device whose name the list gives another device, so import keeps them apart", () =>
     Effect.gen(function* () {
@@ -137,9 +160,9 @@ describe("appendToPointsList", () => {
       const list = 'device,point,host,register,type\nboiler,"Supply,\ntemp",10.0.1.5,0,int16\nboiler,Return\n\n'
       const result = append(list, heatPump())
       const width = result.text.split("\n")[0]?.split(",").length ?? 0
-      expect(result.text).toContain('boiler,"Supply,\ntemp",10.0.1.5,0,int16,,,,,,\n')
-      expect(result.text).toContain("\nboiler,Return,,,,,,,,,\n")
-      expect(width).toBe(11)
+      expect(result.text).toContain('boiler,"Supply,\ntemp",10.0.1.5,0,int16,,,,,,,,\n')
+      expect(result.text).toContain("\nboiler,Return,,,,,,,,,,,\n")
+      expect(width).toBe(13)
       const devices = yield* devicesFromPointsList(
         result.text.replace("boiler,Return,,,", "boiler,Return,10.0.1.5,1,int16")
       )

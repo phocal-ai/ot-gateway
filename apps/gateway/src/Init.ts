@@ -45,17 +45,20 @@ import {
 import { devicesFromPointsList, type PointsListDevice, PointsListIssue } from "./PointsList.ts"
 import { plural } from "./Words.ts"
 
-/** A simulated device with two points, to see values flow before any real device is connected. */
+/**
+ * A simulated device with two points, to see values flow before any real device is connected. Read and sent as
+ * discover drafts measurements: every 10 s, and once a minute as the minute's aggregate.
+ */
 export const simulatedDevice = {
   protocol: "simulator",
   id: "sim-1",
-  pollIntervalMs: 2000,
+  pollIntervalMs: 10_000,
   points: [
     {
       id: "flow-temp",
       name: "Simulated flow temperature",
       unit: "unit:DEG_C",
-      deadband: 0.2,
+      publish: { mode: "aggregate", intervalMs: 60_000 },
       waveform: "sine",
       min: 30,
       max: 38,
@@ -65,6 +68,7 @@ export const simulatedDevice = {
       id: "power",
       name: "Simulated power",
       unit: "unit:KiloW",
+      publish: { mode: "aggregate", intervalMs: 60_000 },
       waveform: "ramp",
       min: 0,
       max: 8,
@@ -364,8 +368,9 @@ export const keepPicked = (drafts: ReadonlyArray<DraftedDevice>, picked: Readonl
 export const maxPointsToPick = 25
 
 /**
- * Asks which drafted points to read. Nothing else is asked: every point is read at the config's default interval
- * and none is writable, which the status page or the config changes later.
+ * Asks which drafted points to read. Nothing else is asked: every point is read and sent as discover drafts it
+ * (states on change, measurements every 10 s and once a minute) and none is writable, which the status page or the
+ * config changes later.
  */
 const pickPoints = Effect.fn("pickPoints")(function* (drafts: ReadonlyArray<DraftedDevice>) {
   const choices = pointChoices(drafts)

@@ -29,7 +29,7 @@ import {
 describe("stepRoom", () => {
   it("heats while the room is below the setpoint, and switches off above it, not at it", () => {
     const warming = stepRoom({ temperature: 19, heating: false }, 21, 1)
-    expect(warming).toEqual({ temperature: 19.05, heating: true })
+    expect(warming).toEqual({ temperature: 19.01, heating: true })
     // Inside the band the heating stays as it was: no flicker around the setpoint.
     expect(stepRoom({ temperature: 21.1, heating: true }, 21, 1).heating).toBe(true)
     expect(stepRoom({ temperature: 21.1, heating: false }, 21, 1).heating).toBe(false)
@@ -37,9 +37,25 @@ describe("stepRoom", () => {
   })
 
   it("cools with the heating off, and stays within its limits whatever the setpoint", () => {
-    expect(stepRoom({ temperature: 22, heating: false }, 15, 10)).toEqual({ temperature: 21.8, heating: false })
+    expect(stepRoom({ temperature: 22, heating: false }, 15, 10)).toEqual({ temperature: 21.95, heating: false })
     expect(stepRoom({ temperature: COLDEST, heating: false }, 5, 3600).temperature).toBe(COLDEST)
     expect(stepRoom({ temperature: WARMEST, heating: true }, 90, 3600).temperature).toBe(WARMEST)
+  })
+})
+
+describe("the heating left alone", () => {
+  it("switches on and off every few minutes around the setpoint, in steps of a second", () => {
+    let state = { temperature: START_SETPOINT, heating: false }
+    const switches: Array<number> = []
+    for (let second = 1; second <= 1200; second++) {
+      const next = stepRoom(state, START_SETPOINT, 1)
+      if (next.heating !== state.heating) switches.push(second)
+      state = next
+    }
+    const gaps = switches.slice(1).map((at, index) => at - (switches[index] ?? at))
+    // Off for about 200 s (1 K at 0.005 K/s), on for about 100 s (1 K at 0.01 K/s).
+    expect(gaps.filter((_, index) => index % 2 === 0).every((gap) => gap >= 95 && gap <= 105)).toBe(true)
+    expect(gaps.filter((_, index) => index % 2 === 1).every((gap) => gap >= 195 && gap <= 205)).toBe(true)
   })
 })
 
@@ -52,6 +68,9 @@ describe("stepEnergy", () => {
 })
 
 const options: SimulateOptions = { instance: 1001, listen: "0.0.0.0", port: 47_808 }
+/** How discover drafts a measurement: its window or its value, once a minute. */
+const aggregate = { mode: "aggregate", intervalMs: 60_000 }
+const minute = { mode: "sample", intervalMs: 60_000 }
 const lans = [{ name: "eth0", address: "192.168.1.20" }]
 
 describe("startBanner", () => {
@@ -148,12 +167,38 @@ describe("simulateBacnet", () => {
             id: "demo-room",
             deviceInstance: 1001,
             address: "10.0.2.1",
+            pollIntervalMs: 10_000,
             points: [
-              { name: "Room temperature", unit: "unit:DEG_C", objectType: "analog-input", instance: 1 },
-              { name: "Temperature setpoint", unit: "unit:DEG_C", objectType: "analog-value", instance: 1 },
-              { name: "Heating", objectType: "binary-input", instance: 1 },
-              { name: "Heating power", unit: "unit:KiloW", objectType: "analog-input", instance: 2 },
-              { name: "Heating energy", unit: "unit:KiloW-HR", objectType: "analog-input", instance: 3 }
+              // Measurements read every 10 s and sent once a minute; the heating's on and off by change of value.
+              {
+                name: "Room temperature",
+                unit: "unit:DEG_C",
+                publish: aggregate,
+                objectType: "analog-input",
+                instance: 1
+              },
+              {
+                name: "Temperature setpoint",
+                unit: "unit:DEG_C",
+                publish: minute,
+                objectType: "analog-value",
+                instance: 1
+              },
+              { name: "Heating", publish: { mode: "change" }, objectType: "binary-input", instance: 1 },
+              {
+                name: "Heating power",
+                unit: "unit:KiloW",
+                publish: aggregate,
+                objectType: "analog-input",
+                instance: 2
+              },
+              {
+                name: "Heating energy",
+                unit: "unit:KiloW-HR",
+                publish: minute,
+                objectType: "analog-input",
+                instance: 3
+              }
             ]
           }
         ]
@@ -173,7 +218,7 @@ describe("simulateBacnet", () => {
         Object.fromEntries(readings.map((reading) => [reading.pointId, reading.value]))
       )
       expect(yield* read).toEqual({
-        "room-temperature": START.temperature + 0.05,
+        "room-temperature": START.temperature + 0.01,
         setpoint: START_SETPOINT,
         heating: true,
         power: HEATING_POWER_KW,
@@ -186,15 +231,15 @@ describe("simulateBacnet", () => {
       const warming = yield* read
       expect(warming.setpoint).toBe(24)
       expect(warming.heating).toBe(true)
-      expect(warming["room-temperature"]).toBeCloseTo(21.05, 2)
+      expect(warming["room-temperature"]).toBeCloseTo(19.81, 2)
 
-      // 24.3 is reached 96 s after the start; then it cools, the heating off.
-      yield* TestClock.adjust("90 seconds")
+      // 24.5 is reached 500 s after the start; then it cools, the heating off.
+      yield* TestClock.adjust("480 seconds")
       const there = yield* read
       expect(there.heating).toBe(false)
       expect(there.power).toBe(0)
-      // About 96 s of 2 kW, then nothing more while it is off.
-      expect(Number(there.energy) - START_ENERGY_KWH).toBeCloseTo((96 * HEATING_POWER_KW) / 3600, 2)
+      // About 500 s of 2 kW, then nothing more while it is off.
+      expect(Number(there.energy) - START_ENERGY_KWH).toBeCloseTo((500 * HEATING_POWER_KW) / 3600, 2)
       expect(Number(there["room-temperature"])).toBeGreaterThan(24 - HYSTERESIS)
 
       const lines = (yield* TestConsole.logLines).map(String)

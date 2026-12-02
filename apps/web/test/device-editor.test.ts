@@ -415,6 +415,7 @@ describe("discoveredDevice", () => {
     id: "heat-pump",
     listed: 4,
     durationMs: 120,
+    pollIntervalMs: 10_000,
     objects: [
       {
         objectType: "analog-input",
@@ -423,10 +424,19 @@ describe("discoveredDevice", () => {
         id: "flow",
         unit: "unit:DEG_C",
         value: 41.5,
+        publish: { mode: "aggregate" as const, intervalMs: 60_000 },
         configured: false
       },
       { objectType: "binary-value", instance: 2, name: "Fault", id: "fault", value: false, configured: false },
-      { objectType: "analog-output", instance: 3, name: "Setpoint", id: "setpoint", value: 45, configured: false },
+      {
+        objectType: "analog-output",
+        instance: 3,
+        name: "Setpoint",
+        id: "setpoint",
+        value: 45,
+        publish: { mode: "sample" as const, intervalMs: 60_000 },
+        configured: false
+      },
       { objectType: "analog-input", instance: 4, name: "Return", id: "return", configured: true }
     ]
   }
@@ -435,7 +445,7 @@ describe("discoveredDevice", () => {
     expect(found.objects.filter(pickedByDefault).map((object) => object.id)).toEqual(["flow", "fault"])
   })
 
-  it("makes a new BACnet device of the objects picked, with their names and units, none writable", () => {
+  it("makes a new BACnet device of the objects picked, with their names, units and publish modes, none writable", () => {
     const draft = discoveredDevice(found, new Set(["analog-input:1", "analog-output:3"]))
     expect(draft).toMatchObject({
       protocol: "bacnet-ip",
@@ -452,9 +462,23 @@ describe("discoveredDevice", () => {
       id: "heat-pump",
       deviceInstance: 2001,
       address: "127.0.0.1:47809",
+      pollIntervalMs: 10_000,
       points: [
-        { id: "flow", name: "Flow", unit: "unit:DEG_C", objectType: "analog-input", instance: 1 },
-        { id: "setpoint", name: "Setpoint", objectType: "analog-output", instance: 3 }
+        {
+          id: "flow",
+          name: "Flow",
+          unit: "unit:DEG_C",
+          objectType: "analog-input",
+          instance: 1,
+          publish: { mode: "aggregate", intervalMs: 60_000 }
+        },
+        {
+          id: "setpoint",
+          name: "Setpoint",
+          objectType: "analog-output",
+          instance: 3,
+          publish: { mode: "sample", intervalMs: 60_000 }
+        }
       ]
     })
   })
