@@ -9,7 +9,8 @@
  * - `analog-input 3` "Heating energy" (kWh, read-only), a meter's counter of what the heating used
  *
  * so a written setpoint shows within seconds: the heating switches and the temperature follows. Left alone, the
- * heating switches on and off every few minutes around the setpoint, an event sent by change of value. Power and
+ * heating switches on and off every few minutes around the setpoint, an event sent by change of value, and the
+ * setpoint itself moves between 20, 21 and 22 °C every 7 minutes (`SETPOINT_PROGRAM`), another one. Power and
  * energy are there to try what a meter's points want: the power as a minute's average, the counter as its reading
  * once a minute. It answers Who-Is,
  * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
@@ -55,6 +56,23 @@ export const START_ENERGY_KWH = 1250
 /** The heating's energy counter `seconds` later, in kWh. */
 export const stepEnergy = (energyKWh: number, heating: boolean, seconds: number): number =>
   heating ? energyKWh + (HEATING_POWER_KW * seconds) / 3600 : energyKWh
+
+/**
+ * The setpoints the room moves through on its own, one after another, as a building's schedule or an occupant would:
+ * every `SETPOINT_PERIOD_MS` the next one, so a change of value on the setpoint shows too. A written setpoint holds for
+ * `WRITTEN_HOLD_MS` before the schedule moves on, long enough to watch the room follow it.
+ */
+export const SETPOINT_PROGRAM = [21, 22, 20] as const
+/** How long a setpoint holds before the schedule moves to the next one: 7 minutes. */
+export const SETPOINT_PERIOD_MS = 7 * 60_000
+/** How long a written setpoint holds before the schedule takes over again: 15 minutes. */
+export const WRITTEN_HOLD_MS = 15 * 60_000
+
+/** The setpoint after `current` in `SETPOINT_PROGRAM`; from one it does not hold (a written 24 °C), its first. */
+export const nextScheduledSetpoint = (current: number): number => {
+  const at = SETPOINT_PROGRAM.findIndex((setpoint) => setpoint === current)
+  return SETPOINT_PROGRAM[(at + 1) % SETPOINT_PROGRAM.length] ?? START_SETPOINT
+}
 
 /** Where the room starts: a little below the setpoint, so the heating is on and the temperature climbs. */
 export const START: RoomState = { temperature: 19.5, heating: true }
@@ -178,7 +196,7 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
   return [
     `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
     `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
-    `  analog-value 1   Temperature setpoint   °C, writable, ${START_SETPOINT} to start with`,
+    `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min`,
     `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
     `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
     `  analog-input 3   Heating energy         kWh, a meter's counter`,
@@ -239,11 +257,21 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   let state = START
   let energy = START_ENERGY_KWH
   let last = yield* monotonicMillis
+  let setpointUntil = last + SETPOINT_PERIOD_MS
   yield* Effect.gen(function* () {
     const now = yield* monotonicMillis
     const seconds = Math.min(MAX_STEP_SECONDS, Math.max(0, (now - last) / 1000))
     last = now
-    for (const line of takeWrites(device)) yield* Console.log(line)
+    const writes = takeWrites(device)
+    for (const line of writes) yield* Console.log(line)
+    // A written setpoint holds a while; otherwise the schedule moves on.
+    if (writes.some((line) => line.includes(ROOM_OBJECTS.setpoint.name))) setpointUntil = now + WRITTEN_HOLD_MS
+    if (now >= setpointUntil) {
+      const setpoint = nextScheduledSetpoint(roomSetpoint(device))
+      setPresentValue(device, ROOM_OBJECTS.setpoint, { type: "real", value: setpoint })
+      setpointUntil = now + SETPOINT_PERIOD_MS
+      yield* Console.log(`setpoint ${setpoint} °C (schedule)`)
+    }
     const next = stepRoom(state, roomSetpoint(device), seconds)
     if (next.heating !== state.heating) {
       yield* Console.log(`heating ${next.heating ? "on" : "off"} at ${next.temperature} °C`)
