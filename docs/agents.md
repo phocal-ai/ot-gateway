@@ -41,14 +41,14 @@ Each of these starts the same server, `npx -y ot-gateway mcp` (Node.js 22.18 or 
 
 ### Claude Code
 
-The plugin brings the MCP server and a `setup` skill that reads the server's guide:
+The plugin brings the MCP server, a `setup` skill that reads the server's guide, and `setup-demo` and `teardown-demo` for a demo on your own devices:
 
 ```text
 /plugin marketplace add phocal-ai/ot-gateway
 /plugin install ot-gateway@ot-gateway
 ```
 
-Then `/ot-gateway:setup`, or the prompt above. Without the plugin, the server alone:
+Then `/ot-gateway:setup`, or the prompt above. `/ot-gateway:setup-demo` is the demo prompt with the gateway kept running: in the current folder, every BACnet device to `mqtt://localhost:1883`, every point checked, and the status page link at the end. `/ot-gateway:teardown-demo` stops that gateway and, after you confirm the list, removes the files it wrote in the folder; the broker is left alone. The prompt each one runs is in its `SKILL.md` under [plugins/ot-gateway/skills](../plugins/ot-gateway/skills). Without the plugin, the server alone:
 
 ```bash
 claude mcp add ot-gateway -- npx -y ot-gateway mcp
