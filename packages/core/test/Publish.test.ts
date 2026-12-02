@@ -195,10 +195,36 @@ describe("runDevice publish modes", () => {
         10_500,
         500
       )
-      // Reads at 0.5 s, 1.5 s …; the window closing at 5 s last read 5 (at 4.5 s), the one at 10 s read 10.
+      // Reads at 0.5 s, then on the clock at 1 s, 2 s …: the window closing at 5 s waits for the read at 5 s (6),
+      // the one at 10 s for the read at 10 s (11).
       expect(values.map((v) => [v.value, v.ts])).toEqual([
-        [5, 4500],
-        [10, 9500]
+        [6, 5000],
+        [11, 10000]
+      ])
+    })
+  )
+
+  it.effect("reads on the clock and sends a meter reading taken on the full minute", () =>
+    Effect.gen(function* () {
+      const counter = Array.from({ length: 30 }, (_, i) => 1000 + i)
+      const reads: Array<number> = []
+      const base = reading(counter)
+      const driver: Driver = {
+        ...base,
+        readAll: base.readAll.pipe(Effect.tap((r) => Effect.sync(() => reads.push(r[0]?.timestamp ?? -1))))
+      }
+      const { values } = yield* run(
+        { pollIntervalMs: 5000, publish: { mode: "sample", intervalMs: 60_000 } },
+        driver,
+        120_000,
+        2000
+      )
+      // Started at 2 s: read at once, then at 5 s, 10 s … on the clock.
+      expect(reads.slice(0, 4)).toEqual([2000, 5000, 10_000, 15_000])
+      // The reading at 60 s is the 13th (1012), at 120 s the 25th (1024): each minute's value is read on the minute.
+      expect(values.map((v) => [v.value, v.ts])).toEqual([
+        [1012, 60_000],
+        [1024, 120_000]
       ])
     })
   )
@@ -212,22 +238,23 @@ describe("runDevice publish modes", () => {
         500
       )
       expect(values).toEqual([
-        // Started at 0.5 s inside [0, 4 s): 1, 2, 3 for a second each, then 4 for half a second.
+        // Started at 0.5 s inside [0, 4 s), then read on the clock: 1 for half a second, 2, 3 and 4 for a second
+        // each, and 5, read on the closing tick at 4 s, as the window's last value.
         {
-          // 8 / 3.5 at 15 significant digits: an average keeps its digits, not its binary noise.
-          value: 2.28571428571429,
+          // 9.5 / 3.5 at 15 significant digits: an average keeps its digits, not its binary noise.
+          value: 2.71428571428571,
           min: 1,
-          max: 4,
-          avg: 2.28571428571429,
-          last: 4,
-          count: 4,
+          max: 5,
+          avg: 2.71428571428571,
+          last: 5,
+          count: 5,
           from: 500,
           to: 4000,
           ts: 4000,
           partial: true
         },
-        // 4 held from 4 s to 4.5 s, then 5 to 8 at 4.5, 5.5, 6.5 and 7.5 s.
-        { value: 6, min: 4, max: 8, avg: 6, last: 8, count: 4, from: 4000, to: 8000, ts: 8000 }
+        // 5 held from 4 s to 5 s, then 6 to 8 at 5, 6 and 7 s, and 9 on the closing tick at 8 s.
+        { value: 6.5, min: 5, max: 9, avg: 6.5, last: 9, count: 4, from: 4000, to: 8000, ts: 8000 }
       ])
     })
   )

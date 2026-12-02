@@ -5,7 +5,20 @@
  * points' values concurrently, so across points they reach the broker in no set order (each carries its own `ts`);
  * one point's values keep the order they were read in.
  */
-import { Clock, Duration, Effect, Metric, Option, Random, Result, Schedule, Semaphore, Stream } from "effect"
+import {
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Metric,
+  Option,
+  Random,
+  Result,
+  Schedule,
+  Semaphore,
+  Stream
+} from "effect"
 import type { Driver, PointValue, Reading } from "./Driver.ts"
 import type { HealthReason, HealthRegistry } from "./Health.ts"
 import { applyScaling, exceedsDeadband } from "./Normalize.ts"
@@ -27,6 +40,7 @@ import {
   windowIntervalMs
 } from "./Publish.ts"
 import { Publisher } from "./Publisher.ts"
+import { delayToNextTick } from "./Tick.ts"
 import {
   deviceLastSuccess,
   makeValueCounters,
@@ -588,7 +602,34 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     )
   })
 
-  const polling = tracedCycle.pipe(Effect.repeat(Schedule.spaced(ctx.pollIntervalMs)))
+  /**
+   * The first read right away, so a starting gateway has values at once; then on the clock (`Tick.ts`): every 5 s
+   * at :00, :05, :10…, every minute at hh:mm:00. The tick is computed again from the wall clock before every wait,
+   * and the wait is a monotonic sleep. A cycle that ran past a tick reads at the next one.
+   */
+  let nextRead: { readonly at: number; readonly done: Deferred.Deferred<void> } | undefined
+  const polling = Effect.gen(function* () {
+    const startedMono = yield* monotonicMillis
+    yield* tracedCycle.pipe(
+      Effect.ensuring(nextRead === undefined ? Effect.void : Deferred.done(nextRead.done, Exit.void))
+    )
+    const now = yield* Clock.currentTimeMillis
+    const sinceStart = (yield* monotonicMillis) - startedMono
+    const delayMs = delayToNextTick(now, ctx.pollIntervalMs, sinceStart)
+    nextRead = { at: now + delayMs, done: yield* Deferred.make<void>() }
+    yield* Effect.sleep(delayMs)
+  }).pipe(Effect.forever)
+
+  /**
+   * A window that closes on a read's tick waits for that read (a cycle ends within its deadline), so the value read
+   * at hh:mm:00 is the one a minute's window ends with: the meter reading at the full minute, not the one before.
+   */
+  const readOnTick = (endMs: number) => {
+    const pending = nextRead
+    return pending === undefined || pending.at !== endMs
+      ? Effect.void
+      : Deferred.await(pending.done).pipe(Effect.timeoutOrElse({ duration: deadlineMs, orElse: () => Effect.void }))
+  }
   // A broker outage fails every pushed value: each is counted, and logged only if publishing was not failing yet.
   const pushLost = (message: string, annotations: Record<string, unknown>) =>
     Effect.all([publishFailed("values", message, annotations), Metric.update(publishFailures, 1)])
@@ -634,6 +675,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       const endMs = windowEnd(Math.max(now, closedUpTo), intervalMs)
       closedUpTo = endMs
       yield* Effect.sleep(endMs - now)
+      yield* readOnTick(endMs)
       yield* handling.withPermit(closeWindows(intervalMs, endMs)).pipe(
         deadline("publish-window"),
         Effect.catchTags({
