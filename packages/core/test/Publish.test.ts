@@ -10,6 +10,8 @@ import {
   makeMemoryPublisher,
   openWindow,
   parseConfig,
+  readIntervalMs,
+  deviceReadIntervalMs,
   publishOf,
   runDevice,
   takesChangeOfValue,
@@ -342,6 +344,56 @@ describe("runDevice publish modes", () => {
         [8, 2000],
         [8, 5000]
       ])
+    })
+  )
+})
+
+describe("readIntervalMs", () => {
+  it("reads a point sent as its value once a minute only on the minute, every other point on every tick", () => {
+    expect(readIntervalMs({ mode: "sample", intervalMs: 60_000 }, 10_000)).toBe(60_000)
+    expect(readIntervalMs({ mode: "sample", intervalMs: 900_000 }, 10_000)).toBe(900_000)
+    expect(readIntervalMs({ mode: "sample" }, 10_000)).toBe(10_000)
+    expect(readIntervalMs({ mode: "aggregate", intervalMs: 60_000 }, 10_000)).toBe(10_000)
+    expect(readIntervalMs({ mode: "change" }, 10_000)).toBe(10_000)
+    // Not a whole number of reads: its window closes between ticks, so every tick.
+    expect(readIntervalMs({ mode: "sample", intervalMs: 60_000 }, 7_000)).toBe(7_000)
+  })
+})
+
+/** The first device of a config with one simulated device whose points are sent once per each interval. */
+const meter = (publishes: ReadonlyArray<number>) =>
+  parseConfig(
+    JSON.stringify({
+      site: "s",
+      building: "b",
+      mqtt: { url: "mqtt://localhost:1883" },
+      devices: [
+        {
+          protocol: "simulator",
+          id: "meter",
+          pollIntervalMs: 10_000,
+          points: publishes.map((intervalMs, index) => ({
+            id: `p-${index}`,
+            name: "P",
+            waveform: "sine",
+            min: 0,
+            max: 1,
+            publish: { mode: "sample", intervalMs }
+          }))
+        }
+      ]
+    })
+  ).pipe(Effect.map((config) => config.devices[0]))
+
+describe("deviceReadIntervalMs", () => {
+  it.effect("reads a device of meters only as often as their windows close", () =>
+    Effect.gen(function* () {
+      const one = yield* meter([60_000, 900_000])
+      expect(one === undefined ? undefined : deviceReadIntervalMs(one)).toBe(60_000)
+      const odd = yield* meter([120_000, 180_000])
+      expect(odd === undefined ? undefined : deviceReadIntervalMs(odd)).toBe(60_000)
+      const mixed = yield* meter([60_000, 10_000])
+      expect(mixed === undefined ? undefined : deviceReadIntervalMs(mixed)).toBe(10_000)
     })
   )
 })

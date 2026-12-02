@@ -4,6 +4,12 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.0 (2026-12-02)
+
+- **Setpoints on change.** `discover`, `discover --points-list`, `init` and the status page's Find BACnet devices draft analog values (setpoints) `change`, by change of value, instead of `sample` once a minute: someone sets them, rarely, and the broker has a new one within a second. Analog outputs, which a control loop moves all the time, and counters stay `sample` once a minute, whatever their object type. Discovery now knows litres, gallons, ft³, J, BTU, therms and ton-hours, and sends them as counters. Points already in a config keep what they have.
+- **Meters read when they are sent.** A point sent as its value once per interval (`sample` with `intervalMs`, a meter's reading at the minute) is read only on the tick that closes its window, plus the first read, instead of on every tick: a meter sent once a minute from a device read every 10 s is asked for once a minute instead of six times, and the messages are the same. A failed read on its tick leaves that window without a value and is tried again at the next tick. A device of only such meters is read as often as their windows close, which `status`, the status page and `/api/status`'s `pollIntervalMs` show; `/api/points` gives such a point's `readIntervalMs`, and the status page counts its value stale only after a few of those.
+- The status page's Points tab no longer shows a COV badge next to the read time: the Publishes column says "on change" already. Hovering the time still says why it can be old.
+
 ## v0.23.0 (2026-12-02)
 
 - **Measurements on an interval, events by change of value.** `discover`, `discover --points-list`, `init` and the status page's Find BACnet devices draft every device read every 10 s, and each point by what it is: on and off, alarms and modes (binary and multi-state objects) `change`; temperatures, power and other analog inputs `aggregate` once a minute; counters (energy, m³, run hours), analog values and outputs `sample` once a minute. Discovery now knows MWh and m³. The setup guide recommends the same.

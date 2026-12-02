@@ -68,7 +68,7 @@ export const PointRead = ({
 }: {
   readonly state: PointFreshness
   readonly now: number
-  /** For a narrow column: "COV" and the time, the words on hover. */
+  /** For a narrow column: the time alone, the words on hover (the Publishes column says "on change"). */
   readonly short?: boolean
 }) => {
   if (state._tag === "none") return <>–</>
@@ -76,14 +76,7 @@ export const PointRead = ({
   if (state._tag !== "unchanged") return <>{clockTime(state.ts, now)}</>
   return (
     <span title={`Unchanged since ${clockTime(state.ts, now)}. ${ON_CHANGE_HINT}`}>
-      {short ? (
-        <>
-          <span className="mr-1 rounded border px-1 text-[10px] font-medium">COV</span>
-          {clockTime(state.ts, now)}
-        </>
-      ) : (
-        `unchanged since ${clockTime(state.ts, now)}`
-      )}
+      {short ? clockTime(state.ts, now) : `unchanged since ${clockTime(state.ts, now)}`}
     </span>
   )
 }

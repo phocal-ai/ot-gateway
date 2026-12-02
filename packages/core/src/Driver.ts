@@ -27,6 +27,11 @@ export interface Driver {
   /** Read every configured point once. */
   readonly readAll: Effect.Effect<ReadonlyArray<Reading>, DriverError>
   /**
+   * Read the points named, once: on a tick where some points are not due (a meter sent once a minute, read only on
+   * the minute). A point that shares a request with one named may come along. Without it the pipeline reads all.
+   */
+  readonly readPoints?: (pointIds: ReadonlySet<string>) => Effect.Effect<ReadonlyArray<Reading>, DriverError>
+  /**
    * The driver already resends requests that time out, so the pipeline does
    * not retry a `timeout` failure within the cycle; it would only multiply
    * the wait for a device that is offline.

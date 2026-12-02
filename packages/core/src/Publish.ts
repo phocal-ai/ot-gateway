@@ -85,6 +85,20 @@ export const windowIntervalMs = (publish: Publish): number | undefined =>
 export const takesChangeOfValue = (device: Publish | undefined, point: Parameters<typeof publishOf>[1]): boolean =>
   windowIntervalMs(publishOf(device, point)) === undefined
 
+/**
+ * How often a point needs reading, with its device read every `pollIntervalMs`: a point sent as its value once per
+ * `intervalMs` (`sample` with an interval, a meter's reading at the minute) only on the tick that closes its window,
+ * when that interval is a whole number of reads; every other point on every tick, since an aggregate averages every
+ * read and a change has to be seen. A meter read once a minute instead of six times sends the same messages.
+ */
+export const readIntervalMs = (publish: Publish, pollIntervalMs: number): number =>
+  publish.mode === "sample" &&
+  publish.intervalMs !== undefined &&
+  publish.intervalMs > pollIntervalMs &&
+  publish.intervalMs % pollIntervalMs === 0
+    ? publish.intervalMs
+    : pollIntervalMs
+
 /** The end of the clock-aligned window that `nowMs` falls in: the next multiple of `intervalMs` after it. */
 export const windowEnd = (nowMs: number, intervalMs: number) => Math.floor(nowMs / intervalMs) * intervalMs + intervalMs
 

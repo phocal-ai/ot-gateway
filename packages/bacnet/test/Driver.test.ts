@@ -189,6 +189,17 @@ describe("BACnet driver over UDP", () => {
     })
   )
 
+  it.live("reads only the points named", () =>
+    Effect.gen(function* () {
+      const { client, simulated, config } = yield* setUp([supplyTemp, fanRunning, setpoint])
+      setPresentValue(simulated, { objectType: "analog-input", instance: 1 }, { type: "real", value: 18.5 })
+      setPresentValue(simulated, { objectType: "analog-value", instance: 3 }, { type: "real", value: 21 })
+      const driver = yield* makeBacnetDriverFromClient(config, client)
+      const readings = yield* driver.readPoints?.(new Set(["setpoint"])) ?? Effect.succeed([])
+      expect(readings.map(({ pointId, value }) => [pointId, value])).toEqual([["setpoint", 21]])
+    })
+  )
+
   it.live("skips a point the device cannot read and keeps the others", () =>
     Effect.gen(function* () {
       const missing = point("missing", "analog-input", 99)

@@ -113,6 +113,12 @@ describe("pointFreshness", () => {
     expect(pointFreshness(point(polled), old, now, false)._tag).toBe("stale")
   })
 
+  it("keeps a meter read once a minute fresh for a few of its own minutes, not of its device's interval", () => {
+    const meter = point({ read: "read every 1 min, on the tick it is sent at", readIntervalMs: 60_000 })
+    expect(pointFreshness(meter, { value: at(now - 59_000), device: device() }, now, false)._tag).toBe("fresh")
+    expect(pointFreshness(meter, { value: at(now - 10 * 60_000), device: device() }, now, false)._tag).toBe("stale")
+  })
+
   it("calls every read stale while its device fails or is late, or the gateway is not reached", () => {
     const value = at(now - 2000)
     const failing = device({ status: "failing", reason: "timeout" })

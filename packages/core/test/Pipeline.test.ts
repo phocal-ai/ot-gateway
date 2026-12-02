@@ -837,3 +837,68 @@ describe("runDevice trace sampling", () => {
     })
   )
 })
+
+/** A driver of a temperature and a meter sent as its value every 5 s, that records which points each read asked for. */
+const recordingDriver = (failAt: ReadonlySet<number> = new Set()) => {
+  const asked: Array<{ readonly at: number; readonly points: ReadonlyArray<string> }> = []
+  const points: ReadonlyArray<AnyPoint> = [
+    { id: "temperature", name: "Temperature", writable: false },
+    { id: "energy", name: "Energy", writable: false, publish: { mode: "sample", intervalMs: 5000 } }
+  ]
+  const read = (ids: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis
+      asked.push({ at, points: ids })
+      if (failAt.has(at)) return yield* new DriverError({ device: "meter", reason: "protocol", message: "refused" })
+      return ids.map((pointId): Reading => ({ pointId, value: at, timestamp: at }))
+    })
+  const driver: Driver = {
+    deviceId: "meter",
+    points,
+    readAll: read(points.map((p) => p.id)),
+    readPoints: (ids) => read(points.flatMap((p) => (ids.has(p.id) ? [p.id] : []))),
+    write: () => Effect.void
+  }
+  return { driver, asked }
+}
+
+describe("runDevice reading meters on the minute", () => {
+  it.effect("reads a meter sent every 5 s only at start and on the tick that closes its window", () =>
+    Effect.gen(function* () {
+      const { messages, layer } = yield* makeMemoryPublisher
+      const { driver, asked } = recordingDriver()
+      yield* TestClock.adjust("500 millis")
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("10 seconds")
+      yield* Fiber.interrupt(fiber)
+
+      const energyReads = asked.filter((read) => read.points.includes("energy")).map((read) => read.at)
+      expect(energyReads).toEqual([500, 5000, 10_000])
+      // The temperature on every tick.
+      expect(asked.filter((read) => read.points.includes("temperature"))).toHaveLength(11)
+      // The same messages as reading it every tick: its value at 5 s and at 10 s.
+      const sent = messages.filter((message) => message.topic === "s/b/meter/energy")
+      expect(sent.map((message) => JSON.parse(message.payload).value)).toEqual([5000, 10_000])
+    })
+  )
+
+  it.effect("reads a meter whose read on its tick failed again at the next tick", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeMemoryPublisher
+      const { driver, asked } = recordingDriver(new Set([5000]))
+      yield* TestClock.adjust("500 millis")
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("7 seconds")
+      yield* Fiber.interrupt(fiber)
+
+      const energyReads = asked.filter((read) => read.points.includes("energy")).map((read) => read.at)
+      expect(energyReads).toEqual([500, 5000, 6000])
+    })
+  )
+})

@@ -4,7 +4,7 @@
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
-import { Publish, publishOf, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
+import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
 const pollIntervalMs = Schema.Int.pipe(
   Schema.check(Schema.isBetween({ minimum: 100, maximum: 86_400_000 })),
@@ -204,6 +204,18 @@ export const covPointIds = (device: Device): ReadonlyArray<string> =>
         .filter((point) => isPresentValue(point) && takesChangeOfValue(device.publish, point))
         .map((point) => point.id)
     : []
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+
+/**
+ * How often a device is read: its `pollIntervalMs`, or, when every point of it is sent as its value once per a
+ * longer interval (a device of meters read for their reading at the minute, `readIntervalMs`), the longest tick
+ * that still lands on the close of each of their windows. Its points are then all due on every tick it reads.
+ */
+export const deviceReadIntervalMs = (device: Device): number =>
+  device.points.length === 0
+    ? device.pollIntervalMs
+    : device.points.map((point) => readIntervalMs(publishOf(device.publish, point), device.pollIntervalMs)).reduce(gcd)
 
 /** Strings in the MQTT CONNECT packet are length-prefixed: keep them well inside the 65,535-byte limit. */
 const ConnectString = Schema.NonEmptyString.pipe(Schema.check(Schema.isMaxLength(1_024)))
