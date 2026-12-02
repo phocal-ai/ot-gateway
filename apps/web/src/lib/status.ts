@@ -11,7 +11,8 @@ import {
   type Messages,
   OtGatewayApi,
   type PointCatalog,
-  type PointReading
+  type PointReading,
+  type TopicMessages
 } from "@ot-gateway/api"
 import { Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -98,6 +99,19 @@ export const fetchMessages: Effect.Effect<Messages, StatusUnavailable> = gateway
 export const fetchMessagesWindow = (since: number): Effect.Effect<Messages, StatusUnavailable> =>
   gateway.pipe(
     Effect.flatMap((client) => client.status.messagesWindow({ query: { since } })),
+    Effect.provide(FetchHttpClient.layer),
+    withinThreeSeconds
+  )
+
+/**
+ * The messages the gateway keeps for one topic, newest first, from `since` (Unix ms, the gateway's clock) when given
+ * (`/api/messages/topic`): the Messages tab's dialog.
+ */
+export const fetchTopicMessages = (topic: string, since?: number): Effect.Effect<TopicMessages, StatusUnavailable> =>
+  gateway.pipe(
+    Effect.flatMap((client) =>
+      client.status.topicMessages({ query: since === undefined ? { topic } : { topic, since } })
+    ),
     Effect.provide(FetchHttpClient.layer),
     withinThreeSeconds
   )

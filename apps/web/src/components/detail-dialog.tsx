@@ -14,11 +14,14 @@ const NAME = "detail"
 export const DetailDialog = ({
   title,
   morph,
+  wide = false,
   onClose,
   closeOnBackdrop = true,
   children
 }: {
   readonly title: string
+  /** Wider than a card's details, for lines of code such as payloads. */
+  readonly wide?: boolean
   /** Opened by a view transition, which animates it; otherwise it animates by itself. */
   readonly morph: boolean
   readonly onClose: () => void
@@ -38,7 +41,7 @@ export const DetailDialog = ({
   return (
     <dialog
       aria-label={title}
-      className={`detail-dialog ${morph ? "morphing" : ""} m-auto max-h-[85dvh] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border bg-card p-0 text-card-foreground shadow-2xl outline-none`}
+      className={`detail-dialog ${morph ? "morphing" : ""} m-auto max-h-[85dvh] ${wide ? "w-[min(48rem,calc(100vw-2rem))]" : "w-[min(34rem,calc(100vw-2rem))]"} overflow-y-auto rounded-xl border bg-card p-0 text-card-foreground shadow-2xl outline-none`}
       onCancel={(event) => {
         event.preventDefault()
         onClose()
@@ -63,7 +66,7 @@ export const DetailDialog = ({
     >
       <div className="flex flex-col gap-5 p-6">
         <div className="flex items-start justify-between gap-4">
-          <h2 className="text-lg font-semibold">{title}</h2>
+          <h2 className="min-w-0 text-lg font-semibold break-words">{title}</h2>
           <button
             aria-label="Close (Esc)"
             className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
