@@ -1,6 +1,7 @@
 "use client"
 /**
- * The Gateway, Broker and BACnet/IP cards' edit mode on the Settings tab. Edit reads the config file as it is on disk (with
+ * The Gateway, Broker and BACnet/IP settings' form on the Settings tab, in a dialog over the page, so the cards
+ * behind it never move. Edit reads the config file as it is on disk (with
  * its ETag), the form changes only that card's settings, every change is checked by the gateway while typing (the
  * same check as `ot-gateway check`, issues under their field), and Save writes the file and applies it without a
  * restart. A save the gateway cannot start is rolled back there and the page says why; a file that changed in the
@@ -9,6 +10,7 @@
 import type { BrokerTest, ConfigIssue, EditStatus } from "@ot-gateway/api"
 import { Effect } from "effect"
 import { useEffect, useRef, useState } from "react"
+import { DetailDialog } from "@/components/detail-dialog"
 import { Button } from "@/components/ui/button"
 import { Input, NativeSelect } from "@/components/ui/input"
 import {
@@ -24,7 +26,7 @@ import {
   withValues
 } from "@/lib/editor"
 import { checkConfig, fetchConfigFile, readToken, type SaveOutcome, saveConfig, storeToken } from "@/lib/editor-api"
-import { splitTuning } from "@/lib/settings"
+import { sectionTitle, splitTuning } from "@/lib/settings"
 import { type Outcome, testBroker } from "@/lib/setup-api"
 import { settle } from "@/lib/status"
 
@@ -74,7 +76,11 @@ type Saving =
   | { readonly _tag: "saving" }
   | { readonly _tag: "done"; readonly outcome: SaveOutcome }
 
-export const EditForm = ({
+/**
+ * A card's form in a modal dialog: the page behind it is inert, Tab stays inside, Esc and the ✕ close it like
+ * Cancel. While a save runs it stays open, and a click beside it never closes it, so what was typed is not lost.
+ */
+export const EditDialog = ({
   card,
   edit,
   onDone
@@ -82,6 +88,33 @@ export const EditForm = ({
   readonly card: EditCard
   readonly edit: EditStatus
   /** Closed: `saved` says it saved, so the page reads the running config again. */
+  readonly onDone: (saved: string | undefined) => void
+}) => {
+  const [busy, setBusy] = useState(false)
+  return (
+    <DetailDialog
+      closeOnBackdrop={false}
+      morph={false}
+      onClose={() => {
+        if (!busy) onDone(undefined)
+      }}
+      title={`${sectionTitle(card)} settings`}
+    >
+      <EditForm card={card} edit={edit} onBusy={setBusy} onDone={onDone} />
+    </DetailDialog>
+  )
+}
+
+const EditForm = ({
+  card,
+  edit,
+  onBusy,
+  onDone
+}: {
+  readonly card: EditCard
+  readonly edit: EditStatus
+  /** A save is running: the dialog does not close until it answers. */
+  readonly onBusy: (busy: boolean) => void
   readonly onDone: (saved: string | undefined) => void
 }) => {
   const [form, setForm] = useState<Form>({ _tag: "loading" })
@@ -93,8 +126,21 @@ export const EditForm = ({
     undefined
   )
   const checkRun = useRef(0)
+  const formElement = useRef<HTMLFormElement>(null)
+  const busy = saving._tag === "saving"
+  useEffect(() => onBusy(busy), [busy, onBusy])
+
+  // The first field takes the focus once the file is read and the form shows, once per opening.
+  const ready = form._tag === "ready"
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!ready || focused.current) return
+    focused.current = true
+    formElement.current?.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled])")?.focus()
+  }, [ready])
 
   const load = () => {
+    focused.current = false
     setForm({ _tag: "loading" })
     setSaving({ _tag: "idle" })
     setIssues([])
@@ -145,7 +191,6 @@ export const EditForm = ({
 
   const { byField, elsewhere } = issuesByField(issues, card)
   const changed = isChanged(form.text, card, form.values)
-  const busy = saving._tag === "saving"
   const setValue = (key: string, value: string) => setForm({ ...form, values: { ...form.values, [key]: value } })
 
   const save = () => {
@@ -223,6 +268,7 @@ export const EditForm = ({
   }
   return (
     <form
+      ref={formElement}
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault()

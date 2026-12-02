@@ -105,7 +105,7 @@ One UDP socket serves every BACnet device. Present with defaults even when the b
 | `host`                | string        | required   | IP address or host name.                                                                                                                                         |
 | `port`                | 1–65535       | 502        |                                                                                                                                                                  |
 | `unitId`              | 0–255         | 1          | MBAP unit identifier: 1 or 255 for a plain TCP device, the slave id behind a Modbus gateway.                                                                     |
-| `pollIntervalMs`      | 100–86400000  | 5000       | How often the device is read.                                                                                                                                    |
+| `pollIntervalMs`      | 100–86400000  | 5000       | How often the device is read, on the clock: [reads on the clock](#reads-on-the-clock).                                                                           |
 | `cycleTimeoutMs`      | 1000–86400000 | see below  | How long one cycle (read with retries, then publish) may take before it is abandoned as hung.                                                                    |
 | `publish`             | object        | every read | How the device's points are sent: [publish](#publish). A point's own `publish` or `deadband` overrides it.                                                       |
 | `requestGapMs`        | 0–10000       | 0          | Minimum pause after each request before the next one. Slow Modbus gateways and serial bridges drop requests sent back to back; 50–200 ms helps.                  |
@@ -114,6 +114,10 @@ One UDP socket serves every BACnet device. Present with defaults even when the b
 | `points`              | array         | required   | [Modbus points](#modbus-points), at least one, ids unique.                                                                                                       |
 
 `cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s.
+
+### Reads on the clock
+
+Every device, whatever its protocol, is read on the clock, as cron runs: `pollIntervalMs` 60000 reads at every full minute (hh:mm:00), 5000 at :00, :05, :10 and so on, 900000 at :00, :15, :30 and :45. Ticks are counted in UTC from midnight, so every gateway reads on the same instants and the reads line up with the [publish](#publish) windows; an interval that does not divide a day (7000) starts again at midnight, so the day's last gap is shorter. Choose one that divides a day. A starting gateway reads once right away and then waits for the next tick at least half an interval away. A cycle that runs past a tick (a slow device, retries) skips it and reads at the next one instead of catching up. The `ts` of a value is when it was read, a few milliseconds after the tick.
 
 **Several devices behind one Modbus gateway** (RS-485 meters behind an RTU-to-TCP converter, say) are configured as one device each, with the gateway's `host` and `port` and each meter's own `unitId`. Devices with the same `host` and `port` share one TCP connection, since many gateways accept only one or two, and their requests take turns, as the serial bus needs anyway. The largest `requestGapMs` among them applies to all of them. A meter that stops answering delays the others by up to the request timeout (2 s) per cycle, but does not cost them the connection; the gateway reconnects only when none of them answers.
 
@@ -211,6 +215,41 @@ How a point's values go out. Reading (`pollIntervalMs`) and sending are separate
 With BACnet change of value (`cov`, on by default), every notification is a read: in `sample` mode without `intervalMs` each one is sent, as often as the device notifies, and the polling cycle does not send the point again. `change` with a `deadband` or `sample` with an `intervalMs` limits the rate; nothing drops a notification in `sample` mode.
 
 Windows line up with the clock in UTC: a 15-minute window (`900000`) closes at :00, :15, :30 and :45 on every gateway, so its values line up with meter intervals and with each other. That is why `intervalMs` must divide a day (60000, 300000, 900000, 3600000, …).
+
+A read on the tick a window closes on belongs to that window: with reads every 5 s and `sample` once a minute, the value sent for 10:01 is the one read at 10:01:00, a meter reading on the full minute, not the one from 10:00:55. The window waits for that read, at most the device's `cycleTimeoutMs`. In an aggregate, that read is the window's `last` and counts in its `min`, `max` and `count`; it holds into the next window for the average.
+
+For a meter, publish the counter (kWh) with `sample` and the power (kW) with `aggregate`, both read every few seconds:
+
+```json
+{
+  "protocol": "modbus-tcp",
+  "id": "energy-meter",
+  "host": "192.168.1.30",
+  "pollIntervalMs": 5000,
+  "points": [
+    {
+      "id": "energy",
+      "name": "Energy",
+      "unit": "unit:KiloW-HR",
+      "table": "input",
+      "address": 0,
+      "dataType": "uint32",
+      "publish": { "mode": "sample", "intervalMs": 60000 }
+    },
+    {
+      "id": "active-power",
+      "name": "Active power",
+      "unit": "unit:KiloW",
+      "table": "holding",
+      "address": 100,
+      "dataType": "float32",
+      "publish": { "mode": "aggregate", "intervalMs": 60000 }
+    }
+  ]
+}
+```
+
+The counter goes out once a minute as the meter reading at the full minute, the power as that minute's average, minimum and maximum.
 
 An aggregate message replaces the plain `{ value, unit, ts }`:
 

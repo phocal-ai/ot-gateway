@@ -10,6 +10,8 @@
  *
  * Windows are aligned to the clock: a 15-minute window closes at :00, :15, :30 and :45 UTC, on every gateway,
  * so its values line up with meter intervals and with each other. That is why an interval must divide a day.
+ * Devices are read on the same clock (`Tick.ts`), and a window that closes on a read's tick takes that read as its
+ * last value: a minute's meter reading is the one read at hh:mm:00.
  * Everything here is pure; the pipeline (`Pipeline.ts`) holds the state and the timers.
  */
 import { Schema } from "effect"

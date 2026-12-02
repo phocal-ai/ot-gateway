@@ -11,12 +11,15 @@ import { TestClock, TestConsole } from "effect/testing"
 import { discover } from "../src/Discover.ts"
 import {
   COLDEST,
+  HEATING_POWER_KW,
   HYSTERESIS,
   makeRoomDevice,
   simulateBacnet,
   type SimulateOptions,
   START,
+  START_ENERGY_KWH,
   START_SETPOINT,
+  stepEnergy,
   startBanner,
   stepRoom,
   takeWrites,
@@ -40,13 +43,21 @@ describe("stepRoom", () => {
   })
 })
 
+describe("stepEnergy", () => {
+  it("counts the heating's power while it runs, and holds while it is off", () => {
+    expect(stepEnergy(1250, true, 3600)).toBe(1252)
+    expect(stepEnergy(1250, true, 1.8)).toBeCloseTo(1250.001, 9)
+    expect(stepEnergy(1250, false, 3600)).toBe(1250)
+  })
+})
+
 const options: SimulateOptions = { instance: 1001, listen: "0.0.0.0", port: 47_808 }
 const lans = [{ name: "eth0", address: "192.168.1.20" }]
 
 describe("startBanner", () => {
-  it("names the device, its three objects, this machine's address and the command that finds it", () => {
+  it("names the device, its five objects, this machine's address and the command that finds it", () => {
     const lines = startBanner(options, lans).join("\n")
-    expect(lines).toContain('device 1001 "Demo room" on UDP 0.0.0.0:47808, 3 objects')
+    expect(lines).toContain('device 1001 "Demo room" on UDP 0.0.0.0:47808, 5 objects')
     expect(lines).toContain("analog-value 1   Temperature setpoint")
     expect(lines).toContain("This machine on its network:\n  192.168.1.20 (eth0)")
     expect(lines).toContain(
@@ -110,14 +121,16 @@ const room: BacnetDevice = {
   points: [
     { id: "room-temperature", name: "Room temperature", writable: false, objectType: "analog-input", instance: 1 },
     { id: "setpoint", name: "Temperature setpoint", writable: true, objectType: "analog-value", instance: 1 },
-    { id: "heating", name: "Heating", writable: false, objectType: "binary-input", instance: 1 }
+    { id: "heating", name: "Heating", writable: false, objectType: "binary-input", instance: 1 },
+    { id: "power", name: "Heating power", writable: false, objectType: "analog-input", instance: 2 },
+    { id: "energy", name: "Heating energy", writable: false, objectType: "analog-input", instance: 3 }
   ].map((point) => ({ ...point, property: "present-value", priority: 8 }))
 }
 
 const gatewayConfig = parseConfig(JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://x" }, devices: [] }))
 
 describe("simulateBacnet", () => {
-  it.effect("is found by a broadcast from another host, with its three objects", () =>
+  it.effect("is found by a broadcast from another host, with its five objects", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
       yield* simulateBacnet(options, network.host("10.0.2.1"), () => lans).pipe(Effect.forkScoped)
@@ -138,7 +151,9 @@ describe("simulateBacnet", () => {
             points: [
               { name: "Room temperature", unit: "unit:DEG_C", objectType: "analog-input", instance: 1 },
               { name: "Temperature setpoint", unit: "unit:DEG_C", objectType: "analog-value", instance: 1 },
-              { name: "Heating", objectType: "binary-input", instance: 1 }
+              { name: "Heating", objectType: "binary-input", instance: 1 },
+              { name: "Heating power", unit: "unit:KiloW", objectType: "analog-input", instance: 2 },
+              { name: "Heating energy", unit: "unit:KiloW-HR", objectType: "analog-input", instance: 3 }
             ]
           }
         ]
@@ -160,7 +175,10 @@ describe("simulateBacnet", () => {
       expect(yield* read).toEqual({
         "room-temperature": START.temperature + 0.05,
         setpoint: START_SETPOINT,
-        heating: true
+        heating: true,
+        power: HEATING_POWER_KW,
+        // One second of 2 kW (0.56 Wh), shown to the Wh.
+        energy: START_ENERGY_KWH + 0.001
       })
 
       yield* driver.write("setpoint", 24)
@@ -174,6 +192,9 @@ describe("simulateBacnet", () => {
       yield* TestClock.adjust("90 seconds")
       const there = yield* read
       expect(there.heating).toBe(false)
+      expect(there.power).toBe(0)
+      // About 96 s of 2 kW, then nothing more while it is off.
+      expect(Number(there.energy) - START_ENERGY_KWH).toBeCloseTo((96 * HEATING_POWER_KW) / 3600, 2)
       expect(Number(there["room-temperature"])).toBeGreaterThan(24 - HYSTERESIS)
 
       const lines = (yield* TestConsole.logLines).map(String)

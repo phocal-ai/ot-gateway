@@ -4,15 +4,17 @@ The demo runs everything on one machine. To try BACnet/IP the way it works in a 
 
 ## The simulated device
 
-`ot-gateway simulate bacnet` is one BACnet/IP device, instance 1001, named "Demo room", with three objects:
+`ot-gateway simulate bacnet` is one BACnet/IP device, instance 1001, named "Demo room", with five objects:
 
 | Object           | Name                 | What it does                                                                     |
 | ---------------- | -------------------- | -------------------------------------------------------------------------------- |
 | `analog-input 1` | Room temperature     | °C, read-only. Rises 3 K a minute while the heating runs, falls slowly otherwise |
 | `analog-value 1` | Temperature setpoint | °C, writable, 21 to start with                                                   |
 | `binary-input 1` | Heating              | Read-only. On while the room is more than 0.3 K below the setpoint               |
+| `analog-input 2` | Heating power        | kW, read-only. 2 while the heating runs, 0 otherwise                             |
+| `analog-input 3` | Heating energy       | kWh, read-only. A meter's counter of what the heating used, from 1250            |
 
-Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
+Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Power and energy are a meter's two points, to try how a meter is published: the counter once a minute, the power as a minute's average ([step 3](#3-a-broker-and-a-config)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
 
 ## 1. Start the device
 
@@ -36,10 +38,10 @@ It prints its objects, this machine's networks (wired first; a `169.254` address
 
 ### Or let an agent take steps 2 to 4
 
-With the device running and a broker on the laptop (step 3's Mosquitto), give any agent that can run commands this prompt ([Set it up with any agent](agents.md)). It discovers the device, publishes its three points, checks that each sends a value, stops the test gateway and says how to go on:
+With the device running and a broker on the laptop (step 3's Mosquitto), give any agent that can run commands this prompt ([Set it up with any agent](agents.md)). It discovers the device, publishes its five points (the energy as its meter reading once a minute, the power as a 1-minute average), checks that each sends a value, stops the test gateway and says how to go on:
 
 ```text
-Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
+Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883 (energy counters as their reading once a minute, power as a 1-minute aggregate, the rest on every read), and verify every point sends a value.
 ```
 
 ## 2. Find it
@@ -54,7 +56,7 @@ mkdir demo-room && cd demo-room
 npx ot-gateway discover --points-list points.csv
 ```
 
-It sends Who-Is to the broadcast of every network the laptop is on (Wi-Fi and a cable alike), lists what answers and on which network (`device 1001 at 192.168.1.20:47808: "Demo room", 3 points`) and writes its three points to `points.csv`, with the device's address. `--interface en7` asks one network only. If nothing answers, `npx ot-gateway doctor network` lists the laptop's networks and how many BACnet devices answered on each; or ask the device by its address, which the device printed when it started: `npx ot-gateway discover --address 192.168.1.20 --points-list points.csv`. [When it does not work](#when-it-does-not-work) has the usual causes.
+It sends Who-Is to the broadcast of every network the laptop is on (Wi-Fi and a cable alike), lists what answers and on which network (`device 1001 at 192.168.1.20:47808: "Demo room", 5 points`) and writes its five points to `points.csv`, with the device's address. `--interface en7` asks one network only. If nothing answers, `npx ot-gateway doctor network` lists the laptop's networks and how many BACnet devices answered on each; or ask the device by its address, which the device printed when it started: `npx ot-gateway discover --address 192.168.1.20 --points-list points.csv`. [When it does not work](#when-it-does-not-work) has the usual causes.
 
 ## 3. A broker and a config
 
@@ -90,6 +92,15 @@ It writes `writable` and the `limits` into `ot-gateway.json`:
 }
 ```
 
+Every point is sent on every read to start with. A meter is sent differently in a building: its counter as the reading on each full minute, its power as each minute's average, minimum and maximum. The gateway still reads both every 5 seconds, on the clock (:00, :05, :10…):
+
+```bash
+npx ot-gateway config set devices.demo-room.points.heating-energy.publish '{"mode":"sample","intervalMs":60000}'
+npx ot-gateway config set devices.demo-room.points.heating-power.publish '{"mode":"aggregate","intervalMs":60000}'
+```
+
+([publish](configuration.md#publish) has every mode; in a points list it is the `publish` and `publish_s` columns.)
+
 ```bash
 npx ot-gateway check
 npx ot-gateway read
@@ -98,7 +109,7 @@ npx ot-gateway read
 `read` asks the device once for each point and exits, without the broker. In a terminal it says how many were read and names any that failed:
 
 ```
-3 points of 1 device read in 42 ms
+5 points of 1 device read in 42 ms
 
 --all shows every value, read <device> one device's
 ```
@@ -109,8 +120,10 @@ npx ot-gateway read
 demo-room/room-temperature      20.5 °C
 demo-room/temperature-setpoint  21 °C
 demo-room/heating               true
+demo-room/heating-power         2 kW
+demo-room/heating-energy        1250.4 kWh
 
-3 points of 1 device read in 42 ms
+5 points of 1 device read in 42 ms
 ```
 
 `read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
@@ -127,7 +140,14 @@ On macOS and Windows, run the gateway this way rather than in Docker: Docker Des
 npx ot-gateway watch
 ```
 
-`home/main/demo-room/room-temperature` arrives every second while it changes, since the gateway subscribes to the device's changes (COV).
+`home/main/demo-room/room-temperature` arrives every second while it changes, since the gateway subscribes to the device's changes (COV). On every full minute come the meter's two:
+
+```
+home/main/demo-room/heating-energy {"value":1250.712,"ts":1796201760001,"unit":"unit:KiloW-HR"}
+home/main/demo-room/heating-power {"value":1.2,"min":0,"max":2,"avg":1.2,"last":0,"count":1,"from":1796201700000,"to":1796201760000,"ts":1796201760000,"unit":"unit:KiloW"}
+```
+
+The counter's value is its reading at that minute. The power held 2 kW until the heating switched off 36 s into the minute (`count` 1: the one change the device notified), so its `avg` of 1.2 says the heating ran 60 % of it.
 
 ## 5. Write the setpoint
 

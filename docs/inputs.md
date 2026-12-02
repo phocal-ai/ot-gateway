@@ -129,6 +129,7 @@ All of this is optional. Add a column only where the default is not what you wan
 | every read sent (the default)             | nothing, or `"publish": "sample"`            | one message per read                                      |
 | a message only when the value changes     | `"publish": "change"`, `"deadband": 0.2`     | nothing while it stays within 0.2 of the last value sent  |
 | one summary per 15 minutes                | `"publish": "aggregate"`, `"publish_s": 900` | one message per window with `min`, `max`, `avg`, `last`   |
+| a counter's reading per 15 minutes        | `"publish": "sample"`, `"publish_s": 900`    | the reading at :00, :15, :30 and :45, as a meter shows it |
 | the device's raw number converted         | `"scale": 0.1`, `"offset": 0`                | value = raw × scale + offset                              |
 | the point treated as an alarm             | `"alarm": "on"`                              | the status page and events raise it while the value is on |
 
@@ -143,10 +144,12 @@ A fuller row, then, for an energy counter that reports in tenths of a kWh and sh
   "register": 102,
   "type": "uint32",
   "scale": 0.1,
-  "publish": "aggregate",
+  "publish": "sample",
   "publish_s": 900
 }
 ```
+
+`sample` sends the counter's reading on each quarter hour, the value read at :00, :15, :30 and :45 (devices are read on the clock). An `aggregate` would average the counter, which says little; it is for power, temperatures and other measured values.
 
 `ot-gateway points schema` prints every column with its default and allowed values, and `ot-gateway points template` a list to fill in. With `--protocol modbus` or `--protocol bacnet` the template has only that protocol's rows and columns; it is still the same format, so a gateway takes a Modbus list and a BACnet list one after the other.
 

@@ -2,7 +2,8 @@
 /**
  * A card's details in a dialog over the page. Opened by a view transition, it grows out of the card that opened
  * it and shrinks back into it (the caller names the card `detail` for the frame; see `morphFrom`), and without
- * view transitions it fades in by itself. Esc, the ✕ and a click beside it close it.
+ * view transitions it fades in by itself. Esc, the ✕ and a click beside it close it (a form's dialog sets
+ * `closeOnBackdrop` to false, so a stray click does not drop what was typed).
  */
 import { type ReactNode, useLayoutEffect, useRef } from "react"
 import { canMorph, withTransition } from "@/lib/transition"
@@ -13,13 +14,19 @@ const NAME = "detail"
 export const DetailDialog = ({
   title,
   morph,
+  wide = false,
   onClose,
+  closeOnBackdrop = true,
   children
 }: {
   readonly title: string
+  /** Wider than a card's details, for lines of code such as payloads. */
+  readonly wide?: boolean
   /** Opened by a view transition, which animates it; otherwise it animates by itself. */
   readonly morph: boolean
   readonly onClose: () => void
+  /** A click beside the dialog closes it; true by default. */
+  readonly closeOnBackdrop?: boolean
   readonly children: ReactNode
 }) => {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -34,13 +41,24 @@ export const DetailDialog = ({
   return (
     <dialog
       aria-label={title}
-      className={`detail-dialog ${morph ? "morphing" : ""} m-auto max-h-[85dvh] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border bg-card p-0 text-card-foreground shadow-2xl outline-none`}
+      className={`detail-dialog ${morph ? "morphing" : ""} m-auto max-h-[85dvh] ${wide ? "w-[min(48rem,calc(100vw-2rem))]" : "w-[min(34rem,calc(100vw-2rem))]"} overflow-y-auto rounded-xl border bg-card p-0 text-card-foreground shadow-2xl outline-none`}
       onCancel={(event) => {
         event.preventDefault()
         onClose()
       }}
+      onClose={() => {
+        // Closed by the browser while still shown here (a second Esc is not cancelable in Chromium): tell the
+        // caller, and open again if it keeps the dialog (a form while it saves), so the page never goes inert. The
+        // close of an unmount (the ref is gone by then) is no news.
+        if (dialog.current === null) return
+        onClose()
+        requestAnimationFrame(() => {
+          const element = dialog.current
+          if (element !== null && element.isConnected && !element.open) element.showModal()
+        })
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (closeOnBackdrop && event.target === event.currentTarget) onClose()
       }}
       ref={dialog}
       style={{ viewTransitionName: NAME }}
@@ -48,7 +66,7 @@ export const DetailDialog = ({
     >
       <div className="flex flex-col gap-5 p-6">
         <div className="flex items-start justify-between gap-4">
-          <h2 className="text-lg font-semibold">{title}</h2>
+          <h2 className="min-w-0 text-lg font-semibold break-words">{title}</h2>
           <button
             aria-label="Close (Esc)"
             className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
