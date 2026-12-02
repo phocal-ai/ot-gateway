@@ -58,6 +58,7 @@ import {
   whoIsNetworks
 } from "./Networks.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
+import { DRAFT_POLL_INTERVAL_MS, draftPublishFor } from "./PublishDefaults.ts"
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
 
@@ -167,12 +168,15 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
       id,
       deviceInstance: device.instance,
       ...(address === undefined ? {} : { address }),
+      // A device in the config keeps its interval; only its new points are added.
+      ...(configured === undefined ? { pollIntervalMs: DRAFT_POLL_INTERVAL_MS } : {}),
       points: objects.map((object) => {
         const fallback = `${object.objectType}-${object.instance}`
         return {
           id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
           name: object.name === "" ? fallback : withoutDeviceName(object.name, described.name || id),
           ...(object.unit === undefined ? {} : { unit: object.unit }),
+          publish: draftPublishFor(object.objectType, object.unit),
           objectType: object.objectType,
           instance: object.instance
         }
@@ -1014,22 +1018,22 @@ export const pointColumn = (point: { readonly id: string; readonly name: string 
 }
 
 /**
- * The points list columns discover fills (PointsSchema.ts), in the schema's order. `publish` is written out as the
- * default, `sample` (every read), so the list shows what each row sends and where to change it.
+ * The points list columns discover fills (PointsSchema.ts), in the schema's order. How each row is read and sent is
+ * written out (`PublishDefaults.ts`: states on change, measurements read every 10 s and sent once a minute), so the
+ * list shows it and where to change it.
  */
 export const draftColumns = [
   "device",
   "point",
   "unit",
+  "interval_s",
   "publish",
+  "publish_s",
   "device_instance",
   "address",
   "object_type",
   "object_instance"
 ]
-
-/** What a discovered row sends: every read, the points list's default, written out. */
-export const draftPublish = "sample"
 
 /** The drafts as points list rows, fields in the order of `draftColumns`. */
 export const draftRows = (drafts: ReadonlyArray<Draft>) =>
@@ -1038,7 +1042,11 @@ export const draftRows = (drafts: ReadonlyArray<Draft>) =>
       draft.id,
       pointColumn(point),
       point.unit ?? "",
-      draftPublish,
+      draft.pollIntervalMs === undefined ? "" : String(draft.pollIntervalMs / 1000),
+      point.publish.mode,
+      point.publish.mode === "change" || point.publish.intervalMs === undefined
+        ? ""
+        : String(point.publish.intervalMs / 1000),
       String(draft.deviceInstance),
       draft.address ?? "",
       point.objectType,

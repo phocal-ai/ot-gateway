@@ -37,6 +37,7 @@ import { BacnetDevice, type GatewayConfig, monotonicMillis, type Network } from 
 import { Duration, Effect, Option, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { broadcastEndpoints, draftDevices, printable } from "./Discover.ts"
+import { DRAFT_POLL_INTERVAL_MS } from "./PublishDefaults.ts"
 import {
   alsoLimitedBroadcast,
   broadcastsOf,
@@ -308,6 +309,12 @@ export const makePageDiscovery = (deps: {
         id: point.id,
         ...(point.unit === undefined ? {} : { unit: point.unit }),
         ...(typeof value === "number" || typeof value === "boolean" ? { value } : {}),
+        publish:
+          point.publish.mode === "change"
+            ? { mode: "change" }
+            : point.publish.intervalMs === undefined
+              ? { mode: point.publish.mode }
+              : { mode: point.publish.mode, intervalMs: point.publish.intervalMs },
         configured: has(point.objectType, point.instance)
       }
     })
@@ -318,6 +325,7 @@ export const makePageDiscovery = (deps: {
       name: described.name,
       id: draft?.id ?? `device-${instance}`,
       listed: described.listed,
+      pollIntervalMs: DRAFT_POLL_INTERVAL_MS,
       objects,
       durationMs: Math.max(0, finished - started)
     }

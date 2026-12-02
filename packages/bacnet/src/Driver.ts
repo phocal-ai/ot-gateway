@@ -21,7 +21,8 @@
  * - **A timeout** is logged once for the device, not for each point, and
  *   after several the device is looked up again, in case it moved.
  * - **Change of value** (`cov`, on by default): every object with a
- *   present-value point gets an unconfirmed COV subscription (clause 13.14),
+ *   present-value point that does not publish on a timer (a measurement
+ *   sent as a window or once per interval is read on every tick) gets an unconfirmed COV subscription (clause 13.14),
  *   renewed before it runs out. While its notifications arrive, the polling
  *   cycle skips the object's present-value points; an object the device
  *   refuses, or that goes quiet, is polled again. When every point is pushed,
@@ -38,7 +39,8 @@ import {
   DriverError,
   monotonicMillis,
   pointReadFailures,
-  pushedPoints
+  pushedPoints,
+  takesChangeOfValue
 } from "@ot-gateway/core"
 import type { BacnetPoint, Driver, Network, PointValue, Reading, WriteValue } from "@ot-gateway/core"
 import { Clock, Duration, Effect, Equal, Metric, Option, Queue, Result, Schedule, Schema, Stream } from "effect"
@@ -1289,7 +1291,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
     ? makeCovSubscriptions({
         client,
         deviceInstance: device.deviceInstance,
-        points,
+        points: points.filter((point) => takesChangeOfValue(device.publish, point.point)),
         location: () => location,
         reachable: (now) => lostCycles === 0 && now >= busyUntil,
         timing: { ...defaultCovTiming, ...options.cov }

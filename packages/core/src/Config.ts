@@ -4,7 +4,7 @@
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
-import { Publish, publishOf, windowIntervalMs } from "./Publish.ts"
+import { Publish, publishOf, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
 const pollIntervalMs = Schema.Int.pipe(
   Schema.check(Schema.isBetween({ minimum: 100, maximum: 86_400_000 })),
@@ -193,13 +193,16 @@ export type Device = typeof Device.Type
 
 /**
  * The points the config asks to receive by change of value: a BACnet device's
- * present-value points while its `cov` is on. Whether they do depends on the
- * device, which only the running gateway finds out; the others, and these
- * while the device does not notify, are polled every `pollIntervalMs`.
+ * present-value points while its `cov` is on, except those that publish on a
+ * timer (`takesChangeOfValue`). Whether they do depends on the device, which
+ * only the running gateway finds out; the others, and these while the device
+ * does not notify, are polled every `pollIntervalMs`.
  */
 export const covPointIds = (device: Device): ReadonlyArray<string> =>
   device.protocol === "bacnet-ip" && device.cov
-    ? device.points.filter((point) => isPresentValue(point)).map((point) => point.id)
+    ? device.points
+        .filter((point) => isPresentValue(point) && takesChangeOfValue(device.publish, point))
+        .map((point) => point.id)
     : []
 
 /** Strings in the MQTT CONNECT packet are length-prefixed: keep them well inside the 65,535-byte limit. */
