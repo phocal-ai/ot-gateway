@@ -17,17 +17,17 @@
     {
       "protocol": "simulator",
       "id": "pv-inverter",
-      "pollIntervalMs": 2000,
+      "pollIntervalMs": 5000,
       "points": [
         {
           "id": "ac-power",
           "name": "PV inverter AC power",
           "unit": "unit:KiloW",
-          "deadband": 0.1,
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "waveform": "sine",
           "min": 0,
           "max": 8,
-          "periodSeconds": 60,
+          "periodSeconds": 600,
           "semantics": {
             "brick": "Active_Power_Sensor",
             "haystack": ["pv", "elec", "power", "active", "sensor"]
@@ -37,6 +37,7 @@
           "id": "energy-today",
           "name": "PV inverter energy today",
           "unit": "unit:KiloW-HR",
+          "publish": { "mode": "sample", "intervalMs": 60000 },
           "waveform": "daily",
           "min": 0,
           "max": 40,
@@ -52,6 +53,7 @@
       "id": "energy-meter",
       "host": "127.0.0.1",
       "unitId": 1,
+      "pollIntervalMs": 5000,
       "points": [
         {
           "id": "active-power",
@@ -69,6 +71,7 @@
           "id": "energy",
           "name": "Energy meter energy counter",
           "unit": "unit:KiloW-HR",
+          "publish": { "mode": "sample", "intervalMs": 60000 },
           "table": "input",
           "address": 0,
           "dataType": "uint32",

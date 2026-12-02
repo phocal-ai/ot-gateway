@@ -1,12 +1,15 @@
 /**
  * `ot-gateway simulate bacnet`: one simulated BACnet/IP device on the LAN, to try discovery, reads and writes from
- * another machine (a gateway on a laptop, the device on a Pi) without a building. It is a room with three objects:
+ * another machine (a gateway on a laptop, the device on a Pi) without a building. It is a room with five objects:
  *
  * - `analog-input 1` "Room temperature" (°C, read-only), which the heating moves towards the setpoint
  * - `analog-value 1` "Temperature setpoint" (°C, writable), 21 °C to start with
  * - `binary-input 1` "Heating" (read-only), on while the room is more than `HYSTERESIS` below the setpoint
+ * - `analog-input 2` "Heating power" (kW, read-only), `HEATING_POWER_KW` while the heating runs, else 0
+ * - `analog-input 3` "Heating energy" (kWh, read-only), a meter's counter of what the heating used
  *
- * so a written setpoint shows within seconds: the heating switches and the temperature follows. It answers Who-Is,
+ * so a written setpoint shows within seconds: the heating switches and the temperature follows. Power and energy are
+ * there to try what a meter's points want: the power as a minute's average, the counter as its reading once a minute. It answers Who-Is,
  * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
  * every interface by default, so a broadcast Who-Is reaches it (on Linux a socket bound to one address does not
  * receive broadcasts). Unlike the bench's devices it is meant for the LAN, and it prints each write it takes.
@@ -38,6 +41,15 @@ export const COLDEST = 12
 /** Where it stops warming, in °C, whatever the setpoint. */
 export const WARMEST = 35
 
+/** What the heating draws while it runs, in kW. */
+export const HEATING_POWER_KW = 2
+/** Where the heating's energy counter starts, in kWh: a meter that has run for a while. */
+export const START_ENERGY_KWH = 1250
+
+/** The heating's energy counter `seconds` later, in kWh. */
+export const stepEnergy = (energyKWh: number, heating: boolean, seconds: number): number =>
+  heating ? energyKWh + (HEATING_POWER_KW * seconds) / 3600 : energyKWh
+
 /** Where the room starts: a little below the setpoint, so the heating is on and the temperature climbs. */
 export const START: RoomState = { temperature: 19.5, heating: true }
 export const START_SETPOINT = 21
@@ -59,11 +71,15 @@ export const stepRoom = (state: RoomState, setpoint: number, seconds: number): R
 export const ROOM_OBJECTS = {
   temperature: { objectType: "analog-input", instance: 1, name: "Room temperature" },
   setpoint: { objectType: "analog-value", instance: 1, name: "Temperature setpoint" },
-  heating: { objectType: "binary-input", instance: 1, name: "Heating" }
+  heating: { objectType: "binary-input", instance: 1, name: "Heating" },
+  power: { objectType: "analog-input", instance: 2, name: "Heating power" },
+  energy: { objectType: "analog-input", instance: 3, name: "Heating energy" }
 } as const
 
-/** BACnetEngineeringUnits degrees-Celsius. */
+/** BACnetEngineeringUnits degrees-Celsius, kilowatts and kilowatt-hours. */
 const DEGREES_CELSIUS = 62
+const KILOWATTS = 48
+const KILOWATT_HOURS = 19
 
 /** The simulated room device, at `START`. */
 export const makeRoomDevice = (instance: number): SimulatedDevice =>
@@ -77,7 +93,13 @@ export const makeRoomDevice = (instance: number): SimulatedDevice =>
         units: DEGREES_CELSIUS
       },
       { ...ROOM_OBJECTS.setpoint, presentValue: { type: "real", value: START_SETPOINT }, units: DEGREES_CELSIUS },
-      { ...ROOM_OBJECTS.heating, presentValue: { type: "enumerated", value: START.heating ? 1 : 0 } }
+      { ...ROOM_OBJECTS.heating, presentValue: { type: "enumerated", value: START.heating ? 1 : 0 } },
+      {
+        ...ROOM_OBJECTS.power,
+        presentValue: { type: "real", value: START.heating ? HEATING_POWER_KW : 0 },
+        units: KILOWATTS
+      },
+      { ...ROOM_OBJECTS.energy, presentValue: { type: "real", value: START_ENERGY_KWH }, units: KILOWATT_HOURS }
     ]
   })
 
@@ -88,10 +110,15 @@ export const roomSetpoint = (device: SimulatedDevice): number => {
   return value?.type === "real" ? value.value : START_SETPOINT
 }
 
-/** Put `state` into the device's temperature and heating objects (subscribers hear of each change). */
-export const showRoom = (device: SimulatedDevice, state: RoomState) => {
+/**
+ * Put `state` and the energy counter into the device's objects (subscribers hear of each change), the counter to the
+ * Wh, as a meter's register shows it.
+ */
+export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: number) => {
   setPresentValue(device, ROOM_OBJECTS.temperature, { type: "real", value: state.temperature })
   setPresentValue(device, ROOM_OBJECTS.heating, { type: "enumerated", value: state.heating ? 1 : 0 })
+  setPresentValue(device, ROOM_OBJECTS.power, { type: "real", value: state.heating ? HEATING_POWER_KW : 0 })
+  setPresentValue(device, ROOM_OBJECTS.energy, { type: "real", value: Math.round(energyKWh * 1000) / 1000 })
 }
 
 /** A line for each write the device took since the last call, which it then forgets (it runs for days). */
@@ -142,10 +169,12 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
   const here = everyInterface ? first?.address : options.listen
   const loopback = options.listen.startsWith("127.")
   return [
-    `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 3 objects:`,
+    `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
     `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
     `  analog-value 1   Temperature setpoint   °C, writable, ${START_SETPOINT} to start with`,
     `  binary-input 1   Heating                on while the room is below the setpoint`,
+    `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
+    `  analog-input 3   Heating energy         kWh, a meter's counter`,
     ...(everyInterface && lans.length > 0
       ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
       : []),
@@ -201,6 +230,7 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   for (const line of startBanner(options, lans())) yield* Console.log(line)
 
   let state = START
+  let energy = START_ENERGY_KWH
   let last = yield* monotonicMillis
   yield* Effect.gen(function* () {
     const now = yield* monotonicMillis
@@ -211,8 +241,10 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
     if (next.heating !== state.heating) {
       yield* Console.log(`heating ${next.heating ? "on" : "off"} at ${next.temperature} °C`)
     }
+    // The heating drew its power for the step it ran, before it switched.
+    energy = stepEnergy(energy, state.heating, seconds)
     state = next
-    showRoom(device, state)
+    showRoom(device, state, energy)
   }).pipe(
     Effect.repeat(Schedule.spaced(TICK)),
     // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.

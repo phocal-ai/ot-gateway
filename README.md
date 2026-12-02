@@ -57,11 +57,14 @@ The demo is a small site on your computer: a simulated energy meter (Modbus), a 
 ```text
 [retained] demo-site/building-a/heat-pump/flow-temp/$meta {"name":"Heat pump flow temperature","unit":"unit:DEG_C",...}
 demo-site/building-a/heat-pump/flow-temp {"value":35.44,"ts":1793631666939,"unit":"unit:DEG_C"}
-demo-site/building-a/pv-inverter/ac-power {"value":6.02,"ts":1793631666940,"unit":"unit:KiloW"}
 demo-site/building-a/energy-meter/active-power {"value":32.67,"ts":1793631666941,"unit":"unit:KiloW"}
 demo-site/building-a/energy-meter/breaker-tripped {"value":true,"ts":1793631666942}
 demo-site/building-a/heat-pump/compressor-running {"value":true,"ts":1793638119839}
+demo-site/building-a/pv-inverter/ac-power {"value":2.88,"min":1.649,"max":4,"avg":2.88,"last":1.649,"count":12,"from":1793631660000,"to":1793631720000,"ts":1793631720000,"unit":"unit:KiloW"}
+demo-site/building-a/energy-meter/energy {"value":49646,"ts":1793631720005,"unit":"unit:KiloW-HR"}
 ```
+
+Every device is read every 5 seconds, on the clock (:00, :05, :10…), and most points are sent on each read. On every full minute come two the way a building's meters are usually sent: the PV inverter's power as that minute's average, minimum and maximum, and the energy counters as their reading at that minute ([publish](docs/configuration.md#publish)).
 
 ### 2. Look around
 

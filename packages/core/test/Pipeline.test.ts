@@ -305,8 +305,8 @@ const readsInOneCycle = (reason: DriverError["reason"]) =>
       Effect.provide(layer),
       Effect.forkChild
     )
-    // Long enough for every retry of the first cycle, short of the next cycle.
-    yield* TestClock.adjust("30 seconds")
+    // Long enough for every retry of the first cycle, short of the next tick (the second run starts 10 s later).
+    yield* TestClock.adjust("10 seconds")
     yield* Fiber.interrupt(fiber)
     return reads
   })
