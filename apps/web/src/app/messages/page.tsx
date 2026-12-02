@@ -124,70 +124,75 @@ const MessagesPage = () => {
     if (opener.current?.isConnected === true) opener.current.focus({ preventScroll: true })
   }
 
+  // Drawn while a new range loads too, so the controls stay where they are and the clicked range keeps focus.
+  const controls = (
+    <StickyBar>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-0 flex-1 basis-64">
+          <input
+            aria-label="Search messages"
+            className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+            onChange={(event) => setFilter({ ...filter, query: event.target.value })}
+            placeholder="Search topics and payloads…"
+            type="search"
+            value={filter.query}
+          />
+          {filter.query === "" ? null : (
+            <button
+              className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
+              onClick={() => setFilter({ ...filter, query: "" })}
+              type="button"
+            >
+              <span aria-hidden="true">✕</span>
+              Reset
+            </button>
+          )}
+        </div>
+        <div aria-label="Count messages" className="inline-flex rounded-md border p-0.5" role="group">
+          {messageRanges.map((candidate) => (
+            <button
+              aria-pressed={candidate.id === countRange.id}
+              className={`rounded px-2.5 py-1 text-xs ${
+                candidate.id === countRange.id ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground"
+              }`}
+              key={candidate.id}
+              onClick={() => setCountRange(candidate)}
+              title={
+                candidate.minutes === undefined
+                  ? "Messages since the gateway started"
+                  : `Messages in the last ${candidate.minutes} minutes, in whole minutes (at most the last 60)`
+              }
+              type="button"
+            >
+              {candidate.label}
+            </button>
+          ))}
+        </div>
+        {/* Beside the range on a phone, so the stuck controls take two lines of the screen, not three. */}
+        <Combobox
+          className="min-w-0 flex-1 sm:w-56 sm:flex-none"
+          emptyText="No kind found."
+          label="Kind"
+          onChange={(kind) => setFilter({ ...filter, kind: kindOf(kind) ?? "all" })}
+          options={kindOptions}
+          searchPlaceholder="Search kinds…"
+          value={filter.kind}
+        />
+      </div>
+    </StickyBar>
+  )
   if (list === undefined)
     return (
-      <p className="text-muted-foreground">
-        {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
-      </p>
+      <>
+        {controls}
+        <p className="text-muted-foreground">
+          {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
+        </p>
+      </>
     )
   return (
     <>
-      <StickyBar>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-0 flex-1 basis-64">
-            <input
-              aria-label="Search messages"
-              className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
-              onChange={(event) => setFilter({ ...filter, query: event.target.value })}
-              placeholder="Search topics and payloads…"
-              type="search"
-              value={filter.query}
-            />
-            {filter.query === "" ? null : (
-              <button
-                className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
-                onClick={() => setFilter({ ...filter, query: "" })}
-                type="button"
-              >
-                <span aria-hidden="true">✕</span>
-                Reset
-              </button>
-            )}
-          </div>
-          <div aria-label="Count messages" className="inline-flex rounded-md border p-0.5" role="group">
-            {messageRanges.map((candidate) => (
-              <button
-                aria-pressed={candidate.id === countRange.id}
-                className={`rounded px-2.5 py-1 text-xs ${
-                  candidate.id === countRange.id
-                    ? "bg-muted font-medium"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-                key={candidate.id}
-                onClick={() => setCountRange(candidate)}
-                title={
-                  candidate.minutes === undefined
-                    ? "Messages since the gateway started"
-                    : `Messages in the last ${candidate.minutes} minutes, in whole minutes (at most the last 60)`
-                }
-                type="button"
-              >
-                {candidate.label}
-              </button>
-            ))}
-          </div>
-          {/* Beside the range on a phone, so the stuck controls take two lines of the screen, not three. */}
-          <Combobox
-            className="min-w-0 flex-1 sm:w-56 sm:flex-none"
-            emptyText="No kind found."
-            label="Kind"
-            onChange={(kind) => setFilter({ ...filter, kind: kindOf(kind) ?? "all" })}
-            options={kindOptions}
-            searchPlaceholder="Search kinds…"
-            value={filter.kind}
-          />
-        </div>
-      </StickyBar>
+      {controls}
       <Card className="py-0">
         <CardContent className="px-0">
           {found.length === 0 ? (

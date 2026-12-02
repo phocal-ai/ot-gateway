@@ -85,7 +85,11 @@ export const DetailDialog = ({
         </div>
         {header}
       </div>
-      <div className={`flex flex-col gap-5 px-6 pb-6 ${header === undefined ? "pt-5" : "pt-4"}`}>{children}</div>
+      {children === null || children === undefined || children === false ? (
+        <div className="pb-6" />
+      ) : (
+        <div className={`flex flex-col gap-5 px-6 pb-6 ${header === undefined ? "pt-5" : "pt-4"}`}>{children}</div>
+      )}
     </dialog>
   )
 }

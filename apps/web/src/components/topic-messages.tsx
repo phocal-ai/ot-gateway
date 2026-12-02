@@ -85,7 +85,7 @@ export const TopicMessagesDialog = ({
           {topicHistoryNote(answer.messages.length, count, answer.kept, minutes)}
         </p>
       )}
-      {answer === undefined || answer.messages.length < 2 ? null : (
+      {answer === undefined || (answer.messages.length < 2 && query === "") ? null : (
         <div className="flex items-center gap-3">
           <div className="relative min-w-0 flex-1">
             <input

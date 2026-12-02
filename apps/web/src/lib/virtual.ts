@@ -29,12 +29,15 @@ export const visibleRange = (view: {
   return { start, end: Math.max(start, end) }
 }
 
+/** The root's property holding the height of the controls stuck above a list (`StickyBar`). */
+export const LIST_BAR = "--list-bar"
+
 /**
  * How much of the window's top is covered while the list scrolls: the page's sticky controls (`--list-bar`, set by
  * `StickyBar`) and the table's sticky header right above `body`.
  */
 const coveredTop = (body: HTMLElement) => {
-  const bar = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-bar"))
+  const bar = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(LIST_BAR))
   const header = body.previousElementSibling?.getBoundingClientRect().height ?? 0
   return (Number.isNaN(bar) ? 0 : bar) + header
 }
