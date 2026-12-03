@@ -69,11 +69,13 @@ export const acceptedEncodings = (header: string | undefined): ReadonlyArray<"br
 
 const suffix = { br: ".br", gzip: ".gz" } as const
 
+/** An entity tag without its weak mark: `If-None-Match` compares them weakly. */
+const bareTag = (tag: string) => tag.trim().replace(/^W\//, "")
+
 /** Whether an `If-None-Match` names `etag` (weak or strong, or `*`). */
 export const matchesEtag = (ifNoneMatch: string | undefined, etag: string | undefined) => {
   if (ifNoneMatch === undefined || etag === undefined) return false
-  const bare = (tag: string) => tag.trim().replace(/^W\//, "")
-  return ifNoneMatch.split(",").some((tag) => tag.trim() === "*" || bare(tag) === bare(etag))
+  return ifNoneMatch.split(",").some((tag) => tag.trim() === "*" || bareTag(tag) === bareTag(etag))
 }
 
 /** A path with its `%xx` escapes decoded; undefined for a malformed one. */
