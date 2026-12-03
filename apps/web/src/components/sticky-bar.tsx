@@ -1,8 +1,8 @@
 "use client"
 /**
  * A list page's search and filters, stuck to the window's top while the list scrolls under them. Its height goes to
- * the `--list-bar` property on the root, so the list's header sticks right below it (`top-(--list-bar)`) however
- * the controls wrap. `useWindowRows` keeps a revealed row out from under both, and the root's scroll padding keeps a
+ * the `--list-bar` property on the root, so the list's header sticks right below it (`.sticky-table-head` in
+ * globals.css) however the controls wrap. `useWindowRows` keeps a revealed row out from under both, and the root's scroll padding keeps a
  * row the keyboard focuses (Tab) out from under them too.
  */
 import { type ReactNode, useLayoutEffect, useRef } from "react"

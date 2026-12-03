@@ -20,7 +20,15 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { StickyBar } from "@/components/sticky-bar"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  stickyTableContainer,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
   devicesById,
@@ -34,7 +42,7 @@ import {
   pointTitle
 } from "@/lib/points"
 import { alarmWhen, pointFreshness, readsOnChange } from "@/lib/glance"
-import { failureLabel, type Freshness, freshness, protocolName } from "@/lib/status"
+import { clockTime, failureLabel, type Freshness, freshness, protocolName } from "@/lib/status"
 import { canMorph, withTransition } from "@/lib/transition"
 import { useWindowRows } from "@/lib/virtual"
 
@@ -279,12 +287,24 @@ const PointsList = () => {
           ) : (
             <Table
               aria-rowcount={found.length + 1}
-              // Clipped, not scrolled: the header sticks to the window, and the card's corners stay round.
-              containerClassName="overflow-clip rounded-xl"
+              // Fixed columns: the rows drawn change as the list scrolls or filters, and the values every two seconds;
+              // sized by their content, the columns would change width with them and move the whole table sideways.
+              className="table-fixed"
+              containerClassName={stickyTableContainer}
             >
-              {/* Sticks right below the search and filters, so a long list keeps its column names; its line is a
-                  shadow, as a table border would scroll away under it. */}
-              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+              {/* Sticks right below the search and filters, so a long list keeps its column names, with the card's
+                  rounded top edge (`.sticky-table-head` in globals.css). */}
+              {/* The widths on columns rather than on the header's cells: the header's corners (its ::before and
+                  ::after) keep a fixed table from reading widths off its first row. */}
+              <colgroup>
+                <col />
+                <col className="hidden md:table-column md:w-32 lg:w-40" />
+                <col className="w-32 sm:w-36" />
+                <col className="hidden sm:table-column sm:w-32" />
+                <col className="hidden md:table-column md:w-40 lg:w-56 xl:w-64" />
+                <col className="hidden lg:table-column lg:w-40" />
+              </colgroup>
+              <TableHeader className="sticky-table-head">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Point</TableHead>
                   <TableHead className="hidden md:table-cell">Device</TableHead>
@@ -311,7 +331,7 @@ const PointsList = () => {
                       tabIndex={0}
                       {...onRow(key, index)}
                     >
-                      <TableCell className="max-w-52 pl-4 sm:max-w-72">
+                      <TableCell className="pl-4">
                         <div className="flex items-center gap-2">
                           <HealthDot device={current?.device} now={now} />
                           <span className="truncate" title={pointTitle(point)}>
@@ -327,10 +347,10 @@ const PointsList = () => {
                           {point.brick === undefined ? "" : ` · ${point.brick}`}
                         </p>
                       </TableCell>
-                      <TableCell className="hidden max-w-48 truncate font-mono text-muted-foreground md:table-cell">
+                      <TableCell className="hidden truncate font-mono text-muted-foreground md:table-cell">
                         <span title={point.device}>{point.device}</span>
                       </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
+                      <TableCell className="truncate text-right font-mono tabular-nums">
                         <PointValue
                           alarm={alarmWhen(point)}
                           now={now}
@@ -340,13 +360,22 @@ const PointsList = () => {
                           value={current.value}
                         />
                       </TableCell>
-                      <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
+                      <TableCell
+                        className="hidden truncate text-right text-muted-foreground tabular-nums sm:table-cell"
+                        title={read._tag === "none" ? undefined : clockTime(read.ts, now)}
+                      >
                         <PointRead now={now} short state={read} />
                       </TableCell>
-                      <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">
+                      <TableCell
+                        className="hidden truncate font-mono text-xs text-muted-foreground md:table-cell"
+                        title={point.source}
+                      >
                         {point.source}
                       </TableCell>
-                      <TableCell className="hidden pr-4 text-xs text-muted-foreground lg:table-cell">
+                      <TableCell
+                        className="hidden truncate pr-4 text-xs text-muted-foreground lg:table-cell"
+                        title={point.publish}
+                      >
                         {point.publish}
                       </TableCell>
                     </TableRow>

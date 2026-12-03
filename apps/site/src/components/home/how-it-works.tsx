@@ -9,7 +9,7 @@ import { ArrowRight, Check, Copy } from "lucide-react"
 import Link from "next/link"
 import type * as React from "react"
 import { useId, useState } from "react"
-import { useCopy } from "@/components/home/copy-command.tsx"
+import { CopyLabel, useCopy } from "@/components/home/copy-command.tsx"
 import { tabAfterKey } from "@/lib/tabs.ts"
 
 /** A line of a terminal: a shell command, a line typed into an agent, what it prints, or a comment. */
@@ -98,15 +98,7 @@ const AgentPrompt = () => {
           onClick={copy}
           type="button"
         >
-          {copied ? (
-            <>
-              <Check aria-hidden="true" className="size-3.5 text-[var(--status-good)]" /> Copied
-            </>
-          ) : (
-            <>
-              <Copy aria-hidden="true" className="size-3.5" /> Copy
-            </>
-          )}
+          <CopyLabel copied={copied} idle="Copy" />
         </button>
       </div>
       <p className="text-fd-muted-foreground mt-2">
@@ -299,8 +291,6 @@ const Steps = ({ steps }: { readonly steps: ReadonlyArray<Step> }) => (
 export const HowItWorks = () => {
   const id = useId()
   const [selected, setSelected] = useState(0)
-  const current = paths[selected] ?? paths[0]
-  if (current === undefined) return null
 
   /** The arrow keys, Home and End move between the tabs, as in the WAI-ARIA tabs pattern. */
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -339,18 +329,30 @@ export const HowItWorks = () => {
           </button>
         ))}
       </div>
-      <div aria-labelledby={`${id}-tab-${selected}`} id={`${id}-panel`} role="tabpanel">
-        <p className="text-fd-muted-foreground mx-auto mb-10 max-w-xl text-center text-sm">{current.needs}</p>
-        <Steps steps={current.steps} />
-        <div className="grid grid-cols-[2rem_1fr] gap-x-4 md:gap-x-10">
-          <Link
-            className="text-fd-foreground group col-start-2 inline-flex items-center gap-1 text-sm font-medium"
-            href={current.more[1]}
+      {/*
+       * Every path is laid out in the same cell and only the selected one is shown, so the panel is as tall as the
+       * longest path whichever tab is open, and switching tabs never moves the rest of the page.
+       */}
+      <div aria-labelledby={`${id}-tab-${selected}`} className="grid" id={`${id}-panel`} role="tabpanel">
+        {paths.map((path, index) => (
+          <div
+            className={`col-start-1 row-start-1 ${index === selected ? "" : "invisible"}`}
+            inert={index !== selected}
+            key={path.label}
           >
-            {current.more[0]}
-            <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-0.5" />
-          </Link>
-        </div>
+            <p className="text-fd-muted-foreground mx-auto mb-10 max-w-xl text-center text-sm">{path.needs}</p>
+            <Steps steps={path.steps} />
+            <div className="grid grid-cols-[2rem_1fr] gap-x-4 md:gap-x-10">
+              <Link
+                className="text-fd-foreground group col-start-2 inline-flex items-center gap-1 text-sm font-medium"
+                href={path.more[1]}
+              >
+                {path.more[0]}
+                <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   )

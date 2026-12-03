@@ -59,12 +59,11 @@ const Pipe = ({ label, note }: { readonly label: string; readonly note?: string 
   <div className="flex flex-col items-center justify-center gap-2 py-2 md:px-2 md:py-0">
     <span className="text-fd-muted-foreground text-xs">{label}</span>
     <div className="bg-fd-border relative h-12 w-px md:h-px md:w-20">
+      {/* Each dot rides a track as long as the pipe, moved by transform so the animation never changes layout. */}
       {[0, 0.8, 1.6].map((delay) => (
-        <span
-          className="flow-dot absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--series-1)] max-md:left-1/2 md:top-1/2"
-          key={delay}
-          style={{ animationDelay: `${delay}s` }}
-        />
+        <span className="flow-dot absolute inset-0" key={delay} style={{ animationDelay: `${delay}s` }}>
+          <span className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--series-1)] max-md:left-1/2 md:top-1/2" />
+        </span>
       ))}
     </div>
     {/* Without a note, an invisible one keeps both pipes level with the boxes. */}

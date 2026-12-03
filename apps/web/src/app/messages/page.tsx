@@ -17,7 +17,15 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
 import { StickyBar } from "@/components/sticky-bar"
 import { TopicMessagesDialog } from "@/components/topic-messages"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  stickyTableContainer,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow
+} from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
   countKinds,
@@ -89,7 +97,8 @@ const kindLabels: ReadonlyArray<readonly [TopicKind, string]> = [
 const topicCount = (count: number) => `${formatNumber(count)} ${count === 1 ? "topic" : "topics"}`
 
 const MessagesPage = () => {
-  const status = statusOf(useGateway())
+  const load = useGateway()
+  const status = statusOf(load)
   const [countRange, setCountRange] = useState<MessageRange>(messageRanges[0])
   const { messages: list, failed } = useMessages(countRange, () => status?.now ?? Date.now())
   const [filter, setFilter] = useState<MessageFilter>({ query: "", kind: "all" })
@@ -181,12 +190,17 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
-  if (list === undefined)
+  // Not before the status either: it names the site and building every topic starts with, set apart in each row.
+  if (list === undefined || status === undefined)
     return (
       <>
         {controls}
         <p className="text-muted-foreground">
-          {failed === undefined ? "Loading…" : `The gateway does not answer: ${failed}`}
+          {failed !== undefined
+            ? `The gateway does not answer: ${failed}`
+            : load._tag === "unreachable"
+              ? "The gateway does not answer."
+              : "Loading…"}
         </p>
       </>
     )
@@ -215,12 +229,26 @@ const MessagesPage = () => {
               ) : null}
             </div>
           ) : (
-            <Table aria-rowcount={found.length + 1} containerClassName="overflow-clip rounded-xl">
-              <TableHeader className="sticky top-(--list-bar) z-10 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0">
+            <Table
+              aria-rowcount={found.length + 1}
+              // Fixed columns: the payloads and counts change every two seconds, and the rows drawn as the list
+              // scrolls; sized by their content, the columns would change width with them.
+              className="table-fixed"
+              containerClassName={stickyTableContainer}
+            >
+              {/* The widths on columns rather than on the header's cells: the header's corners (its ::before and
+                  ::after) keep a fixed table from reading widths off its first row. */}
+              <colgroup>
+                <col className="w-1/2 sm:w-2/5" />
+                <col />
+                <col className="hidden sm:table-column sm:w-36" />
+                <col className="w-24 sm:w-36" />
+              </colgroup>
+              <TableHeader className="sticky-table-head">
                 <TableRow aria-rowindex={1} className="hover:bg-transparent">
                   <TableHead className="pl-4">Topic</TableHead>
-                  <TableHead>Latest payload</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell">
+                  <TableHead className="truncate">Latest payload</TableHead>
+                  <TableHead className="hidden truncate text-right sm:table-cell">
                     Messages{countRange.minutes === undefined ? "" : ` (${countRange.label})`}
                   </TableHead>
                   <TableHead className="pr-4 text-right">Sent at</TableHead>
@@ -244,7 +272,7 @@ const MessagesPage = () => {
                         openRow(message.topic, event.currentTarget.querySelector<HTMLElement>("button"))
                       }}
                     >
-                      <TableCell className="max-w-56 pl-4 sm:max-w-96">
+                      <TableCell className="pl-4">
                         <button
                           aria-haspopup="dialog"
                           aria-label={`Earlier messages on ${message.topic}`}
@@ -271,7 +299,7 @@ const MessagesPage = () => {
                           ) : null}
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-40 sm:max-w-md">
+                      <TableCell>
                         <code className="block truncate font-mono text-xs" title={message.payload}>
                           {message.payload}
                           {message.truncated ? "…" : ""}
@@ -280,7 +308,10 @@ const MessagesPage = () => {
                       <TableCell className="hidden text-right tabular-nums sm:table-cell">
                         {formatNumber(message.count)}
                       </TableCell>
-                      <TableCell className="pr-4 text-right text-muted-foreground tabular-nums">
+                      <TableCell
+                        className="truncate pr-4 text-right text-muted-foreground tabular-nums"
+                        title={clockTime(message.at, now)}
+                      >
                         {clockTime(message.at, now)}
                       </TableCell>
                     </TableRow>

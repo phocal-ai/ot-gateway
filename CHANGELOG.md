@@ -4,6 +4,12 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.3 (2026-12-03)
+
+- Status page: a stuck table header on the Messages and Points tabs keeps the card's rounded top edge, and rows scrolling behind it no longer show at its corners.
+- Status page: nothing moves under the reader any more on load, on live updates or after a click. The Status tab lays out once its first data is in, device rows keep their alarm points in place, filtering Points no longer resizes its columns, and a topic's earlier messages no longer jump when they arrive.
+- Site: no layout shifts on load or after a click (the docs' table of contents, the search shortcut, the setup and prompt tabs, the copy buttons).
+
 ## v0.24.2 (2026-12-02)
 
 - Status page: on the Messages and Points tabs, the search, the filters and the table header stay at the top while a long list scrolls; on a phone the Messages range and kind filter share one line. The Messages tab's intro paragraph is gone.

@@ -74,14 +74,26 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
             )}
           </button>
         </div>
-        <p
+        {/*
+         * Every prompt is laid out in the same cell and only the selected one is shown, so the box is as tall as
+         * the longest prompt whichever tab is open, and switching tabs never moves the page under it.
+         */}
+        <div
           aria-labelledby={`${id}-tab-${selected}`}
-          className="bg-fd-background p-4 font-mono text-[0.8125rem] leading-relaxed break-words whitespace-pre-wrap"
+          className="bg-fd-background grid p-4 font-mono text-[0.8125rem] leading-relaxed break-words whitespace-pre-wrap"
           id={`${id}-panel`}
           role="tabpanel"
         >
-          {current.prompt}
-        </p>
+          {prompts.map((prompt, index) => (
+            <p
+              aria-hidden={index === selected ? undefined : "true"}
+              className={`col-start-1 row-start-1 ${index === selected ? "" : "invisible"}`}
+              key={prompt.label}
+            >
+              {prompt.prompt}
+            </p>
+          ))}
+        </div>
         <p className="text-fd-muted-foreground border-t px-4 py-2.5 text-xs">
           Paste into any AI agent that can read a web page.
         </p>

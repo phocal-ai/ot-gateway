@@ -28,10 +28,13 @@
   background-size: 14px 14px;
 }
 
-/* A message travelling along a pipe of the flow diagram: across on wide screens, down on narrow ones. */
+/*
+ * A message travelling along a pipe of the flow diagram: across on wide screens, down on narrow ones. The track
+ * is as long as the pipe, so a translate of 100% is the pipe's length, and moving it never lays the page out again.
+ */
 @keyframes flow-across {
   from {
-    left: 0%;
+    transform: translateX(0);
     opacity: 0;
   }
   15% {
@@ -41,13 +44,13 @@
     opacity: 1;
   }
   to {
-    left: 100%;
+    transform: translateX(100%);
     opacity: 0;
   }
 }
 @keyframes flow-down {
   from {
-    top: 0%;
+    transform: translateY(0);
     opacity: 0;
   }
   15% {
@@ -57,12 +60,13 @@
     opacity: 1;
   }
   to {
-    top: 100%;
+    transform: translateY(100%);
     opacity: 0;
   }
 }
 .flow-dot {
   animation: flow-down 2.4s linear infinite;
+  will-change: transform, opacity;
 }
 @media (min-width: 768px) {
   .flow-dot {
@@ -134,4 +138,12 @@
   .value-tick {
     animation: none;
   }
+}
+
+/*
+ * The mobile "on this page" bar shows the heading in view. A heading with inline code made that line a pixel
+ * taller than one without, so the bar's text jumped by half a pixel as you scrolled from one to the next.
+ */
+[data-toc-popover-trigger] code {
+  line-height: 1;
 }

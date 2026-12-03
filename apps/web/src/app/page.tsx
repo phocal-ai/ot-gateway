@@ -35,7 +35,7 @@ import { FirstRun } from "@/components/first-run"
 import { guideStarted, showsGuide } from "@/lib/first-run"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { formatNumber } from "@/lib/format"
-import { statusOf, useValues } from "@/components/live"
+import { statusOf, useValuesLoad } from "@/components/live"
 import {
   alarmCount,
   alarmNote,
@@ -154,8 +154,8 @@ interface Glance {
 }
 
 /**
- * A device's latest values in one wrapping line: its alarms that are on first, then its first points, each with its
- * name (the id on hover), and how many more the Points tab has. A stale value is dimmed as on the Points tab.
+ * A device's latest values in one wrapping line: its alarm points first, on or off (`glancePoints`), then its first
+ * points, each with its name (the id on hover), and how many more the Points tab has. A stale value is dimmed as on the Points tab.
  */
 const DeviceValues = ({
   device,
@@ -190,8 +190,13 @@ const DeviceValues = ({
               unit={point.unit}
               value={value}
             />
-            {read._tag === "unchanged" ? (
-              <span className="shrink-0 text-xs text-muted-foreground" title={ON_CHANGE_HINT}>
+            {/* Kept in place while hidden, so it does not push the values after it when the point goes quiet. */}
+            {readsOnChange(point) ? (
+              <span
+                aria-hidden={read._tag === "unchanged" ? undefined : true}
+                className={`shrink-0 text-xs text-muted-foreground ${read._tag === "unchanged" ? "" : "invisible"}`}
+                title={read._tag === "unchanged" ? ON_CHANGE_HINT : undefined}
+              >
                 COV
               </span>
             ) : null}
@@ -879,9 +884,10 @@ const useGlance = (
     const sheet = opened === undefined ? [] : (byDevice.get(opened) ?? []).slice(0, SHEET_POINTS).map(pointKey)
     return [...new Set([...glanceKeys(catalog.points, listedIds.split(",")), ...sheet])]
   }, [catalog, listedIds, opened, byDevice])
-  const readings = useValues(keys)
+  const { readings, answered } = useValuesLoad(keys)
   if (catalog === undefined) return undefined
   return {
+    answered,
     glance: { byDevice, readings, unreachable },
     points: catalog.points,
     alarms:
@@ -1075,6 +1081,25 @@ const useOpenDevice = () => {
   return [opened, update] as const
 }
 
+/** How long the page waits for the rest once the status came, before it lays out without it (a request that fails). */
+const LAYOUT_WAIT_MS = 5000
+
+/**
+ * Whether the page may lay out: once everything it shows has `settled`, or `LAYOUT_WAIT_MS` after it `started` (the
+ * status came) when something does not come. Once true it stays true, so a later poll never takes the page away.
+ */
+const useFirstLayout = (started: boolean, settled: boolean) => {
+  const [laidOut, setLaidOut] = useState(false)
+  // Set while rendering (React's pattern for state that follows a prop), so the page lays out in this very render.
+  if (settled && !laidOut) setLaidOut(true)
+  useEffect(() => {
+    if (!started || laidOut) return
+    const timer = setTimeout(() => setLaidOut(true), LAYOUT_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [started, laidOut])
+  return laidOut || settled
+}
+
 const StatusView = () => {
   const load = useGateway()
   const known = useGatewayEvents()
@@ -1099,6 +1124,16 @@ const StatusView = () => {
     if (deviceCount === 0 || guideStarted()) setGuide(true)
   }, [deviceCount])
 
+  // The page lays out once, with what it shows: the status, the catalog, the first values and the events. Laid out
+  // as each came, the alarm banner and the devices' values would push the cards down one after the other.
+  const laidOut = useFirstLayout(
+    status !== undefined,
+    status !== undefined &&
+      // A gateway that stops answering meanwhile: the page shows what it has, and says so, rather than wait.
+      (load._tag === "unreachable" ||
+        (catalogLoad._tag !== "loading" && (glance?.answered ?? true) && known !== undefined))
+  )
+
   const openDevice = (device: string) => {
     setMorph(canMorph())
     withTransition(() => setOpened(device))
@@ -1114,9 +1149,11 @@ const StatusView = () => {
     })
   }
 
-  if (status === undefined)
+  if (status === undefined || !laidOut)
     return (
-      <p className="text-muted-foreground">{load._tag === "loading" ? "Loading…" : "The gateway does not answer."}</p>
+      <p className="text-muted-foreground">
+        {load._tag === "unreachable" && status === undefined ? "The gateway does not answer." : "Loading…"}
+      </p>
     )
 
   const { listed } = listedDevices(status, all)
