@@ -4,9 +4,10 @@
  *
  * Memory is bounded twice: each kept payload is cut to `MESSAGE_HISTORY_PAYLOAD` characters, and the messages kept
  * per topic shrink as topics grow, so that all topics together keep at most about `ENTRY_BUDGET` messages: 100 per
- * topic up to 200 topics, then fewer, and never fewer than `MIN_PER_TOPIC` (2,000 topics, the most the status page
- * keeps, keep 10 each). A value message is some 70 characters, so a site keeps about 2 MB however many topics it has;
- * only when every message ran to the cut would it be 20 MB. When a new topic lowers the share, every topic gives up its
+ * topic up to 200 topics, then fewer (2,000 topics keep 10 each), and never fewer than `MIN_PER_TOPIC`: from 10,000
+ * topics on, 2 each, so 20,000 topics, the most the status page keeps, are 40,000 messages. A value message is some 70
+ * characters, so a site keeps about 2 MB up to 10,000 topics and 4 MB at 20,000; only when every message ran to the
+ * cut would it be 20 MB, or 40 MB at 20,000 topics. When a new topic lowers the share, every topic gives up its
  * extra messages at once, so silent topics do not keep the old share.
  *
  * Each message keeps the monotonic time it was published at too: a window (`since`) and the gap to the message before
@@ -17,7 +18,7 @@ import { MESSAGE_HISTORY_PAYLOAD } from "@ot-gateway/api"
 /** The most messages a topic keeps, on a site of up to `ENTRY_BUDGET / MAX_PER_TOPIC` topics. */
 const MAX_PER_TOPIC = 100
 /** The fewest messages a topic keeps, however many topics there are. */
-const MIN_PER_TOPIC = 10
+const MIN_PER_TOPIC = 2
 /** About how many messages all topics together keep. */
 const ENTRY_BUDGET = 20_000
 

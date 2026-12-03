@@ -3,11 +3,12 @@
  * published on each topic, how many reached the broker, and how many were not sent (retained ones while the broker
  * was away) or lost, in each of the last `MESSAGE_WINDOW_MINUTES` minutes.
  *
- * Memory is fixed per topic and bounded by the topics the status page keeps anyway (2,000 at most): one `Uint16Array`
- * of four counts per minute, 480 bytes plus the array's own, about half a kilobyte, so 1.1 MB at the most and some
- * 150 kB on a site of a few hundred topics. A count stops at 65,535 a minute (a thousand a second on one topic,
- * which the gateway never sends). The minutes run on the monotonic clock, so an NTP step does not move them; when a
- * new minute starts, its slot is cleared in every ring, a pass over the topics once a minute.
+ * Memory is fixed per topic and bounded by the topics the status page keeps anyway (20,000 at most): one
+ * `Uint16Array` of four counts per minute, 480 bytes plus the array's own, about half a kilobyte, so 11 MB at the
+ * most (a site of 10,000 points) and some 150 kB on a site of a few hundred topics. A count stops at 65,535 a minute
+ * (a thousand a second on one topic, which the gateway never sends). The minutes run on the monotonic clock, so an NTP
+ * step does not move them; when a new minute starts, its slot is cleared in every ring, a pass over the topics once a
+ * minute.
  */
 
 const MINUTE_MS = 60_000
