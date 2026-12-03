@@ -8,25 +8,37 @@
  * adds the devices of an uploaded points list or EDE file (components/import-panel.tsx). Every save writes the config
  * file and the gateway applies it without a restart; the saved note stays until it is dismissed or the next edit
  * starts, so nothing moves under the pointer, and while the setup guide runs, it links back to it.
- * When it does not let the page edit, the page says why and what to change. A card's Edit opens its form in a dialog
+ * The Gateway card names the config file a save writes (the one before kept as `.bak`). When the gateway does not
+ * let the page edit, the page says why and what to change. A card's Edit opens its form in a dialog
  * over the page, so the cards never move. The status page's own block and the BACnet/IP block have no card for now;
  * the BACnet/IP form opens from Find BACnet devices, where a port or broadcast address may be what to change.
  *
- * Links open a panel: `?add=modbus-tcp` or `?add=bacnet-ip` (a new device), `?edit=<device id>`, `?find=1`,
- * `?upload=1`, `?broker=1` opens the Broker form and `?bacnet=1` the BACnet/IP form. A panel opened this way, or from
- * another panel, is scrolled into view with its first field focused.
+ * The Devices card's forms (add, edit, find, upload) open in a dialog too, so the list never moves under the pointer.
+ *
+ * Links open a form: `?add=modbus-tcp` or `?add=bacnet-ip` (a new device), `?edit=<device id>`, `?find=1`,
+ * `?upload=1`, `?broker=1` opens the Broker form and `?bacnet=1` the BACnet/IP form. A device form opened this way, or
+ * from Find BACnet devices, has its first field focused.
  */
 import type { ConfigEntry, ConfigView, EditStatus } from "@ot-gateway/api"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
+import { DetailDialog } from "@/components/detail-dialog"
 import { DeviceEditor } from "@/components/device-editor"
 import { DiscoverPanel } from "@/components/discover-panel"
 import { ImportPanel } from "@/components/import-panel"
 import { EditDialog } from "@/components/settings-editor"
+import {
+  rememberShape,
+  SettingsSkeleton,
+  useRememberedHeights,
+  useRememberedShape,
+  useRememberHeights
+} from "@/components/skeleton"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { type DeviceDraft, type EditableProtocol, isEditableProtocol } from "@/lib/device-editor"
+import { isEditableProtocol } from "@/lib/device-editor"
+import { type DevicePanel, panelFromLink, panelTitle } from "@/lib/device-panel"
 import { type EditCard, isEditCard } from "@/lib/editor"
 import { guideStarted } from "@/lib/first-run"
 import { fetchEditStatus } from "@/lib/editor-api"
@@ -35,7 +47,6 @@ import {
   deviceAddress,
   deviceColumns,
   duration,
-  editAccessLine,
   fileName,
   formatSetting,
   isPathSetting,
@@ -43,13 +54,16 @@ import {
   settingLabel,
   splitTuning
 } from "@/lib/settings"
+import { parseSettingsShape, SETTINGS_SHAPE_KEY, type SettingsShape } from "@/lib/skeleton"
 import { fetchConfig, protocolName, settle } from "@/lib/status"
 
-/** A long path in short: the whole of it on request, so a narrow card does not wrap a folder name over lines. */
-const PathDetails = ({ path }: { readonly path: string }) => (
-  <details className="text-xs">
-    <summary className="cursor-pointer text-muted-foreground">Full path</summary>
-    <code className="font-mono break-all">{path}</code>
+/** A file by its name, the whole path behind a toggle, so a narrow card does not wrap a folder name over lines. */
+const PathValue = ({ path, title = path }: { readonly path: string; readonly title?: string }) => (
+  <details>
+    <summary className="cursor-pointer font-mono" title={title}>
+      {fileName(path)}
+    </summary>
+    <code className="font-mono text-xs break-all">{path}</code>
   </details>
 )
 
@@ -61,12 +75,7 @@ const SettingRow = ({ entry }: { readonly entry: ConfigEntry }) => (
     </dt>
     <dd className="min-w-0 text-right break-words">
       {isPathSetting(entry.key) && typeof entry.value === "string" ? (
-        <details>
-          <summary className="cursor-pointer font-mono" title={entry.value}>
-            {fileName(entry.value)}
-          </summary>
-          <code className="font-mono text-xs break-all">{entry.value}</code>
-        </details>
+        <PathValue path={entry.value} />
       ) : (
         formatSetting(entry.key, entry.value)
       )}
@@ -102,17 +111,30 @@ type ConfigLoad =
   | { readonly _tag: "ok"; readonly config: ConfigView }
   | { readonly _tag: "failed"; readonly message: string }
 
+/**
+ * The config and the edit status this tab had last, kept across tab switches (the layout stays mounted, the pages do
+ * not): coming back shows them at once, as they were, while they are asked for again.
+ */
+let lastConfig: ConfigView | undefined
+let lastEdit: EditStatus | undefined
+
 /** The config, asked for until it comes once, and again after each `reload` (a save). */
 const useConfig = (reload: number) => {
-  const [load, setLoad] = useState<ConfigLoad>({ _tag: "loading" })
+  const [load, setLoad] = useState<ConfigLoad>(() =>
+    lastConfig === undefined ? { _tag: "loading" } : { _tag: "ok", config: lastConfig }
+  )
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const ask = () =>
       settle(fetchConfig).then((result) => {
         if (cancelled) return
-        if (result._tag === "Success") return setLoad({ _tag: "ok", config: result.success })
-        setLoad({ _tag: "failed", message: result.failure.message })
+        if (result._tag === "Success") {
+          lastConfig = result.success
+          return setLoad({ _tag: "ok", config: result.success })
+        }
+        // A config already shown stays while the gateway does not answer; the header's badge says it is unreachable.
+        setLoad((previous) => (previous._tag === "ok" ? previous : { _tag: "failed", message: result.failure.message }))
         timer = setTimeout(() => void ask(), RETRY_MS)
       })
     void ask()
@@ -126,16 +148,24 @@ const useConfig = (reload: number) => {
 
 /**
  * Whether this page may edit, asked for once and after each save: `edit` is undefined until it comes (or if it never
- * does); `asked` says the first answer, or its failure, is in, so the intro does not guess before then.
+ * does); `asked` says the first answer, or its failure, is in, so the page does not lay out without its Edit buttons
+ * and then again with them.
  */
 const useEditStatus = (reload: number) => {
-  const [edit, setEdit] = useState<EditStatus | undefined>(undefined)
-  const [asked, setAsked] = useState(false)
+  const [edit, setEdit] = useState<EditStatus | undefined>(() => lastEdit)
+  const [asked, setAsked] = useState(() => lastEdit !== undefined)
   useEffect(() => {
     let cancelled = false
     void settle(fetchEditStatus).then((result) => {
       if (cancelled) return
-      if (result._tag === "Success") setEdit(result.success)
+      if (result._tag === "Success") {
+        lastEdit = result.success
+        setEdit(result.success)
+      } else {
+        // An answer from before is no promise the page may still edit: no Edit buttons until one comes.
+        lastEdit = undefined
+        setEdit(undefined)
+      }
       setAsked(true)
     })
     return () => {
@@ -154,8 +184,14 @@ const offWhenMissing: ReadonlyArray<readonly [string, string]> = [
 /** The cards with an Edit button. */
 const editable = (key: string): EditCard | undefined => (isEditCard(key) ? key : undefined)
 
-/** The element a card or the Devices panel is shown in, to scroll to. */
+/** The element a card is shown in. */
 const cardElementId = (key: string) => `settings-${key}`
+
+/** The element the Devices dialog shows its form in, to focus its first field. */
+const DEVICE_FORM_ID = "settings-device-form"
+
+/** The Devices card's heading: the focus goes there after a save, when the button that opened the form may be gone. */
+const DEVICES_HEADING_ID = "settings-devices-heading"
 
 /** The first field a person types into, in `element`. */
 const firstField = (element: HTMLElement) =>
@@ -164,28 +200,19 @@ const firstField = (element: HTMLElement) =>
   )
 
 /**
- * Scroll the element with `id` into view now, and focus its first field once it shows (a form reads the config
- * file before it has fields). Done once per call to `reveal`.
+ * Focus the first field in the element with `id` once it shows (a form reads the config file before it has fields),
+ * without scrolling the page behind the dialog. Done once per call to `reveal`.
  */
 const useReveal = () => {
   const [target, setTarget] = useState<{ readonly id: string; readonly at: number } | undefined>(undefined)
   useEffect(() => {
     if (target === undefined) return
     let timer: ReturnType<typeof setTimeout> | undefined
-    let scrolled = false
     const started = Date.now()
     const attempt = () => {
       const element = document.getElementById(target.id)
-      if (element !== null && !scrolled) {
-        element.scrollIntoView({ block: "start" })
-        scrolled = true
-      }
       const field = element === null ? null : firstField(element)
-      if (element !== null && field !== null) {
-        // Again once the form shows: while it read the file, the page may have been too short to scroll that far.
-        element.scrollIntoView({ block: "start" })
-        return field.focus({ preventScroll: true })
-      }
+      if (field !== null) return field.focus({ preventScroll: true })
       if (Date.now() - started < REVEAL_WAIT_MS) timer = setTimeout(attempt, 50)
     }
     timer = setTimeout(attempt, 0)
@@ -194,30 +221,6 @@ const useReveal = () => {
     }
   }, [target])
   return (id: string) => setTarget({ id, at: Date.now() })
-}
-
-/** What the Devices card shows above its list. */
-type DevicePanel =
-  | {
-      readonly _tag: "device"
-      readonly id: string | undefined
-      readonly protocol: EditableProtocol
-      /** A discovered device's fields, for a new one. */
-      readonly initial?: DeviceDraft
-    }
-  | { readonly _tag: "discover" }
-  | { readonly _tag: "upload" }
-
-/** The panel a link asks for (`?add=modbus-tcp`, `?edit=meter`, `?upload=1`). */
-const panelFromLink = (search: string): DevicePanel | undefined => {
-  const params = new URLSearchParams(search)
-  const add = params.get("add")
-  if (isEditableProtocol(add)) return { _tag: "device", id: undefined, protocol: add }
-  const editId = params.get("edit")
-  if (editId !== null && editId !== "") return { _tag: "device", id: editId, protocol: "modbus-tcp" }
-  if (params.get("upload") !== null) return { _tag: "upload" }
-  if (params.get("find") !== null) return { _tag: "discover" }
-  return undefined
 }
 
 /** A save's result on its card: shown until it is dismissed or the next edit starts. */
@@ -267,6 +270,28 @@ const hidden: ReadonlySet<string> = new Set(["status", "bacnet"])
 /** The id of a card's Edit button. */
 const editButtonId = (card: EditCard) => `settings-edit-${card}`
 
+/** The page's shape as it lays out with `config` and `edit`, for its next skeleton. */
+const settingsShape = (config: ConfigView, edit: EditStatus | undefined): SettingsShape => {
+  const present = new Set(config.sections.map((section) => section.key))
+  const filePath = edit !== undefined && edit.path.trim() !== ""
+  return {
+    cards: [
+      ...config.sections
+        .filter((section) => !hidden.has(section.key))
+        .map((section) => {
+          const { main, advanced } = splitTuning(section.entries)
+          const extra =
+            (section.key === "gateway" && filePath) || (section.key === "mqtt" && edit?.password !== undefined) ? 1 : 0
+          return { rows: main.length + extra, advanced: advanced.length > 0 }
+        }),
+      ...offWhenMissing.filter(([key]) => !present.has(key)).map(() => ({ rows: 1, advanced: false }))
+    ],
+    canEdit: edit?.enabled === true,
+    notice: edit !== undefined && !edit.enabled,
+    devices: config.devices.length
+  }
+}
+
 const SettingsPage = () => {
   const [reload, setReload] = useState(0)
   const load = useConfig(reload)
@@ -277,6 +302,12 @@ const SettingsPage = () => {
   const reveal = useReveal()
   /** What had the focus when a dialog opened (its Edit button, or Find BACnet devices' button): it gets it back. */
   const opener = useRef<HTMLElement | null>(null)
+  /** The same for the Devices dialog (a device's Edit, Add Modbus device, …). */
+  const panelOpener = useRef<HTMLElement | null>(null)
+  /** A Devices form saves: its dialog does not close until the save is done. */
+  const [panelBusy, setPanelBusy] = useState(false)
+  /** A Devices form holds what a close would lose: Esc or ✕ asks first. */
+  const [panelDirty, setPanelDirty] = useState(false)
 
   // A link's panel, once the page knows it may edit and shows the Devices card.
   const linked = useRef(false)
@@ -294,32 +325,65 @@ const SettingsPage = () => {
     if (fromLink === undefined) return
     setPanel(fromLink)
     window.history.replaceState(null, "", window.location.pathname)
-    reveal(cardElementId("devices"))
+    reveal(DEVICE_FORM_ID)
     // `reveal` is a new function each render; the link is read once.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [edit, load._tag])
 
-  if (load._tag !== "ok")
-    return (
-      <p className="text-muted-foreground">
-        {load._tag === "failed" ? `The gateway does not answer: ${load.message}` : "Loading…"}
-      </p>
-    )
+  // What the page has, once laid out, for the skeleton of its next load (lib/skeleton.ts).
+  const shape = useRememberedShape(SETTINGS_SHAPE_KEY, parseSettingsShape)
+  const laidOutShape = load._tag === "ok" && asked ? settingsShape(load.config, edit) : undefined
+  // Not while a form or a saved note is open: the next load shows neither.
+  const settled = panel === undefined && saved === undefined
+  const shapeText = laidOutShape === undefined || !settled ? undefined : JSON.stringify(laidOutShape)
+  useEffect(() => {
+    if (shapeText !== undefined) rememberShape(SETTINGS_SHAPE_KEY, shapeText)
+  }, [shapeText])
+  const heights = useRememberedHeights(SETTINGS_SHAPE_KEY)
+  useRememberHeights(SETTINGS_SHAPE_KEY, shapeText !== undefined)
+
+  if (load._tag === "failed")
+    return <p className="text-muted-foreground">The gateway does not answer: {load.message}</p>
+  // Laid out once both are in: the config, and whether the page may edit (its Edit buttons, the Devices card's
+  // buttons and Edit column). Until then, the skeleton in the shape the page had last time.
+  if (load._tag !== "ok" || !asked)
+    return shape === undefined ? null : <SettingsSkeleton heights={heights} shape={shape} />
   const { sections, devices } = load.config
   const present = new Set(sections.map((section) => section.key))
+  /** The cards before the ones for blocks the config leaves out, numbered on from these for the skeleton. */
+  const shownCards = sections.filter((section) => !hidden.has(section.key)).length
   const canEdit = edit?.enabled === true
-  const open = panel !== undefined
-  const done = (card: string) => (message: string | undefined) => {
-    setEditing(undefined)
+  /**
+   * The Devices dialog closed: the focus goes back to what opened it, the page behind stays as it was. After a save,
+   * a device's Edit may be gone (removed, renamed) by the time the list is read again, so the focus goes to the
+   * Devices heading instead; opened from a link, the heading is scrolled to, so its saved note shows.
+   */
+  const closePanel = (afterSave = false) => {
     setPanel(undefined)
+    setPanelBusy(false)
+    setPanelDirty(false)
+    const opened = panelOpener.current?.isConnected === true ? panelOpener.current : null
+    panelOpener.current = null
+    const back =
+      afterSave && (opened === null || opened.closest("tr") !== null)
+        ? document.getElementById(DEVICES_HEADING_ID)
+        : opened
+    requestAnimationFrame(() => {
+      back?.focus({ preventScroll: true })
+      if (afterSave && opened === null) back?.scrollIntoView({ block: "start" })
+    })
+  }
+  const panelDone = (message: string | undefined) => {
+    closePanel(message !== undefined)
     if (message === undefined) return
-    setSaved({ card, message })
+    setSaved({ card: "devices", message })
     setReload((count) => count + 1)
   }
   const openPanel = (next: DevicePanel) => {
+    panelOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setSaved(undefined)
     setPanel(next)
-    reveal(cardElementId("devices"))
+    reveal(DEVICE_FORM_ID)
   }
   const openCard = (card: EditCard) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -335,64 +399,39 @@ const SettingsPage = () => {
     requestAnimationFrame(() => back?.focus({ preventScroll: true }))
     if (message === undefined) return
     // Find BACnet devices' answer was for the settings before: closed, so the next search uses the new ones.
-    if (card === "bacnet") setPanel(undefined)
+    if (card === "bacnet" && panel !== undefined) closePanel()
     setSaved({ card: hidden.has(card) ? "devices" : card, message })
     setReload((count) => count + 1)
   }
   const dismissSaved = () => setSaved(undefined)
   return (
     <>
-      <div className="grid max-w-3xl gap-2 text-sm">
-        {!asked ? (
-          // Until the gateway says whether the page may edit and where the file is: a placeholder, so the intro
-          // neither reads "Saved to ," nor says the settings are read-only for a moment.
-          <div aria-hidden="true" className="grid gap-2">
-            <div className="h-5 w-64 max-w-full animate-pulse rounded bg-muted" />
-            <div className="h-4 w-96 max-w-full animate-pulse rounded bg-muted" />
-          </div>
-        ) : canEdit ? (
-          <>
-            <p>Change the settings here; they apply at once.</p>
-            <p className="text-xs text-muted-foreground">{editAccessLine(edit)}</p>
-            {edit.path.trim() === "" ? null : (
-              <div className="text-xs break-words text-muted-foreground">
-                <p>
-                  Saved to{" "}
-                  <code className="font-mono" title={edit.path}>
-                    {fileName(edit.path)}
-                  </code>
-                  , the previous version kept as <code className="font-mono">{fileName(edit.path)}.bak</code> next to
-                  it.
-                </p>
-                <PathDetails path={edit.path} />
-              </div>
-            )}
-          </>
-        ) : (
-          <p className="text-muted-foreground">
-            The settings the gateway runs with. To change one, edit the config file (
-            <code className="font-mono">ot-gateway.json</code>), check it with{" "}
-            <code className="font-mono">ot-gateway check ot-gateway.json</code> and restart the gateway.
-          </p>
-        )}
-        {edit !== undefined && !edit.enabled ? (
-          <div className="rounded-md border px-3 py-2">
-            <p>Editing on this page is off: {edit.reason}</p>
-            {edit.fix === undefined ? null : <p className="mt-1 text-muted-foreground">{edit.fix}</p>}
-          </div>
-        ) : null}
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
+      {/* Why the page may not edit, and what to change: without it, the missing Edit buttons would be a puzzle. */}
+      {edit === undefined ? (
+        <p className="max-w-3xl text-sm text-muted-foreground" data-skeleton="notice">
+          The gateway did not say whether this page may edit, so it shows the settings only. Reload to ask again.
+        </p>
+      ) : !edit.enabled ? (
+        <div className="max-w-3xl rounded-md border px-3 py-2 text-sm" data-skeleton="notice">
+          <p>Editing on this page is off: {edit.reason}</p>
+          {edit.fix === undefined ? null : <p className="mt-1 text-muted-foreground">{edit.fix}</p>}
+        </div>
+      ) : null}
+      <div className="grid gap-4 md:grid-cols-2" data-skeleton="cards">
         {sections
           .filter((section) => !hidden.has(section.key))
-          .map((section) => {
+          .map((section, index) => {
             const card = editable(section.key)
             return (
-              <Card className="scroll-mt-4" id={cardElementId(section.key)} key={section.key}>
+              <Card
+                className="scroll-mt-4"
+                data-skeleton={`card-${index}`}
+                id={cardElementId(section.key)}
+                key={section.key}
+              >
                 <CardHeader className="flex items-center justify-between gap-2">
                   <CardTitle>{sectionTitle(section.key)}</CardTitle>
-                  {/* Not while a Devices form is open: a save here would change the file under it. */}
-                  {card !== undefined && canEdit && !open ? (
+                  {card !== undefined && canEdit ? (
                     <Button
                       size="sm"
                       variant="outline"
@@ -410,6 +449,22 @@ const SettingsPage = () => {
                     {splitTuning(section.entries).main.map((entry) => (
                       <SettingRow key={entry.key} entry={entry} />
                     ))}
+                    {section.key === "gateway" && edit !== undefined && edit.path.trim() !== "" ? (
+                      // The file a save writes; the previous version is kept beside it as .bak.
+                      <div className="contents">
+                        <dt className="text-muted-foreground">Config file</dt>
+                        <dd className="min-w-0 text-right break-words">
+                          <PathValue
+                            path={edit.path}
+                            title={
+                              edit.enabled
+                                ? `${edit.path}: a save writes it and keeps the one before as ${fileName(edit.path)}.bak`
+                                : edit.path
+                            }
+                          />
+                        </dd>
+                      </div>
+                    ) : null}
                     {section.key === "mqtt" && edit?.password !== undefined ? (
                       <div className="contents">
                         <dt className="text-muted-foreground">Password</dt>
@@ -426,8 +481,8 @@ const SettingsPage = () => {
           })}
         {offWhenMissing
           .filter(([key]) => !present.has(key))
-          .map(([key, text]) => (
-            <Card key={key}>
+          .map(([key, text], index) => (
+            <Card data-skeleton={`card-${shownCards + index}`} key={key}>
               <CardHeader>
                 <CardTitle>{sectionTitle(key)}</CardTitle>
               </CardHeader>
@@ -437,10 +492,12 @@ const SettingsPage = () => {
             </Card>
           ))}
       </div>
-      <Card className="scroll-mt-4 gap-0 py-0" id={cardElementId("devices")}>
+      <Card className="scroll-mt-4 gap-0 py-0" data-skeleton="devices" id={cardElementId("devices")}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4">
-          <h2 className="leading-none font-semibold">Devices</h2>
-          {canEdit && !open ? (
+          <h2 className="scroll-mt-4 leading-none font-semibold outline-none" id={DEVICES_HEADING_ID} tabIndex={-1}>
+            Devices
+          </h2>
+          {canEdit ? (
             <div className="flex flex-wrap gap-2 sm:-my-2">
               <Button
                 size="sm"
@@ -468,31 +525,6 @@ const SettingsPage = () => {
         {saved?.card === "devices" ? (
           <div className="px-5 pt-4">
             <SavedNote saved={saved} card="devices" onDismiss={dismissSaved} />
-          </div>
-        ) : null}
-        {panel !== undefined && edit !== undefined ? (
-          <div className="border-b px-5 py-4">
-            {panel._tag === "upload" ? (
-              <ImportPanel edit={edit} onDone={done("devices")} />
-            ) : panel._tag === "discover" ? (
-              <DiscoverPanel
-                onPicked={(initial) => {
-                  setPanel({ _tag: "device", id: undefined, protocol: "bacnet-ip", initial })
-                  reveal(cardElementId("devices"))
-                }}
-                onCancel={() => setPanel(undefined)}
-                onBacnetSettings={() => openCard("bacnet")}
-              />
-            ) : (
-              <DeviceEditor
-                key={panel.id ?? `new-${panel.protocol}-${panel.initial?.deviceInstance ?? ""}`}
-                edit={edit}
-                deviceId={panel.id}
-                protocol={panel.protocol}
-                initial={panel.initial}
-                onDone={done("devices")}
-              />
-            )}
           </div>
         ) : null}
         {devices.length === 0 ? (
@@ -558,7 +590,6 @@ const SettingsPage = () => {
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={open}
                             aria-label={`Edit ${device.id}`}
                             onClick={() => openPanel({ _tag: "device", id: device.id, protocol: "modbus-tcp" })}
                           >
@@ -574,6 +605,45 @@ const SettingsPage = () => {
           </Table>
         )}
       </Card>
+      {panel !== undefined && edit !== undefined ? (
+        <DetailDialog
+          closeOnBackdrop={false}
+          morph={false}
+          onClose={() => {
+            if (panelBusy) return
+            if (panelDirty && !window.confirm("Close this form? What you changed in it is not saved.")) return
+            closePanel()
+          }}
+          title={panelTitle(panel)}
+          wide
+        >
+          <div id={DEVICE_FORM_ID}>
+            {panel._tag === "upload" ? (
+              <ImportPanel edit={edit} onBusy={setPanelBusy} onDirty={setPanelDirty} onDone={panelDone} />
+            ) : panel._tag === "discover" ? (
+              <DiscoverPanel
+                onPicked={(initial) => {
+                  setPanel({ _tag: "device", id: undefined, protocol: "bacnet-ip", initial })
+                  reveal(DEVICE_FORM_ID)
+                }}
+                onCancel={() => closePanel()}
+                onBacnetSettings={() => openCard("bacnet")}
+              />
+            ) : (
+              <DeviceEditor
+                key={panel.id ?? `new-${panel.protocol}-${panel.initial?.deviceInstance ?? ""}`}
+                edit={edit}
+                deviceId={panel.id}
+                protocol={panel.protocol}
+                initial={panel.initial}
+                onBusy={setPanelBusy}
+                onDirty={setPanelDirty}
+                onDone={panelDone}
+              />
+            )}
+          </div>
+        </DetailDialog>
+      ) : null}
       {editing !== undefined && edit !== undefined ? (
         <EditDialog card={editing} edit={edit} key={editing} onDone={closeCard(editing)} />
       ) : null}

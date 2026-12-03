@@ -32,6 +32,14 @@ import { DeviceSheet, SHEET_POINTS } from "@/components/device-sheet"
 import { useRunningConfig } from "@/components/running-config"
 import { NoDevicesYet } from "@/components/no-devices"
 import { FirstRun } from "@/components/first-run"
+import {
+  rememberShape,
+  StatusSkeleton,
+  useRememberedHeights,
+  useRememberedShape,
+  useRememberHeights
+} from "@/components/skeleton"
+import { parseStatusShape, STATUS_SHAPE_KEY, type StatusShape } from "@/lib/skeleton"
 import { guideStarted, showsGuide } from "@/lib/first-run"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { formatNumber } from "@/lib/format"
@@ -238,7 +246,7 @@ const Devices = ({
       </Card>
     )
   return (
-    <Card className="gap-0 py-0">
+    <Card className="gap-0 py-0" data-skeleton="devices">
       <div className="flex items-center justify-between gap-2 border-b px-5 py-4">
         <h2 className="leading-none font-semibold">Devices</h2>
         <Link
@@ -661,7 +669,7 @@ const Overview = ({
   })
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-skeleton="overview">
       <OverviewCard
         {...cardProps("broker")}
         bad={!status.broker.connected}
@@ -823,6 +831,7 @@ const AlarmNotice = ({
   const active = alarms.length - lastKnown
   return (
     <div
+      data-skeleton="alarms"
       className={`flex flex-col gap-1 rounded-xl border px-4 py-3 text-sm ${
         active > 0 ? "border-destructive/40 bg-destructive/10 text-destructive" : "bg-muted/40 text-muted-foreground"
       }`}
@@ -1014,7 +1023,7 @@ const RecentEvents = ({
     onOpenDevice(device)
   }
   return (
-    <Card className="gap-0 py-0" ref={card}>
+    <Card className="gap-0 py-0" data-skeleton="events" ref={card}>
       <div className="flex items-center justify-between gap-2 border-b px-5 py-4">
         <h2 className="leading-none font-semibold">Recent events</h2>
         {happened ? (
@@ -1134,6 +1143,27 @@ const StatusView = () => {
         (catalogLoad._tag !== "loading" && (glance?.answered ?? true) && known !== undefined))
   )
 
+  // What the page has, once laid out, for the skeleton of its next load (lib/skeleton.ts).
+  const shape = useRememberedShape(STATUS_SHAPE_KEY, parseStatusShape)
+  const laidOutShape = ((): StatusShape | undefined => {
+    if (status === undefined || !laidOut) return undefined
+    const thisRun = known?.since === status.since ? known.events : []
+    const cleared = glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)
+    return {
+      // The rows a load lists: the first few, not all of them after "Show all".
+      devices: status.devices.length === 0 ? 0 : listedDevices(status, false).listed.length,
+      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0,
+      alarms: (glance?.alarms.length ?? 0) + cleared.length
+    }
+  })()
+  const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
+  useEffect(() => {
+    if (shapeText !== undefined) rememberShape(STATUS_SHAPE_KEY, shapeText)
+  }, [shapeText])
+  const heights = useRememberedHeights(STATUS_SHAPE_KEY)
+  // Not with every device shown: the next load lists the first few again.
+  useRememberHeights(STATUS_SHAPE_KEY, laidOutShape !== undefined && !all)
+
   const openDevice = (device: string) => {
     setMorph(canMorph())
     withTransition(() => setOpened(device))
@@ -1149,12 +1179,11 @@ const StatusView = () => {
     })
   }
 
+  if (load._tag === "unreachable" && status === undefined)
+    return <p className="text-muted-foreground">The gateway does not answer.</p>
+  // Until then, the page's skeleton in the shape it had last time, so the page takes its place without a jump.
   if (status === undefined || !laidOut)
-    return (
-      <p className="text-muted-foreground">
-        {load._tag === "unreachable" && status === undefined ? "The gateway does not answer." : "Loading…"}
-      </p>
-    )
+    return shape === undefined ? null : <StatusSkeleton heights={heights} shape={shape} />
 
   const { listed } = listedDevices(status, all)
   const device = opened === undefined ? undefined : status.devices.find((candidate) => candidate.id === opened)
@@ -1217,7 +1246,8 @@ const StatusView = () => {
 
 /** `useSearchParams` needs a Suspense boundary in a static export: the prerendered page shows its fallback. */
 const StatusPage = () => (
-  <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
+  // Nothing in the prerendered page: the skeleton needs this browser's last shape of the page, known only here.
+  <Suspense fallback={null}>
     <StatusView />
   </Suspense>
 )

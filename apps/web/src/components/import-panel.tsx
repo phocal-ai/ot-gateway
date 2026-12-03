@@ -295,13 +295,23 @@ const FormatHelp = ({ format }: { readonly format: Outcome<PointsListFormat> | u
 
 export const ImportPanel = ({
   edit,
-  onDone
+  onDone,
+  onBusy,
+  onDirty
 }: {
   readonly edit: EditStatus
   /** Closed: `added` says what was added, so the page reads the running config again. */
   readonly onDone: (added: string | undefined) => void
+  /** Whether devices are being added, so the dialog around the panel stays open until it is done. */
+  readonly onBusy?: ((busy: boolean) => void) | undefined
+  /** Whether a checked file is in the panel, which a close would drop. */
+  readonly onDirty?: ((dirty: boolean) => void) | undefined
 }) => {
   const [state, setState] = useState<State>({ _tag: "empty" })
+  const saving = state._tag === "adding"
+  useEffect(() => onBusy?.(saving), [saving, onBusy])
+  const holdsFile = state._tag === "checked"
+  useEffect(() => onDirty?.(holdsFile), [holdsFile, onDirty])
   const [dragging, setDragging] = useState(false)
   const [addFailed, setAddFailed] = useState<string | undefined>(undefined)
   const [token, setToken] = useState(() => readToken() ?? "")
