@@ -4,6 +4,13 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.5 (2026-12-03)
+
+- Gateway: a site of thousands of points no longer crashes at the first connect to the broker. Every value and `$meta` queued at once made the MQTT client's publishes run one inside the other until the stack overflowed.
+- Status page: the Messages table no longer stays empty until the first scroll when the topics arrive before the status. A site with more than 2,000 topics now says how many are not shown, up to 50,000, instead of stopping at 2,000.
+- Status page: a device form with many points (from Find BACnet devices or a points list) draws 25 with a search over names, ids and registers or objects, and "Show 25 more"; a point with a problem is always drawn. At 800 points a key stroke went from about half a second to 15 ms.
+- Status page: the Status tab adds 50 devices at a time instead of "Show all", and lists devices with a problem up to 50, so a site of a thousand devices, or one whose network is down, no longer stalls the page on every update. A checked points list shows its first 50 devices and every one it cannot add.
+
 ## v0.24.4 (2026-12-03)
 
 - Status page: Status and Settings show a skeleton in the shape the page had last time, at its heights on that screen width, instead of "Loading…", so nothing moves when the data arrives; switching tabs shows the last data at once. The Settings tab's intro is gone, and the Gateway card names the config file a save writes.
