@@ -48,14 +48,20 @@ export const PageHeader = ({
     status === undefined
       ? undefined
       : `${status.host === undefined ? "" : `version ${status.host.version} · `}up ${since(status.since, status.now)}`
-  // The list pages show a count; on a phone it has a line of its own, kept from the first frame.
-  const listPage = current === "Points" || current === "Messages"
   return (
     <header className="flex flex-col gap-3">
       <div>
-        {/* The badge sits beside the title, never wrapped under it, so the row is as tall with it as without. */}
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">OT Gateway</h1>
+        {/* The badge sits beside the title, never wrapped under it, so the row is as tall with it as without. Below
+            400 px a list page's count sits here too: the tabs and the count do not fit in one row there, and a line
+            of its own on the list pages only would move the tabs down and up on every switch to and from them. */}
+        <div className="flex items-center gap-2">
+          <h1 className="mr-auto shrink-0 text-2xl font-semibold tracking-tight">OT Gateway</h1>
+          <span
+            aria-live="polite"
+            className="min-w-0 truncate text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
+          >
+            {counted}
+          </span>
           <LiveBadge load={load} />
         </div>
         {/* As tall before the status comes as after: two cut-off lines on a phone, one from 640 px. */}
@@ -74,15 +80,6 @@ export const PageHeader = ({
           )}
         </p>
       </div>
-      {/* Below 400 px the four tabs and the count do not fit in one row: the count gets its own line above them. */}
-      {listPage ? (
-        <p
-          aria-live="polite"
-          className="-mb-2 h-5 text-right text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
-        >
-          {counted}
-        </p>
-      ) : null}
       <nav aria-label="Pages" className="flex gap-1 border-b">
         {pages.map((page) => (
           <Link

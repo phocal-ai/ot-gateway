@@ -35,6 +35,7 @@ import * as os from "node:os"
 import type { ConfigEditor } from "./ConfigEditor.ts"
 import type { SetupTools } from "./SetupTools.ts"
 import { configView } from "./ConfigView.ts"
+import { webAssets } from "./WebAssets.ts"
 import { isLoopbackAddress, isReadOnlyMethod, writeRefusal } from "./EditGuard.ts"
 import { GatewayEvents } from "./Events.ts"
 import { GatewayLogs, makeGatewayLogs } from "./LogRing.ts"
@@ -63,14 +64,7 @@ import {
   valuesPublished
 } from "@ot-gateway/core"
 import { ByteSize, Clock, Effect, FileSystem, Layer, Metric, Option, Schema } from "effect"
-import {
-  HttpIncomingMessage,
-  HttpMiddleware,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-  HttpStaticServer
-} from "effect/http"
+import { HttpIncomingMessage, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
@@ -646,7 +640,7 @@ export const serveStatus = (
       )
     )
     const web = hasWeb
-      ? HttpStaticServer.layer({ root: webRoot, spa: true })
+      ? webAssets(webRoot)
       : HttpRouter.add(
           "GET",
           "/",

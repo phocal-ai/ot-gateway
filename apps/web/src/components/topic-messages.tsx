@@ -9,6 +9,7 @@
  */
 import type { TopicMessages } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { schedulePoll } from "@/lib/poll"
 import { DetailDialog } from "@/components/detail-dialog"
 import { POLL_MS } from "@/components/live"
 import { formatNumber } from "@/lib/format"
@@ -26,7 +27,7 @@ const useTopicMessages = (topic: string, since: number | undefined, minutes: num
   start.current = since
   useEffect(() => {
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
     setAnswer(undefined)
     const poll = () =>
       settle(fetchTopicMessages(topic, start.current)).then((result) => {
@@ -35,12 +36,12 @@ const useTopicMessages = (topic: string, since: number | undefined, minutes: num
           setAnswer(result.success)
           setFailed(undefined)
         } else setFailed(result.failure.message)
-        timer = setTimeout(() => void poll(), POLL_MS)
+        stop = schedulePoll(() => void poll(), POLL_MS)
       })
     void poll()
     return () => {
       cancelled = true
-      if (timer !== undefined) clearTimeout(timer)
+      stop?.()
     }
   }, [topic, minutes])
   return { answer, failed }
