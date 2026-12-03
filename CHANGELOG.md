@@ -4,6 +4,12 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.4 (2026-12-03)
+
+- Status page: Status and Settings show a skeleton in the shape the page had last time, at its heights on that screen width, instead of "Loading…", so nothing moves when the data arrives; switching tabs shows the last data at once. The Settings tab's intro is gone, and the Gateway card names the config file a save writes.
+- Status page: device forms on the Settings tab (add a Modbus or BACnet device, edit one, find BACnet devices, upload a points list) open in a dialog over the page, as the Gateway and Broker forms do, so the device list no longer moves. Esc asks first when the form holds something a close would lose.
+- Status page: loads faster. The gateway sends its scripts compressed (about 0.37 MB instead of 1.4 MB) and lets the browser keep them until the next release; pages are checked with the gateway on each load. A tab in the background stops asking the gateway for updates until it is shown again. On a phone, a tab's count sits next to its title.
+
 ## v0.24.3 (2026-12-03)
 
 - Status page: a stuck table header on the Messages and Points tabs keeps the card's rounded top edge, and rows scrolling behind it no longer show at its corners.
