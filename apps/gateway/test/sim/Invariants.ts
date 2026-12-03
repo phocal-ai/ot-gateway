@@ -159,6 +159,8 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   // 1. No value the gateway accepted is lost: it reaches the broker, through every outage and restart.
   const delivered = new Map<string, number>()
   for (const message of values) delivered.set(keyOf(message), (delivered.get(keyOf(message)) ?? 0) + 1)
+  const acceptedTimes = new Map<string, number>()
+  for (const message of run.accepted) acceptedTimes.set(keyOf(message), (acceptedTimes.get(keyOf(message)) ?? 0) + 1)
   const lost = run.accepted.filter((message) => !delivered.has(keyOf(message)))
   if (lost.length > 0) {
     violations.push(
@@ -191,7 +193,11 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   let outOfOrder = 0
   let firstOutOfOrder = ""
   for (const message of values) {
-    if (seen.has(keyOf(message)) || bypassed.has(keyOf(message))) continue
+    // A message accepted more than once (a constant value whose `ts` repeats after the clock stepped back) has no
+    // single place in the accepted order, so it cannot be checked.
+    if (seen.has(keyOf(message)) || bypassed.has(keyOf(message)) || (acceptedTimes.get(keyOf(message)) ?? 0) > 1) {
+      continue
+    }
     seen.add(keyOf(message))
     const index = acceptedOrder.get(message.topic)?.get(message.payload)
     if (index === undefined) continue
@@ -203,8 +209,14 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   }
   if (outOfOrder > 0) violations.push(`${outOfOrder} value(s) arrived before older ones, first: ${firstOutOfOrder}`)
 
-  // 3. Duplicates only from messages in flight when a connection broke.
-  const duplicates = [...delivered.values()].reduce((sum, count) => sum + count - 1, 0)
+  // 3. Duplicates only from messages in flight when a connection broke. A message is its topic and payload, and
+  // the payload's `ts` is wall time: after the clock steps back, a constant value (a setpoint, a flag) is accepted
+  // again with a `ts` it already had. That is a second reading, not a resend, so only deliveries beyond the
+  // times the gateway accepted that exact message count.
+  const duplicates = [...delivered.entries()].reduce(
+    (sum, [key, count]) => sum + Math.max(0, count - Math.max(1, acceptedTimes.get(key) ?? 0)),
+    0
+  )
   const breaks = run.faults.filter((fault) => reconnectingFaults.has(fault.kind)).length
   // A restart during a full disk is the exception: the broker's acknowledgements of the rows delivered
   // meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were done. A restart
