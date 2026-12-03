@@ -52,7 +52,7 @@ import { topicParts } from "@/lib/format"
 import { checkConfig, fetchConfigFile, readToken, type SaveOutcome, saveConfig, storeToken } from "@/lib/editor-api"
 import { whatToCheck } from "@ot-gateway/api"
 import { type Outcome, testRead } from "@/lib/setup-api"
-import { formatValue, protocolName, settle, unitLabel } from "@/lib/status"
+import { formatValue, settle, unitLabel } from "@/lib/status"
 
 /** Check this long after the last key stroke. */
 const CHECK_DELAY_MS = 400
@@ -647,7 +647,8 @@ export const DeviceEditor = ({
   deviceId,
   protocol,
   initial,
-  onDone
+  onDone,
+  onBusy
 }: {
   readonly edit: EditStatus
   /** The device to edit; a new one when undefined. */
@@ -658,6 +659,8 @@ export const DeviceEditor = ({
   readonly initial?: DeviceDraft | undefined
   /** Closed: `saved` says what was saved, so the page reads the running config again. */
   readonly onDone: (saved: string | undefined) => void
+  /** Whether a save runs, so the dialog around the form stays open until it is done. */
+  readonly onBusy?: ((busy: boolean) => void) | undefined
 }) => {
   const [form, setForm] = useState<Form>({ _tag: "loading" })
   /** The latest check, and the candidate it was about: issues of an older candidate are not shown. */
@@ -666,6 +669,9 @@ export const DeviceEditor = ({
   >(undefined)
   const [touched, setTouched] = useState<Touched>(new Set())
   const [saving, setSaving] = useState<Saving>({ _tag: "idle" })
+  const savingNow = saving._tag === "saving"
+  // Before the early returns below: a hook runs on every render.
+  useEffect(() => onBusy?.(savingNow), [savingNow, onBusy])
   const [deviceTest, setDeviceTest] = useState<TestState | undefined>(undefined)
   const [pointTests, setPointTests] = useState<Readonly<Record<string, TestState>>>({})
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -850,10 +856,8 @@ export const DeviceEditor = ({
       </datalist>
       <section className="grid gap-3" aria-labelledby="device-heading">
         <h3 id="device-heading" className="font-medium">
-          {/* The saved id, not the one being typed: the heading names the device being edited. */}
-          {form.isNew
-            ? `New ${protocolName[draft.protocol] ?? draft.protocol} device`
-            : `Editing ${deviceId ?? draft.id}`}
+          {/* The dialog's title says new or which one: this names the part of the form. */}
+          Device
         </h3>
         <p className="text-xs text-muted-foreground">Grey on the right of a field: its column in a points list.</p>
         <div className="grid gap-3 sm:grid-cols-2">
