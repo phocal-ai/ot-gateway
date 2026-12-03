@@ -77,6 +77,16 @@ export const useWindowRows = (count: number, estimatedRowHeight: number) => {
   // A new list (another filter) is measured before it is painted.
   useLayoutEffect(measure, [measure])
 
+  // So is a list drawn for the first time: a page may draw a skeleton until a second answer comes (the Messages tab
+  // waits for the status to name the site), so the count can be known before there is a body to measure, and no
+  // row would be drawn until the first scroll. Compared on every commit, which costs no layout when nothing changed.
+  const measured = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (body.current === measured.current) return
+    measured.current = body.current
+    measure()
+  })
+
   // Scrolls and resizes, at most once a frame.
   useEffect(() => {
     let frame = 0

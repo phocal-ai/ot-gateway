@@ -30,7 +30,9 @@ import {
   takesLimits,
   touching,
   visibleIssues,
-  withoutDevice
+  withoutDevice,
+  POINT_PAGE,
+  shownPoints
 } from "../src/lib/device-editor.ts"
 
 const meter = {
@@ -481,5 +483,52 @@ describe("discoveredDevice", () => {
         }
       ]
     })
+  })
+})
+
+describe("shownPoints", () => {
+  const points = Array.from({ length: 300 }, (_, index) => ({
+    ...newPoint("modbus-tcp"),
+    key: `k${index}`,
+    name: `Register ${index}`,
+    id: `r-${index}`,
+    address: String(100 + index)
+  }))
+
+  it("draws a page of a device with hundreds of points, and says how many are not drawn", () => {
+    const shown = shownPoints("modbus-tcp", points, {}, "", POINT_PAGE)
+    expect(shown.positions).toEqual(Array.from({ length: POINT_PAGE }, (_, index) => index))
+    expect(shown).toMatchObject({ matching: 300, hidden: 300 - POINT_PAGE })
+    expect(shownPoints("modbus-tcp", points, {}, "", 1_000)).toMatchObject({ matching: 300, hidden: 0 })
+  })
+
+  it("draws every point with an issue shown, beyond the page and whatever the search", () => {
+    const issues = { k250: { address: ["already read by Register 3"] }, k7: {} }
+    const shown = shownPoints("modbus-tcp", points, issues, "", POINT_PAGE)
+    expect(shown.positions.at(-1)).toBe(250)
+    expect(shown.positions).toHaveLength(POINT_PAGE + 1)
+    expect(shown.hidden).toBe(300 - POINT_PAGE - 1)
+    const searched = shownPoints("modbus-tcp", points, issues, "r-12", POINT_PAGE)
+    expect(searched.positions).toEqual([12, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 250])
+    expect(searched).toMatchObject({ matching: 11, hidden: 0 })
+  })
+
+  it("searches the name, the id and the source", () => {
+    expect(shownPoints("modbus-tcp", points, {}, "r-42", POINT_PAGE).positions).toEqual([42])
+    expect(shownPoints("modbus-tcp", points, {}, "nothing like it", POINT_PAGE)).toMatchObject({
+      positions: [],
+      matching: 0
+    })
+  })
+})
+
+describe("shownPoints and points added in the form", () => {
+  it("draws an added point at the end without drawing the points before it", () => {
+    const points = Array.from({ length: 100 }, (_, index) => ({ ...newPoint("modbus-tcp"), key: `k${index}` }))
+    const shown = shownPoints("modbus-tcp", points, {}, "nothing like it", POINT_PAGE, new Set(["k99"]))
+    expect(shown.positions).toEqual([99])
+    expect(shownPoints("modbus-tcp", points, {}, "", POINT_PAGE, new Set(["k99"])).positions).toHaveLength(
+      POINT_PAGE + 1
+    )
   })
 })

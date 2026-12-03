@@ -74,6 +74,11 @@ const RECENT_COMMANDS = 50
 
 /** Topics whose latest message is kept for the page, and how much of each payload: bounded memory on a Pi. */
 const MAX_TOPICS = 2_000
+/**
+ * The most topics counted as not kept, by name so each counts once. Not `MAX_TOPICS`: a site of 10,000 points has
+ * 20,000 topics, and "2,000 more" would hide most of them. 50,000 names is a few megabytes, and only on such a site.
+ */
+const MAX_DROPPED_TOPICS = 50_000
 const MAX_PAYLOAD = 2_000
 /**
  * The longest topic kept. The gateway's own topics are four slug levels of at
@@ -239,6 +244,8 @@ export const makeStatusState = (
         perMinute.published(topic, monotonicMs())
         history.record(topic, payload, message.at, monotonicMs())
       } else if (latest.size < MAX_TOPICS) {
+        // Kept now (a cleared topic made room): no longer counted among those not kept.
+        droppedTopics.delete(topic)
         latest.set(topic, {
           payload,
           retained: message.retained,
@@ -250,7 +257,7 @@ export const makeStatusState = (
         })
         perMinute.published(topic, monotonicMs())
         history.record(topic, payload, message.at, monotonicMs())
-      } else if (droppedTopics.size < MAX_TOPICS) droppedTopics.add(topic)
+      } else if (droppedTopics.size < MAX_DROPPED_TOPICS) droppedTopics.add(topic)
       const rest = topic.slice(prefix.length)
       const slash = rest.indexOf("/")
       if (slash <= 0 || rest.indexOf("/", slash + 1) !== -1) return

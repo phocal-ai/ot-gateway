@@ -114,7 +114,14 @@ const ChangeForm = ({
   )
 }
 
-/** The check's answer, device by device, each with a form to give it another id or host. */
+/** Devices of a checked list drawn at first, and added with each "Show more". */
+const DEVICE_PAGE = 50
+
+/**
+ * The check's answer, device by device, each with a form to give it another id or host. A list of a whole site can
+ * hold a thousand devices: the first `DEVICE_PAGE` are drawn, and every one that is not added or whose form is open,
+ * wherever it is, so what needs a change is never hidden.
+ */
 const CheckList = ({
   check,
   changes,
@@ -132,76 +139,100 @@ const CheckList = ({
   readonly onChange: (name: string, change: DeviceChange) => void
   readonly onCheck: () => void
   readonly disabled: boolean
-}) => (
-  <div className="grid gap-2 text-sm">
-    {check.error === undefined ? null : <p className="break-words text-destructive">{check.error}</p>}
-    {check.devices.length === 0 ? null : (
-      <ul className="grid gap-1.5">
-        {check.devices.map((device) => (
-          <li key={`${device.name}-${device.lines[0] ?? 0}`} className="grid gap-0.5 rounded-md border px-3 py-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <span aria-hidden className={device.error === undefined ? "text-success" : "text-destructive"}>
-                  {device.error === undefined ? "✓" : "✗"}
-                </span>
-                <span className="font-medium break-all">{device.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {[
-                    device.id === "" ? undefined : `id ${device.id}`,
-                    device.protocol === undefined ? undefined : (protocolName[device.protocol] ?? device.protocol),
-                    device.address,
-                    plural(device.points, "point"),
-                    lineList(device.lines)
-                  ]
-                    .filter((part) => part !== undefined && part !== "")
-                    .join(" · ")}
-                </span>
-              </p>
-              {open === device.name ? null : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="-my-1 h-7 px-2 text-xs"
-                  onClick={() => onOpen(device.name)}
-                  disabled={disabled}
-                  aria-label={`Change id or host of ${device.name}`}
-                >
-                  Change id or host
-                </Button>
+}) => {
+  const [limit, setLimit] = useState(DEVICE_PAGE)
+  const listed = check.devices.filter(
+    (device, index) => index < limit || device.error !== undefined || device.name === open
+  )
+  const hidden = check.devices.length - listed.length
+  const failing = check.devices.filter((device) => device.error !== undefined).length
+  return (
+    <div className="grid gap-2 text-sm">
+      {check.error === undefined ? null : <p className="break-words text-destructive">{check.error}</p>}
+      {check.devices.length > DEVICE_PAGE ? (
+        <p className="text-muted-foreground">
+          {plural(check.devices.length, "device")} in the list
+          {failing === 0 ? "." : `, ${formatNumber(failing)} not added as they are: each is shown.`}
+        </p>
+      ) : null}
+      {check.devices.length === 0 ? null : (
+        <ul className="grid gap-1.5">
+          {listed.map((device) => (
+            <li key={`${device.name}-${device.lines[0] ?? 0}`} className="grid gap-0.5 rounded-md border px-3 py-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span aria-hidden className={device.error === undefined ? "text-success" : "text-destructive"}>
+                    {device.error === undefined ? "✓" : "✗"}
+                  </span>
+                  <span className="font-medium break-all">{device.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {[
+                      device.id === "" ? undefined : `id ${device.id}`,
+                      device.protocol === undefined ? undefined : (protocolName[device.protocol] ?? device.protocol),
+                      device.address,
+                      plural(device.points, "point"),
+                      lineList(device.lines)
+                    ]
+                      .filter((part) => part !== undefined && part !== "")
+                      .join(" · ")}
+                  </span>
+                </p>
+                {open === device.name ? null : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="-my-1 h-7 px-2 text-xs"
+                    onClick={() => onOpen(device.name)}
+                    disabled={disabled}
+                    aria-label={`Change id or host of ${device.name}`}
+                  >
+                    Change id or host
+                  </Button>
+                )}
+              </div>
+              {device.error === undefined ? null : (
+                <p className="text-xs break-words whitespace-pre-line text-destructive">
+                  <span className="sr-only">Not added: </span>
+                  {pageError(device.error)}
+                </p>
               )}
-            </div>
-            {device.error === undefined ? null : (
-              <p className="text-xs break-words whitespace-pre-line text-destructive">
-                <span className="sr-only">Not added: </span>
-                {pageError(device.error)}
-              </p>
-            )}
-            {open === device.name ? (
-              <ChangeForm
-                device={device}
-                change={changes[device.name] ?? emptyChange}
-                onChange={(change) => onChange(device.name, change)}
-                onCheck={onCheck}
-                onClose={() => onOpen(undefined)}
-                disabled={disabled}
-              />
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    )}
-    {check.format === "ede" ? (
-      <p className="text-xs text-muted-foreground">
-        An EDE file: the gateway translated it into a points list, and the line numbers are that list&apos;s.
-      </p>
-    ) : null}
-    {check.notes.map((note) => (
-      <p key={note} className="text-xs break-words text-muted-foreground">
-        {note}
-      </p>
-    ))}
-  </div>
-)
+              {open === device.name ? (
+                <ChangeForm
+                  device={device}
+                  change={changes[device.name] ?? emptyChange}
+                  onChange={(change) => onChange(device.name, change)}
+                  onCheck={onCheck}
+                  onClose={() => onOpen(undefined)}
+                  disabled={disabled}
+                />
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {hidden === 0 ? null : (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          <p>
+            {formatNumber(check.devices.length - hidden)} of {plural(check.devices.length, "device")} shown.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => setLimit(limit + DEVICE_PAGE)} disabled={disabled}>
+            Show {formatNumber(Math.min(DEVICE_PAGE, hidden))} more
+          </Button>
+        </div>
+      )}
+      {check.format === "ede" ? (
+        <p className="text-xs text-muted-foreground">
+          An EDE file: the gateway translated it into a points list, and the line numbers are that list&apos;s.
+        </p>
+      ) : null}
+      {check.notes.map((note) => (
+        <p key={note} className="text-xs break-words text-muted-foreground">
+          {note}
+        </p>
+      ))}
+    </div>
+  )
+}
 
 /** The template to download and what each column means, or the commands that print them when the gateway did not say. */
 const FormatHelp = ({ format }: { readonly format: Outcome<PointsListFormat> | undefined }) => {
@@ -461,6 +492,8 @@ export const ImportPanel = ({
       {checked === undefined ? null : (
         <section className="grid gap-3" aria-label={`What ${checked.file.name} adds`}>
           <CheckList
+            // A new answer starts at the first page again.
+            key={`${checked.file.name}:${checked.file.text.length}`}
             check={checked.check}
             changes={changes}
             open={open}
