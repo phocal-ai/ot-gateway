@@ -6,6 +6,7 @@
  */
 import type { GatewayStatus, PointReading } from "@ot-gateway/api"
 import { useEffect, useRef, useState } from "react"
+import { schedulePoll } from "@/lib/poll"
 import { Badge } from "@/components/ui/badge"
 import { eventsAfter, type KnownEvents, mergeEvents } from "@/lib/events"
 import { withReadings } from "@/lib/points"
@@ -33,7 +34,7 @@ export const useStatus = () => {
   const known = useRef<KnownEvents | undefined>(undefined)
   useEffect(() => {
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
     const askEvents = async (since: number) => {
       const result = await settle(fetchEvents(eventsAfter(known.current, since)))
       if (cancelled || result._tag !== "Success") return
@@ -55,12 +56,12 @@ export const useStatus = () => {
         })
         if (result._tag === "Success") await askEvents(result.success.since)
         if (cancelled) return
-        timer = setTimeout(() => void poll(), POLL_MS)
+        stop = schedulePoll(() => void poll(), POLL_MS)
       })
     void poll()
     return () => {
       cancelled = true
-      if (timer !== undefined) clearTimeout(timer)
+      stop?.()
     }
   }, [])
   return { load, events }
@@ -116,12 +117,12 @@ export const useValuesLoad = (keys: ReadonlyArray<string>) => {
           for (const key of asked) everAnswered.add(key)
           setAnswered(wanted)
         }
-        timer = setTimeout(() => void poll(), POLL_MS)
+        stop = schedulePoll(() => void poll(), POLL_MS)
       })
-    let timer: ReturnType<typeof setTimeout> = setTimeout(() => void poll(), SETTLE_MS)
+    let stop = schedulePoll(() => void poll(), SETTLE_MS)
     return () => {
       cancelled = true
-      clearTimeout(timer)
+      stop()
     }
   }, [wanted])
   return {

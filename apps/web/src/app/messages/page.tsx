@@ -10,6 +10,7 @@
  */
 import type { Messages } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { schedulePoll } from "@/lib/poll"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { POLL_MS, statusOf } from "@/components/live"
 import { Badge } from "@/components/ui/badge"
@@ -104,7 +105,7 @@ const useMessages = (range: MessageRange, gatewayNow: () => number) => {
   const minutes = range.minutes
   useEffect(() => {
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
     setMessages(cachedFor(minutes))
     const poll = () =>
       settle(minutes === undefined ? fetchMessages : fetchMessagesWindow(windowSince(minutes, now.current()))).then(
@@ -115,13 +116,13 @@ const useMessages = (range: MessageRange, gatewayNow: () => number) => {
             setMessages(result.success)
             setFailed(undefined)
           } else setFailed(result.failure.message)
-          timer = setTimeout(() => void poll(), POLL_MS)
+          stop = schedulePoll(() => void poll(), POLL_MS)
         }
       )
     void poll()
     return () => {
       cancelled = true
-      if (timer !== undefined) clearTimeout(timer)
+      stop?.()
     }
   }, [minutes])
   return { messages, failed }
