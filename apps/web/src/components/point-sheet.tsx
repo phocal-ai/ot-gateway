@@ -289,7 +289,13 @@ export const PointSheet = ({
           </div>
           <div className={`transition-opacity duration-200 ${history.stale ? "opacity-40" : ""}`}>
             {history.series === undefined ? (
-              <div className="h-[150px] animate-pulse rounded-md bg-muted" />
+              // As tall as the chart that takes its place, with the lines under it that can be told before it comes:
+              // "No history before …" when the gateway started within the range, and an on/off point's switches.
+              <div aria-hidden="true">
+                <div className="h-[150px] animate-pulse rounded-md bg-muted" />
+                {since !== undefined && now - since < range.ms ? <div className="mt-1 h-4" /> : null}
+                {boolean ? <div className="mt-1 h-4" /> : null}
+              </div>
             ) : history.series._tag === "off" ? (
               <p className="flex h-[150px] items-center justify-center text-sm text-muted-foreground">
                 {history.series.message}

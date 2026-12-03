@@ -73,11 +73,13 @@ const SETTLE_MS = 80
  * The last reads of the points shown (`device/point` keys), asked for every two seconds like the status, and at
  * once (after `SETTLE_MS`) when the shown points change. What was read before stays known, so a row scrolled back
  * into view has its value while the next answer is on its way. While the gateway does not answer, the last reads
- * are kept; the status poll says it is unreachable.
+ * are kept; the status poll says it is unreachable. `answered` says the keys asked for now have had an answer (always
+ * true for none), so a page can wait for its first values rather than lay out without them and again with them.
  */
-export const useValues = (keys: ReadonlyArray<string>) => {
+export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   const wanted = keys.join(",")
   const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() => new Map())
+  const [answered, setAnswered] = useState<string | undefined>(undefined)
   useEffect(() => {
     if (wanted === "") return
     const asked = wanted.split(",")
@@ -85,7 +87,10 @@ export const useValues = (keys: ReadonlyArray<string>) => {
     const poll = () =>
       settle(fetchValues(asked)).then((result) => {
         if (cancelled) return
-        if (result._tag === "Success") setReadings((known) => withReadings(known, result.success))
+        if (result._tag === "Success") {
+          setReadings((known) => withReadings(known, result.success))
+          setAnswered(wanted)
+        }
         timer = setTimeout(() => void poll(), POLL_MS)
       })
     let timer: ReturnType<typeof setTimeout> = setTimeout(() => void poll(), SETTLE_MS)
@@ -94,8 +99,11 @@ export const useValues = (keys: ReadonlyArray<string>) => {
       clearTimeout(timer)
     }
   }, [wanted])
-  return readings
+  return { readings, answered: wanted === "" || answered === wanted }
 }
+
+/** `useValuesLoad`'s readings alone. */
+export const useValues = (keys: ReadonlyArray<string>) => useValuesLoad(keys).readings
 
 /** The page's own freshness, once for everything on it: live while the gateway answers every two seconds. */
 export const LiveBadge = ({ load }: { readonly load: Load }) => {

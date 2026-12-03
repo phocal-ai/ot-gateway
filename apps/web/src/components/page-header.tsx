@@ -43,30 +43,46 @@ export const PageHeader = ({
     count === undefined
       ? undefined
       : `${count.matching === undefined ? "" : `${formatNumber(count.matching)} of `}${formatNumber(count.total)} ${count.total === 1 ? count.noun : `${count.noun}s`}`
+  const where = status === undefined ? undefined : `${status.site} / ${status.building} · gateway ${status.id}`
+  const running =
+    status === undefined
+      ? undefined
+      : `${status.host === undefined ? "" : `version ${status.host.version} · `}up ${since(status.since, status.now)}`
+  // The list pages show a count; on a phone it has a line of its own, kept from the first frame.
+  const listPage = current === "Points" || current === "Messages"
   return (
     <header className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
+      <div>
+        {/* The badge sits beside the title, never wrapped under it, so the row is as tall with it as without. */}
+        <div className="flex items-center justify-between gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">OT Gateway</h1>
-          {status === undefined ? null : (
-            <p className="text-sm text-muted-foreground">
-              {status.site} / {status.building} · gateway {status.id}
-              {status.host === undefined ? "" : ` · version ${status.host.version}`} · up{" "}
-              {since(status.since, status.now)}
-            </p>
-          )}
+          <LiveBadge load={load} />
         </div>
-        <LiveBadge load={load} />
+        {/* As tall before the status comes as after: two cut-off lines on a phone, one from 640 px. */}
+        <p
+          className="h-10 text-sm text-muted-foreground sm:h-5 sm:truncate"
+          title={where === undefined ? undefined : `${where} · ${running}`}
+        >
+          {where === undefined ? null : (
+            <>
+              <span className="block truncate sm:inline">{where}</span>
+              <span className="block truncate sm:inline">
+                <span className="hidden sm:inline"> · </span>
+                {running}
+              </span>
+            </>
+          )}
+        </p>
       </div>
       {/* Below 400 px the four tabs and the count do not fit in one row: the count gets its own line above them. */}
-      {counted === undefined ? null : (
+      {listPage ? (
         <p
           aria-live="polite"
-          className="-mb-2 text-right text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
+          className="-mb-2 h-5 text-right text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
         >
           {counted}
         </p>
-      )}
+      ) : null}
       <nav aria-label="Pages" className="flex gap-1 border-b">
         {pages.map((page) => (
           <Link
