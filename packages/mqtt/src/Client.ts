@@ -743,6 +743,10 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
         } else {
           yield* Deferred.await(previousTurn).pipe(Effect.andThen(connected.await), withinPublishTimeout)
         }
+        // The turn before was passed synchronously, from inside that publish: go on in a later tick, or a queue of
+        // thousands (every value and $meta of a large site at the first connect) runs each publish inside the one
+        // before, until the stack overflows.
+        yield* Effect.yieldNow
         const current = session
         if (current === undefined) return yield* new MqttConnectionError({ message: "not connected to the broker" })
         used = current

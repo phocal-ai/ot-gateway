@@ -144,14 +144,22 @@ const deviceLine = (device: DeviceStatus, state: Freshness, now: number) => {
   }
 }
 
-/** Devices listed before "Show all": every one with a problem is listed anyway. */
+/** Devices listed before "Show more": every one with a problem is listed anyway, up to `DEVICE_PAGE`. */
 const DEVICE_ROWS = 10
+/**
+ * Devices each "Show more" adds. Not all at once: a row is some 30 elements and its values are asked for every two
+ * seconds, so a thousand devices drawn together make every poll a long task. The Points tab lists every point.
+ */
+const DEVICE_PAGE = 50
 
-/** The devices the Status tab lists, problems first: the first `DEVICE_ROWS` and every one with a problem, or all. */
-const listedDevices = (status: GatewayStatus, all: boolean) => {
+/**
+ * The devices the Status tab lists, problems first: the first `limit`, and every one with a problem up to
+ * `DEVICE_PAGE` (a site whose network is down has every device failing, and the page must stay quick then too).
+ */
+const listedDevices = (status: GatewayStatus, limit: number) => {
   const ordered = byAttention(status.devices, status.now)
   const problems = ordered.filter((device) => freshness(device, status.now)._tag !== "live").length
-  return { ordered, listed: all ? ordered : ordered.slice(0, Math.max(DEVICE_ROWS, problems)) }
+  return { ordered, listed: ordered.slice(0, Math.max(limit, Math.min(problems, DEVICE_PAGE))) }
 }
 
 /** The values the Status tab shows (lib/glance.ts): a few per listed device, and every alarm point. */
@@ -224,21 +232,22 @@ const DeviceValues = ({
  */
 const Devices = ({
   status,
-  all,
-  onShowAll,
+  limit,
+  onShowMore,
   onOpen,
   opened,
   glance
 }: {
   readonly status: GatewayStatus
-  readonly all: boolean
-  readonly onShowAll: () => void
+  /** How many devices to list at least (`listedDevices`). */
+  readonly limit: number
+  readonly onShowMore: () => void
   readonly onOpen: (device: string) => void
   /** The device open in the panel, marked in the list. */
   readonly opened: string | undefined
   readonly glance: Glance | undefined
 }) => {
-  const { ordered, listed } = listedDevices(status, all)
+  const { ordered, listed } = listedDevices(status, limit)
   if (ordered.length === 0)
     return (
       <Card className="px-5 py-5">
@@ -293,10 +302,12 @@ const Devices = ({
         <div className="border-t p-3 text-center">
           <button
             className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            onClick={onShowAll}
+            onClick={onShowMore}
             type="button"
           >
-            Show all {formatNumber(ordered.length)} devices
+            {ordered.length - listed.length <= DEVICE_PAGE
+              ? `Show all ${formatNumber(ordered.length)} devices`
+              : `Show ${formatNumber(DEVICE_PAGE)} more of ${formatNumber(ordered.length)} devices`}
           </button>
         </div>
       ) : null}
@@ -438,6 +449,9 @@ const BrokerDetails = ({ status }: { readonly status: GatewayStatus }) => {
   )
 }
 
+/** Devices the Devices card's details list under "Need a look". */
+const ATTENTION_ROWS = 20
+
 const DevicesDetails = ({
   status,
   onOpenDevice
@@ -450,6 +464,8 @@ const DevicesDetails = ({
     const tag = freshness(device, status.now)._tag
     return tag === "failing" || tag === "late"
   })
+  // A site whose network is down has every device here: the first few, and how many more.
+  const needLook = attention.slice(0, ATTENTION_ROWS)
   const states = [
     ["Answering", counts.live, ""],
     ["Starting", counts.starting, ""],
@@ -481,7 +497,7 @@ const DevicesDetails = ({
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">Need a look</h3>
           <ul className="divide-y rounded-lg border">
-            {attention.map((device) => {
+            {needLook.map((device) => {
               const state = freshness(device, status.now)
               return (
                 <li key={device.id}>
@@ -502,6 +518,11 @@ const DevicesDetails = ({
               )
             })}
           </ul>
+          {attention.length > needLook.length ? (
+            <p className="text-sm text-muted-foreground">
+              +{formatNumber(attention.length - needLook.length)} more: the Devices list has them first, 50 at a time.
+            </p>
+          ) : null}
         </div>
       )}
       <Link className="text-sm underline-offset-4 hover:underline" href="/points/">
@@ -874,7 +895,7 @@ const AlarmNotice = ({
  */
 const useGlance = (
   status: GatewayStatus | undefined,
-  all: boolean,
+  limit: number,
   unreachable: boolean,
   opened: string | undefined
 ) => {
@@ -883,7 +904,7 @@ const useGlance = (
   const listedIds =
     status === undefined
       ? ""
-      : listedDevices(status, all)
+      : listedDevices(status, limit)
           .listed.map((device) => device.id)
           .join(",")
   const byDevice = useMemo(() => pointsByDevice(catalog?.points ?? []), [catalog])
@@ -1113,11 +1134,11 @@ const StatusView = () => {
   const load = useGateway()
   const known = useGatewayEvents()
   const status = statusOf(load)
-  const [all, setAll] = useState(false)
+  const [deviceLimit, setDeviceLimit] = useState(DEVICE_ROWS)
   const [opened, setOpened] = useOpenDevice()
   const [morph, setMorph] = useState(false)
   const unreachable = load._tag === "unreachable"
-  const glance = useGlance(status, all, unreachable, opened)
+  const glance = useGlance(status, deviceLimit, unreachable, opened)
   const config = useRunningConfig(status?.configSince)
   const catalogLoad = useCatalog(status?.configSince)
   const byDevice = useMemo(
@@ -1150,8 +1171,8 @@ const StatusView = () => {
     const thisRun = known?.since === status.since ? known.events : []
     const cleared = glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)
     return {
-      // The rows a load lists: the first few, not all of them after "Show all".
-      devices: status.devices.length === 0 ? 0 : listedDevices(status, false).listed.length,
+      // The rows a load lists: the first few, not those added with "Show more".
+      devices: status.devices.length === 0 ? 0 : listedDevices(status, DEVICE_ROWS).listed.length,
       events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0,
       alarms: (glance?.alarms.length ?? 0) + cleared.length
     }
@@ -1162,7 +1183,7 @@ const StatusView = () => {
   }, [shapeText])
   const heights = useRememberedHeights(STATUS_SHAPE_KEY)
   // Not with every device shown: the next load lists the first few again.
-  useRememberHeights(STATUS_SHAPE_KEY, laidOutShape !== undefined && !all)
+  useRememberHeights(STATUS_SHAPE_KEY, laidOutShape !== undefined && deviceLimit === DEVICE_ROWS)
 
   const openDevice = (device: string) => {
     setMorph(canMorph())
@@ -1185,7 +1206,7 @@ const StatusView = () => {
   if (status === undefined || !laidOut)
     return shape === undefined ? null : <StatusSkeleton heights={heights} shape={shape} />
 
-  const { listed } = listedDevices(status, all)
+  const { listed } = listedDevices(status, deviceLimit)
   const device = opened === undefined ? undefined : status.devices.find((candidate) => candidate.id === opened)
   const index = device === undefined ? -1 : listed.indexOf(device)
   /** The next or previous listed device, in the open panel, without a transition: stepping should feel instant. */
@@ -1210,10 +1231,11 @@ const StatusView = () => {
         <>
           <Overview onOpenDevice={openDevice} stale={load._tag !== "ok"} status={status} />
           <Devices
-            all={all}
             glance={glance?.glance}
+            limit={deviceLimit}
             onOpen={openDevice}
-            onShowAll={() => setAll(true)}
+            // From what is listed, which can be more than the limit (devices with a problem).
+            onShowMore={() => setDeviceLimit(listedDevices(status, deviceLimit).listed.length + DEVICE_PAGE)}
             opened={opened}
             status={status}
           />

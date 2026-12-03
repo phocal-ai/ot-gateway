@@ -8,7 +8,7 @@
  */
 import type { ConfigIssue, EditStatus, PointsListColumnName, PointTest, ReadTest } from "@ot-gateway/api"
 import { Effect } from "effect"
-import { Fragment, useEffect, useRef, useState } from "react"
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input, NativeSelect } from "@/components/ui/input"
 import {
@@ -32,10 +32,12 @@ import {
   newPoint,
   objectTypes,
   type PointDraft,
+  POINT_PAGE,
   pointSource,
   publishModes,
   readsBits,
   registerHint,
+  shownPoints,
   slugify,
   tables,
   takesLimits,
@@ -49,7 +51,7 @@ import {
   withoutDevice
 } from "@/lib/device-editor"
 import { hourMinute, savedMessage } from "@/lib/editor"
-import { topicParts } from "@/lib/format"
+import { formatNumber, topicParts } from "@/lib/format"
 import { checkConfig, fetchConfigFile, readToken, type SaveOutcome, saveConfig, storeToken } from "@/lib/editor-api"
 import { whatToCheck } from "@ot-gateway/api"
 import { type Outcome, testRead } from "@/lib/setup-api"
@@ -643,6 +645,111 @@ const Commands = ({
   )
 }
 
+/** What a point's row asks of the form, by the point's position. */
+interface RowActions {
+  readonly change: (position: number, point: PointDraft, field: string) => void
+  readonly test: (position: number) => void
+  readonly remove: (position: number) => void
+}
+
+/** A point without issues: one object, so a row's props stay the same from one render to the next. */
+const noIssues: Readonly<Record<string, ReadonlyArray<string>>> = {}
+
+/** Whether two points' issues say the same: they are new objects on every check. */
+const sameIssues = (
+  a: Readonly<Record<string, ReadonlyArray<string>>>,
+  b: Readonly<Record<string, ReadonlyArray<string>>>
+) => a === b || JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * One point of the form: its name and source, Test and Remove, what a test read, and its fields. Drawn again only when
+ * one of its own props changes, so a key stroke redraws one row however many points the device has.
+ */
+const PointRow = memo(
+  ({
+    protocol,
+    deviceId,
+    point,
+    position,
+    test,
+    issues,
+    busy,
+    testing,
+    last,
+    actions
+  }: {
+    readonly protocol: EditableProtocol
+    readonly deviceId: string
+    readonly point: PointDraft
+    readonly position: number
+    readonly test: TestState | undefined
+    readonly issues: Readonly<Record<string, ReadonlyArray<string>>>
+    readonly busy: boolean
+    readonly testing: boolean
+    /** The device's only point, which cannot be removed. */
+    readonly last: boolean
+    readonly actions: RowActions
+  }) => (
+    <li className="grid gap-3 rounded-md border p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-medium">
+          {point.name || `Point ${position + 1}`}
+          <span className="font-normal text-muted-foreground"> · {pointSource(protocol, point)}</span>
+        </p>
+        <div className="flex gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => actions.test(position)}
+            disabled={busy || testing}
+            aria-label={`Test ${point.name || `point ${position + 1}`}`}
+          >
+            {test?._tag === "running" ? "Testing…" : "Test"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => actions.remove(position)}
+            disabled={busy || last}
+            aria-label={`Remove ${point.name || `point ${position + 1}`}`}
+          >
+            Remove
+          </Button>
+        </div>
+      </div>
+      {test === undefined ? null : test._tag === "running" ? (
+        <p className="text-sm text-muted-foreground">Reading…</p>
+      ) : test.outcome._tag !== "ok" ? (
+        <TestProblem outcome={test.outcome} />
+      ) : test.outcome.value.error !== undefined ? (
+        <DeviceResult protocol={protocol} test={test} />
+      ) : (
+        test.outcome.value.points.map((result) => <PointResult key={result.id} protocol={protocol} result={result} />)
+      )}
+      <PointFields
+        protocol={protocol}
+        deviceId={deviceId}
+        point={point}
+        position={position}
+        issues={issues}
+        onChange={(next, field) => actions.change(position, next, field)}
+        disabled={busy}
+      />
+    </li>
+  ),
+  (before, after) =>
+    before.protocol === after.protocol &&
+    before.deviceId === after.deviceId &&
+    before.point === after.point &&
+    before.position === after.position &&
+    before.test === after.test &&
+    before.busy === after.busy &&
+    before.testing === after.testing &&
+    before.last === after.last &&
+    before.actions === after.actions &&
+    sameIssues(before.issues, after.issues)
+)
+
 export const DeviceEditor = ({
   edit,
   deviceId,
@@ -687,6 +794,24 @@ export const DeviceEditor = ({
   const checkRun = useRef(0)
   /** Counts the changes to the form: a test that comes back after one read fields that are no longer there. */
   const edits = useRef(0)
+  /** The search over the points, and how many of those it finds are drawn (`shownPoints`). */
+  const [pointQuery, setPointQuery] = useState("")
+  const [pointLimit, setPointLimit] = useState(POINT_PAGE)
+  /** Points added in this form: drawn whatever the page, without drawing every point before them. */
+  const [addedPoints, setAddedPoints] = useState<ReadonlySet<string>>(new Set())
+  /**
+   * What a point's row does, as of the latest render, behind callbacks that never change: a row is redrawn only when
+   * its own point, test or issues change, not on every key stroke in another one.
+   */
+  const rowActions = useRef<RowActions | undefined>(undefined)
+  const stableActions = useMemo(
+    (): RowActions => ({
+      change: (position, point, field) => rowActions.current?.change(position, point, field),
+      test: (position) => rowActions.current?.test(position),
+      remove: (position) => rowActions.current?.remove(position)
+    }),
+    []
+  )
 
   const load = () => {
     setForm({ _tag: "loading" })
@@ -846,6 +971,21 @@ export const DeviceEditor = ({
 
   const outcome = saving._tag === "done" ? saving.outcome : undefined
   const pointTestOf = (point: PointDraft) => pointTests[point.key]
+  // The search only while it is there: removing points down to a page takes the box away.
+  const searchable = draft.points.length > POINT_PAGE
+  const shown = shownPoints(
+    draft.protocol,
+    draft.points,
+    byField.points,
+    searchable ? pointQuery : "",
+    pointLimit,
+    addedPoints
+  )
+  rowActions.current = {
+    change: setPoint,
+    test: runTest,
+    remove: (position) => setDraft({ ...draft, points: draft.points.filter((_, index) => index !== position) })
+  }
   return (
     <form
       className="grid gap-5"
@@ -972,69 +1112,70 @@ export const DeviceEditor = ({
           Points
         </h3>
         <Messages id="device-points-help" messages={byField.device["points"]} />
+        {searchable ? (
+          <Input
+            aria-label="Search points"
+            className="[&::-webkit-search-cancel-button]:appearance-none"
+            type="search"
+            placeholder={`Search ${formatNumber(draft.points.length)} points by name, id or ${draft.protocol === "modbus-tcp" ? "register" : "object"}…`}
+            value={pointQuery}
+            onChange={(event) => {
+              setPointQuery(event.target.value)
+              setPointLimit(POINT_PAGE)
+            }}
+            onKeyDown={(event) => {
+              // Enter would submit the form; Esc clears the search before it closes the dialog.
+              if (event.key === "Enter") event.preventDefault()
+              if (event.key !== "Escape" || pointQuery === "") return
+              event.preventDefault()
+              event.stopPropagation()
+              setPointQuery("")
+            }}
+          />
+        ) : null}
+        {shown.positions.length === 0 ? <p className="text-sm text-muted-foreground">No point matches.</p> : null}
         <ol className="grid gap-3">
-          {draft.points.map((point, position) => {
-            const test = pointTestOf(point)
-            const pointIssues = byField.points[point.key] ?? {}
+          {shown.positions.map((position) => {
+            const point = draft.points[position]
+            if (point === undefined) return null
             return (
-              <li key={point.key} className="grid gap-3 rounded-md border p-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="min-w-0 truncate text-sm font-medium">
-                    {point.name || `Point ${position + 1}`}
-                    <span className="font-normal text-muted-foreground"> · {pointSource(draft.protocol, point)}</span>
-                  </p>
-                  <div className="flex gap-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => runTest(position)}
-                      disabled={busy || testing}
-                      aria-label={`Test ${point.name || `point ${position + 1}`}`}
-                    >
-                      {test?._tag === "running" ? "Testing…" : "Test"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        setDraft({ ...draft, points: draft.points.filter((_, index) => index !== position) })
-                      }
-                      disabled={busy || draft.points.length === 1}
-                      aria-label={`Remove ${point.name || `point ${position + 1}`}`}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                </div>
-                {test === undefined ? null : test._tag === "running" ? (
-                  <p className="text-sm text-muted-foreground">Reading…</p>
-                ) : test.outcome._tag !== "ok" ? (
-                  <TestProblem outcome={test.outcome} />
-                ) : test.outcome.value.error !== undefined ? (
-                  <DeviceResult protocol={draft.protocol} test={test} />
-                ) : (
-                  test.outcome.value.points.map((result) => (
-                    <PointResult key={result.id} protocol={draft.protocol} result={result} />
-                  ))
-                )}
-                <PointFields
-                  protocol={draft.protocol}
-                  deviceId={draft.id}
-                  point={point}
-                  position={position}
-                  issues={pointIssues}
-                  onChange={(next, field) => setPoint(position, next, field)}
-                  disabled={busy}
-                />
-              </li>
+              <PointRow
+                key={point.key}
+                actions={stableActions}
+                busy={busy}
+                deviceId={draft.id}
+                issues={byField.points[point.key] ?? noIssues}
+                last={draft.points.length === 1}
+                point={point}
+                position={position}
+                protocol={draft.protocol}
+                test={pointTestOf(point)}
+                testing={testing}
+              />
             )
           })}
         </ol>
+        {shown.hidden === 0 ? null : (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+            <p>
+              {formatNumber(shown.matching - shown.hidden)} of {formatNumber(shown.matching)}{" "}
+              {pointQuery === "" ? "points" : "matching points"} shown.
+            </p>
+            <Button size="sm" variant="outline" onClick={() => setPointLimit(pointLimit + POINT_PAGE)}>
+              Show {formatNumber(Math.min(POINT_PAGE, shown.hidden))} more
+            </Button>
+          </div>
+        )}
         <div>
           <Button
             size="sm"
             variant="outline"
-            onClick={() => setDraft({ ...draft, points: [...draft.points, newPoint(draft.protocol)] })}
+            onClick={() => {
+              // The new point is drawn whatever the search and the page, and only it: not every point before it.
+              const point = newPoint(draft.protocol)
+              setAddedPoints(new Set([...addedPoints, point.key]))
+              setDraft({ ...draft, points: [...draft.points, point] })
+            }}
             disabled={busy}
           >
             Add a point

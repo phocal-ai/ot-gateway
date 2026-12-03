@@ -9,6 +9,7 @@
  */
 import type { ConfigIssue, DiscoveredObject, DiscoveredObjects } from "@ot-gateway/api"
 import { parseConfigText } from "./editor"
+import { matchesWords } from "./messages"
 import { unitSymbols } from "./status"
 
 type JsonObject = { [key: string]: unknown }
@@ -678,3 +679,36 @@ export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<s
       publishSeconds: seconds(object.publish?.intervalMs)
     }))
 })
+
+/** Points the form draws at first, and adds with each "Show more": a form of fields per point is some 100 elements. */
+export const POINT_PAGE = 25
+
+/**
+ * Which points the form draws, by position: the first `limit` of those whose name, id or source holds every word of
+ * `query`, and every point with an issue shown, wherever it is and whatever the search, so Save never names a
+ * problem the form hides, and those in `always`. A device read from a discovery or a points list can have hundreds of points; drawn all at
+ * once, every key stroke redraws them. `matching` is how many the search finds, `hidden` how many of them are not
+ * drawn.
+ */
+export const shownPoints = (
+  protocol: EditableProtocol,
+  points: ReadonlyArray<PointDraft>,
+  issues: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>>,
+  query: string,
+  limit: number,
+  /** Points drawn whatever the search and the limit: those added in this form, so a new one shows at once. */
+  always: ReadonlySet<string> = new Set()
+): { readonly positions: ReadonlyArray<number>; readonly matching: number; readonly hidden: number } => {
+  const positions: Array<number> = []
+  let matching = 0
+  let drawn = 0
+  points.forEach((point, position) => {
+    const matches = matchesWords(`${point.name} ${point.id} ${pointSource(protocol, point)}`, query)
+    const inPage = matches && matching < limit
+    if (matches) matching++
+    if (inPage) drawn++
+    else if (matches && (always.has(point.key) || Object.keys(issues[point.key] ?? {}).length > 0)) drawn++
+    if (inPage || always.has(point.key) || Object.keys(issues[point.key] ?? {}).length > 0) positions.push(position)
+  })
+  return { positions, matching, hidden: matching - drawn }
+}
