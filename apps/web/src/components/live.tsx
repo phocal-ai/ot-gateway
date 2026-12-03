@@ -66,6 +66,14 @@ export const useStatus = () => {
   return { load, events }
 }
 
+/**
+ * The reads every page has had, and the keys they answered, kept across tab switches (the layout stays mounted, the
+ * pages do not): coming back to the Status tab shows its values at once and lays out without waiting for them again.
+ * At most one reading per point of the config.
+ */
+let lastReadings: ReadonlyMap<string, PointReading> = new Map()
+const everAnswered = new Set<string>()
+
 /** Wait this long after the keys change before asking: a scroll changes the shown rows many times a second. */
 const SETTLE_MS = 80
 
@@ -78,7 +86,8 @@ const SETTLE_MS = 80
  */
 export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   const wanted = keys.join(",")
-  const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() => new Map())
+  // A page shown again starts from what the last one read, so it does not wait for a first answer it had already.
+  const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() => lastReadings)
   const [answered, setAnswered] = useState<string | undefined>(undefined)
   useEffect(() => {
     if (wanted === "") return
@@ -88,7 +97,9 @@ export const useValuesLoad = (keys: ReadonlyArray<string>) => {
       settle(fetchValues(asked)).then((result) => {
         if (cancelled) return
         if (result._tag === "Success") {
+          lastReadings = withReadings(lastReadings, result.success)
           setReadings((known) => withReadings(known, result.success))
+          for (const key of asked) everAnswered.add(key)
           setAnswered(wanted)
         }
         timer = setTimeout(() => void poll(), POLL_MS)
@@ -99,7 +110,10 @@ export const useValuesLoad = (keys: ReadonlyArray<string>) => {
       clearTimeout(timer)
     }
   }, [wanted])
-  return { readings, answered: wanted === "" || answered === wanted }
+  return {
+    readings,
+    answered: wanted === "" || answered === wanted || keys.every((key) => everAnswered.has(key))
+  }
 }
 
 /** `useValuesLoad`'s readings alone. */
