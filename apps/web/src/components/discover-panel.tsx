@@ -230,12 +230,9 @@ export const DiscoverPanel = ({
   const found = step._tag === "found" ? step.outcome : undefined
   return (
     <div className="grid gap-4">
-      <div className="grid gap-1">
-        <h3 className="font-medium">Find BACnet devices</h3>
-        <p className="text-sm text-muted-foreground">
-          The gateway asks which BACnet devices are there and reads the objects of the one you pick. It only reads.
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        The gateway asks which BACnet devices are there and reads the objects of the one you pick. It only reads.
+      </p>
       {askForm}
       {step._tag === "reading" ? (
         <p className="text-sm text-muted-foreground" role="status">
