@@ -73,6 +73,17 @@ export const useStatus = () => {
  */
 let lastReadings: ReadonlyMap<string, PointReading> = new Map()
 const everAnswered = new Set<string>()
+/** When an answer last came (`performance.now()`, monotonic). */
+let lastAnswerAt = Number.NEGATIVE_INFINITY
+
+/**
+ * Up to a minute old is the cache worth starting from (each reading carries its own read time, so an old one shows as
+ * stale): a page left for longer (the gateway restarted meanwhile, its config changed) waits for a fresh answer as on
+ * its first load.
+ */
+const CACHE_FRESH_MS = 60_000
+
+const cacheFresh = () => performance.now() - lastAnswerAt < CACHE_FRESH_MS
 
 /** Wait this long after the keys change before asking: a scroll changes the shown rows many times a second. */
 const SETTLE_MS = 80
@@ -87,7 +98,9 @@ const SETTLE_MS = 80
 export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   const wanted = keys.join(",")
   // A page shown again starts from what the last one read, so it does not wait for a first answer it had already.
-  const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() => lastReadings)
+  const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() =>
+    cacheFresh() ? lastReadings : new Map()
+  )
   const [answered, setAnswered] = useState<string | undefined>(undefined)
   useEffect(() => {
     if (wanted === "") return
@@ -98,6 +111,7 @@ export const useValuesLoad = (keys: ReadonlyArray<string>) => {
         if (cancelled) return
         if (result._tag === "Success") {
           lastReadings = withReadings(lastReadings, result.success)
+          lastAnswerAt = performance.now()
           setReadings((known) => withReadings(known, result.success))
           for (const key of asked) everAnswered.add(key)
           setAnswered(wanted)
@@ -112,7 +126,7 @@ export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   }, [wanted])
   return {
     readings,
-    answered: wanted === "" || answered === wanted || keys.every((key) => everAnswered.has(key))
+    answered: wanted === "" || answered === wanted || (cacheFresh() && keys.every((key) => everAnswered.has(key)))
   }
 }
 

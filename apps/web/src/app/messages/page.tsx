@@ -77,20 +77,25 @@ const skeletonCells = ["pl-4", "", "hidden text-right sm:table-cell", "pr-4 text
 const SKELETON_ROWS = 12
 
 /**
+ * The last answer and its range's minutes, kept across tab switches (the layout stays mounted, the pages do not), so
+ * coming back to this tab soon after shows the list at once while the next answer is on its way.
+ */
+let lastAnswer: { readonly minutes: number | undefined; readonly messages: Messages; readonly at: number } | undefined
+
+/** A range's counts a few polls old at most (`performance.now()`): older ones would read as the last N minutes'. */
+const FRESH_MS = 3 * POLL_MS
+
+const cachedFor = (minutes: number | undefined) =>
+  lastAnswer !== undefined && lastAnswer.minutes === minutes && performance.now() - lastAnswer.at < FRESH_MS
+    ? lastAnswer.messages
+    : undefined
+
+/**
  * The last answer for `range`, polled every two seconds while mounted, or undefined before the first: `fetchMessages`
  * since the start, else `fetchMessagesWindow` from `range.minutes` before the gateway's time (`gatewayNow`, its last
  * status). A new range drops the answer for the old one, so its counts are never shown under the new heading; the last
  * answer for the same range shows until the first comes.
  */
-/**
- * The last answer and its range's minutes, kept across tab switches (the layout stays mounted, the pages do not), so
- * coming back to this tab shows the list at once while the next answer is on its way.
- */
-let lastAnswer: { readonly minutes: number | undefined; readonly messages: Messages } | undefined
-
-const cachedFor = (minutes: number | undefined) =>
-  lastAnswer !== undefined && lastAnswer.minutes === minutes ? lastAnswer.messages : undefined
-
 const useMessages = (range: MessageRange, gatewayNow: () => number) => {
   const [messages, setMessages] = useState<Messages | undefined>(() => cachedFor(range.minutes))
   const [failed, setFailed] = useState<string | undefined>(undefined)
@@ -106,7 +111,7 @@ const useMessages = (range: MessageRange, gatewayNow: () => number) => {
         (result) => {
           if (cancelled) return
           if (result._tag === "Success") {
-            lastAnswer = { minutes, messages: result.success }
+            lastAnswer = { minutes, messages: result.success, at: performance.now() }
             setMessages(result.success)
             setFailed(undefined)
           } else setFailed(result.failure.message)

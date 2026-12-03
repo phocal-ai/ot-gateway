@@ -83,7 +83,8 @@ export const useRememberHeights = (key: string, active: boolean) => {
     const heights = Object.fromEntries(
       Array.from(document.querySelectorAll<HTMLElement>("main [data-skeleton]"), (element) => [
         element.dataset["skeleton"] ?? "",
-        Math.round(element.getBoundingClientRect().height * 10) / 10
+        // Whole pixels: a value a little wider or narrower is not worth a write every poll.
+        Math.round(element.getBoundingClientRect().height)
       ])
     )
     const json = JSON.stringify({ width: window.innerWidth, heights })

@@ -1150,7 +1150,8 @@ const StatusView = () => {
     const thisRun = known?.since === status.since ? known.events : []
     const cleared = glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)
     return {
-      devices: status.devices.length === 0 ? 0 : listedDevices(status, all).listed.length,
+      // The rows a load lists: the first few, not all of them after "Show all".
+      devices: status.devices.length === 0 ? 0 : listedDevices(status, false).listed.length,
       events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0,
       alarms: (glance?.alarms.length ?? 0) + cleared.length
     }

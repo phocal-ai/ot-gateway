@@ -157,6 +157,10 @@ const useEditStatus = (reload: number) => {
       if (result._tag === "Success") {
         lastEdit = result.success
         setEdit(result.success)
+      } else {
+        // An answer from before is no promise the page may still edit: no Edit buttons until one comes.
+        lastEdit = undefined
+        setEdit(undefined)
       }
       setAsked(true)
     })
@@ -346,13 +350,14 @@ const SettingsPage = () => {
   // What the page has, once laid out, for the skeleton of its next load (lib/skeleton.ts).
   const shape = useRememberedShape(SETTINGS_SHAPE_KEY, parseSettingsShape)
   const laidOutShape = load._tag === "ok" && asked ? settingsShape(load.config, edit) : undefined
-  const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
+  // Not while a form or a saved note is open: the next load shows neither.
+  const settled = panel === undefined && saved === undefined
+  const shapeText = laidOutShape === undefined || !settled ? undefined : JSON.stringify(laidOutShape)
   useEffect(() => {
     if (shapeText !== undefined) rememberShape(SETTINGS_SHAPE_KEY, shapeText)
   }, [shapeText])
   const heights = useRememberedHeights(SETTINGS_SHAPE_KEY)
-  // Not while a form or a saved note is open: the next load shows neither.
-  useRememberHeights(SETTINGS_SHAPE_KEY, laidOutShape !== undefined && panel === undefined && saved === undefined)
+  useRememberHeights(SETTINGS_SHAPE_KEY, shapeText !== undefined)
 
   if (load._tag === "failed")
     return <p className="text-muted-foreground">The gateway does not answer: {load.message}</p>
@@ -400,7 +405,11 @@ const SettingsPage = () => {
   return (
     <>
       {/* Why the page may not edit, and what to change: without it, the missing Edit buttons would be a puzzle. */}
-      {edit !== undefined && !edit.enabled ? (
+      {edit === undefined ? (
+        <p className="max-w-3xl text-sm text-muted-foreground" data-skeleton="notice">
+          The gateway did not say whether this page may edit, so it shows the settings only. Reload to ask again.
+        </p>
+      ) : !edit.enabled ? (
         <div className="max-w-3xl rounded-md border px-3 py-2 text-sm" data-skeleton="notice">
           <p>Editing on this page is off: {edit.reason}</p>
           {edit.fix === undefined ? null : <p className="mt-1 text-muted-foreground">{edit.fix}</p>}
@@ -446,7 +455,11 @@ const SettingsPage = () => {
                         <dd className="min-w-0 text-right break-words">
                           <PathValue
                             path={edit.path}
-                            title={`${edit.path}: a save writes it and keeps the one before as ${fileName(edit.path)}.bak`}
+                            title={
+                              edit.enabled
+                                ? `${edit.path}: a save writes it and keeps the one before as ${fileName(edit.path)}.bak`
+                                : edit.path
+                            }
                           />
                         </dd>
                       </div>
