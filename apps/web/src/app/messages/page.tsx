@@ -15,6 +15,7 @@ import { POLL_MS, statusOf } from "@/components/live"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { TableSkeleton } from "@/components/skeleton"
 import { StickyBar } from "@/components/sticky-bar"
 import { TopicMessagesDialog } from "@/components/topic-messages"
 import {
@@ -44,12 +45,59 @@ import { useWindowRows } from "@/lib/virtual"
 const ROW_HEIGHT = 57
 
 /**
+ * The table's column widths and header, for the rows and for the skeleton before them. The widths are on columns
+ * rather than on the header's cells: the header's corners (its ::before and ::after) keep a fixed table from reading
+ * widths off its first row.
+ */
+const MessagesHead = ({ range }: { readonly range: MessageRange }) => (
+  <>
+    <colgroup>
+      <col className="w-1/2 sm:w-2/5" />
+      <col />
+      <col className="hidden sm:table-column sm:w-36" />
+      <col className="w-24 sm:w-36" />
+    </colgroup>
+    <TableHeader className="sticky-table-head">
+      <TableRow aria-rowindex={1} className="hover:bg-transparent">
+        <TableHead className="pl-4">Topic</TableHead>
+        <TableHead className="truncate">Latest payload</TableHead>
+        <TableHead className="hidden truncate text-right sm:table-cell">
+          Messages{range.minutes === undefined ? "" : ` (${range.label})`}
+        </TableHead>
+        <TableHead className="pr-4 text-right">Sent at</TableHead>
+      </TableRow>
+    </TableHeader>
+  </>
+)
+
+/** The skeleton's cells, hidden where the header's are. */
+const skeletonCells = ["pl-4", "", "hidden text-right sm:table-cell", "pr-4 text-right"]
+
+/** Rows the skeleton draws: a screen's worth; the list below it is the page's end, so their count moves nothing. */
+const SKELETON_ROWS = 12
+
+/**
+ * The last answer and its range's minutes, kept across tab switches (the layout stays mounted, the pages do not), so
+ * coming back to this tab soon after shows the list at once while the next answer is on its way.
+ */
+let lastAnswer: { readonly minutes: number | undefined; readonly messages: Messages; readonly at: number } | undefined
+
+/** A range's counts a few polls old at most (`performance.now()`): older ones would read as the last N minutes'. */
+const FRESH_MS = 3 * POLL_MS
+
+const cachedFor = (minutes: number | undefined) =>
+  lastAnswer !== undefined && lastAnswer.minutes === minutes && performance.now() - lastAnswer.at < FRESH_MS
+    ? lastAnswer.messages
+    : undefined
+
+/**
  * The last answer for `range`, polled every two seconds while mounted, or undefined before the first: `fetchMessages`
  * since the start, else `fetchMessagesWindow` from `range.minutes` before the gateway's time (`gatewayNow`, its last
- * status). A new range drops the answer for the old one, so its counts are never shown under the new heading.
+ * status). A new range drops the answer for the old one, so its counts are never shown under the new heading; the last
+ * answer for the same range shows until the first comes.
  */
 const useMessages = (range: MessageRange, gatewayNow: () => number) => {
-  const [messages, setMessages] = useState<Messages | undefined>(undefined)
+  const [messages, setMessages] = useState<Messages | undefined>(() => cachedFor(range.minutes))
   const [failed, setFailed] = useState<string | undefined>(undefined)
   const now = useRef(gatewayNow)
   now.current = gatewayNow
@@ -57,12 +105,13 @@ const useMessages = (range: MessageRange, gatewayNow: () => number) => {
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    setMessages(undefined)
+    setMessages(cachedFor(minutes))
     const poll = () =>
       settle(minutes === undefined ? fetchMessages : fetchMessagesWindow(windowSince(minutes, now.current()))).then(
         (result) => {
           if (cancelled) return
           if (result._tag === "Success") {
+            lastAnswer = { minutes, messages: result.success, at: performance.now() }
             setMessages(result.success)
             setFailed(undefined)
           } else setFailed(result.failure.message)
@@ -195,13 +244,18 @@ const MessagesPage = () => {
     return (
       <>
         {controls}
-        <p className="text-muted-foreground">
-          {failed !== undefined
-            ? `The gateway does not answer: ${failed}`
-            : load._tag === "unreachable"
-              ? "The gateway does not answer."
-              : "Loading…"}
-        </p>
+        {failed !== undefined || load._tag === "unreachable" ? (
+          <p className="text-muted-foreground">
+            The gateway does not answer{failed === undefined ? "." : `: ${failed}`}
+          </p>
+        ) : (
+          <TableSkeleton
+            cells={skeletonCells}
+            head={<MessagesHead range={countRange} />}
+            rowHeight={ROW_HEIGHT}
+            rows={SKELETON_ROWS}
+          />
+        )}
       </>
     )
   return (
@@ -236,24 +290,7 @@ const MessagesPage = () => {
               className="table-fixed"
               containerClassName={stickyTableContainer}
             >
-              {/* The widths on columns rather than on the header's cells: the header's corners (its ::before and
-                  ::after) keep a fixed table from reading widths off its first row. */}
-              <colgroup>
-                <col className="w-1/2 sm:w-2/5" />
-                <col />
-                <col className="hidden sm:table-column sm:w-36" />
-                <col className="w-24 sm:w-36" />
-              </colgroup>
-              <TableHeader className="sticky-table-head">
-                <TableRow aria-rowindex={1} className="hover:bg-transparent">
-                  <TableHead className="pl-4">Topic</TableHead>
-                  <TableHead className="truncate">Latest payload</TableHead>
-                  <TableHead className="hidden truncate text-right sm:table-cell">
-                    Messages{countRange.minutes === undefined ? "" : ` (${countRange.label})`}
-                  </TableHead>
-                  <TableHead className="pr-4 text-right">Sent at</TableHead>
-                </TableRow>
-              </TableHeader>
+              <MessagesHead range={countRange} />
               <TableBody ref={body}>
                 {range.start === 0 ? null : <tr aria-hidden="true" style={{ height: range.start * rowHeight }} />}
                 {found.slice(range.start, range.end).map((message, offset) => {

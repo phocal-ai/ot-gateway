@@ -19,6 +19,7 @@ import { PointRead, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { TableSkeleton } from "@/components/skeleton"
 import { StickyBar } from "@/components/sticky-bar"
 import {
   stickyTableContainer,
@@ -48,6 +49,47 @@ import { useWindowRows } from "@/lib/virtual"
 
 /** A row's height before the first one is measured (`h-14` and its border): spacers are sized from it. */
 const ROW_HEIGHT = 57
+
+/**
+ * The table's column widths and header, for the rows and for the skeleton before them. The widths are on columns
+ * rather than on the header's cells: the header's corners (its ::before and ::after) keep a fixed table from reading
+ * widths off its first row.
+ */
+const PointsHead = () => (
+  <>
+    <colgroup>
+      <col />
+      <col className="hidden md:table-column md:w-32 lg:w-40" />
+      <col className="w-32 sm:w-36" />
+      <col className="hidden sm:table-column sm:w-32" />
+      <col className="hidden md:table-column md:w-40 lg:w-56 xl:w-64" />
+      <col className="hidden lg:table-column lg:w-40" />
+    </colgroup>
+    <TableHeader className="sticky-table-head">
+      <TableRow aria-rowindex={1} className="hover:bg-transparent">
+        <TableHead className="pl-4">Point</TableHead>
+        <TableHead className="hidden md:table-cell">Device</TableHead>
+        <TableHead className="text-right">Value</TableHead>
+        <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
+        <TableHead className="hidden md:table-cell">Source</TableHead>
+        <TableHead className="hidden pr-4 lg:table-cell">Publishes</TableHead>
+      </TableRow>
+    </TableHeader>
+  </>
+)
+
+/** The skeleton's cells, hidden where the header's are. */
+const skeletonCells = [
+  "pl-4",
+  "hidden md:table-cell",
+  "text-right",
+  "hidden text-right sm:table-cell",
+  "hidden md:table-cell",
+  "hidden pr-4 lg:table-cell"
+]
+
+/** Rows the skeleton draws: a screen's worth; the list below it is the page's end, so their count moves nothing. */
+const SKELETON_ROWS = 12
 
 /** The filter and the open point: from the URL (a link, or the status page's device rows), written back on change. */
 const useUrlState = () => {
@@ -227,48 +269,58 @@ const PointsList = () => {
     }
   })
 
+  const controls = (
+    <StickyBar>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-0 flex-1 basis-64">
+          <input
+            aria-label="Search points"
+            // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
+            className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+            onChange={(event) => setFilter({ query: event.target.value })}
+            placeholder="Search by id, name, topic, register, Brick class…"
+            type="search"
+            value={filter.query}
+          />
+          {filter.query === "" ? null : (
+            <button
+              className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
+              onClick={() => setFilter({ query: "" })}
+              type="button"
+            >
+              <span aria-hidden="true">✕</span>
+              Reset
+            </button>
+          )}
+        </div>
+        <Combobox
+          className="w-full sm:w-56"
+          emptyText="No device found."
+          label="Device"
+          onChange={(device) => setFilter({ device })}
+          options={deviceOptions}
+          searchPlaceholder="Search devices…"
+          value={filter.device}
+        />
+      </div>
+    </StickyBar>
+  )
+  // The controls from the start (the device list fills in when the catalog comes), the rows' skeleton until then.
   if (catalog === undefined)
-    return (
-      <p className="text-muted-foreground">
-        {catalogLoad._tag === "failed" ? `The gateway does not answer: ${catalogLoad.message}` : "Loading…"}
-      </p>
+    return catalogLoad._tag === "failed" ? (
+      <>
+        {controls}
+        <p className="text-muted-foreground">The gateway does not answer: {catalogLoad.message}</p>
+      </>
+    ) : (
+      <>
+        {controls}
+        <TableSkeleton cells={skeletonCells} head={<PointsHead />} rowHeight={ROW_HEIGHT} rows={SKELETON_ROWS} />
+      </>
     )
   return (
     <>
-      <StickyBar>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-0 flex-1 basis-64">
-            <input
-              aria-label="Search points"
-              // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
-              className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
-              onChange={(event) => setFilter({ query: event.target.value })}
-              placeholder="Search by id, name, topic, register, Brick class…"
-              type="search"
-              value={filter.query}
-            />
-            {filter.query === "" ? null : (
-              <button
-                className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
-                onClick={() => setFilter({ query: "" })}
-                type="button"
-              >
-                <span aria-hidden="true">✕</span>
-                Reset
-              </button>
-            )}
-          </div>
-          <Combobox
-            className="w-full sm:w-56"
-            emptyText="No device found."
-            label="Device"
-            onChange={(device) => setFilter({ device })}
-            options={deviceOptions}
-            searchPlaceholder="Search devices…"
-            value={filter.device}
-          />
-        </div>
-      </StickyBar>
+      {controls}
       <Card className="py-0">
         <CardContent className="px-0">
           {found.length === 0 ? (
@@ -294,26 +346,7 @@ const PointsList = () => {
             >
               {/* Sticks right below the search and filters, so a long list keeps its column names, with the card's
                   rounded top edge (`.sticky-table-head` in globals.css). */}
-              {/* The widths on columns rather than on the header's cells: the header's corners (its ::before and
-                  ::after) keep a fixed table from reading widths off its first row. */}
-              <colgroup>
-                <col />
-                <col className="hidden md:table-column md:w-32 lg:w-40" />
-                <col className="w-32 sm:w-36" />
-                <col className="hidden sm:table-column sm:w-32" />
-                <col className="hidden md:table-column md:w-40 lg:w-56 xl:w-64" />
-                <col className="hidden lg:table-column lg:w-40" />
-              </colgroup>
-              <TableHeader className="sticky-table-head">
-                <TableRow aria-rowindex={1} className="hover:bg-transparent">
-                  <TableHead className="pl-4">Point</TableHead>
-                  <TableHead className="hidden md:table-cell">Device</TableHead>
-                  <TableHead className="text-right">Value</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
-                  <TableHead className="hidden md:table-cell">Source</TableHead>
-                  <TableHead className="hidden pr-4 lg:table-cell">Publishes</TableHead>
-                </TableRow>
-              </TableHeader>
+              <PointsHead />
               <TableBody ref={body}>
                 {range.start === 0 ? null : <tr aria-hidden="true" style={{ height: range.start * rowHeight }} />}
                 {rows.map((point, offset) => {
@@ -408,7 +441,7 @@ const PointsList = () => {
 
 /** `useSearchParams` needs a Suspense boundary in a static export: the prerendered page shows its fallback. */
 const PointsPage = () => (
-  <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
+  <Suspense fallback={null}>
     <PointsList />
   </Suspense>
 )

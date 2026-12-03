@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest"
 import {
   deviceAddress,
   duration,
-  editAccessLine,
   fileName,
   formatSetting,
   sectionTitle,
@@ -82,16 +81,5 @@ describe("fileName", () => {
     expect(fileName("C:\\data\\history.db")).toBe("history.db")
     expect(fileName("/srv/web/")).toBe("web")
     expect(fileName("plain.db")).toBe("plain.db")
-  })
-})
-
-describe("editAccessLine", () => {
-  it("says why editing is allowed: a token on the network, or loopback only", () => {
-    expect(editAccessLine({ enabled: true, auth: "token" })).toContain("OT_GATEWAY_EDIT_TOKEN")
-    expect(editAccessLine({ enabled: true, auth: "none" })).toContain("127.0.0.1")
-  })
-
-  it("says nothing while editing is off: the reason and the fix say it then", () => {
-    expect(editAccessLine({ enabled: false, auth: "none" })).toBeUndefined()
   })
 })
