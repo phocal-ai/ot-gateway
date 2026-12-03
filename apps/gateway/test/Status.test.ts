@@ -540,6 +540,22 @@ describe("status", () => {
     })
   )
 
+  it.effect("no longer counts a topic as not kept once a cleared one made room for it", () =>
+    Effect.gen(function* () {
+      const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
+      for (let index = 0; index < 2_000; index++) {
+        state.recordPublish(`s/b/meter/p${index}`, "1", { retained: true, at: index })
+      }
+      state.recordPublish("s/b/meter/late", "1", { retained: false, at: 1 })
+      expect((yield* state.messages).droppedTopics).toBe(1)
+      state.recordPublish("s/b/meter/p0", "", { retained: true, at: 2 })
+      state.recordPublish("s/b/meter/late", "2", { retained: false, at: 3 })
+      const { messages, droppedTopics } = yield* state.messages
+      expect(messages.some((message) => message.topic === "s/b/meter/late")).toBe(true)
+      expect(droppedTopics).toBe(0)
+    })
+  )
+
   it.effect("ignores a topic longer than any the gateway publishes", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)

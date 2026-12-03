@@ -492,6 +492,8 @@ export const ImportPanel = ({
       {checked === undefined ? null : (
         <section className="grid gap-3" aria-label={`What ${checked.file.name} adds`}>
           <CheckList
+            // A new answer starts at the first page again.
+            key={`${checked.file.name}:${checked.file.text.length}`}
             check={checked.check}
             changes={changes}
             open={open}

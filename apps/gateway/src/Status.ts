@@ -244,6 +244,8 @@ export const makeStatusState = (
         perMinute.published(topic, monotonicMs())
         history.record(topic, payload, message.at, monotonicMs())
       } else if (latest.size < MAX_TOPICS) {
+        // Kept now (a cleared topic made room): no longer counted among those not kept.
+        droppedTopics.delete(topic)
         latest.set(topic, {
           payload,
           retained: message.retained,

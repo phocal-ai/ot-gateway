@@ -797,6 +797,8 @@ export const DeviceEditor = ({
   /** The search over the points, and how many of those it finds are drawn (`shownPoints`). */
   const [pointQuery, setPointQuery] = useState("")
   const [pointLimit, setPointLimit] = useState(POINT_PAGE)
+  /** Points added in this form: drawn whatever the page, without drawing every point before them. */
+  const [addedPoints, setAddedPoints] = useState<ReadonlySet<string>>(new Set())
   /**
    * What a point's row does, as of the latest render, behind callbacks that never change: a row is redrawn only when
    * its own point, test or issues change, not on every key stroke in another one.
@@ -969,7 +971,16 @@ export const DeviceEditor = ({
 
   const outcome = saving._tag === "done" ? saving.outcome : undefined
   const pointTestOf = (point: PointDraft) => pointTests[point.key]
-  const shown = shownPoints(draft.protocol, draft.points, byField.points, pointQuery, pointLimit)
+  // The search only while it is there: removing points down to a page takes the box away.
+  const searchable = draft.points.length > POINT_PAGE
+  const shown = shownPoints(
+    draft.protocol,
+    draft.points,
+    byField.points,
+    searchable ? pointQuery : "",
+    pointLimit,
+    addedPoints
+  )
   rowActions.current = {
     change: setPoint,
     test: runTest,
@@ -1101,12 +1112,12 @@ export const DeviceEditor = ({
           Points
         </h3>
         <Messages id="device-points-help" messages={byField.device["points"]} />
-        {draft.points.length > POINT_PAGE ? (
+        {searchable ? (
           <Input
             aria-label="Search points"
             className="[&::-webkit-search-cancel-button]:appearance-none"
             type="search"
-            placeholder={`Search ${draft.points.length} points by name, id or ${draft.protocol === "modbus-tcp" ? "register" : "object"}…`}
+            placeholder={`Search ${formatNumber(draft.points.length)} points by name, id or ${draft.protocol === "modbus-tcp" ? "register" : "object"}…`}
             value={pointQuery}
             onChange={(event) => {
               setPointQuery(event.target.value)
@@ -1122,7 +1133,7 @@ export const DeviceEditor = ({
             }}
           />
         ) : null}
-        {shown.matching === 0 ? <p className="text-sm text-muted-foreground">No point matches.</p> : null}
+        {shown.positions.length === 0 ? <p className="text-sm text-muted-foreground">No point matches.</p> : null}
         <ol className="grid gap-3">
           {shown.positions.map((position) => {
             const point = draft.points[position]
@@ -1160,10 +1171,10 @@ export const DeviceEditor = ({
             size="sm"
             variant="outline"
             onClick={() => {
-              // The new point is the last one: drawn, whatever the search.
-              setPointQuery("")
-              setPointLimit(Math.max(pointLimit, draft.points.length + 1))
-              setDraft({ ...draft, points: [...draft.points, newPoint(draft.protocol)] })
+              // The new point is drawn whatever the search and the page, and only it: not every point before it.
+              const point = newPoint(draft.protocol)
+              setAddedPoints(new Set([...addedPoints, point.key]))
+              setDraft({ ...draft, points: [...draft.points, point] })
             }}
             disabled={busy}
           >

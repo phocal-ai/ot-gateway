@@ -520,7 +520,7 @@ const DevicesDetails = ({
           </ul>
           {attention.length > needLook.length ? (
             <p className="text-sm text-muted-foreground">
-              +{formatNumber(attention.length - needLook.length)} more, listed first under Devices.
+              +{formatNumber(attention.length - needLook.length)} more: the Devices list has them first, 50 at a time.
             </p>
           ) : null}
         </div>
@@ -1234,7 +1234,8 @@ const StatusView = () => {
             glance={glance?.glance}
             limit={deviceLimit}
             onOpen={openDevice}
-            onShowMore={() => setDeviceLimit(deviceLimit + DEVICE_PAGE)}
+            // From what is listed, which can be more than the limit (devices with a problem).
+            onShowMore={() => setDeviceLimit(listedDevices(status, deviceLimit).listed.length + DEVICE_PAGE)}
             opened={opened}
             status={status}
           />

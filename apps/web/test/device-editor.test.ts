@@ -521,3 +521,14 @@ describe("shownPoints", () => {
     })
   })
 })
+
+describe("shownPoints and points added in the form", () => {
+  it("draws an added point at the end without drawing the points before it", () => {
+    const points = Array.from({ length: 100 }, (_, index) => ({ ...newPoint("modbus-tcp"), key: `k${index}` }))
+    const shown = shownPoints("modbus-tcp", points, {}, "nothing like it", POINT_PAGE, new Set(["k99"]))
+    expect(shown.positions).toEqual([99])
+    expect(shownPoints("modbus-tcp", points, {}, "", POINT_PAGE, new Set(["k99"])).positions).toHaveLength(
+      POINT_PAGE + 1
+    )
+  })
+})
