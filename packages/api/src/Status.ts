@@ -340,6 +340,9 @@ export class ValuesQueryInvalid extends Schema.TaggedError<ValuesQueryInvalid>()
   { httpApiStatus: 400 }
 ) {}
 
+/** A topic's counts: what `messageShortfall` and `messageTotals` read of a `MessageStatus`. */
+export type MessageCounts = Pick<MessageStatus, "topic" | "count" | "delivered" | "notSent" | "lost">
+
 /** Messages of a list of topics added up (`MessageTotals`), as the gateway sends them for a page's filter. */
 export const MessageTotalsJson = Schema.Struct({
   values: Schema.Number,
@@ -476,7 +479,7 @@ export interface MessageTotals {
  * What became of one topic's messages that did not reach the broker (`MessageStatus`'s fields, filled in). Without
  * `delivered` (a gateway before v0.13) nothing is known to be waiting.
  */
-export const messageShortfall = (message: MessageStatus) => {
+export const messageShortfall = (message: MessageCounts) => {
   const notSent = message.notSent ?? 0
   const lost = message.lost ?? 0
   // Rows the buffer kept from before a restart can make `delivered` more than this run published.
@@ -485,7 +488,7 @@ export const messageShortfall = (message: MessageStatus) => {
 }
 
 /** The totals of `messages` (`count` and `delivered` per topic), for `ot-gateway messages` and the Messages tab. */
-export const messageTotals = (messages: ReadonlyArray<MessageStatus>): MessageTotals => {
+export const messageTotals = (messages: ReadonlyArray<MessageCounts>): MessageTotals => {
   let values = 0
   let meta = 0
   let health = 0
@@ -1023,13 +1026,16 @@ export type EventLog = typeof EventLog.Type
 /** How many topics one page of `/api/messages` lists at most. */
 export const MAX_MESSAGES_PER_PAGE = 500
 
+/** The longest search a page of `/api/messages` takes; the Messages tab's search box stops there. */
+export const MAX_MESSAGES_QUERY = 200
+
 /**
  * A page of `/api/messages` and `/api/messages/window`; with none of these, every topic. `limit` is cut to
  * `MAX_MESSAGES_PER_PAGE`, `offset` past the end lists none.
  */
 const messagesPageQuery = {
   /** Words that must each be in the topic or the payload, in any case. */
-  query: Schema.optional(Schema.String.pipe(Schema.check(Schema.isMaxLength(200)))),
+  query: Schema.optional(Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MESSAGES_QUERY)))),
   /** One kind of topic (`TopicKind`). */
   kind: Schema.optional(Schema.Literals(topicKinds)),
   offset: Schema.optional(Schema.FiniteFromString),

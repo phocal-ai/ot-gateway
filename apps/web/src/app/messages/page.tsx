@@ -9,7 +9,7 @@
  * last 15 or 60 minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). A row opens the
  * topic's earlier messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
  */
-import type { Messages } from "@ot-gateway/api"
+import { MAX_MESSAGES_QUERY, type Messages } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { schedulePoll } from "@/lib/poll"
 import { useGateway, useListCount } from "@/components/gateway-shell"
@@ -120,6 +120,8 @@ const useMessages = (range: MessageRange, page: MessagesQuery, gatewayNow: () =>
   const minutes = range.minutes
   const { query, kind, offset, limit } = page
   const shownMinutes = useRef(minutes)
+  /** The search last asked for: only a new one waits for a pause in typing. */
+  const askedQuery = useRef(query)
   useEffect(() => {
     let cancelled = false
     let stop: (() => void) | undefined
@@ -141,8 +143,10 @@ const useMessages = (range: MessageRange, page: MessagesQuery, gatewayNow: () =>
         } else setFailed(result.failure.message)
         stop = schedulePoll(() => void poll(), POLL_MS)
       })
-    // Typing waits for a pause; a new page or range is asked for at once.
-    const typing = setTimeout(() => void poll(), query === "" ? 0 : SEARCH_DELAY_MS)
+    // Typing waits for a pause; a new page, kind or range is asked for at once.
+    const typed = query !== askedQuery.current && query !== ""
+    askedQuery.current = query
+    const typing = setTimeout(() => void poll(), typed ? SEARCH_DELAY_MS : 0)
     return () => {
       cancelled = true
       clearTimeout(typing)
@@ -179,7 +183,7 @@ const MessagesPage = () => {
   const [drawn, setDrawn] = useState({ start: 0, end: SKELETON_ROWS })
   const page = useMemo(
     (): MessagesQuery => ({
-      query: filter.query.trim(),
+      query: filter.query.trim().slice(0, MAX_MESSAGES_QUERY),
       kind: filter.kind === "all" ? undefined : filter.kind,
       ...pageFor(drawn.start, drawn.end)
     }),
@@ -190,7 +194,7 @@ const MessagesPage = () => {
   const [openTopic, setOpenTopic] = useState<string | undefined>(undefined)
   /** The button that opened the dialog, focused again when it closes. */
   const opener = useRef<HTMLElement | null>(null)
-  const filtered = filter.query !== "" || filter.kind !== "all"
+  const filtered = page.query !== "" || page.kind !== undefined
   // An answer without a page is a gateway's from before pages: every topic, as one page.
   const about = list === undefined ? undefined : (list.page ?? wholePage(list))
   const matching = about?.matching ?? 0
@@ -199,6 +203,21 @@ const MessagesPage = () => {
   useEffect(() => {
     setDrawn((current) => (current.start === range.start && current.end === range.end ? current : range))
   }, [range])
+  /**
+   * The open topic's count in the range shown: from the answer while its row is on the page, else the last one seen
+   * for that topic and range, so a page that moved on does not make the dialog say the topic is not listed.
+   */
+  const shownCount = list?.messages.find((message) => message.topic === openTopic)?.count
+  const [lastCount, setLastCount] = useState<{ topic: string; minutes: number | undefined; count: number }>()
+  useEffect(() => {
+    if (openTopic !== undefined && shownCount !== undefined)
+      setLastCount({ topic: openTopic, minutes: countRange.minutes, count: shownCount })
+  }, [openTopic, shownCount, countRange.minutes])
+  const openCount =
+    shownCount ??
+    (lastCount !== undefined && lastCount.topic === openTopic && lastCount.minutes === countRange.minutes
+      ? lastCount.count
+      : undefined)
   /** The answer's rows by their place in the list. */
   const rowAt = (index: number) => (about === undefined ? undefined : list?.messages[index - about.offset])
   const kindOptions = useMemo((): ReadonlyArray<ComboboxOption> => {
@@ -231,6 +250,7 @@ const MessagesPage = () => {
           <input
             aria-label="Search messages"
             className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+            maxLength={MAX_MESSAGES_QUERY}
             onChange={(event) => setFilter({ ...filter, query: event.target.value })}
             placeholder="Search topics and payloads…"
             type="search"
@@ -423,7 +443,7 @@ const MessagesPage = () => {
       <p className="text-sm text-muted-foreground">{countsNote(list, status?.since)}</p>
       {openTopic === undefined ? null : (
         <TopicMessagesDialog
-          count={list.messages.find((message) => message.topic === openTopic)?.count}
+          count={openCount}
           minutes={countRange.minutes}
           now={now}
           onClose={closeRow}
@@ -435,7 +455,7 @@ const MessagesPage = () => {
       {list.droppedTopics > 0 ? (
         <p className="text-sm text-muted-foreground">
           {formatNumber(list.droppedTopics)} more topics are not shown, and search does not find them: the gateway keeps
-          the latest message of at most {formatNumber(list.messages.length)} topics.
+          as many topics as it can hold.
         </p>
       ) : null}
     </>

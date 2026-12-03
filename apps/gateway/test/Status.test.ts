@@ -380,7 +380,7 @@ describe("status", () => {
         state.recordUnsent("s/b/meter/power", "lost")
         state.recordUnsent("other/site/meter/power", "lost")
         state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 14 })
-        expect(yield* state.messages).toEqual({
+        expect(yield* state.messages()).toEqual({
           messages: [
             {
               topic: "s/b/$gateway/main/health",
@@ -473,7 +473,7 @@ describe("status", () => {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
       state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
-      expect((yield* state.messages).messages).toEqual([])
+      expect((yield* state.messages()).messages).toEqual([])
     })
   )
 
@@ -517,7 +517,7 @@ describe("status", () => {
       // Since the start: everything, with the window cut to the hour it keeps.
       expect((yield* state.messagesWindow(-10 * 3_600_000)).messages.map((message) => message.count)).toEqual([6, 1])
       // The counts since start are unchanged by it.
-      expect((yield* state.messages).messages.map((message) => message.count)).toEqual([6, 1])
+      expect((yield* state.messages()).messages.map((message) => message.count)).toEqual([6, 1])
     })
   )
 
@@ -532,7 +532,7 @@ describe("status", () => {
       state.recordPublish("s/b/$gateway/main/health", "{}", { retained: true, at: 1 })
       // A topic already kept is still updated once the cap is reached.
       state.recordPublish("s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
-      const { messages, droppedTopics } = yield* state.messages
+      const { messages, droppedTopics } = yield* state.messages()
       expect(messages).toHaveLength(20_001)
       expect(messages.some((message) => message.topic === "s/b/$gateway/main/health")).toBe(true)
       expect(droppedTopics).toBe(20_000)
@@ -550,10 +550,10 @@ describe("status", () => {
         state.recordPublish(`s/b/meter/p${index}`, "1", { retained: true, at: index })
       }
       state.recordPublish("s/b/meter/late", "1", { retained: false, at: 1 })
-      expect((yield* state.messages).droppedTopics).toBe(1)
+      expect((yield* state.messages()).droppedTopics).toBe(1)
       state.recordPublish("s/b/meter/p0", "", { retained: true, at: 2 })
       state.recordPublish("s/b/meter/late", "2", { retained: false, at: 3 })
-      const { messages, droppedTopics } = yield* state.messages
+      const { messages, droppedTopics } = yield* state.messages()
       expect(messages.some((message) => message.topic === "s/b/meter/late")).toBe(true)
       expect(droppedTopics).toBe(0)
     })
@@ -564,13 +564,13 @@ describe("status", () => {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       // Below the topic cap: not kept.
       state.recordPublish(`s/b/${"x".repeat(600)}/p/$set/result`, "{}", { retained: false, at: 1 })
-      expect((yield* state.messages).messages).toEqual([])
+      expect((yield* state.messages()).messages).toEqual([])
       for (let index = 0; index < 2_000; index++) {
         state.recordPublish(`s/b/meter/p${index}`, "x", { retained: false, at: index })
       }
       // At the cap: not counted as a dropped topic either.
       state.recordPublish(`s/b/meter/p0/${"y".repeat(600)}`, "{}", { retained: false, at: 3_001 })
-      const { messages, droppedTopics } = yield* state.messages
+      const { messages, droppedTopics } = yield* state.messages()
       expect(messages).toHaveLength(2_000)
       expect(messages.every((message) => message.topic.length <= 512)).toBe(true)
       expect(droppedTopics).toBe(0)

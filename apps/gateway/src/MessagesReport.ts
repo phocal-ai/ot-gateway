@@ -298,7 +298,7 @@ export const messagesReport = Effect.fn("messagesReport")(function* (
       ...(why === undefined ? [] : [why]),
       ...(answer.droppedTopics > 0
         ? [
-            `  (${count(answer.droppedTopics)} more ${nounFor(answer.droppedTopics, "topic")} not kept: the gateway keeps the latest message of ${count(answer.messages.length)} topics)`
+            `  (${count(answer.droppedTopics)} more ${nounFor(answer.droppedTopics, "topic")} not kept: the gateway keeps as many topics as it can hold)`
           ]
         : [])
     ].join("\n")
