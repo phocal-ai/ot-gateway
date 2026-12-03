@@ -521,18 +521,21 @@ describe("status", () => {
     })
   )
 
-  it.effect("bounds what it keeps: 2,000 topics, and 2,000 characters of each payload", () =>
+  it.effect("bounds what it keeps: 20,000 topics, and 2,000 characters of each payload", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
-      // A site of 10,000 points has 20,000 topics: those not kept are each counted, past 2,000 too.
-      for (let index = 0; index < 20_000; index++) {
+      // 20,000 topics are kept, a site of 10,000 points; those past it are each counted, past 2,000 too.
+      for (let index = 0; index < 40_000; index++) {
         state.recordPublish(`s/b/meter/p${index}`, "x".repeat(index === 0 ? 2_500 : 1), { retained: false, at: index })
       }
+      // The gateway's health is kept past the cap: a full site still shows it.
+      state.recordPublish("s/b/$gateway/main/health", "{}", { retained: true, at: 1 })
       // A topic already kept is still updated once the cap is reached.
       state.recordPublish("s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
       const { messages, droppedTopics } = yield* state.messages
-      expect(messages).toHaveLength(2_000)
-      expect(droppedTopics).toBe(18_000)
+      expect(messages).toHaveLength(20_001)
+      expect(messages.some((message) => message.topic === "s/b/$gateway/main/health")).toBe(true)
+      expect(droppedTopics).toBe(20_000)
       const first = messages.find((message) => message.topic === "s/b/meter/p0")
       expect(first?.payload).toHaveLength(2_000)
       expect(first?.truncated).toBe(true)
@@ -543,7 +546,7 @@ describe("status", () => {
   it.effect("no longer counts a topic as not kept once a cleared one made room for it", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
-      for (let index = 0; index < 2_000; index++) {
+      for (let index = 0; index < 20_000; index++) {
         state.recordPublish(`s/b/meter/p${index}`, "1", { retained: true, at: index })
       }
       state.recordPublish("s/b/meter/late", "1", { retained: false, at: 1 })
@@ -631,7 +634,7 @@ describe("status", () => {
       expect((yield* client.status.status({ query: { points: "none" } })).devices[0]?.points).toEqual([])
       const { readings } = yield* client.status.values({ query: { points: "meter/power" } })
       expect(readings).toEqual([{ device: "meter", point: "power", value: 3, ts: 700 }])
-      const { messages } = yield* client.status.messages()
+      const { messages } = yield* client.status.messages({ query: {} })
       expect(messages.map((message) => message.topic)).toEqual(["s/b/meter/power"])
       const { points } = yield* client.status.points()
       expect(points.map((point) => [point.topic, point.source])).toEqual([
@@ -811,7 +814,7 @@ describe("the running gateway's delivery counts", () => {
         const reconnect = log.events.find((each) => each.type === "broker-connected")
         if (reconnect?.type === "broker-connected") connected = reconnect
       }
-      const { messages } = yield* client.status.messages()
+      const { messages } = yield* client.status.messages({ query: {} })
       const power = messages.find((message) => message.topic === "s/b/meter/power")
       const meta = messages.find((message) => message.topic === "s/b/meter/power/$meta")
       // Every value the broker took came from the buffer or went straight, and the drained event counted the former.

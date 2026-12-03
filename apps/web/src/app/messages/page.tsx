@@ -3,10 +3,11 @@
 /**
  * The Messages tab: what the gateway publishes to the broker, the latest message on each topic, as a client
  * subscribed to `site/building/#` receives it. Polls `/api/messages` every two seconds while open (the Status page
- * does not ask for it); the gateway keeps at most 2,000 topics. Search and a kind filter, stuck to the top while the
- * list scrolls, narrow the list, and only the rows on screen are drawn. The Messages column counts since the gateway
- * started, or over the last 15 or 60 minutes (`/api/messages/window`, the most the gateway keeps per-minute counts
- * for). A row opens the topic's earlier messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
+ * does not ask for it), for the rows on screen only: the gateway keeps up to 20,000 topics, searches them and filters
+ * them by kind, and answers with a page and what it is of. The search and kind filter stay at the top while the list
+ * scrolls, and only the rows on screen are drawn. The Messages column counts since the gateway started, or over the
+ * last 15 or 60 minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). A row opens the
+ * topic's earlier messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
  */
 import type { Messages } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -16,7 +17,7 @@ import { POLL_MS, statusOf } from "@/components/live"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
-import { TableSkeleton } from "@/components/skeleton"
+import { Bar, TableSkeleton } from "@/components/skeleton"
 import { StickyBar } from "@/components/sticky-bar"
 import { TopicMessagesDialog } from "@/components/topic-messages"
 import {
@@ -30,16 +31,25 @@ import {
 } from "@/components/ui/table"
 import { formatNumber } from "@/lib/format"
 import {
-  countKinds,
   countsNote,
   type MessageFilter,
   type MessageRange,
-  matchesMessage,
   messageRanges,
+  pageFor,
+  pageTotals,
   totalsNote,
+  wholePage,
   windowSince
 } from "@/lib/messages"
-import { clockTime, fetchMessages, fetchMessagesWindow, settle, type TopicKind, topicKind } from "@/lib/status"
+import {
+  clockTime,
+  fetchMessages,
+  fetchMessagesWindow,
+  type MessagesQuery,
+  settle,
+  type TopicKind,
+  topicKind
+} from "@/lib/status"
 import { useWindowRows } from "@/lib/virtual"
 
 /** A row's height before the first one is measured (`h-14` and its border). */
@@ -91,40 +101,54 @@ const cachedFor = (minutes: number | undefined) =>
     ? lastAnswer.messages
     : undefined
 
+/** How long typing pauses before the search goes to the gateway. */
+const SEARCH_DELAY_MS = 200
+
 /**
- * The last answer for `range`, polled every two seconds while mounted, or undefined before the first: `fetchMessages`
- * since the start, else `fetchMessagesWindow` from `range.minutes` before the gateway's time (`gatewayNow`, its last
- * status). A new range drops the answer for the old one, so its counts are never shown under the new heading; the last
- * answer for the same range shows until the first comes.
+ * The last answer for `range` and `page`, polled every two seconds while mounted, or undefined before the first:
+ * `fetchMessages` since the start, else `fetchMessagesWindow` from `range.minutes` before the gateway's time
+ * (`gatewayNow`, its last status). Only the page asked for comes, the rows on screen and a margin (`pageFor`): a site
+ * of 20,000 topics is some 6 MB in all. A new page is asked for at once, a new search after a pause in typing; the
+ * last answer shows until it comes. A new range drops the answer for the old one, so its counts are never shown under
+ * the new heading.
  */
-const useMessages = (range: MessageRange, gatewayNow: () => number) => {
+const useMessages = (range: MessageRange, page: MessagesQuery, gatewayNow: () => number) => {
   const [messages, setMessages] = useState<Messages | undefined>(() => cachedFor(range.minutes))
   const [failed, setFailed] = useState<string | undefined>(undefined)
   const now = useRef(gatewayNow)
   now.current = gatewayNow
   const minutes = range.minutes
+  const { query, kind, offset, limit } = page
+  const shownMinutes = useRef(minutes)
   useEffect(() => {
     let cancelled = false
     let stop: (() => void) | undefined
-    setMessages(cachedFor(minutes))
+    if (shownMinutes.current !== minutes) {
+      shownMinutes.current = minutes
+      setMessages(cachedFor(minutes))
+    }
+    const asked = { query, kind, offset, limit }
     const poll = () =>
-      settle(minutes === undefined ? fetchMessages : fetchMessagesWindow(windowSince(minutes, now.current()))).then(
-        (result) => {
-          if (cancelled) return
-          if (result._tag === "Success") {
+      settle(
+        minutes === undefined ? fetchMessages(asked) : fetchMessagesWindow(windowSince(minutes, now.current()), asked)
+      ).then((result) => {
+        if (cancelled) return
+        if (result._tag === "Success") {
+          if (query === "" && kind === undefined && offset === 0)
             lastAnswer = { minutes, messages: result.success, at: performance.now() }
-            setMessages(result.success)
-            setFailed(undefined)
-          } else setFailed(result.failure.message)
-          stop = schedulePoll(() => void poll(), POLL_MS)
-        }
-      )
-    void poll()
+          setMessages(result.success)
+          setFailed(undefined)
+        } else setFailed(result.failure.message)
+        stop = schedulePoll(() => void poll(), POLL_MS)
+      })
+    // Typing waits for a pause; a new page or range is asked for at once.
+    const typing = setTimeout(() => void poll(), query === "" ? 0 : SEARCH_DELAY_MS)
     return () => {
       cancelled = true
+      clearTimeout(typing)
       stop?.()
     }
-  }, [minutes])
+  }, [minutes, query, kind, offset, limit])
   return { messages, failed }
 }
 
@@ -150,26 +174,42 @@ const MessagesPage = () => {
   const load = useGateway()
   const status = statusOf(load)
   const [countRange, setCountRange] = useState<MessageRange>(messageRanges[0])
-  const { messages: list, failed } = useMessages(countRange, () => status?.now ?? Date.now())
   const [filter, setFilter] = useState<MessageFilter>({ query: "", kind: "all" })
+  /** The rows drawn, for the page to ask for: the window's rows, from the last answer's count. */
+  const [drawn, setDrawn] = useState({ start: 0, end: SKELETON_ROWS })
+  const page = useMemo(
+    (): MessagesQuery => ({
+      query: filter.query.trim(),
+      kind: filter.kind === "all" ? undefined : filter.kind,
+      ...pageFor(drawn.start, drawn.end)
+    }),
+    [filter, drawn.start, drawn.end]
+  )
+  const { messages: list, failed } = useMessages(countRange, page, () => status?.now ?? Date.now())
   /** The topic whose dialog is open. */
   const [openTopic, setOpenTopic] = useState<string | undefined>(undefined)
   /** The button that opened the dialog, focused again when it closes. */
   const opener = useRef<HTMLElement | null>(null)
   const filtered = filter.query !== "" || filter.kind !== "all"
-  const all = list?.messages ?? []
-  const found = useMemo(() => all.filter((message) => matchesMessage(message, filter)), [all, filter])
-  useListCount(list?.messages.length, filtered ? found.length : undefined, "topic")
-  const { body, range, rowHeight } = useWindowRows(found.length, ROW_HEIGHT)
+  // An answer without a page is a gateway's from before pages: every topic, as one page.
+  const about = list === undefined ? undefined : (list.page ?? wholePage(list))
+  const matching = about?.matching ?? 0
+  useListCount(about?.topics, filtered ? matching : undefined, "topic")
+  const { body, range, rowHeight } = useWindowRows(matching, ROW_HEIGHT)
+  useEffect(() => {
+    setDrawn((current) => (current.start === range.start && current.end === range.end ? current : range))
+  }, [range])
+  /** The answer's rows by their place in the list. */
+  const rowAt = (index: number) => (about === undefined ? undefined : list?.messages[index - about.offset])
   const kindOptions = useMemo((): ReadonlyArray<ComboboxOption> => {
-    const counts = countKinds(all)
+    const counts = about?.kinds ?? {}
     return [
-      { value: "all", label: "All kinds", detail: topicCount(all.length) },
+      { value: "all", label: "All kinds", detail: topicCount(about?.topics ?? 0) },
       ...kindLabels
-        .filter(([kind]) => counts.has(kind) || kind === filter.kind)
-        .map(([kind, label]) => ({ value: kind, label, detail: topicCount(counts.get(kind) ?? 0) }))
+        .filter(([kind]) => (counts[kind] ?? 0) > 0 || kind === filter.kind)
+        .map(([kind, label]) => ({ value: kind, label, detail: topicCount(counts[kind] ?? 0) }))
     ]
-  }, [all, filter.kind])
+  }, [about?.kinds, about?.topics, filter.kind])
 
   const prefix = status === undefined ? "" : `${status.site}/${status.building}/`
   const now = status?.now ?? Date.now()
@@ -264,10 +304,10 @@ const MessagesPage = () => {
       {controls}
       <Card className="py-0">
         <CardContent className="px-0">
-          {found.length === 0 ? (
+          {matching === 0 ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-6 text-sm text-muted-foreground">
               <p>
-                {all.length === 0
+                {(about?.topics ?? 0) === 0
                   ? list.window === undefined
                     ? "Nothing published yet."
                     : `Nothing published in the last ${countRange.minutes ?? 0} minutes.`
@@ -285,7 +325,7 @@ const MessagesPage = () => {
             </div>
           ) : (
             <Table
-              aria-rowcount={found.length + 1}
+              aria-rowcount={matching + 1}
               // Fixed columns: the payloads and counts change every two seconds, and the rows drawn as the list
               // scrolls; sized by their content, the columns would change width with them.
               className="table-fixed"
@@ -294,8 +334,20 @@ const MessagesPage = () => {
               <MessagesHead range={countRange} />
               <TableBody ref={body}>
                 {range.start === 0 ? null : <tr aria-hidden="true" style={{ height: range.start * rowHeight }} />}
-                {found.slice(range.start, range.end).map((message, offset) => {
+                {Array.from({ length: range.end - range.start }, (_, offset) => {
                   const index = range.start + offset
+                  const message = rowAt(index)
+                  // Not here yet (scrolled to, the next page on its way): a row of the same height.
+                  if (message === undefined)
+                    return (
+                      <TableRow aria-rowindex={index + 2} className="h-14" data-row={index} key={`row-${index}`}>
+                        {skeletonCells.map((cell, column) => (
+                          <TableCell className={cell} key={column}>
+                            <Bar className={column < 2 ? "h-3 w-3/4" : "ml-auto block h-3 w-1/2"} />
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    )
                   const kind = topicKind(message.topic)
                   const relative = message.topic.startsWith(prefix) ? message.topic.slice(prefix.length) : message.topic
                   return (
@@ -355,19 +407,23 @@ const MessagesPage = () => {
                     </TableRow>
                   )
                 })}
-                {range.end === found.length ? null : (
-                  <tr aria-hidden="true" style={{ height: (found.length - range.end) * rowHeight }} />
+                {range.end === matching ? null : (
+                  <tr aria-hidden="true" style={{ height: (matching - range.end) * rowHeight }} />
                 )}
               </TableBody>
             </Table>
           )}
         </CardContent>
       </Card>
-      {found.length === 0 ? null : <p className="text-sm text-muted-foreground">{totalsNote(found, status?.buffer)}</p>}
+      {about === undefined || matching === 0 ? null : (
+        <p className="text-sm text-muted-foreground">
+          {totalsNote(pageTotals(about.totals), matching, status?.buffer)}
+        </p>
+      )}
       <p className="text-sm text-muted-foreground">{countsNote(list, status?.since)}</p>
       {openTopic === undefined ? null : (
         <TopicMessagesDialog
-          count={all.find((message) => message.topic === openTopic)?.count}
+          count={list.messages.find((message) => message.topic === openTopic)?.count}
           minutes={countRange.minutes}
           now={now}
           onClose={closeRow}

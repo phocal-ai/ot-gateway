@@ -5,6 +5,7 @@
  * only through MQTT and the command guard; the one thing the page can change
  * is the config file (ConfigEditor.ts), and every write passes the edit guard.
  */
+import { messagesPage } from "./MessagesPage.ts"
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
 import {
   type AlarmStatus,
@@ -72,12 +73,13 @@ import { fileURLToPath } from "node:url"
 /** Commands kept for the page, newest first. */
 const RECENT_COMMANDS = 50
 
-/** Topics whose latest message is kept for the page, and how much of each payload: bounded memory on a Pi. */
-const MAX_TOPICS = 2_000
 /**
- * The most topics counted as not kept, by name so each counts once. Not `MAX_TOPICS`: a site of 10,000 points has
- * 20,000 topics, and "2,000 more" would hide most of them. 50,000 names is a few megabytes, and only on such a site.
+ * Topics whose latest message is kept for the page, and how much of each payload: bounded memory on a Pi. 20,000 is a
+ * site of 10,000 points (a value and a `$meta` each), some 3 MB of value and `$meta` messages; the page asks for the
+ * rows it shows (`MessagesPage.ts`), so the count costs no poll.
  */
+const MAX_TOPICS = 20_000
+/** The most topics counted as not kept, by name so each counts once: a few megabytes, and only on such a site. */
 const MAX_DROPPED_TOPICS = 50_000
 const MAX_PAYLOAD = 2_000
 /**
@@ -200,6 +202,8 @@ export const makeStatusState = (
   monotonicMs: () => number = () => performance.now()
 ): StatusState => {
   const prefix = `${config.site}/${config.building}/`
+  /** The gateway's own topics (its health): kept past `MAX_TOPICS`, a few at most, so a full site still shows them. */
+  const ownTopics = `${prefix}$gateway/`
   // The last payload per point, decoded only when someone asks for a snapshot: publishing stays cheap.
   const payloads = new Map<string, string>()
   // The last read per device/point: one entry per configured point, so bounded by the config.
@@ -209,6 +213,9 @@ export const makeStatusState = (
     { payload: string; retained: boolean; at: number; count: number; delivered: number; notSent: number; lost: number }
   >()
   const droppedTopics = new Set<string>()
+  /** The kept topics in order, sorted again only when one comes or goes: a poll of 20,000 topics sorts nothing. */
+  let sorted: ReadonlyArray<string> | undefined
+  const sortedTopics = () => (sorted ??= [...latest.keys()].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
   /** Per kept topic, the messages of each of the last 60 minutes (MessageWindow.ts). */
   const perMinute = makeMessageMinutes(MESSAGE_WINDOW_MINUTES)
   /** Per kept topic, its last messages (MessageHistory.ts). */
@@ -230,7 +237,7 @@ export const makeStatusState = (
       if (!topic.startsWith(prefix) || topic.length > MAX_TOPIC_LENGTH) return
       // An empty retained message clears the topic at the broker (StaleMeta.ts): the page forgets it too.
       if (message.retained && payload === "") {
-        latest.delete(topic)
+        if (latest.delete(topic)) sorted = undefined
         perMinute.remove(topic)
         history.remove(topic)
         return
@@ -243,9 +250,10 @@ export const makeStatusState = (
         previous.count++
         perMinute.published(topic, monotonicMs())
         history.record(topic, payload, message.at, monotonicMs())
-      } else if (latest.size < MAX_TOPICS) {
+      } else if (latest.size < MAX_TOPICS || topic.startsWith(ownTopics)) {
         // Kept now (a cleared topic made room): no longer counted among those not kept.
         droppedTopics.delete(topic)
+        sorted = undefined
         latest.set(topic, {
           payload,
           retained: message.retained,
@@ -420,19 +428,24 @@ export const makeStatusState = (
         return { readings }
       }),
     messages: Effect.sync(() => ({
-      messages: [...latest.entries()]
-        .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([topic, message]) => ({
-          topic,
-          payload: message.payload.slice(0, MAX_PAYLOAD),
-          truncated: message.payload.length > MAX_PAYLOAD,
-          retained: message.retained,
-          at: message.at,
-          count: message.count,
-          delivered: message.delivered,
-          notSent: message.notSent,
-          lost: message.lost
-        })),
+      messages: sortedTopics().flatMap((topic) => {
+        const message = latest.get(topic)
+        return message === undefined
+          ? []
+          : [
+              {
+                topic,
+                payload: message.payload.slice(0, MAX_PAYLOAD),
+                truncated: message.payload.length > MAX_PAYLOAD,
+                retained: message.retained,
+                at: message.at,
+                count: message.count,
+                delivered: message.delivered,
+                notSent: message.notSent,
+                lost: message.lost
+              }
+            ]
+      }),
       droppedTopics: droppedTopics.size
     })),
     messagesWindow: (windowStart) =>
@@ -442,26 +455,25 @@ export const makeStatusState = (
         const minutes = Math.floor(Math.max(0, now - windowStart) / 60_000) + 1
         const window = perMinute.window(minutes, nowMono)
         return {
-          messages: [...window.counts.entries()]
-            .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-            .flatMap(([topic, counted]) => {
-              const message = latest.get(topic)
-              return message === undefined
-                ? []
-                : [
-                    {
-                      topic,
-                      payload: message.payload.slice(0, MAX_PAYLOAD),
-                      truncated: message.payload.length > MAX_PAYLOAD,
-                      retained: message.retained,
-                      at: message.at,
-                      count: counted.published,
-                      delivered: counted.delivered,
-                      notSent: counted.notSent,
-                      lost: counted.lost
-                    }
-                  ]
-            }),
+          messages: sortedTopics().flatMap((topic) => {
+            const counted = window.counts.get(topic)
+            const message = latest.get(topic)
+            return message === undefined || counted === undefined
+              ? []
+              : [
+                  {
+                    topic,
+                    payload: message.payload.slice(0, MAX_PAYLOAD),
+                    truncated: message.payload.length > MAX_PAYLOAD,
+                    retained: message.retained,
+                    at: message.at,
+                    count: counted.published,
+                    delivered: counted.delivered,
+                    notSent: counted.notSent,
+                    lost: counted.lost
+                  }
+                ]
+          }),
           droppedTopics: droppedTopics.size,
           window: { from: now - (nowMono - window.fromMs), to: now }
         }
@@ -594,8 +606,10 @@ export const serveStatus = (
             .handle("status", ({ query }) => state.snapshot(query.points, query.alarms))
             .handle("values", ({ query }) => state.values(query.points))
             .handle("events", ({ query }) => events.log(query))
-            .handle("messages", () => state.messages)
-            .handle("messagesWindow", ({ query }) => state.messagesWindow(query.since))
+            .handle("messages", ({ query }) => Effect.map(state.messages, (answer) => messagesPage(answer, query)))
+            .handle("messagesWindow", ({ query }) =>
+              Effect.map(state.messagesWindow(query.since), (answer) => messagesPage(answer, query))
+            )
             .handle("topicMessages", ({ query }) => state.topicMessages(query.topic, query.since))
             .handle("points", () => state.points)
             .handle("config", () => state.config)
