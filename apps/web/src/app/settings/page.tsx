@@ -37,7 +37,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { type DeviceDraft, type EditableProtocol, isEditableProtocol } from "@/lib/device-editor"
+import { isEditableProtocol } from "@/lib/device-editor"
+import { type DevicePanel, panelFromLink, panelTitle } from "@/lib/device-panel"
 import { type EditCard, isEditCard } from "@/lib/editor"
 import { guideStarted } from "@/lib/first-run"
 import { fetchEditStatus } from "@/lib/editor-api"
@@ -189,6 +190,9 @@ const cardElementId = (key: string) => `settings-${key}`
 /** The element the Devices dialog shows its form in, to focus its first field. */
 const DEVICE_FORM_ID = "settings-device-form"
 
+/** The Devices card's heading: the focus goes there after a save, when the button that opened the form may be gone. */
+const DEVICES_HEADING_ID = "settings-devices-heading"
+
 /** The first field a person types into, in `element`. */
 const firstField = (element: HTMLElement) =>
   element.querySelector<HTMLElement>(
@@ -217,38 +221,6 @@ const useReveal = () => {
     }
   }, [target])
   return (id: string) => setTarget({ id, at: Date.now() })
-}
-
-/** The Devices card's form, shown in a dialog over the page. */
-type DevicePanel =
-  | {
-      readonly _tag: "device"
-      readonly id: string | undefined
-      readonly protocol: EditableProtocol
-      /** A discovered device's fields, for a new one. */
-      readonly initial?: DeviceDraft
-    }
-  | { readonly _tag: "discover" }
-  | { readonly _tag: "upload" }
-
-/** The panel a link asks for (`?add=modbus-tcp`, `?edit=meter`, `?upload=1`). */
-const panelFromLink = (search: string): DevicePanel | undefined => {
-  const params = new URLSearchParams(search)
-  const add = params.get("add")
-  if (isEditableProtocol(add)) return { _tag: "device", id: undefined, protocol: add }
-  const editId = params.get("edit")
-  if (editId !== null && editId !== "") return { _tag: "device", id: editId, protocol: "modbus-tcp" }
-  if (params.get("upload") !== null) return { _tag: "upload" }
-  if (params.get("find") !== null) return { _tag: "discover" }
-  return undefined
-}
-
-/** The Devices dialog's title: what the form adds, edits or finds. */
-const panelTitle = (panel: DevicePanel) => {
-  if (panel._tag === "upload") return "Upload a points list"
-  if (panel._tag === "discover") return "Find BACnet devices"
-  if (panel.id !== undefined) return `Edit ${panel.id}`
-  return panel.protocol === "bacnet-ip" ? "Add BACnet device" : "Add Modbus device"
 }
 
 /** A save's result on its card: shown until it is dismissed or the next edit starts. */
@@ -334,6 +306,8 @@ const SettingsPage = () => {
   const panelOpener = useRef<HTMLElement | null>(null)
   /** A Devices form saves: its dialog does not close until the save is done. */
   const [panelBusy, setPanelBusy] = useState(false)
+  /** A Devices form holds what a close would lose: Esc or ✕ asks first. */
+  const [panelDirty, setPanelDirty] = useState(false)
 
   // A link's panel, once the page knows it may edit and shows the Devices card.
   const linked = useRef(false)
@@ -379,16 +353,28 @@ const SettingsPage = () => {
   /** The cards before the ones for blocks the config leaves out, numbered on from these for the skeleton. */
   const shownCards = sections.filter((section) => !hidden.has(section.key)).length
   const canEdit = edit?.enabled === true
-  /** The Devices dialog closed: the focus goes back to what opened it, the page behind stays as it was. */
-  const closePanel = () => {
+  /**
+   * The Devices dialog closed: the focus goes back to what opened it, the page behind stays as it was. After a save,
+   * a device's Edit may be gone (removed, renamed) by the time the list is read again, so the focus goes to the
+   * Devices heading instead; opened from a link, the heading is scrolled to, so its saved note shows.
+   */
+  const closePanel = (afterSave = false) => {
     setPanel(undefined)
     setPanelBusy(false)
-    const back = panelOpener.current?.isConnected === true ? panelOpener.current : null
+    setPanelDirty(false)
+    const opened = panelOpener.current?.isConnected === true ? panelOpener.current : null
     panelOpener.current = null
-    requestAnimationFrame(() => back?.focus({ preventScroll: true }))
+    const back =
+      afterSave && (opened === null || opened.closest("tr") !== null)
+        ? document.getElementById(DEVICES_HEADING_ID)
+        : opened
+    requestAnimationFrame(() => {
+      back?.focus({ preventScroll: true })
+      if (afterSave && opened === null) back?.scrollIntoView({ block: "start" })
+    })
   }
   const panelDone = (message: string | undefined) => {
-    closePanel()
+    closePanel(message !== undefined)
     if (message === undefined) return
     setSaved({ card: "devices", message })
     setReload((count) => count + 1)
@@ -508,7 +494,9 @@ const SettingsPage = () => {
       </div>
       <Card className="scroll-mt-4 gap-0 py-0" data-skeleton="devices" id={cardElementId("devices")}>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4">
-          <h2 className="leading-none font-semibold">Devices</h2>
+          <h2 className="scroll-mt-4 leading-none font-semibold outline-none" id={DEVICES_HEADING_ID} tabIndex={-1}>
+            Devices
+          </h2>
           {canEdit ? (
             <div className="flex flex-wrap gap-2 sm:-my-2">
               <Button
@@ -622,21 +610,23 @@ const SettingsPage = () => {
           closeOnBackdrop={false}
           morph={false}
           onClose={() => {
-            if (!panelBusy) closePanel()
+            if (panelBusy) return
+            if (panelDirty && !window.confirm("Close this form? What you changed in it is not saved.")) return
+            closePanel()
           }}
           title={panelTitle(panel)}
           wide
         >
           <div id={DEVICE_FORM_ID}>
             {panel._tag === "upload" ? (
-              <ImportPanel edit={edit} onBusy={setPanelBusy} onDone={panelDone} />
+              <ImportPanel edit={edit} onBusy={setPanelBusy} onDirty={setPanelDirty} onDone={panelDone} />
             ) : panel._tag === "discover" ? (
               <DiscoverPanel
                 onPicked={(initial) => {
                   setPanel({ _tag: "device", id: undefined, protocol: "bacnet-ip", initial })
                   reveal(DEVICE_FORM_ID)
                 }}
-                onCancel={closePanel}
+                onCancel={() => closePanel()}
                 onBacnetSettings={() => openCard("bacnet")}
               />
             ) : (
@@ -647,6 +637,7 @@ const SettingsPage = () => {
                 protocol={panel.protocol}
                 initial={panel.initial}
                 onBusy={setPanelBusy}
+                onDirty={setPanelDirty}
                 onDone={panelDone}
               />
             )}

@@ -26,6 +26,7 @@ import {
   forTest,
   isBoolean,
   isChosenField,
+  deviceJson,
   isDeviceChanged,
   newDevice,
   newPoint,
@@ -648,7 +649,8 @@ export const DeviceEditor = ({
   protocol,
   initial,
   onDone,
-  onBusy
+  onBusy,
+  onDirty
 }: {
   readonly edit: EditStatus
   /** The device to edit; a new one when undefined. */
@@ -661,6 +663,8 @@ export const DeviceEditor = ({
   readonly onDone: (saved: string | undefined) => void
   /** Whether a save runs, so the dialog around the form stays open until it is done. */
   readonly onBusy?: ((busy: boolean) => void) | undefined
+  /** Whether the form holds what a close would lose: a change, or a discovered device's picks. */
+  readonly onDirty?: ((dirty: boolean) => void) | undefined
 }) => {
   const [form, setForm] = useState<Form>({ _tag: "loading" })
   /** The latest check, and the candidate it was about: issues of an older candidate are not shown. */
@@ -672,6 +676,10 @@ export const DeviceEditor = ({
   const savingNow = saving._tag === "saving"
   // Before the early returns below: a hook runs on every render.
   useEffect(() => onBusy?.(savingNow), [savingNow, onBusy])
+  /** The device as the form opened with it, to tell a change from none (a new device's defaults are none). */
+  const [startJson, setStartJson] = useState<string | undefined>(undefined)
+  const dirty = form._tag === "ready" && (initial !== undefined || JSON.stringify(deviceJson(form.draft)) !== startJson)
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   const [deviceTest, setDeviceTest] = useState<TestState | undefined>(undefined)
   const [pointTests, setPointTests] = useState<Readonly<Record<string, TestState>>>({})
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -702,6 +710,7 @@ export const DeviceEditor = ({
           _tag: "unreadable",
           message: `${deviceId} is a simulated device: edit it in the config file.`
         })
+      setStartJson(JSON.stringify(deviceJson(draft)))
       setForm({
         _tag: "ready",
         text: result.success.text,
