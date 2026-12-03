@@ -524,14 +524,15 @@ describe("status", () => {
   it.effect("bounds what it keeps: 2,000 topics, and 2,000 characters of each payload", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
-      for (let index = 0; index < 2_005; index++) {
+      // A site of 10,000 points has 20,000 topics: those not kept are each counted, past 2,000 too.
+      for (let index = 0; index < 20_000; index++) {
         state.recordPublish(`s/b/meter/p${index}`, "x".repeat(index === 0 ? 2_500 : 1), { retained: false, at: index })
       }
       // A topic already kept is still updated once the cap is reached.
       state.recordPublish("s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
       const { messages, droppedTopics } = yield* state.messages
       expect(messages).toHaveLength(2_000)
-      expect(droppedTopics).toBe(5)
+      expect(droppedTopics).toBe(18_000)
       const first = messages.find((message) => message.topic === "s/b/meter/p0")
       expect(first?.payload).toHaveLength(2_000)
       expect(first?.truncated).toBe(true)

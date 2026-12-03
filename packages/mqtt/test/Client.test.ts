@@ -297,6 +297,29 @@ describe("MQTT client over TCP", () => {
   )
 
   it.live(
+    "sends thousands of publishes queued at once without one deep call stack",
+    () =>
+      Effect.gen(function* () {
+        // A site of thousands of points publishes a value and a $meta each at the first connect: each publish waits
+        // for the one before, and a turn passed synchronously ran the next publish inside it, until the stack broke.
+        const { port, control } = yield* startBroker()
+        const client = yield* clientOn(port, { publishTimeout: "20 seconds" })
+        const count = 20_000
+        yield* Effect.forEach(
+          Array.from({ length: count }, (_, index) => index),
+          (index) => client.publish(`s/b/d/p-${index}`, String(index), { qos: 0 }),
+          { concurrency: "unbounded", discard: true }
+        )
+        yield* eventually(
+          Effect.sync(() => control.messages.length === count),
+          10_000
+        )
+        expect(control.messages.at(-1)?.payload).toBe(String(count - 1))
+      }),
+    30_000
+  )
+
+  it.live(
     "drops a broker that stops answering pings (which publishes the will), then reconnects",
     () =>
       Effect.gen(function* () {
