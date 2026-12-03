@@ -5,9 +5,10 @@
  */
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { brotliCompressSync, constants, gzipSync } from "node:zlib"
 
-const root = new URL("../out/_next/static", import.meta.url).pathname
+const root = fileURLToPath(new URL("../out/_next/static", import.meta.url))
 const MIN_BYTES = 1024
 const compressible = /\.(js|css|svg|json|map)$/
 

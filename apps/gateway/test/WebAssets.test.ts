@@ -1,12 +1,12 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, FileSystem, Layer } from "effect"
+import { Effect, Fiber, FileSystem, Layer, Schedule } from "effect"
 import { HttpRouter } from "effect/http"
 import { createServer as createHttpServer, get as httpGet } from "node:http"
 import { createServer } from "node:net"
 import { brotliCompressSync, gzipSync } from "node:zlib"
-import { acceptedEncodings, IMMUTABLE, REVALIDATE, webAssets } from "../src/WebAssets.ts"
+import { acceptedEncodings, IMMUTABLE, matchesEtag, REVALIDATE, webAssets } from "../src/WebAssets.ts"
 
 const freePort = Effect.promise(
   () =>
@@ -25,6 +25,17 @@ describe("acceptedEncodings", () => {
     expect(acceptedEncodings("gzip;q=1.0, br;q=0")).toEqual(["gzip"])
     expect(acceptedEncodings("identity")).toEqual([])
     expect(acceptedEncodings(undefined)).toEqual([])
+    expect(acceptedEncodings("*")).toEqual(["br", "gzip"])
+    expect(acceptedEncodings("*, br;q=0")).toEqual(["gzip"])
+  })
+})
+
+describe("matchesEtag", () => {
+  it("matches a weak or strong tag in a list, or any for *", () => {
+    expect(matchesEtag('"a", W/"b"', '"b"')).toBe(true)
+    expect(matchesEtag("*", '"x"')).toBe(true)
+    expect(matchesEtag('"a"', '"b"')).toBe(false)
+    expect(matchesEtag(undefined, '"b"')).toBe(false)
   })
 })
 
@@ -46,11 +57,10 @@ describe("webAssets", () => {
           Layer.provide(NodeHttpServer.layer(() => createHttpServer(), { port, host: "127.0.0.1" }))
         )
       ).pipe(Effect.forkScoped)
-      yield* Effect.sleep("200 millis")
-      const get = (path: string, encoding: string) =>
+      const get = (path: string, encoding: string, extra: Record<string, string> = {}) =>
         Effect.promise(() =>
           fetch(`http://127.0.0.1:${port}${path}`, {
-            headers: { "Accept-Encoding": encoding, Accept: "text/html,*/*" }
+            headers: { "Accept-Encoding": encoding, Accept: "text/html,*/*", ...extra }
           }).then(async (response) => ({
             status: response.status,
             headers: response.headers,
@@ -58,6 +68,10 @@ describe("webAssets", () => {
           }))
         )
 
+      // The server is up once it answers; a slow machine takes longer than any fixed wait.
+      yield* Effect.tryPromise(() => fetch(`http://127.0.0.1:${port}/`)).pipe(
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 100 })
+      )
       const br = yield* get("/_next/static/chunks/a.js", "gzip, br")
       expect(br.headers.get("content-encoding")).toBe("br")
       expect(br.headers.get("content-type")).toBe("text/javascript; charset=utf-8")
@@ -74,6 +88,15 @@ describe("webAssets", () => {
       const plain = yield* get("/_next/static/chunks/plain.js", "br")
       expect([plain.headers.get("content-encoding"), plain.body]).toEqual([null, "1"])
       expect((yield* get("/_next/static/chunks/missing.js", "br")).status).toBe(404)
+      // A folder is no file: a 404, not a response cut off while it is read.
+      expect((yield* get("/_next/static/chunks", "br")).status).toBe(404)
+      expect((yield* get("/_next/static/chunks/", "identity")).status).toBe(404)
+      // A browser that has it (a hard reload revalidates even an immutable file): 304, nothing sent again.
+      const etag = br.headers.get("etag") ?? ""
+      expect(etag).not.toBe("")
+      const again = yield* get("/_next/static/chunks/a.js", "gzip, br", { "If-None-Match": etag })
+      expect([again.status, again.body, again.headers.get("cache-control")]).toEqual([304, "", IMMUTABLE])
+      expect((yield* get("/_next/static/chunks/a.js", "gzip, br", { "If-None-Match": '"other"' })).status).toBe(200)
       // A path sent as it is (fetch would resolve the dots first): nothing outside the scripts' folder.
       const raw = (path: string) =>
         Effect.promise(
