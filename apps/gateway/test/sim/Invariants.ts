@@ -204,7 +204,21 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   if (outOfOrder > 0) violations.push(`${outOfOrder} value(s) arrived before older ones, first: ${firstOutOfOrder}`)
 
   // 3. Duplicates only from messages in flight when a connection broke.
-  const duplicates = [...delivered.values()].reduce((sum, count) => sum + count - 1, 0)
+  // A wall clock stepped back makes the gateway stamp new readings with times it already used, so an
+  // unchanged value (a heartbeat of a slow point) can repeat a whole payload, `ts` included, without any
+  // resend: the payload is the key here. A repeat that arrives after a backward step, having first arrived
+  // before it, is such a reading and not a duplicate. (Cost: a real resend across a backward step goes unseen.)
+  const backSteps = run.faults
+    .filter((fault) => fault.kind === "clock-step" && (fault.stepMs ?? 0) < 0)
+    .map((f) => f.at)
+  const firstAt = new Map<string, number>()
+  let duplicates = 0
+  for (const message of values) {
+    const key = keyOf(message)
+    const first = firstAt.get(key)
+    if (first === undefined) firstAt.set(key, message.at)
+    else if (!backSteps.some((at) => first <= at && at <= message.at)) duplicates++
+  }
   const breaks = run.faults.filter((fault) => reconnectingFaults.has(fault.kind)).length
   // A restart during a full disk is the exception: the broker's acknowledgements of the rows delivered
   // meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were done. A restart
