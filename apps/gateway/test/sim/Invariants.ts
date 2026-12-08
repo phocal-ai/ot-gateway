@@ -204,7 +204,15 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   if (outOfOrder > 0) violations.push(`${outOfOrder} value(s) arrived before older ones, first: ${firstOutOfOrder}`)
 
   // 3. Duplicates only from messages in flight when a connection broke.
-  const duplicates = [...delivered.values()].reduce((sum, count) => sum + count - 1, 0)
+  // Reads are on wall-clock ticks (`Tick.ts`), so after a clock step backwards the gateway accepts the same `ts`
+  // with the same value again: a message the gateway accepted twice is not a resend when it arrives twice. Only
+  // deliveries beyond the accepted count of their key are duplicates.
+  const acceptedCount = new Map<string, number>()
+  for (const message of run.accepted) acceptedCount.set(keyOf(message), (acceptedCount.get(keyOf(message)) ?? 0) + 1)
+  const duplicates = [...delivered.entries()].reduce(
+    (sum, [key, count]) => sum + Math.max(0, count - Math.max(1, acceptedCount.get(key) ?? 1)),
+    0
+  )
   const breaks = run.faults.filter((fault) => reconnectingFaults.has(fault.kind)).length
   // A restart during a full disk is the exception: the broker's acknowledgements of the rows delivered
   // meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were done. A restart
