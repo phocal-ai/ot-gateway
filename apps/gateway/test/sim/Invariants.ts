@@ -186,12 +186,20 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
     if (!order.has(message.payload)) order.set(message.payload, order.size)
     acceptedOrder.set(message.topic, order)
   }
+  // A wall clock stepped back can make the gateway accept the same topic and payload twice (see check 3), which
+  // leaves a key with no single place in the order; those keys are skipped.
+  const repeated = new Set<string>()
+  const acceptedOnce = new Set<string>()
+  for (const message of run.accepted) {
+    if (acceptedOnce.has(keyOf(message))) repeated.add(keyOf(message))
+    acceptedOnce.add(keyOf(message))
+  }
   const seen = new Set<string>()
   const lastIndex = new Map<string, number>()
   let outOfOrder = 0
   let firstOutOfOrder = ""
   for (const message of values) {
-    if (seen.has(keyOf(message)) || bypassed.has(keyOf(message))) continue
+    if (seen.has(keyOf(message)) || bypassed.has(keyOf(message)) || repeated.has(keyOf(message))) continue
     seen.add(keyOf(message))
     const index = acceptedOrder.get(message.topic)?.get(message.payload)
     if (index === undefined) continue
@@ -204,7 +212,15 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   if (outOfOrder > 0) violations.push(`${outOfOrder} value(s) arrived before older ones, first: ${firstOutOfOrder}`)
 
   // 3. Duplicates only from messages in flight when a connection broke.
-  const duplicates = [...delivered.values()].reduce((sum, count) => sum + count - 1, 0)
+  // A wall clock stepped back makes the gateway stamp a later read of an unchanged value (every read of a
+  // point without a deadband is published) with a `ts` it already used, so the same topic and payload is
+  // accepted more than once. Each acceptance may be delivered once; only deliveries beyond that are duplicates.
+  const acceptedCount = new Map<string, number>()
+  for (const message of run.accepted) acceptedCount.set(keyOf(message), (acceptedCount.get(keyOf(message)) ?? 0) + 1)
+  const duplicates = [...delivered].reduce(
+    (sum, [key, count]) => sum + Math.max(0, count - Math.max(1, acceptedCount.get(key) ?? 1)),
+    0
+  )
   const breaks = run.faults.filter((fault) => reconnectingFaults.has(fault.kind)).length
   // A restart during a full disk is the exception: the broker's acknowledgements of the rows delivered
   // meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were done. A restart
