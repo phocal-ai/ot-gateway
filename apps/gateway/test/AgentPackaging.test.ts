@@ -101,6 +101,19 @@ describe("the agent packages", () => {
     expect(skill).toContain('"protocols"')
     expect(skill).toContain("ot-gateway-run.json")
     expect(read(".claude/skills/setup/SKILL.md")).toContain("`demoRoom`")
+    // The simulator's port without root, a pid only once it is the gateway, nothing stopped with nothing to add.
+    expect(skill).toContain("`--port 1502`")
+    expect(skill).toContain("`ps` shows that process is `ot-gateway run` (never `pkill -f`")
+    expect(skill).toContain("from 0.25.0, is BACnet")
+    expect(skill).toContain("Nothing left")
+  })
+
+  it("CLAUDE.md and the plugin's README say which plugin skills hold steps: only the demo's", () => {
+    for (const path of ["CLAUDE.md", "plugins/ot-gateway/README.md"]) {
+      const text = read(path)
+      expect(text).toContain("demo-only steps")
+      expect(text).not.toContain("the only plugin skill with steps of its own")
+    }
   })
 
   it("the plugin's teardown-demo skill stops the gateway with the server's tools before it removes a file", () => {
