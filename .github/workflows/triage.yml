@@ -11,7 +11,7 @@ name: Triage
 # workflow_dispatch, never a pull request run, whose code and logs may come from
 # a fork. A manual run takes the run ID and checks the same conditions.
 #
-# Two jobs, so the agent never holds a write token:
+# The agent never holds a write token; the jobs after it do the writing:
 # - diagnose: a read-only token in the steps that collect the run, the logs and
 #   the artifacts, none in the agent's step. The agent runs code only through
 #   .github/scripts/routine-run.sh, as a sandbox user without the Claude token
@@ -21,6 +21,9 @@ name: Triage
 #   .claude/, repos/ or packaging/install.sh (.github/scripts/routine-diff-check.sh),
 #   pushes fix/ci-triage-<run id> and opens the pull request, or opens or comments
 #   on the issue. Tests for the scripts: scripts/test-routines.sh.
+# - problems: posts what the agent reported about a broken task or environment
+#   (.github/scripts/routine-problem.sh) on the `routine-problems` issue, also
+#   after a failed run (.github/scripts/routine-problems-post.sh).
 #
 # A fix is pushed and opened with ROUTINE_TOKEN, a fine-grained token limited to
 # this repository (Contents and Pull requests: read and write), so its pull
@@ -72,6 +75,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      agent: ${{ steps.agent.outcome }}
       outcome: ${{ steps.agent.outputs.outcome }}
       test: ${{ steps.agent.outputs.test }}
       run: ${{ steps.run.outputs.run }}
@@ -162,6 +166,8 @@ jobs:
           oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude-code-version: ${{ env.CLAUDE_CODE_VERSION }}
           model: ${{ env.CLAUDE_MODEL }}
+          # The job's 60 minutes less the setup before the agent and the steps after it.
+          minutes: 45
 
   publish:
     needs: diagnose
@@ -247,3 +253,32 @@ jobs:
             [ -n "$title" ] || title="$WORKFLOW failed on dev"
             gh issue create --title "$title" --label ci-failure --body-file "$RUNNER_TEMP/body.md"
           fi
+
+  # What the agent reported about a broken task or environment (.github/scripts/routine-problem.sh),
+  # posted on the `routine-problems` issue, also when the run failed or hit its time limit.
+  problems:
+    needs: diagnose
+    # Only when the agent ran: its job uploads the reports, empty when there are none.
+    if: always() && contains(fromJSON('["success", "failure"]'), needs.diagnose.outputs.agent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: routine-triage-problems
+          path: ${{ runner.temp }}/problems
+
+      - name: Post problem reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .github/scripts/routine-problems-post.sh triage "$RUNNER_TEMP/problems/problems.md" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
