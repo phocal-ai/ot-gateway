@@ -6,7 +6,9 @@
  * Read-only, always: each unit is asked for one holding register (FC 03, register 0) and, when it refuses that
  * function or address, one input register (FC 04, register 0). Any answer, a refusal included (spec §7), shows a
  * Modbus device; exceptions 0A and 0B are a Modbus gateway saying that no device answers behind it on that unit id.
- * Nothing is ever written.
+ * A unit that answered is asked one more time, for input registers 1000-1008 (FC 04): the marker of the demo room
+ * `simulate modbus` runs (ModbusDemoRoom.ts). A refusal, a timeout or other values there only mean it is not the
+ * demo room. Nothing is ever written.
  *
  * Rate-limited: every request (and the connection it opens) waits for a slot, at most `rate` a second across the
  * whole scan, with a pause between the requests to one address, so a scan does not flood a building network or a
@@ -14,6 +16,7 @@
  *
  * Each unit found becomes a row of a draft points list: the device named by its address and unit id, and one
  * placeholder point, the register it answered with, to replace with the datasheet's registers (`probe` helps).
+ * The demo room becomes its five real rows instead, as `simulate modbus --points-list` writes them.
  */
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import type { Network } from "@ot-gateway/core"
@@ -30,6 +33,14 @@ import * as Socket from "effect/socket/Socket"
 import { toCsv } from "./Csv.ts"
 import { pointsListNext, type PointsListOptions, type PointsListWritten, writeAtomically } from "./Discover.ts"
 import { isEde } from "./Ede.ts"
+import {
+  DEMO_ROOM_MARKER_ADDRESS,
+  DEMO_ROOM_MARKER_QUANTITY,
+  demoRoomName,
+  isDemoRoomMarker,
+  MODBUS_ROOM_COLUMNS,
+  modbusRoomRows
+} from "./ModbusDemoRoom.ts"
 import { shellArgument } from "./Output.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
 import { parseEndpoint } from "./Probe.ts"
@@ -209,7 +220,12 @@ export interface FoundUnit {
   readonly value?: number
   /** The exception the device answered the holding register read with, when it refused it (spec §7). */
   readonly exceptionCode?: number
+  /** It answered the demo room's marker: its device name in the draft (`demoRoomName`). */
+  readonly demoRoom?: string
 }
+
+/** A unit as the scan finds it, before the demo rooms among the units are named. */
+type ScannedUnit = Omit<FoundUnit, "demoRoom"> & { readonly recognized?: boolean }
 
 /** An address whose port answered: the units found, and whether it is a Modbus gateway (exceptions 0A, 0B). */
 export interface ScannedHost {
@@ -249,14 +265,17 @@ export interface ModbusScanReport {
 }
 
 type UnitAnswer =
-  | { readonly _tag: "Found"; readonly unit: FoundUnit }
+  | { readonly _tag: "Found"; readonly unit: ScannedUnit }
   | { readonly _tag: "NoTarget" }
   | { readonly _tag: "Silent" }
   | { readonly _tag: "Closed" }
   | { readonly _tag: "NotModbus"; readonly message: string }
 
+/** An address as the scan finds it, before the demo rooms are named. */
+type FoundHost = Omit<ScannedHost, "units"> & { readonly units: ReadonlyArray<ScannedUnit> }
+
 type HostOutcome =
-  | { readonly _tag: "Host"; readonly host: ScannedHost }
+  | { readonly _tag: "Host"; readonly host: FoundHost }
   | { readonly _tag: "Closed" }
   | { readonly _tag: "NotModbus"; readonly notModbus: NotModbus }
 
@@ -302,11 +321,24 @@ const askUnit = (client: ModbusClient, target: ScanTarget, unitId: number, slot:
     }
   }) satisfies Effect.Effect<UnitAnswer>
 
+/**
+ * Whether a unit that answered is the demo room: one read of its marker block. Any failure, a timeout included,
+ * means it is not; the scan goes on as before.
+ */
+const isDemoRoom = (client: ModbusClient, slot: Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    yield* slot
+    const marker = yield* Effect.result(
+      client.readRegisters(FunctionCode.ReadInputRegisters, DEMO_ROOM_MARKER_ADDRESS, DEMO_ROOM_MARKER_QUANTITY)
+    )
+    return Result.isSuccess(marker) && isDemoRoomMarker(marker.success)
+  })
+
 /** The unit ids to ask next: the named ones in turn, or 1 then 255 and 0 until one answers. */
 const unitOrder = (unitIds: ReadonlyArray<number> | undefined) => unitIds ?? AUTO_UNIT_IDS
 
 /** Whether every unit found answered alike, as a device that ignores the unit id does. */
-const answersAlike = (units: ReadonlyArray<FoundUnit>) => {
+const answersAlike = (units: ReadonlyArray<ScannedUnit>) => {
   const [first] = units
   return units.every(
     (unit) => unit.table === first?.table && unit.value === first?.value && unit.exceptionCode === first?.exceptionCode
@@ -315,7 +347,7 @@ const answersAlike = (units: ReadonlyArray<FoundUnit>) => {
 
 /** What one address has answered so far, kept outside its deadline so a timeout keeps what was found. */
 interface HostProgress {
-  readonly units: Array<FoundUnit>
+  readonly units: Array<ScannedUnit>
   readonly silent: Array<number>
   gateway: boolean
   /** The TCP connection opened. */
@@ -327,7 +359,7 @@ interface HostProgress {
 /** What an address answered, as the report keeps it. */
 const hostOf = (target: ScanTarget, progress: HostProgress, flags: { dropped?: boolean; timedOut?: boolean } = {}) => {
   const { units, silent, gateway } = progress
-  const host: ScannedHost = {
+  const host: FoundHost = {
     ...target,
     units,
     gateway,
@@ -363,7 +395,8 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
   })
   const auto = request.unitIds === undefined
   for (const unitId of unitOrder(request.unitIds)) {
-    const answer: UnitAnswer = yield* askUnit(link.unit(unitId), target, unitId, slot)
+    const client = link.unit(unitId)
+    const answer: UnitAnswer = yield* askUnit(client, target, unitId, slot)
     if (answer._tag === "NotModbus") {
       // On the first exchange it is not Modbus; after answers, a reply that does not match (a device that answers
       // every unit id as its own) is that unit not answering.
@@ -383,7 +416,8 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
     if (answer._tag === "Silent") progress.silent.push(unitId)
     if (answer._tag === "NoTarget") progress.gateway = true
     if (answer._tag === "Found") {
-      progress.units.push(answer.unit)
+      const recognized = yield* isDemoRoom(client, slot)
+      progress.units.push(recognized ? { ...answer.unit, recognized } : answer.unit)
       if (auto) break
     }
     // A gateway answers for unit 1: 255 and 0 are not where its devices are.
@@ -394,10 +428,11 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
 
 /**
  * The longest one address may take: each request's slot is the scan's to give, so only the connection and the
- * answers count, two requests per unit id at most, with the gap between them.
+ * answers count, three requests per unit id at most (holding, input, the demo room's marker), with the gap between
+ * them.
  */
 const hostDeadline = (request: ModbusScanRequest, options: ModbusScanOptions) => {
-  const asks = unitOrder(request.unitIds).length * 2
+  const asks = unitOrder(request.unitIds).length * 3
   const perAsk = Duration.sum(
     Duration.fromInputUnsafe(options.requestTimeout ?? "1 second"),
     Duration.fromInputUnsafe(REQUEST_GAP)
@@ -444,6 +479,21 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
     },
     { concurrency: CONCURRENCY }
   )
+  // The demo rooms are named in address order: the first as simulate modbus --points-list names it, the others by
+  // their address, so two never share an id.
+  let rooms = 0
+  const hosts: ReadonlyArray<ScannedHost> = outcomes.flatMap((outcome) =>
+    outcome._tag === "Host"
+      ? [
+          {
+            ...outcome.host,
+            units: outcome.host.units.map(({ recognized, ...unit }): FoundUnit =>
+              recognized === true ? { ...unit, demoRoom: demoRoomName(rooms++, endpointText(unit)) } : unit
+            )
+          }
+        ]
+      : []
+  )
   const ports = new Set(request.targets.map((target) => target.port))
   const report: ModbusScanReport = {
     range: request.range,
@@ -452,7 +502,7 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
     unitIds: request.unitIds ?? "auto",
     rate,
     scanned: request.targets.length,
-    hosts: outcomes.flatMap((outcome) => (outcome._tag === "Host" ? [outcome.host] : [])),
+    hosts,
     notModbus: outcomes.flatMap((outcome) => (outcome._tag === "NotModbus" ? [outcome.notModbus] : []))
   }
   return report
@@ -472,31 +522,49 @@ const pointName = (unit: FoundUnit) =>
 /** The points list columns a Modbus draft fills (PointsSchema.ts), in the schema's order. */
 export const modbusDraftColumns = ["device", "point", "host", "port", "unit_id", "register", "table", "type"] as const
 
-/** One row per unit found; a unit that refused both reads has no register yet, to fill in from its datasheet. */
-export const modbusDraftRows = (units: ReadonlyArray<FoundUnit>) =>
-  units.map((unit) => [
-    deviceName(unit),
-    pointName(unit),
-    unit.host,
-    String(unit.port),
-    String(unit.unitId),
-    unit.table === undefined ? "" : "0",
-    unit.table ?? "",
-    unit.table === undefined ? "" : "uint16"
-  ])
+/**
+ * A unit's rows by column: the demo room's five points, or one placeholder point; a unit that refused both reads has
+ * no register yet, to fill in from its datasheet.
+ */
+const unitRecords = (unit: FoundUnit): ReadonlyArray<Readonly<Record<string, string>>> =>
+  unit.demoRoom === undefined
+    ? [
+        {
+          device: deviceName(unit),
+          point: pointName(unit),
+          host: unit.host,
+          port: String(unit.port),
+          unit_id: String(unit.unitId),
+          register: unit.table === undefined ? "" : "0",
+          table: unit.table ?? "",
+          type: unit.table === undefined ? "" : "uint16"
+        }
+      ]
+    : modbusRoomRows(unit.demoRoom, unit.host, unit.port, unit.unitId).map((row) =>
+        Object.fromEntries(MODBUS_ROOM_COLUMNS.map((column, index) => [column, row[index] ?? ""]))
+      )
+
+/** The columns of the draft of `units`: the demo room's add its units and publishing. */
+export const modbusDraftColumnsOf = (units: ReadonlyArray<FoundUnit>): ReadonlyArray<string> =>
+  units.some((unit) => unit.demoRoom !== undefined) ? MODBUS_ROOM_COLUMNS : modbusDraftColumns
+
+/** The draft's rows, in `columns`: one per unit found, five for a demo room. */
+export const modbusDraftRows = (
+  units: ReadonlyArray<FoundUnit>,
+  columns: ReadonlyArray<string> = modbusDraftColumnsOf(units)
+) => units.flatMap(unitRecords).map((record) => columns.map((column) => record[column] ?? ""))
 
 /** The draft as a points list. */
-export const modbusDraftPointsList = (units: ReadonlyArray<FoundUnit>) =>
-  toCsv([modbusDraftColumns, ...modbusDraftRows(units)])
-
-/** The row of a unit as `--json` gives it, in the points list's column names. */
-const rowOf = (unit: FoundUnit) => {
-  const [row = []] = modbusDraftRows([unit])
-  return Object.fromEntries(modbusDraftColumns.map((column, index) => [column, row[index] ?? ""]))
+export const modbusDraftPointsList = (units: ReadonlyArray<FoundUnit>) => {
+  const columns = modbusDraftColumnsOf(units)
+  return toCsv([columns, ...modbusDraftRows(units, columns)])
 }
 
 /** How a unit answered, in a few words. */
 const answerText = (unit: FoundUnit) => {
+  if (unit.demoRoom !== undefined) {
+    return `the demo room of simulate modbus: ${unit.demoRoom}, ${plural(unitRecords(unit).length, "point")} drafted`
+  }
   const refused = unit.exceptionCode === undefined ? "" : `holding register 0 refused (exception ${unit.exceptionCode})`
   if (unit.table === "holding") return `holding register 0 = ${unit.value}`
   if (unit.table === "input") return `${refused}, input register 0 = ${unit.value}`
@@ -585,10 +653,17 @@ export const formatScan = (report: ModbusScanReport, options: Pick<PointsListOpt
     lines.push(`  ${endpointText(each).padEnd(21)} answers, but not as Modbus TCP: ${each.message}`)
   }
   const next = scanNext(report, options)
-  if (units.length > 0) {
+  const rooms = units.filter((unit) => unit.demoRoom !== undefined).length
+  if (rooms > 0) {
     lines.push(
       "",
-      "--points-list writes each unit as a row with a placeholder point (register 0 as uint16), to replace with the datasheet's registers; ot-gateway probe <host> <register> shows how one reads."
+      `--points-list writes ${rooms === 1 ? "the demo room's" : "each demo room's"} points as they are, read-only, ready to import.`
+    )
+  }
+  if (units.length > rooms) {
+    lines.push(
+      ...(rooms > 0 ? [] : [""]),
+      `--points-list writes each ${rooms > 0 ? "other " : ""}unit as a row with a placeholder point (register 0 as uint16), to replace with the datasheet's registers; ot-gateway probe <host> <register> shows how one reads.`
     )
   }
   if (next !== undefined) lines.push(`next: ${next}`)
@@ -613,7 +688,10 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
       table: unit.table ?? null,
       value: unit.value ?? null,
       exceptionCode: unit.exceptionCode ?? null,
-      row: rowOf(unit)
+      demoRoom: unit.demoRoom ?? null,
+      // Every row of the unit's draft, keyed by column, as the import tool's rows take them; row is the first.
+      rows: unitRecords(unit),
+      row: unitRecords(unit)[0] ?? null
     })),
     hosts: report.hosts.map((host) => ({
       endpoint: endpointText(host),
@@ -680,13 +758,17 @@ export const scanToPointsList = Effect.fn("scanToPointsList")(function* (
   }
   const units = foundUnits(report)
   if (units.length === 0) return yield* nothingFound(report, options)
-  const rows = modbusDraftRows(units)
+  const columns = modbusDraftColumnsOf(units)
+  const rows = modbusDraftRows(units, columns)
   const next = pointsListNext(path, options)
   const unnamed = units.filter((unit) => unit.table === undefined).length
+  const placeholders = units.filter((unit) => unit.demoRoom === undefined).length
   const fill =
     unnamed > 0
       ? `fill in the register, table and type of the ${plural(unnamed, "row")} without one, from the datasheet`
-      : "replace each placeholder point with the datasheet's registers"
+      : placeholders > 0
+        ? "replace each placeholder point with the datasheet's registers"
+        : "check it"
   if (existing === undefined) {
     yield* writeAtomically(path, modbusDraftPointsList(units))
     const written: PointsListWritten = {
@@ -698,9 +780,9 @@ export const scanToPointsList = Effect.fn("scanToPointsList")(function* (
       appended: false,
       next
     }
-    return { written, message: `wrote ${plural(rows.length, "unit")} to ${path}. ${capitalize(fill)}, then: ${next}` }
+    return { written, message: `wrote ${plural(units.length, "unit")} to ${path}. ${capitalize(fill)}, then: ${next}` }
   }
-  const merged = appendToPointsList(existing, modbusDraftColumns, rows)
+  const merged = appendToPointsList(existing, columns, rows)
   if (Result.isFailure(merged)) {
     return yield* failure("points-list-invalid", `${path}: ${merged.failure}. Nothing was written.`, "check the file")
   }
@@ -718,7 +800,7 @@ export const scanToPointsList = Effect.fn("scanToPointsList")(function* (
   return {
     written,
     message:
-      `added ${plural(added, "unit")}, skipped ${skipped} already in the list, to ${path}` +
+      `added ${plural(added, placeholders === units.length ? "unit" : "row")}, skipped ${skipped} already in the list, to ${path}` +
       (added > 0 ? `. ${capitalize(fill)}, then: ${next}` : "; it was left as it was")
   }
 })

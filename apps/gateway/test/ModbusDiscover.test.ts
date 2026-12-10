@@ -11,6 +11,8 @@ import {
   answerRead,
   appendChunks,
   decodeRequest,
+  encodeRegisterResponse,
+  FunctionCode,
   makeRegisterBank,
   makeSimulatorControl,
   type SimulatedUnits,
@@ -34,6 +36,13 @@ import {
   scanToPointsList,
   unitIdsText
 } from "../src/ModbusDiscover.ts"
+import {
+  DEMO_ROOM_MARKER_ADDRESS,
+  demoRoomMarkerRegisters,
+  isDemoRoomMarker,
+  modbusRoomPointsList
+} from "../src/ModbusDemoRoom.ts"
+import { makeModbusRoomBank } from "../src/SimulateModbus.ts"
 import { suggestedModbusRange } from "../src/Init.ts"
 import { devicesFromPointsList } from "../src/PointsList.ts"
 
@@ -301,9 +310,10 @@ describe("scanModbus", () => {
       const fiber = yield* scanModbus(scan, { network: network.host("10.0.0.1") }).pipe(Effect.forkChild)
       yield* TestClock.adjust("1100 millis")
       expect(control.requests).toBeLessThanOrEqual(2)
-      yield* TestClock.adjust("5 seconds")
+      yield* TestClock.adjust("11 seconds")
       const report = yield* Fiber.join(fiber)
-      expect(control.requests).toBe(6)
+      // Each unit's holding register 0, then the demo room's marker.
+      expect(control.requests).toBe(12)
       expect(report.rate).toBe(2)
     }).pipe(Effect.scoped)
   )
@@ -358,4 +368,129 @@ describe("init's Modbus scan", () => {
     expect(suggestedModbusRange([{ address: "10.20.3.17" }])).toBe("10.20.3.0/24")
     expect(suggestedModbusRange([])).toBe("192.168.1.0/24")
   })
+})
+
+/** A unit with holding register 0 and `registers` in the demo room's marker block. */
+const markedUnit = (registers: ReadonlyArray<number>) => {
+  const bank = holdingUnit(3)
+  registers.forEach((value, index) => bank.input.set(DEMO_ROOM_MARKER_ADDRESS + index, value))
+  return bank
+}
+
+/** A device that answers holding register 0, and the marker block as `marker` says: registers, or no answer. */
+const rawDevice = (network: MemoryNetwork, ip: string, marker: ReadonlyArray<number> | "silent") =>
+  Effect.gen(function* () {
+    const server = yield* network.listen(ip, 502)
+    yield* server
+      .run((socket) =>
+        Effect.gen(function* () {
+          const writer = yield* socket.writer
+          const { pull } = yield* socket.reader
+          let buffer: Uint8Array = new Uint8Array(0)
+          while (true) {
+            buffer = appendChunks(buffer, yield* pull)
+            let split = takeFrame(buffer)
+            while (split._tag === "Frame") {
+              buffer = split.rest
+              const decoded = yield* decodeRequest(split.frame)
+              if (decoded._tag === "Read") {
+                const read = decoded.request
+                if (read.functionCode === FunctionCode.ReadHoldingRegisters) {
+                  yield* writer.write(encodeRegisterResponse(read, [7]))
+                } else if (marker !== "silent") {
+                  yield* writer.write(encodeRegisterResponse(read, marker))
+                }
+              }
+              split = takeFrame(buffer)
+            }
+          }
+        }).pipe(Effect.scoped, Effect.ignore)
+      )
+      .pipe(Effect.forkScoped)
+  })
+
+describe("the demo room", () => {
+  it("is known by its marker and map version, of exactly the block's length", () => {
+    const marker = demoRoomMarkerRegisters()
+    expect(marker).toHaveLength(9)
+    // "ot" in the first register, high byte first.
+    expect(marker[0]).toBe(0x6f74)
+    expect(isDemoRoomMarker(marker)).toBe(true)
+    expect(isDemoRoomMarker(marker.slice(0, 8))).toBe(false)
+    expect(isDemoRoomMarker([...marker, 0])).toBe(false)
+    expect(isDemoRoomMarker([...marker.slice(0, 8), 2])).toBe(false)
+    expect(isDemoRoomMarker([])).toBe(false)
+  })
+
+  it.effect("is named and drafted with its five points; a second one by its address, the others as before", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const controls = [
+        yield* serve(network, "10.0.0.20", makeModbusRoomBank()),
+        yield* serve(network, "10.0.0.21", holdingUnit(42)),
+        yield* serve(network, "10.0.0.22", makeModbusRoomBank())
+      ]
+      const report = yield* scanned(network, request("10.0.0.20-22"))
+      expect(foundUnits(report).map((unit) => unit.demoRoom)).toEqual([
+        "Demo room Modbus",
+        undefined,
+        "Demo room Modbus 10.0.0.22:502"
+      ])
+      expect(controls.flatMap((control) => control.writes)).toEqual([])
+      const text = formatScan(report)
+      expect(text).toContain("unit 1    the demo room of simulate modbus: Demo room Modbus, 5 points drafted")
+      expect(text).toContain("--points-list writes each demo room's points as they are")
+      expect(text).toContain("--points-list writes each other unit as a row with a placeholder point")
+      const devices = yield* devicesFromPointsList(modbusDraftPointsList(foundUnits(report)))
+      expect(devices.map((device) => [device.id, device.points.length])).toEqual([
+        ["demo-room-modbus", 5],
+        ["modbus-10-0-0-21-unit-1", 1],
+        ["demo-room-modbus-10-0-0-22-502", 5]
+      ])
+      // The same device simulate modbus --points-list gives.
+      const [listed] = yield* devicesFromPointsList(modbusRoomPointsList("10.0.0.20", 502, 1))
+      expect(devices[0]).toEqual(listed)
+      // The JSON's rows are what the import tool takes.
+      const [room] = scanJson(report).devices
+      expect(room?.demoRoom).toBe("Demo room Modbus")
+      expect(room?.rows).toHaveLength(5)
+      const fromRows = yield* devicesFromPointsList(JSON.stringify(room?.rows))
+      expect(fromRows).toEqual([listed])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("is not a unit that refuses the block, answers it with other values, or of another map version", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      yield* serve(network, "10.0.0.30", holdingUnit(1))
+      yield* serve(network, "10.0.0.31", markedUnit(Array.from({ length: 9 }, () => 0x4141)))
+      yield* serve(network, "10.0.0.32", markedUnit([...demoRoomMarkerRegisters().slice(0, 8), 2]))
+      const report = yield* scanned(network, request("10.0.0.30-32"))
+      expect(foundUnits(report).map((unit) => [unit.host, unit.demoRoom])).toEqual([
+        ["10.0.0.30", undefined],
+        ["10.0.0.31", undefined],
+        ["10.0.0.32", undefined]
+      ])
+      expect(formatScan(report)).not.toContain("demo room")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("is not a unit that answers the block short, too long or not at all, and the scan goes on", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const marker = demoRoomMarkerRegisters()
+      yield* rawDevice(network, "10.0.0.40", marker.slice(0, 4))
+      yield* rawDevice(network, "10.0.0.41", [...marker, ...marker])
+      yield* rawDevice(network, "10.0.0.42", "silent")
+      yield* serve(network, "10.0.0.43", makeModbusRoomBank())
+      const report = yield* scanned(network, request("10.0.0.40-43"))
+      expect(foundUnits(report).map((unit) => [unit.host, unit.value, unit.demoRoom])).toEqual([
+        ["10.0.0.40", 7, undefined],
+        ["10.0.0.41", 7, undefined],
+        ["10.0.0.42", 7, undefined],
+        ["10.0.0.43", 16808, "Demo room Modbus"]
+      ])
+      expect(report.hosts.map((host) => host.timedOut)).toEqual([false, false, false, false])
+    }).pipe(Effect.scoped)
+  )
 })
