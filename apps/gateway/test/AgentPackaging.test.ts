@@ -81,6 +81,28 @@ describe("the agent packages", () => {
     expect(skill.split("\n").length).toBeLessThan(30)
   })
 
+  it("the plugin's setup-demo skill takes BACnet, Modbus or both, and adds one to a running demo with the server's tools", () => {
+    const skill = read("plugins/ot-gateway/skills/setup-demo/SKILL.md")
+    const description = frontmatterOf(skill).get("description") ?? ""
+    for (const asked of ["/setup-demo modbus", "BACnet and Modbus", "add Modbus to the demo"]) {
+      expect(description).toContain(asked)
+    }
+    // Modbus: the machine's own networks only, the demo room by its marker, its rows into the import tool.
+    expect(skill).toContain("otg doctor network --json")
+    expect(skill).toContain("otg discover modbus <address/prefix> --json")
+    expect(skill).toContain("`demoRoom`")
+    expect(skill).toContain("`rows`")
+    const tools = mcpTools.map((tool) => tool.name)
+    for (const tool of ["import", "discover_save", "stop"]) {
+      expect(skill).toContain(`\`${tool}\``)
+      expect(tools).toContain(tool)
+    }
+    // The record says which protocols the demo has, so adding one later leaves the others alone.
+    expect(skill).toContain('"protocols"')
+    expect(skill).toContain("ot-gateway-run.json")
+    expect(read(".claude/skills/setup/SKILL.md")).toContain("`demoRoom`")
+  })
+
   it("the plugin's teardown-demo skill stops the gateway with the server's tools before it removes a file", () => {
     const skill = read("plugins/ot-gateway/skills/teardown-demo/SKILL.md")
     const tools = mcpTools.map((tool) => tool.name)
@@ -91,6 +113,9 @@ describe("the agent packages", () => {
       expect(tools).toContain(tool)
     }
     expect(skill).toContain("setup-demo")
+    // A record of 0.25.0 lists neither: the gateway's own files are taken whenever its config is.
+    expect(skill).toContain("`ot-gateway-run.json`")
+    expect(skill).toContain("`.ot-gateway.pid`")
     expect(skill.split("\n").length).toBeLessThan(30)
   })
 
