@@ -4,14 +4,14 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { makeMemoryNetwork } from "@ot-gateway/core"
-import { Effect } from "effect"
+import { type Duration, Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { makeRegisterBank, makeSimulatorControl, serveModbus } from "../src/index.ts"
 
 const device = "10.0.1.1"
 
 /** A simulator with `idleTimeout`, and one client connected to it that never sends anything. */
-const silentClient = Effect.fnUntraced(function* (idleTimeout?: string) {
+const silentClient = Effect.fnUntraced(function* (idleTimeout?: Duration.Input) {
   const network = makeMemoryNetwork()
   const control = makeSimulatorControl()
   if (idleTimeout !== undefined) control.idleTimeout = idleTimeout
