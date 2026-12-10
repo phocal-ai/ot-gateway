@@ -29,7 +29,8 @@
  *   ot-gateway logs [config]        the running gateway's recent log lines: warnings and errors, and info
  *   ot-gateway read [device[/point]] [config]  read every configured point (or the ones named) once, without a running gateway
  *   ot-gateway probe <host[:port]> <register>  read Modbus registers once and show every type and byte order they read as
- *   ot-gateway simulate bacnet      a simulated BACnet/IP device with three objects on the LAN, to try against
+ *   ot-gateway simulate bacnet      a simulated BACnet/IP device (a room, five objects) on the LAN, to try against
+ *   ot-gateway simulate modbus      the same room as a Modbus TCP device (--points-list <ip>: its points list)
  *   ot-gateway mcp                  these commands as MCP tools over stdio, for agents without a shell (McpTools.ts)
  *
  * A config is a positional argument after the others, as `ot-gateway.json` in this folder when left out. `publish`
@@ -64,6 +65,14 @@ import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
+import {
+  containerNetwork,
+  isListenAddress,
+  modbusRoomPointsList,
+  OTHER_PORT,
+  pointsListTarget,
+  simulateModbus
+} from "./SimulateModbus.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { processesLayer, startBackground, stopBackground } from "./Background.ts"
@@ -3251,6 +3260,95 @@ const simulateBacnetCommand = Command.make(
   ])
 )
 
+const simulateModbusCommand = Command.make(
+  "modbus",
+  {
+    port: Flag.Int("port").pipe(
+      Flag.withDescription(
+        `The TCP port; ${MODBUS_PORT} (the default) to be found by discover modbus, ${OTHER_PORT} where ${MODBUS_PORT} is not allowed (Linux, not as root) or taken`
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    unitId: Flag.Int("unit-id").pipe(Flag.withDescription("The unit id it answers as, 0 to 255"), Flag.withDefault(1)),
+    listen: Flag.String("listen").pipe(
+      Flag.withDescription("The IP address to listen on: 0.0.0.0, every IPv4 interface"),
+      Flag.withDefault("0.0.0.0")
+    ),
+    pointsList: Flag.String("points-list").pipe(
+      Flag.withDescription(
+        "Instead of running the device, its points list (CSV) for import, for the device at this address (host or host:port; --unit-id too), on stdout or in --output"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    output: exportOutput("points.csv"),
+    force: exportForce
+  },
+  ({ port: portFlag, unitId, listen, pointsList, output, force }) =>
+    Effect.gen(function* () {
+      const port = portFlag ?? MODBUS_PORT
+      if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+        return yield* new SimulateError({ message: `--port takes 1 to 65535, not ${port}` })
+      }
+      if (!Number.isInteger(unitId) || unitId < 0 || unitId > 255) {
+        return yield* new SimulateError({ message: `--unit-id takes 0 to 255, not ${unitId}` })
+      }
+      if (pointsList === undefined && output !== undefined) {
+        return yield* new SimulateError({
+          message: "--output writes the points list: give the device's address with --points-list <address>"
+        })
+      }
+      if (pointsList !== undefined) {
+        const target = pointsListTarget(pointsList, portFlag)
+        if (target._tag === "Invalid") return yield* new SimulateError({ message: target.message })
+        if (target._tag === "Conflict") {
+          return yield* new UsageMistake({
+            message: target.message,
+            code: "usage",
+            missing: [],
+            hint: "give the port in --points-list (192.168.1.20:1502) or with --port, not both"
+          })
+        }
+        const csv = modbusRoomPointsList(target.host, target.port, unitId)
+        // Written by the command, not by a shell redirect, which on Windows PowerShell is UTF-16 that import cannot read.
+        if (output === undefined) return yield* Effect.sync(() => process.stdout.write(csv))
+        const written = yield* writeExport(output, csv, { force, visibleFolder: yield* visibleFolder })
+        yield* printResult(`✓ the demo room's points list in ${written.path}`)
+        return yield* printResult(`next: ${yield* invocation} import ${shellArgument(written.path)} --dry-run`)
+      }
+      if (!isListenAddress(listen)) {
+        return yield* new SimulateError({ message: `--listen takes an IP address, not ${listen}` })
+      }
+      const inContainerNetwork = yield* containerNetwork
+      return yield* simulateModbus({ port, unitId, listen }, undefined, () => ({
+        lans: lanInterfaces(networkInterfaces()),
+        containerNetwork: inContainerNetwork
+      }))
+    }).pipe(
+      Effect.scoped,
+      // Nothing has run yet: one plain line, like a one-shot command's answer, not a log line.
+      Effect.catchTag("SimulateError", (error) =>
+        Console.error(failureLine(error.message)).pipe(Effect.andThen(Effect.sync(() => (process.exitCode = 1))))
+      )
+    )
+).pipe(
+  Command.withDescription(
+    "A simulated Modbus TCP device on this machine's network: the same room as simulate bacnet (temperature, writable setpoint, heating, power, energy) at fixed registers, to find, read and write from another machine"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway simulate modbus", description: "Unit 1 on TCP 502, found by discover modbus on the LAN" },
+    {
+      command: "ot-gateway simulate modbus --port 1502",
+      description: "Where 502 is not allowed or taken; probe and discover it at <ip>:1502"
+    },
+    {
+      command: "ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv",
+      description: "Its points list for import, the device at 192.168.1.20"
+    }
+  ])
+)
+
 const doctorNetworkCommand = Command.make(
   "network",
   {
@@ -3784,7 +3882,7 @@ const upgradeCommand = Command.make(
 
 const simulate = Command.make("simulate").pipe(
   Command.withDescription("Simulated devices on the network, to try the gateway against without a building"),
-  Command.withSubcommands([simulateBacnetCommand])
+  Command.withSubcommands([simulateBacnetCommand, simulateModbusCommand])
 )
 
 /** The top of `--help`: what it is, then the short way through for agents, which read help first. */
@@ -4050,4 +4148,9 @@ export const withFirstRun = (
 const longRunning = new Set(["run", "demo", "simulate"])
 
 /** Whether `argv` (without node and the script) runs until stopped, the forms from before the subcommands too. */
-export const isLongRunning = (argv: ReadonlyArray<string>) => longRunning.has(toCliArgs(argv)[0] ?? "")
+export const isLongRunning = (argv: ReadonlyArray<string>) => {
+  const args = toCliArgs(argv)
+  // `simulate modbus --points-list` prints a points list and ends, as a one-shot command does.
+  const printsList = args.some((arg) => arg === "--points-list" || arg.startsWith("--points-list="))
+  return longRunning.has(args[0] ?? "") && !(args[0] === "simulate" && printsList)
+}

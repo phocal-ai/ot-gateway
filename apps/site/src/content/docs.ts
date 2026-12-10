@@ -57,6 +57,12 @@ export const pages: ReadonlyArray<PageSource> = [
       "A simulated BACnet device on one machine, the gateway on another: discover it, read it and write a setpoint."
   },
   {
+    source: "docs/try-modbus.md",
+    slug: "try-modbus",
+    description:
+      "The same demo room as a Modbus TCP device: find it, import its points list, read it and write a setpoint."
+  },
+  {
     source: "docs/headless.md",
     slug: "headless",
     description:
