@@ -40,8 +40,10 @@ jobs:
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
       - run: apps/site/scripts/test-ignore-build.sh
+      # Through turbo, so the export comes from the cache (local or, on a push, the remote one) when the page and
+      # the packages it reads did not change.
       - name: Build the status page
-        run: pnpm --filter @ot-gateway/web build
+        run: pnpm exec turbo run build --filter=@ot-gateway/web
         env:
           NEXT_TELEMETRY_DISABLED: "1"
       # The docs site, whose pages come from docs/*.md and the README. Vercel deploys no preview for a pull
