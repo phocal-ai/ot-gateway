@@ -68,7 +68,7 @@ Whatever the user has becomes one standard points list, and the CLI judges it: `
 - A status word documented bit by bit becomes `bit` points (0 to 15), and a sheet that limits how many registers one request reads sets `maxRegistersPerRead` on the device in the config.
 - Several meters behind one Modbus gateway are one device each, with the gateway's `host` and each meter's `unit_id` (and `requestGapMs` 50 to 200 in the config). Several devices of one model share a draft profile file next to the list (`otg profiles schema --json`).
 - Unsure of a register? `otg probe <host[:port]> <register> --table <table> --unit-id <id> --json` reads it once, read-only, as every type and byte order: take the reading that matches the datasheet's range or the device's display, not the suggestion blindly. `illegal data address` usually means off by one.
-- Modbus devices at unknown addresses: `otg discover modbus <range> --json`, read-only and rate-limited, only on a range the user named or confirmed.
+- Modbus devices at unknown addresses: `otg discover modbus <range> --json`, read-only and rate-limited, only on a range the user named or confirmed. It names the demo room of `otg simulate modbus` (`demoRoom`) and gives its five points as `rows`, ready for `import`.
 
 **Alarm points** get the `alarm` column: `on` when the alarm is active at true or 1, `off` when it is active at false or 0 (a normally-closed contact, an "OK" signal); empty for states that are no alarm. Discovery and EDE files leave it empty.
 

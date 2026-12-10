@@ -4,6 +4,11 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.25.1 (2026-12-10)
+
+- CLI: `discover modbus` recognizes the demo room of `simulate modbus` by a marker in its input registers 1000 to 1008 and drafts its five named points instead of a placeholder (`demoRoom` and `rows` in `--json`, where the room's `row` is null). The marker is one more read-only request to an address that answered, left out with `--unit-ids` and behind a Modbus gateway. A simulator from v0.25.0 has no marker and shows as a plain unit: move it to this release.
+- Claude Code plugin: `/ot-gateway:setup-demo` takes BACnet (as before, when nothing is said), Modbus or both, and run again with the other protocol it adds that to the running demo. For Modbus it scans this machine's own networks for the demo room, on port 502 and then 1502. `/ot-gateway:teardown-demo` removes what any of them made, a demo set up with v0.25.0 included.
+
 ## v0.25.0 (2026-12-10)
 
 - CLI: `ot-gateway simulate modbus` is the demo room as a Modbus TCP device, next to `simulate bacnet`: the same five points (room temperature, a writable setpoint, heating, heating power and the energy counter) with the same behaviour, on TCP 502, unit 1. `--points-list <address> --output points.csv` writes its points list for `import`, as the device `demo-room-modbus`, so both rooms fit in one gateway. A setpoint outside 5 to 35 °C is refused, as a device would. [Try Modbus with two machines](docs/try-modbus.md) walks through it; in Docker, publish the port (`-p 502:502`).

@@ -466,9 +466,9 @@ const devicesFromModbusScan = Effect.fn("devicesFromModbusScan")(function* (sugg
   const devices = yield* devicesFromPointsList(modbusDraftPointsList(readable)).pipe(
     Effect.catchTag("PointsListError", (error) => Console.error(`  ${error.message}`).pipe(Effect.as([])))
   )
-  if (devices.length > 0) {
+  if (readable.some((unit) => unit.demoRoom === undefined) && devices.length > 0) {
     yield* Console.error(
-      `each with one placeholder point (register 0): set the real registers from the datasheet on the status page later`
+      `${readable.some((unit) => unit.demoRoom !== undefined) ? "the demo room with its points, the others " : ""}each with one placeholder point (register 0): set the real registers from the datasheet on the status page later`
     )
   }
   return devices

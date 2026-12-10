@@ -5,7 +5,7 @@ OT Gateway is set up and debugged with an AI agent, and it does not care which o
 - **The MCP server**, `ot-gateway mcp`: every command as a tool, and the setup guide as the `setup` prompt and the `setup_guide` tool ([As MCP tools](headless.md#as-mcp-tools)). Claude, Cursor, VS Code, Codex, Gemini CLI and most other agents speak MCP.
 - **The setup guide**: the steps from nothing to values on your broker. It is one text, and every way below reads it: the MCP server serves it, `ot-gateway guide setup` prints it, the docs site has it as the [Setup guide](../.claude/skills/setup/SKILL.md) (and as Markdown at `https://ot-gateway.vercel.app/docs/setup-guide.md`), and it is an [Agent Skill](https://agentskills.io) in the repository.
 
-The packages for each agent below are a few lines each that point at those two. Nothing in them holds steps of its own, so a copied prompt or an old plugin does not go stale. The Claude Code plugin runs the release it came with (`npx -y ot-gateway@<version> mcp`), so npx never starts an older copy it has cached, and `claude plugin marketplace update ot-gateway && claude plugin update ot-gateway@ot-gateway` moves it to the latest release (then restart Claude Code).
+The packages for each agent below are a few lines each that point at those two. None holds setup steps of its own, so a copied prompt or an old plugin does not go stale; only the Claude Code plugin's demo skills add demo-only steps (finding the Modbus demo room, adding a protocol to a running demo, cleaning up). The Claude Code plugin runs the release it came with (`npx -y ot-gateway@<version> mcp`), so npx never starts an older copy it has cached, and `claude plugin marketplace update ot-gateway && claude plugin update ot-gateway@ot-gateway` moves it to the latest release (then restart Claude Code).
 
 ## The prompt
 
@@ -48,7 +48,7 @@ The plugin brings the MCP server, a `setup` skill that reads the server's guide,
 /plugin install ot-gateway@ot-gateway
 ```
 
-Then `/ot-gateway:setup`, or the prompt above. `/ot-gateway:setup-demo` is the demo prompt with the gateway kept running: in the current folder, every BACnet device to `mqtt://localhost:1883`, every point checked, and the status page link at the end. `/ot-gateway:teardown-demo` stops that gateway and, after you confirm the list, removes the files it wrote in the folder; the broker is left alone. The prompt each one runs is in its `SKILL.md` under [plugins/ot-gateway/skills](../plugins/ot-gateway/skills). Without the plugin, the server alone:
+Then `/ot-gateway:setup`, or the prompt above. `/ot-gateway:setup-demo` is the demo prompt with the gateway kept running: in the current folder, every BACnet device to `mqtt://localhost:1883`, every point checked, and the status page link at the end. Name a protocol to choose: `/ot-gateway:setup-demo modbus` scans this machine's own networks for the demo room of `ot-gateway simulate modbus` ([Try Modbus](try-modbus.md)), `/ot-gateway:setup-demo bacnet and modbus` takes both, and run again with the other protocol it adds that one to the running demo. `/ot-gateway:teardown-demo` stops that gateway and, after you confirm the list, removes the files it wrote in the folder; the broker is left alone. The prompt each one runs is in its `SKILL.md` under [plugins/ot-gateway/skills](../plugins/ot-gateway/skills). Without the plugin, the server alone:
 
 ```bash
 claude mcp add ot-gateway -- npx -y ot-gateway mcp
