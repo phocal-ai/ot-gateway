@@ -40,8 +40,8 @@ jobs:
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
       - run: apps/site/scripts/test-ignore-build.sh
-      # Through turbo, so the export comes from the cache (local or, on a push, the remote one) when the page and
-      # the packages it reads did not change.
+      # Through turbo, so on a push to dev or main the export comes from the remote cache when the page and the
+      # packages it reads did not change. A pull request has no remote cache and builds it.
       - name: Build the status page
         run: pnpm exec turbo run build --filter=@ot-gateway/web
         env:
