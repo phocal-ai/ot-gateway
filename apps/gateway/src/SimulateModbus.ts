@@ -205,7 +205,14 @@ const hostPort = (host: string, port: number) => (host.includes(":") ? `[${host}
 const endpoint = (host: string, port: number) => (port === MODBUS_PORT ? host : hostPort(host, port))
 
 /**
- * The points list that imports the device at `host`: the BACnet room's point names, ids and units, and the publishing
+ * The device's name in its points list, so its id (`demo-room-modbus`) does not collide with the BACnet room's
+ * (`demo-room`, as `discover` names it) when both are demonstrated in one gateway.
+ */
+export const MODBUS_ROOM_DEVICE = "Demo room Modbus"
+
+/**
+ * The points list that imports the device at `host` as `MODBUS_ROOM_DEVICE`: the BACnet room's point names, ids and
+ * units, and the publishing
  * `discover` drafts for it (measurements read every 10 s and sent once a minute, the counter as its reading at the
  * minute, the setpoint and the heating when they change). Nothing is writable, as from discover.
  */
@@ -213,7 +220,7 @@ export const modbusRoomPointsList = (host: string, port: number, unitId: number)
   const interval = DRAFT_POLL_INTERVAL_MS / 1000
   const minute = DRAFT_PUBLISH_INTERVAL_MS / 1000
   const row = (roomPoint: ModbusPoint, unit: string, publish: string, publishSeconds: number | "") => [
-    "Demo room",
+    MODBUS_ROOM_DEVICE,
     roomPoint.name,
     unit,
     interval,
