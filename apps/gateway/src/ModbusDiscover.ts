@@ -6,9 +6,11 @@
  * Read-only, always: each unit is asked for one holding register (FC 03, register 0) and, when it refuses that
  * function or address, one input register (FC 04, register 0). Any answer, a refusal included (spec §7), shows a
  * Modbus device; exceptions 0A and 0B are a Modbus gateway saying that no device answers behind it on that unit id.
- * A unit that answered is asked one more time, for input registers 1000-1008 (FC 04): the marker of the demo room
- * `simulate modbus` runs (ModbusDemoRoom.ts). A refusal, a timeout or other values there only mean it is not the
- * demo room. Nothing is ever written.
+ * Without `--unit-ids`, a unit that answered on an address that is no Modbus gateway (no exception 0A or 0B) is
+ * asked one more time, for input registers 1000-1008 (FC 04): the marker of the demo room `simulate modbus` runs
+ * (ModbusDemoRoom.ts). The unit is kept whatever that read gets, and it is the last request to the address; a
+ * refusal, a timeout or other values only mean it is not the demo room. Behind a gateway, or with unit ids named,
+ * it is never sent: a serial bus would spend a timeout on each unit. Nothing is ever written.
  *
  * Rate-limited: every request (and the connection it opens) waits for a slot, at most `rate` a second across the
  * whole scan, with a pause between the requests to one address, so a scan does not flood a building network or a
@@ -206,6 +208,8 @@ export interface ModbusScanOptions {
   readonly connectTimeout?: Duration.Input
   /** Time allowed for an answer (default 1 s). */
   readonly requestTimeout?: Duration.Input
+  /** The longest one address may take; worked out from the request and the timeouts when left out. */
+  readonly hostTimeout?: Duration.Input
   /** Told each address as it is done, for progress on stderr. */
   readonly onDone?: (done: number, total: number) => Effect.Effect<void>
 }
@@ -416,8 +420,12 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
     if (answer._tag === "Silent") progress.silent.push(unitId)
     if (answer._tag === "NoTarget") progress.gateway = true
     if (answer._tag === "Found") {
-      const recognized = yield* isDemoRoom(client, slot)
-      progress.units.push(recognized ? { ...answer.unit, recognized } : answer.unit)
+      // Kept before the marker is asked, so an address that runs out of time during that read still has it.
+      const index = progress.units.push(answer.unit) - 1
+      // Only where it costs nothing found or still to ask: the scan's last request to a device that is no gateway.
+      if (auto && !progress.gateway && (yield* isDemoRoom(client, slot))) {
+        progress.units[index] = { ...answer.unit, recognized: true }
+      }
       if (auto) break
     }
     // A gateway answers for unit 1: 255 and 0 are not where its devices are.
@@ -428,11 +436,11 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
 
 /**
  * The longest one address may take: each request's slot is the scan's to give, so only the connection and the
- * answers count, three requests per unit id at most (holding, input, the demo room's marker), with the gap between
- * them.
+ * answers count, two requests per unit id at most, with the gap between them, and the demo room's marker once when
+ * no unit ids were named.
  */
 const hostDeadline = (request: ModbusScanRequest, options: ModbusScanOptions) => {
-  const asks = unitOrder(request.unitIds).length * 3
+  const asks = unitOrder(request.unitIds).length * 2 + (request.unitIds === undefined ? 1 : 0)
   const perAsk = Duration.sum(
     Duration.fromInputUnsafe(options.requestTimeout ?? "1 second"),
     Duration.fromInputUnsafe(REQUEST_GAP)
@@ -454,7 +462,7 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
   // One slot at a time, each held for the interval: requests start at most `rate` a second.
   const limiter = yield* Semaphore.make(1)
   const slot = Semaphore.withPermit(limiter)(Effect.sleep(interval))
-  const deadline = hostDeadline(request, options)
+  const deadline = options.hostTimeout ?? hostDeadline(request, options)
   let done = 0
   const outcomes = yield* Effect.forEach(
     request.targets,
@@ -479,16 +487,24 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
     },
     { concurrency: CONCURRENCY }
   )
-  // The demo rooms are named in address order: the first as simulate modbus --points-list names it, the others by
-  // their address, so two never share an id.
-  let rooms = 0
+  // One demo room is named as simulate modbus --points-list names it; several, each by its address and unit id.
+  const rooms = outcomes.reduce(
+    (count, outcome) =>
+      count + (outcome._tag === "Host" ? outcome.host.units.filter((unit) => unit.recognized === true).length : 0),
+    0
+  )
   const hosts: ReadonlyArray<ScannedHost> = outcomes.flatMap((outcome) =>
     outcome._tag === "Host"
       ? [
           {
             ...outcome.host,
             units: outcome.host.units.map(({ recognized, ...unit }): FoundUnit =>
-              recognized === true ? { ...unit, demoRoom: demoRoomName(rooms++, endpointText(unit)) } : unit
+              recognized === true
+                ? {
+                    ...unit,
+                    demoRoom: demoRoomName(rooms > 1 ? `${deviceWhere(unit)} unit ${unit.unitId}` : undefined)
+                  }
+                : unit
             )
           }
         ]
@@ -511,9 +527,12 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
 /** Every unit found, address by address. */
 export const foundUnits = (report: ModbusScanReport) => report.hosts.flatMap((host) => host.units)
 
+/** Where a unit is, as its device name says it: its address, with the port when it is not 502. */
+const deviceWhere = (unit: Pick<FoundUnit, "host" | "port">) =>
+  unit.port === MODBUS_PORT ? unit.host : endpointText(unit)
+
 /** A unit's device name in the draft: its address, with the port when it is not 502, and its unit id. */
-export const deviceName = (unit: FoundUnit) =>
-  `Modbus ${unit.port === MODBUS_PORT ? unit.host : endpointText(unit)} unit ${unit.unitId}`
+export const deviceName = (unit: FoundUnit) => `Modbus ${deviceWhere(unit)} unit ${unit.unitId}`
 
 /** The placeholder point's name: the register it answered with, or a point still to name. */
 const pointName = (unit: FoundUnit) =>
@@ -689,9 +708,10 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
       value: unit.value ?? null,
       exceptionCode: unit.exceptionCode ?? null,
       demoRoom: unit.demoRoom ?? null,
-      // Every row of the unit's draft, keyed by column, as the import tool's rows take them; row is the first.
+      // Every row of the unit's draft, keyed by column, as the import tool's rows take them. row is the one row of a
+      // placeholder, and null for a demo room, so a reader of row alone cannot import a room as one point.
       rows: unitRecords(unit),
-      row: unitRecords(unit)[0] ?? null
+      row: unit.demoRoom === undefined ? (unitRecords(unit)[0] ?? null) : null
     })),
     hosts: report.hosts.map((host) => ({
       endpoint: endpointText(host),

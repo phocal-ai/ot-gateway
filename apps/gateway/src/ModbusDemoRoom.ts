@@ -62,9 +62,13 @@ export const isDemoRoomMarker = (registers: ReadonlyArray<number>): boolean => {
   return registers.length === expected.length && registers.every((value, index) => value === expected[index])
 }
 
-/** A second demo room's name: the first takes `MODBUS_ROOM_DEVICE`, the others their address, so ids never collide. */
-export const demoRoomName = (index: number, endpoint: string) =>
-  index === 0 ? MODBUS_ROOM_DEVICE : `${MODBUS_ROOM_DEVICE} ${endpoint}`
+/**
+ * A demo room's name in a draft: `MODBUS_ROOM_DEVICE` when it is the only one found, as `simulate modbus
+ * --points-list` names it; with others, every one by `where` (its address and unit id), so ids never collide and do
+ * not depend on the order the rooms were found in.
+ */
+export const demoRoomName = (where: string | undefined) =>
+  where === undefined ? MODBUS_ROOM_DEVICE : `${MODBUS_ROOM_DEVICE} ${where}`
 
 /** The points list columns of the room's rows, in the schema's order. */
 export const MODBUS_ROOM_COLUMNS = [

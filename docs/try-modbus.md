@@ -14,7 +14,7 @@ The same demo room as [Try BACnet with two machines](try-bacnet.md), over Modbus
 | input 2-3        | Heating power        | kW, float32, read-only. 2 while the heating runs, 0 otherwise                                         |
 | input 4-5        | Heating energy       | kWh, float32, read-only. A meter's counter of what the heating used, from 1250                        |
 
-Input registers 1000-1007 hold the marker `ot-gateway room ` (16 ASCII characters, two to a register, the first in the high byte) and input register 1008 the register map's version, 1. `discover modbus` reads that block once from each unit that answers, so it names this device the demo room and drafts its five points instead of a placeholder.
+Input registers 1000-1007 hold the marker `ot-gateway room ` (16 ASCII characters, two to a register, the first in the high byte) and input register 1008 the register map's version, 1. `discover modbus` reads that block once from a unit that answers when no `--unit-ids` are named and the address is no Modbus gateway, so it names this device the demo room and drafts its five points instead of a placeholder.
 
 The room behaves exactly as the BACnet one: the heating switches every few minutes around the setpoint, the setpoint moves on its own every 7 minutes, and a written setpoint switches the heating within a second. The device answers FC 01 to 04 (reads), 06 and 16 (writes), and prints every write it takes or refuses.
 
