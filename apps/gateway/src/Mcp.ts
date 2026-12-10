@@ -239,13 +239,13 @@ export interface McpServer<R> {
 const instructions = [
   "OT Gateway reads Modbus TCP and BACnet/IP devices and publishes their values to MQTT, and takes guarded writes back.",
   "Each tool is an ot-gateway command with --json; its result is that command's JSON, and isError when the command failed (with code and hint, what to do next).",
-  "Start with doctor when something is wrong, status for a running gateway, read to read points once without one.",
+  'Every command that only reads is the otg tool, with the command line as args: ["doctor"] when something is wrong, ["status"] for a running gateway, ["read"] to read points once without one, ["explain", "<code>"] for a code. A command that changes something is a tool of its own.',
   "Paths are relative to the folder the server was started in; config defaults to ./ot-gateway.json.",
   "write changes a device: only writable points, within their limits, through the running gateway.",
   "points_allow_commands makes one point writable: only when the user asked for that point by name, with the limits they gave, never guessed.",
   "config_set, config_remove and config_undo change the config file (a dry run unless told otherwise), checked before it is written; restart makes the running gateway read it.",
   "init writes a new gateway's folder (a dry run unless told otherwise); import takes a points list as a file, text or rows.",
-  "No tool takes a secret: secret_list says which are missing, and the user runs ot-gateway secret set <name> and types it there. Never ask for a password.",
+  'No tool takes a secret: otg with args ["secret", "list"] says which are missing, and the user runs ot-gateway secret set <name> and types it there. Never ask for a password.',
   "up, restart, down and upgrade run the gateway under Docker Compose on this machine, and wait until values flow; on macOS start and stop run it in the background instead.",
   "To set up a gateway from nothing, read setup_guide (or the setup prompt) first and follow it."
 ].join(" ")

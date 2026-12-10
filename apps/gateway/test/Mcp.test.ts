@@ -73,28 +73,59 @@ describe("mcp tools", () => {
     )
     expect(argvOf("discover_save", { save: "all", dryRun: false })).toEqual(Exit.succeed(["discover", "--save=all"]))
     expect(Exit.isFailure(argvOf("discover_save", { save: "--points-list=x.csv" }))).toBe(true)
-    expect(toolNamed("discover").annotations.readOnlyHint).toBe(true)
+    expect(toolNamed("otg").annotations.readOnlyHint).toBe(true)
     expect(toolNamed("discover_save").annotations.readOnlyHint).toBe(false)
     expect(argvOf("start", { timeout: 60 })).toEqual(Exit.succeed(["start", "--timeout=60"]))
     expect(argvOf("stop", {})).toEqual(Exit.succeed(["stop"]))
   })
 
-  it("discover_modbus makes the discover modbus command line, read-only and without a file to write", () => {
-    expect(argvOf("discover_modbus", { range: "192.168.1.0/24", unitIds: "1-247", rate: 5 })).toEqual(
-      Exit.succeed(["discover", "modbus", "192.168.1.0/24", "--unit-ids=1-247", "--rate=5"])
-    )
-    expect(Exit.isFailure(argvOf("discover_modbus", { range: "--points-list=x.csv" }))).toBe(true)
-    expect(Exit.isFailure(argvOf("discover_modbus", { range: "10.0.0.1", pointsList: "x.csv" }))).toBe(true)
-    expect(toolNamed("discover_modbus").annotations.readOnlyHint).toBe(true)
-  })
-
-  it("doctor_network makes the doctor network command line, and discover takes one interface", () => {
-    expect(argvOf("doctor_network", {})).toEqual(Exit.succeed(["doctor", "network"]))
-    expect(argvOf("doctor_network", { config: "site-1/ot-gateway.json" })).toEqual(
+  it("otg runs a read-only command as it is written, a group's read-only subcommands too", () => {
+    expect(argvOf("otg", { args: ["status", "--fail-on-alarm"] })).toEqual(Exit.succeed(["status", "--fail-on-alarm"]))
+    expect(argvOf("otg", { args: ["doctor", "network", "site-1/ot-gateway.json"] })).toEqual(
       Exit.succeed(["doctor", "network", "site-1/ot-gateway.json"])
     )
-    expect(argvOf("discover", { interface: "eth0.20" })).toEqual(Exit.succeed(["discover", "--interface=eth0.20"]))
-    expect(toolNamed("doctor_network").annotations.readOnlyHint).toBe(true)
+    expect(argvOf("otg", { args: ["discover", "modbus", "192.168.1.0/24", "--unit-ids=1-247"] })).toEqual(
+      Exit.succeed(["discover", "modbus", "192.168.1.0/24", "--unit-ids=1-247"])
+    )
+    expect(argvOf("otg", { args: ["history", "meter/power", "--since", "1h"] })).toEqual(
+      Exit.succeed(["history", "meter/power", "--since", "1h"])
+    )
+    expect(argvOf("otg", { args: ["watch", "--seconds=10", "--check"] })).toEqual(
+      Exit.succeed(["watch", "--seconds=10", "--check"])
+    )
+    expect(argvOf("otg", { args: ["watch", "--until-values"] })).toEqual(Exit.succeed(["watch", "--until-values"]))
+    expect(argvOf("otg", { args: ["config", "get", "mqtt.url"] })).toEqual(Exit.succeed(["config", "get", "mqtt.url"]))
+    expect(argvOf("otg", { args: ["points", "schema", "--help"] })).toEqual(
+      Exit.succeed(["points", "schema", "--help"])
+    )
+  })
+
+  it("otg refuses what writes, sends, changes the config or runs until stopped", () => {
+    for (const args of [
+      [],
+      ["init", "."],
+      ["write", "a/b", "1"],
+      ["config", "set", "mqtt.url", "--value=x"],
+      ["points", "allow-commands", "a/b"],
+      ["publish", "a/b", "x"],
+      ["run"],
+      ["discover", "--save=all"],
+      ["discover", "--points-list", "points.csv"],
+      ["discover", "modbus", "10.0.0.0/24", "--points-list=x.csv"],
+      ["read", "--publish"],
+      ["events", "--follow"],
+      ["points", "export", "--output=~/x.csv"],
+      ["points", "from-ede", "a.csv", "--force"],
+      ["status", "--json"],
+      ["status", "-h"],
+      ["status", "--"],
+      ["status", "a\nb"],
+      ["watch"],
+      ["watch", "--seconds=0"],
+      ["watch", "--seconds", "301"]
+    ]) {
+      expect({ args, refused: Exit.isFailure(argvOf("otg", { args })) }).toEqual({ args, refused: true })
+    }
   })
 
   it("have one name each, an object input schema and a description", () => {
@@ -107,14 +138,10 @@ describe("mcp tools", () => {
   })
 
   it("pass flag values as --name=value and leave out what is not given", () => {
-    expect(argvOf("status", { config: "site/ot-gateway.json", failOnAlarm: true })).toEqual(
-      Exit.succeed(["status", "--config=site/ot-gateway.json", "--fail-on-alarm"])
+    expect(argvOf("start", { config: "site/ot-gateway.json", timeout: 60 })).toEqual(
+      Exit.succeed(["start", "site/ot-gateway.json", "--timeout=60"])
     )
-    expect(argvOf("status", {})).toEqual(Exit.succeed(["status"]))
-    expect(argvOf("history", { points: "meter/power", since: "1h", buckets: 4 })).toEqual(
-      Exit.succeed(["history", "meter/power", "--since=1h", "--buckets=4"])
-    )
-    expect(argvOf("watch", { seconds: 10, check: true })).toEqual(Exit.succeed(["watch", "--seconds=10", "--check"]))
+    expect(argvOf("stop", {})).toEqual(Exit.succeed(["stop"]))
   })
 
   it("write a number, a switch or a release as the CLI takes them", () => {
@@ -127,16 +154,13 @@ describe("mcp tools", () => {
 
   it("refuse unknown keys, wrong types and arguments that would be flags", () => {
     for (const [name, input] of [
-      ["check", { confg: "x.json" }],
-      ["check", { config: "--points-list=/etc/passwd" }],
-      ["read", { points: "-x" }],
+      ["otg", { arg: ["status"] }],
+      ["otg", { args: "status" }],
+      ["init", { directory: "--points=/etc/passwd" }],
       ["write", { point: "a/b", value: "--retain" }],
       ["write", { point: "a/b", value: Number.NaN }],
       ["write", { point: "a/b" }],
-      ["watch", {}],
-      ["watch", { seconds: 0 }],
-      ["history", { points: "a/b", buckets: 1.5 }],
-      ["contract", { message: "nope" }]
+      ["start", { timeout: 1.5 }]
     ] as const) {
       const exit = argvOf(name, input)
       expect(Exit.isFailure(exit), `${name} ${JSON.stringify(input)}`).toBe(true)
@@ -163,25 +187,10 @@ describe("mcp tools", () => {
     )
   })
 
-  it("import and points_from_ede take one source: none, or a file and a text together, is refused before the command", () => {
+  it("import takes one source: none, or a file and a text together, is refused before the command", () => {
     expect(Exit.isFailure(argvOf("import", { config: "site/ot-gateway.json", dryRun: false }))).toBe(true)
     expect(Exit.isFailure(argvOf("import", { pointsList: "a.csv", text: "device,point\n" }))).toBe(true)
     expect(Exit.isFailure(argvOf("import", { text: "device,point\n", rows: [] }))).toBe(true)
-    expect(Exit.isFailure(argvOf("points_from_ede", {}))).toBe(true)
-    expect(Exit.isFailure(argvOf("points_from_ede", { edeFile: "a.csv", text: "#EDE\n" }))).toBe(true)
-  })
-
-  it("points_template and points_from_ede return the list as text and write no file", () => {
-    expect(argvOf("points_template", {})).toEqual(Exit.succeed(["points", "template"]))
-    expect(argvOf("points_template", { protocol: "bacnet" })).toEqual(
-      Exit.succeed(["points", "template", "--protocol=bacnet"])
-    )
-    expect(argvOf("points_from_ede", { edeFile: "building.ede.csv" })).toEqual(
-      Exit.succeed(["points", "from-ede", "building.ede.csv"])
-    )
-    expect(argvOf("points_from_ede", { text: "#EDE\n" })).toEqual(
-      Exit.succeed(["points", "from-ede", "-", "--text=#EDE\n"])
-    )
   })
 
   it("init asks nothing, only works it out unless told otherwise, and has no place for a password", () => {
@@ -201,12 +210,13 @@ describe("mcp tools", () => {
       Exit.succeed(["publish", "plant/hall/meter/power", "--retain"])
     )
     expect(Exit.isFailure(argvOf("clear_retained", { topic: "--retain=false" }))).toBe(true)
-    expect(argvOf("secret_list", { config: "site/ot-gateway.json" })).toEqual(
+    expect(argvOf("otg", { args: ["secret", "list", "--config=site/ot-gateway.json"] })).toEqual(
       Exit.succeed(["secret", "list", "--config=site/ot-gateway.json"])
     )
+    expect(Exit.isFailure(argvOf("otg", { args: ["secret", "set", "broker-password"] }))).toBe(true)
     const names = mcpTools.map((tool) => tool.name)
     expect(names).not.toContain("publish")
-    expect(names.filter((name) => name.startsWith("secret"))).toEqual(["secret_list"])
+    expect(names.filter((name) => name.startsWith("secret"))).toEqual([])
   })
 
   it("mark write, making a point writable, removing a device, and stopping, restarting or upgrading the gateway, as the tools that may break something", () => {
@@ -275,7 +285,6 @@ describe("mcp tools", () => {
     expect(argvOf("config_remove", { target: "meter/power" })).toEqual(
       Exit.succeed(["config", "remove", "meter/power", "--dry-run"])
     )
-    expect(argvOf("config_get", {})).toEqual(Exit.succeed(["config", "get"]))
     expect(argvOf("config_undo", {})).toEqual(Exit.succeed(["config", "undo", "--dry-run"]))
     expect(argvOf("config_undo", { dryRun: false })).toEqual(Exit.succeed(["config", "undo"]))
   })
@@ -386,7 +395,7 @@ describe("mcp server", () => {
   it.effect("runs a tool as its command with --json, the JSON as structured content", () =>
     Effect.gen(function* () {
       const messages = yield* serve(
-        [request(1, "tools/call", { name: "read", arguments: { points: "room", timeout: 5 } })],
+        [request(1, "tools/call", { name: "otg", arguments: { args: ["read", "room", "--timeout=5"] } })],
         echo
       )
       expect(byId(messages, 1)).toMatchObject({
@@ -402,7 +411,7 @@ describe("mcp server", () => {
     Effect.gen(function* () {
       const messages = yield* serve(
         [
-          request(1, "tools/call", { name: "check", arguments: { confg: "x" } }),
+          request(1, "tools/call", { name: "otg", arguments: { args: ["init", "."] } }),
           request(2, "tools/call", { name: "nope" }),
           request(3, "resources/list"),
           "not json",
@@ -422,7 +431,7 @@ describe("mcp server", () => {
     Effect.gen(function* () {
       const messages = yield* serve(
         [
-          request(1, "tools/call", { name: "status", arguments: {} }),
+          request(1, "tools/call", { name: "otg", arguments: { args: ["status"] } }),
           { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
           request(2, "ping")
         ],
@@ -434,7 +443,7 @@ describe("mcp server", () => {
 
   it.effect("answers a call that failed as isError, with what the command printed", () =>
     Effect.gen(function* () {
-      const messages = yield* serve([request(1, "tools/call", { name: "status", arguments: {} })], () =>
+      const messages = yield* serve([request(1, "tools/call", { name: "otg", arguments: { args: ["status"] } })], () =>
         Console.log("progress, not the result").pipe(
           Effect.andThen(printJson({ ok: false, code: "unreachable" })),
           Effect.andThen(Effect.fail("no"))

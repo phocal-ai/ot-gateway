@@ -15,7 +15,7 @@ flowchart LR
   subgraph readers["Anywhere that reaches the broker"]
     direction TB
     cli["ot-gateway gateways list"]
-    agent["an AI agent: gateways_list"]
+    agent["an AI agent: gateways list over MCP"]
     software["your own software"]
   end
   sites -- "publish, retained" --> broker
@@ -79,7 +79,7 @@ Your own software can read the same topics the same way: [the MQTT contract](mqt
 
 ## With an AI agent
 
-`ot-gateway mcp` serves the CLI's commands as MCP tools, and `gateways_list`, `gateways_status` and `gateways_points` are three of them. Install the CLI globally and add the server once, for every folder:
+`ot-gateway mcp` serves the CLI's commands as MCP tools; `gateways list`, `gateways status` and `gateways points` go through its `otg` tool, which runs the commands that only read. Install the CLI globally and add the server once, for every folder:
 
 ```bash
 npm i -g ot-gateway
@@ -91,8 +91,8 @@ Then ask in plain words:
 ```text
 > Which of our gateways on mqtts://broker.example:8883 need attention? Log in as viewer.
 
-  gateways_list    3 gateways: 2 online, 1 offline
-  gateways_status  site-1/building-b/main
+  otg gateways list    3 gateways: 2 online, 1 offline
+  otg gateways status  site-1/building-b/main
 
 Two of three need a look:
 - site-1/building-b/main is running, but heat-pump has failed since 10:41 with a timeout:
