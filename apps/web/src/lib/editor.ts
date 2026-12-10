@@ -65,6 +65,7 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       kind: "number",
       optional: true,
       placeholder: "60",
+      hint: "From 1 to 3600 seconds; the gateway's check names the same range in milliseconds.",
       // In seconds, as a device's interval is typed in; the file keeps milliseconds.
       scale: 1000
     }

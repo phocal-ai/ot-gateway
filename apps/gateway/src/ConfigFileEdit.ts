@@ -126,7 +126,8 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
   const invalid = (found: ReadonlyArray<{ readonly path: IssuePath; readonly message: string }>) => {
     // As the command names things: devices and points by id, and for a key the schema does not know, the one meant.
     const issues = found.map((issue) => {
-      const meant = meantKey(current, issue.path)
+      // Only for a key the schema does not know; a known key with a value it refuses is no typo.
+      const meant = /excess property/i.test(issue.message) ? meantKey(current, issue.path) : undefined
       return {
         path: pathByIds(change.raw, issue.path),
         message: meant === undefined ? issue.message : `${issue.message}; did you mean ${meant}?`

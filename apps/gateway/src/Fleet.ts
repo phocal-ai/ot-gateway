@@ -365,9 +365,29 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
       hint: "stop it first on its machine (ot-gateway stop or down in its folder); a gateway that runs publishes its health again"
     })
   }
+  // Health this CLI cannot read is most likely a newer release's, of a gateway that runs: only offline is gone.
+  if (gateway.status !== "offline") {
+    return yield* new FleetError({
+      code: "health-unreadable",
+      message: `${gateway.name} keeps health this CLI does not read, so whether it runs is unknown and it stays on the broker's list`,
+      hint: "use the release of ot-gateway that the gateway runs (ot-gateway upgrade --check), or clear its health topic by hand once you know it is gone"
+    })
+  }
   const health = `${gateway.site}/${gateway.building}/$gateway/${gateway.id}/health`
   const meta = pointsOf(gateway, messages).map((point) => `${point.topic}/$meta`)
   const topics = [health, ...meta]
+  // $meta from a release that did not name its gateway: an offline gateway's health lists no devices, so whose
+  // they are cannot be told. They stay, and the answer names them.
+  const unnamed = messages
+    .filter((message) => {
+      const [messageSite, messageBuilding, , , suffix, ...rest] = message.topic.split("/")
+      if (messageSite !== gateway.site || messageBuilding !== gateway.building) return false
+      if (suffix !== "$meta" || rest.length > 0) return false
+      const decoded = Option.getOrUndefined(decodeMeta(message.payload))
+      return decoded !== undefined && decoded.gateway === undefined
+    })
+    .map((message) => message.topic)
+    .toSorted((left, right) => left.localeCompare(right))
   if (!options.dryRun) {
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -399,16 +419,26 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
     ...(gateway.reason === undefined ? {} : { reason: gateway.reason }),
     cleared: options.dryRun ? [] : topics,
     ...(options.dryRun ? { wouldClear: topics } : {}),
-    points: meta.length
+    points: meta.length,
+    ...(unnamed.length === 0 ? {} : { notCleared: unnamed })
   }
 })
 
 /** What `gateways forget` did, or would do, in a line or two. */
 export const formatForgotten = (report: Effect.Success<ReturnType<typeof forgetGateway>>) => {
   const points = report.points === 0 ? "" : ` and the $meta of ${plural(report.points, "point")}`
-  return report.dryRun
-    ? `dry run, the broker is as it was. It would clear the retained health of ${withoutControls(report.gateway)}${points}`
-    : `✓ forgot ${withoutControls(report.gateway)}: cleared its retained health${points} on ${report.broker}`
+  const kept =
+    report.notCleared === undefined
+      ? []
+      : [
+          `! ${plural(report.notCleared.length, "retained $meta")} under ${withoutControls(report.gateway.split("/").slice(0, 2).join("/"))} name no gateway, so whose they are is unknown and they stay: clear the ones of this gateway with ot-gateway publish <topic> --retain (--json lists them as notCleared)`
+        ]
+  return [
+    report.dryRun
+      ? `dry run, the broker is as it was. It would clear the retained health of ${withoutControls(report.gateway)}${points}`
+      : `✓ forgot ${withoutControls(report.gateway)}: cleared its retained health${points} on ${report.broker}`,
+    ...kept
+  ].join("\n")
 }
 
 // ---------------------------------------------------------------------------------------------------------------

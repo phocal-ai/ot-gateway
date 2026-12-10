@@ -2133,13 +2133,27 @@ const secretListConfig = Argument.String("config").pipe(
   Argument.map(Option.getOrUndefined)
 )
 
+const secretListConfigFlag = Flag.String("config").pipe(
+  Flag.withDescription(`Path of the gateway's JSON config (default ${defaultConfigPath})`),
+  Flag.optional,
+  Flag.map(Option.getOrUndefined)
+)
+
 const secretListCommand = Command.make(
   "list",
-  { config: secretListConfig, configFlag: configFileFlag, json: jsonFlag },
+  { config: secretListConfig, configFlag: secretListConfigFlag, json: jsonFlag },
   ({ config: argument, configFlag, json }) => {
     // The config as an argument too, as status and doctor take it; the flag stays for the scripts that use it.
-    const config = argument ?? configFlag
+    const config = argument ?? configFlag ?? defaultConfigPath
     return Effect.gen(function* () {
+      if (argument !== undefined && configFlag !== undefined && argument !== configFlag) {
+        return yield* new UsageMistake({
+          message: `two configs were named: ${argument} and --config ${configFlag}`,
+          code: "usage",
+          missing: [],
+          hint: "name the config once, as the argument or with --config"
+        })
+      }
       const report = yield* listSecrets(config, { command: yield* invocation })
       yield* json ? printJson(report) : Console.log(formatSecretList(report))
     }).pipe(jsonFailure(json, { path: config }))
@@ -2827,7 +2841,7 @@ const eventsCommand = Command.make(
     )
 ).pipe(
   Command.withDescription(
-    "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained; then the commands of that time (--json: commands)"
+    "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained; then, without --follow, the commands of that time (--json: commands)"
   ),
   Command.withExamples([
     { command: "ot-gateway events", description: "The last hour" },

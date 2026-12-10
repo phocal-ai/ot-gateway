@@ -1112,7 +1112,10 @@ export const eventsReport = Effect.fn("eventsReport")(function* (target: Gateway
         : ""
     yield* printResult(`${gatewayName(gateway)} at ${target.url}${window === "" ? "" : `, ${window}`}`)
     yield* printResult(formatEvents(log, options.sinceMs, options.since, deviceOf, context))
-    if (commands.length > 0) yield* printResult(formatCommands(commands, log.now).join("\n"))
+    // Not before what --follow prints next: new events under the commands' heading would read as commands.
+    if (commands.length > 0 && options.follow !== true) {
+      yield* printResult(formatCommands(commands, log.now).join("\n"))
+    }
   }
   if (options.follow !== true) return
   const follow = followEvents((after) => fetchGatewayEvents(target.url, after), allEvents(log).at(-1)?.id ?? 0, {
