@@ -14,7 +14,7 @@
  */
 import type { ModbusPoint } from "@ot-gateway/core"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { Effect, Option } from "effect"
+import { type Duration, Effect, Option } from "effect"
 import * as Socket from "effect/socket/Socket"
 import type * as SocketServer from "effect/socket/SocketServer"
 import {
@@ -90,6 +90,11 @@ export interface SimulatorControl {
   readonly silentUnits: Set<number>
   /** Connections open at once beyond this are closed as soon as they are accepted. */
   maxConnections?: number
+  /**
+   * A connection that sends nothing for this long is closed, as a device drops a client that vanished (a laptop
+   * that went to sleep). Off when left out, as for the bench and the tests.
+   */
+  idleTimeout?: Duration.Input
   /** Connections open now, and accepted so far (refused ones not counted). */
   open: number
   accepted: number
@@ -202,8 +207,13 @@ const serveConnection = (units: SimulatedUnits, control: SimulatorControl) =>
       yield* Effect.addFinalizer(() => Effect.sync(() => control.open--))
       const { pull } = yield* socket.reader
       let buffer: Uint8Array = new Uint8Array(0)
+      // A silent client is let go after `idleTimeout`, so a device that runs for days does not keep its socket.
+      const next =
+        control.idleTimeout === undefined ? Effect.asSome(pull) : Effect.timeoutOption(pull, control.idleTimeout)
       while (true) {
-        buffer = appendChunks(buffer, yield* pull)
+        const chunks = yield* next
+        if (Option.isNone(chunks)) return
+        buffer = appendChunks(buffer, chunks.value)
         let split = takeFrame(buffer)
         while (split._tag === "Frame") {
           buffer = split.rest
