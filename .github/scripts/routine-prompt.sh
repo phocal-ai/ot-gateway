@@ -16,7 +16,7 @@ cat <<TEXT
 
 ## Time
 
-You have $minutes minutes for this run. After each tool call you see how many are used. At $minutes minutes the run is stopped and nothing from it is published, so keep enough time to write your report. Use the time the task needs: finishing early earns nothing, and a report that says what is left undone is better than none.
+You have $minutes minutes for this run. After each tool call you see how many are used. At $minutes minutes the run is stopped and your final report is lost, so keep enough time to write it. Use the time the task needs: finishing early earns nothing, and a report that says what is left undone is better than none.
 
 ## When the task or this environment looks broken
 

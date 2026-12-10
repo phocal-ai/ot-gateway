@@ -146,7 +146,8 @@ jobs:
             --disallowedTools "${denied[@]}" \
             --output-format text < /dev/null | tee "$RUNNER_TEMP/report.md" || {
             status=$?
-            [ "$status" != 124 ] || echo "::error::The agent was stopped at its ${ROUTINE_MINUTES}-minute limit."
+            # 124: stopped at the limit; 137: killed 30 s later, when it did not stop.
+            [ "$status" != 124 ] && [ "$status" != 137 ] || echo "::error::The agent was stopped at its ${ROUTINE_MINUTES}-minute limit."
             exit "$status"
           }
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
@@ -163,6 +164,10 @@ jobs:
         if: always() && steps.secrets.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          # Passed so the script can refuse reports that hold their values.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GRAFANA_MCP_URL: ${{ secrets.GRAFANA_MCP_URL }}
+          GRAFANA_MCP_READ_TOKEN: ${{ secrets.GRAFANA_MCP_READ_TOKEN }}
         run: |
           .github/scripts/routine-problems-post.sh health "$RUNNER_TEMP/problems.md" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

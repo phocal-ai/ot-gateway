@@ -227,6 +227,41 @@ if ROUTINE_PROBLEMS=$problems "$problem" "$(printf '%1001s' x)" >/dev/null 2>&1;
 for i in 3 4 5 6 7 8 9 10; do ROUTINE_PROBLEMS=$problems "$problem" "report $i" >/dev/null; done
 if ROUTINE_PROBLEMS=$problems "$problem" 'report 11' >/dev/null 2>&1; then fail "problem: recorded more than 10 reports"; fi
 
+# Posting them (routine-problems-post.sh), against a fake gh that logs its calls. The open
+# issues it lists: $FAKE_OPEN for the first lookup, $FAKE_OLDEST after a create.
+post="$root/.github/scripts/routine-problems-post.sh"
+mkdir -p "$work/bin"
+cat >"$work/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_LOG"
+case "$*" in
+  *"issues?labels=routine-problems&state=open&per_page=1"*) echo "${FAKE_OPEN:-}" ;;
+  *"direction=asc"*) echo "${FAKE_OLDEST:-}" ;;
+  *"title="*) echo 42 ;;
+esac
+GH
+chmod +x "$work/bin/gh"
+printf -- '- ask @someone about it\n' >"$work/post.md"
+log="$work/gh.log"
+run_post() { PATH="$work/bin:$PATH" FAKE_LOG=$log GITHUB_REPOSITORY=o/r "$post" deps "$1" https://run >/dev/null 2>&1; }
+: >"$log"
+FAKE_OPEN=7 run_post "$work/post.md" || fail "post: failed with an open issue"
+grep -q 'issues/7/comments' "$log" || fail "post: did not comment on the open issue"
+grep -q '@someone' "$log" && fail "post: left an @mention that notifies"
+: >"$log"
+FAKE_OLDEST=42 run_post "$work/post.md" || fail "post: failed without an open issue"
+grep -q 'issues/42/comments' "$log" || fail "post: did not comment on the issue it opened"
+: >"$log"
+FAKE_OLDEST=40 run_post "$work/post.md" || fail "post: failed when another run opened one too"
+grep -q 'issues/42 -f state=closed' "$log" || fail "post: kept a duplicate issue open"
+grep -q 'issues/40/comments' "$log" || fail "post: did not comment on the oldest issue"
+: >"$log"
+: >"$work/empty.md"
+run_post "$work/empty.md" || fail "post: failed on an empty file"
+[ -s "$log" ] && fail "post: called gh with nothing to post"
+printf -- '- token sk-test-456\n' >"$work/secret.md"
+if CLAUDE_CODE_OAUTH_TOKEN=sk-test-456 run_post "$work/secret.md"; then fail "post: posted a credential's value"; fi
+
 prompt=$("$root/.github/scripts/routine-prompt.sh" "$root/.github/prompts/deps.md" 45)
 [[ $prompt == "$(cat "$root/.github/prompts/deps.md")"* ]] || fail "prompt: does not start with the routine's prompt"
 [[ $prompt == *"You have 45 minutes"* ]] || fail "prompt: no time limit"

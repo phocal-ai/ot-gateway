@@ -75,6 +75,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      agent: ${{ steps.agent.outcome }}
       outcome: ${{ steps.agent.outputs.outcome }}
       test: ${{ steps.agent.outputs.test }}
       run: ${{ steps.run.outputs.run }}
@@ -257,7 +258,8 @@ jobs:
   # posted on the `routine-problems` issue, also when the run failed or hit its time limit.
   problems:
     needs: diagnose
-    if: always() && needs.diagnose.result != 'skipped'
+    # Only when the agent ran: its job uploads the reports, empty when there are none.
+    if: always() && contains(fromJSON('["success", "failure"]'), needs.diagnose.outputs.agent)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -270,7 +272,6 @@ jobs:
           sparse-checkout: .github/scripts
 
       - uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: routine-triage-problems
           path: ${{ runner.temp }}/problems

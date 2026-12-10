@@ -64,6 +64,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      agent: ${{ steps.agent.outcome }}
       outcome: ${{ steps.agent.outputs.outcome }}
       base: ${{ steps.effect.outputs.base }}
       effect: ${{ steps.effect.outputs.effect }}
@@ -270,7 +271,8 @@ jobs:
   # posted on the `routine-problems` issue, also when the run failed or hit its time limit.
   problems:
     needs: update
-    if: always() && needs.update.result != 'skipped'
+    # Only when the agent ran: its job uploads the reports, empty when there are none.
+    if: always() && contains(fromJSON('["success", "failure"]'), needs.update.outputs.agent)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -283,7 +285,6 @@ jobs:
           sparse-checkout: .github/scripts
 
       - uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: routine-deps-problems
           path: ${{ runner.temp }}/problems
