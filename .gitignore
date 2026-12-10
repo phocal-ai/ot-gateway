@@ -38,3 +38,4 @@ next-env.d.ts
 
 # /improve: local plans for other agents (never committed; the repository is public)
 /plans/
+/evals/setup/results/

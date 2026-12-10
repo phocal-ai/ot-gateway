@@ -1,0 +1,82 @@
+name: Setup eval
+
+# By hand only: an agent sets up a gateway from a user's request through the MCP server
+# and its setup guide, against the bench's simulated devices, and evals/setup/grade.sh
+# checks the folder it leaves (evals/setup/README.md). Run it before and after a change to
+# the setup guide or the MCP tools, and compare pass rate, turns, tokens and time.
+#
+# Cost: Actions minutes are free (public repo); each run uses the CLAUDE_CODE_OAUTH_TOKEN
+# subscription for one setup, a few minutes and a few hundred thousand tokens. The agent
+# gets no GitHub token and the job reads nothing it could write back.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: "Task names from evals/setup/tasks, space-separated (empty: all)"
+        required: false
+        default: ""
+      runs:
+        description: "Runs per task"
+        required: false
+        default: "3"
+      model:
+        description: "The agent's model"
+        required: false
+        default: claude-sonnet-5-5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CLAUDE_CODE_VERSION: 2.1.316
+    steps:
+      - name: Check the inputs
+        env:
+          TASKS: ${{ inputs.tasks }}
+          RUNS: ${{ inputs.runs }}
+          MODEL: ${{ inputs.model }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::Missing secret: CLAUDE_CODE_OAUTH_TOKEN"; exit 1; }
+          [[ $TASKS =~ ^[a-z0-9\ -]*$ ]] || { echo "::error::tasks are names of letters, digits and dashes"; exit 1; }
+          [[ $RUNS =~ ^[1-9]$|^10$ ]] || { echo "::error::runs is 1 to 10"; exit 1; }
+          [[ $MODEL =~ ^[a-z0-9.-]+$ ]] || { echo "::error::model is a model id"; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Run the eval
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TASKS: ${{ inputs.tasks }}
+          RUNS: ${{ inputs.runs }}
+          MODEL: ${{ inputs.model }}
+          EVAL_OUT: ${{ runner.temp }}/setup-eval
+        run: |
+          export CLAUDE="npx -y @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          # shellcheck disable=SC2086 # task names are checked words
+          evals/setup/run.sh --runs "$RUNS" --model "$MODEL" $TASKS
+          cat "$EVAL_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: setup-eval
+          path: ${{ runner.temp }}/setup-eval/
+          retention-days: 30
