@@ -691,9 +691,9 @@ export interface UpgradeOptions extends DeployOptions {
   readonly latest?: Effect.Effect<ReleaseInfo, DeployFailed> | undefined
   /**
    * For `--check` in a folder without a compose.yaml (macOS, an npm install): this CLI's release (`readVersion`)
-   * and the command that updates it. Without them, or from a checkout (`dev`), the check needs a compose.yaml.
+   * and the command that updates it (null when it runs from a cache, as npx runs it: nothing is installed). Without them, or from a checkout (`dev`), the check needs a compose.yaml.
    */
-  readonly installed?: { readonly version: string; readonly update: string } | undefined
+  readonly installed?: { readonly version: string; readonly update: string | null } | undefined
 }
 
 export interface UpgradeCheckReport {
@@ -784,7 +784,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
     const newer = order === undefined ? release.tag !== current : order > 0
     yield* Console.log(
       newer
-        ? `${versionName(release.tag)} is out; this CLI is ${versionName(current)} (no compose.yaml here, so the gateway of this folder runs with it). Notes: ${release.url}`
+        ? `${versionName(release.tag)} is out; this CLI is ${versionName(current)} (no compose.yaml here, so the gateway of this folder runs with it)${installed.update === null ? ": run it as ot-gateway@latest" : ""}. Notes: ${release.url}`
         : `✓ ${versionName(current)} is the newest release`
     )
     return {

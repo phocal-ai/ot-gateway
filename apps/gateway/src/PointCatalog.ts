@@ -28,8 +28,9 @@ export const durationLabel = (ms: number) => {
 }
 
 /**
- * The publish modes a device's points go out with (`publishOf`), each once, in the order they first appear. One
- * entry when all points agree; the device's own mode for one without points.
+ * How a device's points go out (`publishOf`), each distinct setting once, in the order it first appears: two points
+ * with the same mode and another interval or deadband are two. One entry when all points agree; the device's own
+ * setting for one without points.
  */
 export const publishModesOf = (device: {
   readonly publish?: Publish | undefined
@@ -38,7 +39,8 @@ export const publishModesOf = (device: {
   const seen = new Map<string, Publish>()
   for (const point of device.points) {
     const publish = publishOf(device.publish, point)
-    if (!seen.has(publish.mode)) seen.set(publish.mode, publish)
+    const key = JSON.stringify(publish)
+    if (!seen.has(key)) seen.set(key, publish)
   }
   return seen.size === 0 ? [device.publish ?? everyRead] : [...seen.values()]
 }

@@ -268,6 +268,10 @@ describe("ot-gateway write", () => {
       const refused = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
       expect(refused).toMatchObject({ code: "protocol", written: false })
       expect(refused?.hint).toContain("changed nothing")
+      // A Modbus exception that may come after the device took the write (a gateway that lost its answer) does not.
+      message = "device refused the write: gateway_target_failed_to_respond"
+      const lost = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
+      expect(lost).toMatchObject({ code: "protocol", written: "unknown" })
       // A protocol failure in other words may have come after the write.
       message = "frame cut short"
       const cut = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))

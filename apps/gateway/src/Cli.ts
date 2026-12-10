@@ -78,7 +78,7 @@ import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
-import { dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
 import {
   broadcastToSave,
   discover,
@@ -222,7 +222,7 @@ import {
   isJsonFlag,
   jsonFromEnvironment
 } from "./Output.ts"
-import { installedScript, updateCommand } from "./UpdateNotice.ts"
+import { installedScript, runsFromPackageCache, updateCommand } from "./UpdateNotice.ts"
 import { readVersion } from "./Version.ts"
 import { humanLogger, runView } from "./RunView.ts"
 import { inColumn, plainUi, terminalUi, type Ui } from "./Ui.ts"
@@ -3770,6 +3770,13 @@ const deployDone = (
   return lines.length === 0 ? Effect.void : Console.log(lines.join("\n"))
 }
 
+/** Whether the folder of `target` has a compose.yaml. */
+const hasCompose = Effect.fnUntraced(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* deployPaths(target)
+  return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
+})
+
 const upOrRestart = (recreate: boolean) =>
   Command.make(
     recreate ? "restart" : "up",
@@ -3780,7 +3787,12 @@ const upOrRestart = (recreate: boolean) =>
         const wait = { wait: !noWait, timeout: Duration.seconds(timeout) }
         // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
         // --force keeps asking for the container, as it does for up.
-        const background = recreate && !force && (context.platform === "darwin" || (yield* backgroundRuns(config)))
+        // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
+        // (up --force), and a second gateway next to it would fight it for its topics; restart then refuses as up.
+        const background =
+          recreate &&
+          !force &&
+          ((yield* backgroundRuns(config)) || (context.platform === "darwin" && !(yield* hasCompose(config))))
         const report = background
           ? yield* restartBackground(config, { ...context, ...wait })
           : yield* up(config, { ...context, recreate, force, ...wait })
@@ -3885,7 +3897,11 @@ const upgradeCommand = Command.make(
       const inContainer = yield* fs.exists("/.dockerenv").pipe(Effect.orElseSucceed(() => false))
       const installed = inContainer
         ? undefined
-        : { version: yield* readVersion, update: updateCommand(installedScript()) }
+        : {
+            version: yield* readVersion,
+            // Run from a cache (npx, pnpm dlx) there is no install to update: no command, the line says @latest.
+            update: runsFromPackageCache(installedScript()) ? null : updateCommand(installedScript())
+          }
       const report = yield* upgrade(config, {
         ...context,
         installed,

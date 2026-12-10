@@ -352,7 +352,10 @@ export interface StopReport {
 /** `stop`: the background gateway of `target` stops; nothing to do when none runs. */
 export const stopBackground = Effect.fn("stopBackground")(function* (
   target: string,
-  options: Pick<BackgroundOptions, "cli" | "cwd">
+  options: Pick<BackgroundOptions, "cli" | "cwd"> & {
+    /** Say nothing when none runs: restart starts one next, so "start starts one" would mislead. */
+    readonly quietWhenNone?: boolean
+  }
 ) {
   const paths = yield* deployPaths(target)
   const argument = configArgument(paths.config, options.cwd)
@@ -369,7 +372,9 @@ export const stopBackground = Effect.fn("stopBackground")(function* (
   })
   if (Option.isNone(record) || !(yield* processes.alive(record.value.pid))) {
     yield* fs.remove(pidFileOf(paths.config)).pipe(Effect.ignore)
-    yield* Console.log(`no gateway of ${paths.config} runs in the background (ot-gateway start starts one)`)
+    if (options.quietWhenNone !== true) {
+      yield* Console.log(`no gateway of ${paths.config} runs in the background (ot-gateway start starts one)`)
+    }
     return report(false, null)
   }
   const { pid } = record.value
@@ -393,12 +398,15 @@ export const stopBackground = Effect.fn("stopBackground")(function* (
   return report(true, pid)
 })
 
-/** Whether `start` runs the gateway of `target` in the background now: its pid file names a live gateway. */
+/** Whether `start` runs the gateway of `target` in the background now: its pid file names a live process that is, or may be, this gateway. */
 export const backgroundRuns = Effect.fn("backgroundRuns")(function* (target: string) {
   const paths = yield* deployPaths(target)
   const record = yield* readPid(paths.config)
   if (Option.isNone(record)) return false
-  return (yield* pidState(record.value)) === "gateway"
+  // One that cannot be told apart from another program counts as running, as start and stop take it: restarting
+  // it as a container next to it would be worse, and stop then says the pid could not be confirmed.
+  const state = yield* pidState(record.value)
+  return state === "gateway" || state === "unknown"
 })
 
 export interface RestartReport extends Omit<StartReport, "action"> {
@@ -415,7 +423,7 @@ export interface RestartReport extends Omit<StartReport, "action"> {
 export const restartBackground = Effect.fn("restartBackground")(function* (target: string, options: BackgroundOptions) {
   const paths = yield* deployPaths(target)
   yield* loadConfig(paths.config)
-  const stopped = yield* stopBackground(target, options)
+  const stopped = yield* stopBackground(target, { ...options, quietWhenNone: true })
   const started = yield* startBackground(target, options)
   const report: RestartReport = { ...started, action: "restart", stopped: stopped.stopped }
   return report

@@ -281,6 +281,22 @@ describe("stop", () => {
 })
 
 describe("restart", () => {
+  it.effect("counts a pid it cannot confirm as running, so restart never starts a container next to it", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const running = new Map<number, string>()
+      const processes = yield* scripted({ running })
+      yield* startBackground(directory, options(status(snapshot()))).pipe(Effect.provide(processes.layer))
+      const blind = yield* scripted({ running, ps: false })
+      expect(yield* backgroundRuns(directory).pipe(Effect.provide(blind.layer))).toBe(true)
+      const refused = yield* deployFailure(
+        restartBackground(directory, options(status(snapshot()))).pipe(Effect.provide(blind.layer))
+      )
+      expect(refused.code).toBe("pid-unconfirmed")
+      expect(blind.signals).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("stops the running gateway and starts it again, in one command", () =>
     Effect.gen(function* () {
       const directory = folder()

@@ -164,11 +164,18 @@ const decodeResult = Schema.decodeUnknownOption(Schema.fromJsonString(Result))
 const notSentReasons: ReadonlySet<string> = new Set(["device-unavailable", "configuration", "not-implemented"])
 
 /**
- * The device answered the write with an error of its own (a BACnet error, a Modbus exception), which the drivers
- * report as `protocol` in these words: it applied nothing, unlike a write that broke off or got a garbled answer.
+ * The Modbus exceptions that do not say the write was left undone: accepted and still being worked on (05), a
+ * failure while doing it (04), busy (06), and a gateway that lost the device or its answer (0A, 0B).
  */
-const refusedByDevice = (reason: string, message: string) =>
-  reason === "protocol" && message.includes("device refused the write")
+const UNSURE_EXCEPTION = /acknowledge|server_device_failure|server_device_busy|gateway_/
+
+/**
+ * The device answered the write with an error of its own that leaves it undone (a BACnet error, a Modbus illegal
+ * function, address or value), which the drivers report as `protocol` in these words: it applied nothing, unlike a
+ * write that broke off, got a garbled answer, or was answered with an exception that may come after the fact.
+ */
+export const refusedByDevice = (reason: string, message: string) =>
+  reason === "protocol" && message.includes("device refused the write") && !UNSURE_EXCEPTION.test(message)
 
 /** What to do after the gateway's answer, by its reason. */
 export const outcomeHint = (reason: string, target: string, topic: string, message = "") => {
