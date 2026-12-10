@@ -55,6 +55,10 @@ export const historyMigrations = Migrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE minutes ADD COLUMN first INTEGER`
     yield* sql`ALTER TABLE minutes ADD COLUMN last INTEGER`
+  }),
+  "0003_minutes_close": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE minutes ADD COLUMN close REAL`
   })
 })
 
@@ -67,7 +71,9 @@ const BucketRow = Schema.Struct({
   count: Schema.Int,
   /** The times of the bucket's first and last read; null from rollups written before they were kept. */
   first: Schema.NullOr(Schema.Finite),
-  last: Schema.NullOr(Schema.Finite)
+  last: Schema.NullOr(Schema.Finite),
+  /** The value of the bucket's last read; null from rollups written before it was kept. */
+  close: Schema.NullOr(Schema.Finite)
 })
 
 export interface BucketQuery {
@@ -98,6 +104,7 @@ export const rollup = (rows: ReadonlyArray<Row>) => {
       count: number
       first: number
       last: number
+      close: number
     }
   >()
   for (const row of rows) {
@@ -114,9 +121,11 @@ export const rollup = (rows: ReadonlyArray<Row>) => {
         sum: row.value,
         count: 1,
         first: row.ts,
-        last: row.ts
+        last: row.ts,
+        close: row.value
       })
     } else {
+      if (row.ts >= current.last) current.close = row.value
       current.min = Math.min(current.min, row.value)
       current.max = Math.max(current.max, row.value)
       current.sum += row.value
@@ -144,18 +153,29 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
       execute: () =>
         table === "readings"
           ? sql`
-              SELECT CAST((ts - ${query.from}) / ${query.stepMs} AS INTEGER) AS b,
+              SELECT b,
                 MIN(value) AS min, MAX(value) AS max, AVG(value) AS avg, COUNT(*) AS count,
-                MIN(ts) AS first, MAX(ts) AS last
-              FROM readings
-              WHERE device = ${query.device} AND point = ${query.point} AND ts >= ${query.from} AND ts < ${query.to}
+                MIN(ts) AS first, MAX(ts) AS last,
+                MAX(CASE WHEN ts = newest THEN value END) AS close
+              FROM (
+                SELECT ts, value, CAST((ts - ${query.from}) / ${query.stepMs} AS INTEGER) AS b,
+                  MAX(ts) OVER (PARTITION BY CAST((ts - ${query.from}) / ${query.stepMs} AS INTEGER)) AS newest
+                FROM readings
+                WHERE device = ${query.device} AND point = ${query.point} AND ts >= ${query.from} AND ts < ${query.to}
+              )
               GROUP BY b ORDER BY b`
           : sql`
-              SELECT CAST((minute - ${query.from}) / ${query.stepMs} AS INTEGER) AS b,
+              SELECT b,
                 MIN(min) AS min, MAX(max) AS max, SUM(sum) / SUM(count) AS avg, SUM(count) AS count,
-                MIN(first) AS first, MAX(last) AS last
-              FROM minutes
-              WHERE device = ${query.device} AND point = ${query.point} AND minute >= ${query.from} AND minute < ${query.to}
+                MIN(first) AS first, MAX(last) AS last,
+                MAX(CASE WHEN minute = newest THEN close END) AS close
+              FROM (
+                SELECT minute, min, max, sum, count, first, last, close,
+                  CAST((minute - ${query.from}) / ${query.stepMs} AS INTEGER) AS b,
+                  MAX(minute) OVER (PARTITION BY CAST((minute - ${query.from}) / ${query.stepMs} AS INTEGER)) AS newest
+                FROM minutes
+                WHERE device = ${query.device} AND point = ${query.point} AND minute >= ${query.from} AND minute < ${query.to}
+              )
               GROUP BY b ORDER BY b`
     })(undefined).pipe(withoutSpans)
 
@@ -191,7 +211,9 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
             if (!Arr.isReadonlyArrayNonEmpty(minutes)) return
             for (const chunk of Arr.chunksOf(minutes, CHUNK)) {
               // A row from before `first` and `last` were kept stays without them (SQLite's MIN and MAX of a
-              // NULL are NULL): a time known only for the later reads of a minute would be wrong.
+              // NULL are NULL): a time known only for the later reads of a minute would be wrong. `close` is the
+              // value of the later read, so a batch that ends after what is stored replaces it (every SET reads
+              // the row as it was).
               yield* sql`
               INSERT INTO minutes ${sql.insert(chunk)}
               ON CONFLICT (device, point, minute) DO UPDATE SET
@@ -200,7 +222,11 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
                 sum = minutes.sum + excluded.sum,
                 count = minutes.count + excluded.count,
                 first = MIN(minutes.first, excluded.first),
-                last = MAX(minutes.last, excluded.last)`
+                last = MAX(minutes.last, excluded.last),
+                close = CASE
+                  WHEN minutes.last IS NULL OR excluded.last >= minutes.last THEN excluded.close
+                  ELSE minutes.close
+                END`
             }
           })
         )

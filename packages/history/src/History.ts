@@ -113,6 +113,8 @@ interface IndexedBucket {
   /** The times of its first and last read; null from rollups written before they were kept. */
   readonly first: number | null
   readonly last: number | null
+  /** The value of its last read; null from rollups written before it was kept. */
+  readonly close: number | null
 }
 
 /**
@@ -128,7 +130,15 @@ export const mergeBuckets = (
   if (unwritten.length === 0) return stored
   const sums = new Map<
     number,
-    { min: number; max: number; sum: number; count: number; first: number | null; last: number | null }
+    {
+      min: number
+      max: number
+      sum: number
+      count: number
+      first: number | null
+      last: number | null
+      close: number | null
+    }
   >()
   for (const bucket of stored) {
     sums.set(bucket.b, {
@@ -137,7 +147,8 @@ export const mergeBuckets = (
       sum: bucket.avg * bucket.count,
       count: bucket.count,
       first: bucket.first,
-      last: bucket.last
+      last: bucket.last,
+      close: bucket.close
     })
   }
   for (const row of unwritten) {
@@ -145,8 +156,18 @@ export const mergeBuckets = (
     const b = Math.floor((at - range.from) / range.stepMs)
     const current = sums.get(b)
     if (current === undefined) {
-      sums.set(b, { min: row.value, max: row.value, sum: row.value, count: 1, first: row.ts, last: row.ts })
+      sums.set(b, {
+        min: row.value,
+        max: row.value,
+        sum: row.value,
+        count: 1,
+        first: row.ts,
+        last: row.ts,
+        close: row.value
+      })
     } else {
+      // A read not written yet is newer than what is stored, also where the stored bucket has no times.
+      if (current.last === null || row.ts >= current.last) current.close = row.value
       current.min = Math.min(current.min, row.value)
       current.max = Math.max(current.max, row.value)
       current.sum += row.value
@@ -165,7 +186,8 @@ export const mergeBuckets = (
       avg: bucket.sum / bucket.count,
       count: bucket.count,
       first: bucket.first,
-      last: bucket.last
+      last: bucket.last,
+      close: bucket.close
     }))
 }
 
@@ -501,7 +523,8 @@ export const openHistory = (
               avg: row.avg,
               count: row.count,
               ...(row.first === null ? {} : { first: row.first }),
-              ...(row.last === null ? {} : { last: row.last })
+              ...(row.last === null ? {} : { last: row.last }),
+              ...(row.close === null ? {} : { close: row.close })
             })),
             ...(rows.changes === undefined
               ? {}

@@ -16,6 +16,7 @@
  */
 import { Console, Effect, Fiber, FileSystem, Option, Path, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { compareReleases, parseRelease } from "./GatewayRelease.ts"
 import { readVersion } from "./Version.ts"
@@ -70,11 +71,23 @@ const withV = (version: string) => (version.startsWith("v") ? version : `v${vers
  * on Windows), bun under `.bun/install/global`, and anything else is npm's. The user agent is not asked: a script run by
  * pnpm passes it on to an `ot-gateway` that npm installed.
  */
+/** Whether `script` runs from a cache (npx, pnpm dlx, bunx, yarn dlx), where there is no install to update. */
+export const runsFromPackageCache = (script: string) => runsFromCache.test(script)
+
 export const updateCommand = (script: string) => {
   if (/[\\/]global[\\/]\d+[\\/]/.test(script)) return "pnpm add -g ot-gateway@latest"
   if (/[\\/]yarn[\\/](data[\\/])?global[\\/]/i.test(script)) return "yarn global add ot-gateway@latest"
   if (/[\\/]\.bun[\\/]install[\\/]global[\\/]/.test(script)) return "bun add -g ot-gateway@latest"
   return "npm i -g ot-gateway@latest"
+}
+
+/** This CLI's script with symlinks resolved, which is where `updateCommand` looks. */
+export const installedScript = (script = process.argv[1] ?? "") => {
+  try {
+    return realpathSync(script)
+  } catch {
+    return script
+  }
 }
 
 /** The line; pnpm's command names the release (see the top of this file). */

@@ -88,7 +88,8 @@ describe("devices export", () => {
         address: "10.0.1.30",
         cov: "yes",
         interval_s: 5,
-        publish: "aggregate",
+        // The setpoint's deadband sends it on change; the others go out as the device's aggregate.
+        publish: "aggregate/change",
         points: 3,
         writable: 1,
         topics: "plant/hall/ahu/+"

@@ -101,8 +101,13 @@ describe("secret names", () => {
           needed: true,
           set: false
         },
-        expect.objectContaining({ secret: "edit-token", needed: false, set: false }),
-        expect.objectContaining({ secret: "TZ", variable: "TZ", needed: false, set: true })
+        expect.objectContaining({ secret: "edit-token", needed: false, set: false })
+      ])
+      // The time zone init writes is a setting, not a secret; any other variable of the file is listed by name.
+      expect(secretStatuses(local, "TZ=UTC\nAPI_KEY=x\n", {}).map((each) => each.secret)).toEqual([
+        "broker-password",
+        "edit-token",
+        "API_KEY"
       ])
       const lan = yield* parseConfig(JSON.stringify(config({ status: { bindAddress: "0.0.0.0" } })))
       const statuses = secretStatuses(lan, "", { MQTT_PASSWORD: "from the shell" })

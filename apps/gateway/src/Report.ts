@@ -648,6 +648,7 @@ const sendLine = (given: {
 /** The draft of a report: its text in a file, and what to settle before it is filed. Sends nothing but a search. */
 export const draftReport = Effect.fn("draftReport")(function* (options: DraftOptions) {
   const fs = yield* FileSystem.FileSystem
+  const inContainer = yield* fs.exists("/.dockerenv").pipe(Effect.orElseSucceed(() => false))
   const github = yield* GitHub
   const { input } = options
   const path = options.config ?? defaultConfigPath
@@ -754,7 +755,9 @@ export const draftReport = Effect.fn("draftReport")(function* (options: DraftOpt
   // A comment goes to an issue that is still open; a closed one was fixed or declined, which the list says.
   const open = existing.find((issue) => issue.state === "open")
   return {
-    path: options.output,
+    // Absolute: an MCP server's folder is not the agent's, so a relative name would point nowhere for it. Not in a
+    // container: its folders are not the host's (the wrapper mounts the user's at /work), so the name stays as given.
+    path: inContainer ? options.output : resolve(options.output),
     title,
     text,
     fingerprint,

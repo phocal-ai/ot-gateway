@@ -43,7 +43,8 @@ const labels: Readonly<Record<string, string>> = {
   unitId: "Unit id",
   pollIntervalMs: "Read every",
   cycleTimeoutMs: "Give up a read after",
-  publish: "Publishes",
+  // A device's own mode: what a point without one of its own goes out with (the Points tab says each point's).
+  publish: "Publishes by default",
   requestGapMs: "Pause between requests",
   maxRegistersPerRead: "Registers per request",
   maxBitsPerRead: "Bits per request",

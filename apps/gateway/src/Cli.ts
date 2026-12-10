@@ -9,7 +9,7 @@
  *   ot-gateway doctor network [config]  this machine's networks and the BACnet devices on each, no config needed
  *   ot-gateway up [config]          start the folder's gateway with Docker Compose, wait until every point has a value
  *   ot-gateway down [config]        stop it (docker compose down)
- *   ot-gateway restart [config]     recreate its container, wait until every point has a value
+ *   ot-gateway restart [config]     recreate its container (or stop and start the background gateway), wait until every point has a value
  *   ot-gateway upgrade [config]     to the newest release, back again when values stop (--check: is one out)
  *   ot-gateway discover [config]    find BACnet devices and print a draft of their config
  *   ot-gateway discover modbus <range>  find Modbus TCP devices and unit ids on a range, read-only and rate-limited
@@ -75,10 +75,10 @@ import {
 } from "./SimulateModbus.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
-import { processesLayer, startBackground, stopBackground } from "./Background.ts"
+import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
-import { dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
 import {
   broadcastToSave,
   discover,
@@ -222,6 +222,7 @@ import {
   isJsonFlag,
   jsonFromEnvironment
 } from "./Output.ts"
+import { installedScript, runsFromPackageCache, updateCommand } from "./UpdateNotice.ts"
 import { readVersion } from "./Version.ts"
 import { humanLogger, runView } from "./RunView.ts"
 import { inColumn, plainUi, terminalUi, type Ui } from "./Ui.ts"
@@ -1401,21 +1402,29 @@ const importCommand = Command.make(
       "Check the list and print its devices instead of adding them; without a config named or here, on their own"
     ),
     text: listTextFlag,
+    replace: Flag.Boolean("replace").pipe(
+      Flag.withDescription(
+        "A device of the list that is in the config already takes its place, as the list says it now: for a list changed after its import. What a list cannot carry (a writable point, its limits) goes with the old device"
+      ),
+      Flag.withDefault(false)
+    ),
     all: allFlag,
     json: jsonFlag
   },
-  ({ list, config, dryRun, text, all, json }) =>
+  ({ list, config, dryRun, text, replace, all, json }) =>
     Effect.gen(function* () {
       const {
         added,
         decoded,
         config: written,
         against,
-        units
+        units,
+        replaced
       } = yield* importPointsList(list, config, {
         dryRun,
         command: yield* invocation,
-        text
+        text,
+        replace
       })
       const points = added.reduce((total, device) => total + device.points.length, 0)
       const alone = `no ${defaultConfigPath} here, so the devices were checked on their own; name a config to check them against it`
@@ -1427,6 +1436,7 @@ const importCommand = Command.make(
           ...(against === undefined ? { note: alone } : {}),
           points,
           units,
+          replaced,
           devices: added,
           summary: decoded.map(deviceSummary)
         })
@@ -1438,8 +1448,11 @@ const importCommand = Command.make(
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
         return yield* printJson({ devices: added })
       }
+      const fresh = added.length - replaced.length
       yield* Console.log(
-        `added ${plural(added.length, "device")} with ${plural(points, "point")} to ${against}, none writable`
+        replaced.length === 0
+          ? `added ${plural(added.length, "device")} with ${plural(points, "point")} to ${against}, none writable`
+          : `${fresh === 0 ? "" : `added ${plural(fresh, "device")} and `}replaced ${replaced.join(", ")} in ${against} as the list says ${replaced.length === 1 ? "it" : "them"}: ${plural(points, "point")}, none writable`
       )
       if (unitLines.length > 0) yield* Console.log(unitLines.join("\n"))
       yield* Console.log(describeConfig(written, { brief: process.stdout.isTTY && !all }))
@@ -1452,6 +1465,10 @@ const importCommand = Command.make(
     { command: "ot-gateway import points.csv", description: "Add them to ot-gateway.json" },
     { command: "ot-gateway import points.csv site-1/ot-gateway.json", description: "Add them to another config" },
     { command: "ot-gateway import points.csv --dry-run", description: "Only check and print them" },
+    {
+      command: "ot-gateway import points.csv --replace",
+      description: "A changed list again: its devices replace theirs"
+    },
     { command: "ot-gateway import points.json --dry-run --json", description: "The same for a JSON list, for agents" }
   ])
 )
@@ -3753,6 +3770,13 @@ const deployDone = (
   return lines.length === 0 ? Effect.void : Console.log(lines.join("\n"))
 }
 
+/** Whether the folder of `target` has a compose.yaml. */
+const hasCompose = Effect.fnUntraced(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* deployPaths(target)
+  return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
+})
+
 const upOrRestart = (recreate: boolean) =>
   Command.make(
     recreate ? "restart" : "up",
@@ -3760,15 +3784,24 @@ const upOrRestart = (recreate: boolean) =>
     ({ config, timeout, noWait, force, json }) =>
       Effect.gen(function* () {
         const context = yield* deployContext
-        const report = yield* up(config, {
-          ...context,
-          recreate,
-          force,
-          wait: !noWait,
-          timeout: Duration.seconds(timeout)
-        })
+        const wait = { wait: !noWait, timeout: Duration.seconds(timeout) }
+        // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
+        // --force keeps asking for the container, as it does for up.
+        // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
+        // (up --force), and a second gateway next to it would fight it for its topics; restart then refuses as up.
+        const background =
+          recreate &&
+          !force &&
+          ((yield* backgroundRuns(config)) || (context.platform === "darwin" && !(yield* hasCompose(config))))
+        const report = background
+          ? yield* restartBackground(config, { ...context, ...wait })
+          : yield* up(config, { ...context, recreate, force, ...wait })
         yield* deployDone(json, report)
-      }).pipe(Effect.provide(dockerLayer), jsonFailure(json, { action: recreate ? "restart" : "up", config }))
+      }).pipe(
+        Effect.provide(dockerLayer),
+        Effect.provide(processesLayer),
+        jsonFailure(json, { action: recreate ? "restart" : "up", config })
+      )
   )
 
 const upCommand = upOrRestart(false).pipe(
@@ -3783,9 +3816,9 @@ const upCommand = upOrRestart(false).pipe(
 
 const restartCommand = upOrRestart(true).pipe(
   Command.withDescription(
-    "Recreate the gateway's container (it reads the config and ot-gateway.env again) and wait until every point has a value"
+    "Restart the gateway of this folder so it reads the config and ot-gateway.env again, and wait until every point has a value: its container is recreated under Docker Compose; the gateway that start runs in the background (the way on macOS) is stopped and started"
   ),
-  Command.withExamples([{ command: "ot-gateway restart", description: "After editing ot-gateway.env" }])
+  Command.withExamples([{ command: "ot-gateway restart", description: "After editing ot-gateway.env or the config" }])
 )
 
 const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag }, ({ config, json }) =>
@@ -3859,8 +3892,19 @@ const upgradeCommand = Command.make(
     Effect.gen(function* () {
       const context = yield* deployContext
       const envTag = yield* Config.String("OT_GATEWAY_TAG").pipe(Config.option, Config.map(Option.getOrUndefined))
+      // A CLI installed as a package (not the image, which the wrapper and Compose pin) can answer --check for itself.
+      const fs = yield* FileSystem.FileSystem
+      const inContainer = yield* fs.exists("/.dockerenv").pipe(Effect.orElseSucceed(() => false))
+      const installed = inContainer
+        ? undefined
+        : {
+            version: yield* readVersion,
+            // Run from a cache (npx, pnpm dlx) there is no install to update: no command, the line says @latest.
+            update: runsFromPackageCache(installedScript()) ? null : updateCommand(installedScript())
+          }
       const report = yield* upgrade(config, {
         ...context,
+        installed,
         check: checkOnly,
         to,
         envTag,

@@ -63,6 +63,16 @@ export interface Finding {
   readonly hint?: string
   /** One command to run next. */
   readonly next?: string
+  /**
+   * A `network` finding's network as fields, for a script or an agent that scans it (`discover modbus
+   * <address>/<prefix>`): `kind` is `lan`, `link-local` (a direct cable) or `point-to-point` (a VPN, no broadcast).
+   */
+  readonly network?: {
+    readonly address: string
+    readonly prefix: number
+    readonly broadcast?: string
+    readonly kind: string
+  }
 }
 
 export interface DoctorReport {
@@ -744,7 +754,8 @@ export type GatewayMode = "running" | "stopped" | "other-release" | "unknown"
 const gatewayCheck = Effect.fnUntraced(function* (
   path: string,
   config: GatewayConfig,
-  command: (name: string, rest?: string) => string
+  command: (name: string, rest?: string) => string,
+  platform: string
 ) {
   const fs = yield* FileSystem.FileSystem
   if (config.status === undefined) {
@@ -787,8 +798,9 @@ const gatewayCheck = Effect.fnUntraced(function* (
         message: `not running at ${url}: the devices are asked directly`,
         code: "gateway-unreachable",
         hint: "start it once the checks above pass",
-        // up starts it with the folder's compose.yaml and waits for values; without one, run in this terminal.
-        next: hasCompose ? command("up") : command("run")
+        // up starts it with the folder's compose.yaml and waits for values; on macOS start does, in the background
+        // (Docker Desktop reaches no device on the LAN); elsewhere without a compose.yaml, run in this terminal.
+        next: platform === "darwin" ? command("start") : hasCompose ? command("up") : command("run")
       }
       return { finding, status: undefined, mode: "stopped" as GatewayMode }
     }
@@ -910,7 +922,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
     )
   )
 
-  const gateway = yield* gatewayCheck(path, config, command)
+  const gateway = yield* gatewayCheck(path, config, command, platform)
   findings.push(gateway.finding)
 
   const hasBacnet = config.devices.some((device) => device.protocol === "bacnet-ip")

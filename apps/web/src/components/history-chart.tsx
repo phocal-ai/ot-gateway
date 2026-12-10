@@ -11,7 +11,7 @@
  * history before its start, and that stretch is hatched and labelled "no history" rather than cropped away. An on/off
  * point lists its latest switches under the chart (from the history's `changes`), the rest behind "more".
  */
-import type { HistorySeries } from "@ot-gateway/api"
+import type { HistoryBucket, HistorySeries } from "@ot-gateway/api"
 import { useEffect, useId, useRef, useState } from "react"
 import { formatNumber } from "@/lib/format"
 import {
@@ -22,6 +22,7 @@ import {
   gapAt,
   gapSentence,
   heldUntil,
+  lineValue,
   nearest,
   segments,
   type Switch,
@@ -106,6 +107,8 @@ export const HistoryChart = ({
   // each bucket's range stays where reads are.
   const runs = segments(buckets, stepMs, cov ? gaps : undefined)
   const stepped = boolean || cov
+  // A number that comes on change of value shows what it last was in each bucket, not the bucket's average.
+  const value = (bucket: HistoryBucket) => lineValue(bucket, cov && !boolean)
   // The pointer's time is `hover` plus half a step (`hover` is a bucket's start, as `nearest` wants it).
   const hoveredGap = hover === undefined ? undefined : gapAt(gaps, hover + stepMs / 2)
   const hovered = hover === undefined || hoveredGap !== undefined ? undefined : nearest(buckets, hover)
@@ -221,10 +224,10 @@ export const HistoryChart = ({
             // as a line. A value sent on change also holds after the run's last change, up to the next gap or the end.
             const line = run.map((bucket, index) =>
               index === 0
-                ? `M${x(bucket.t)},${y(bucket.avg)}`
+                ? `M${x(bucket.t)},${y(value(bucket))}`
                 : stepped
-                  ? `H${x(bucket.t)}V${y(bucket.avg)}`
-                  : `L${x(bucket.t)},${y(bucket.avg)}`
+                  ? `H${x(bucket.t)}V${y(value(bucket))}`
+                  : `L${x(bucket.t)},${y(value(bucket))}`
             )
             const held = heldUntil(run, gaps, to, cov)
             const holds = held !== undefined && x(held - stepMs / 2) > x(run.at(-1)?.t ?? held)
@@ -253,7 +256,12 @@ export const HistoryChart = ({
                   strokeWidth={2}
                 />
                 {run.length === 1 && !holds ? (
-                  <circle cx={x(run[0]?.t ?? 0)} cy={y(run[0]?.avg ?? 0)} fill="var(--series-1)" r={3} />
+                  <circle
+                    cx={x(run[0]?.t ?? 0)}
+                    cy={y(run[0] === undefined ? 0 : value(run[0]))}
+                    fill="var(--series-1)"
+                    r={3}
+                  />
                 ) : null}
               </g>
             )
@@ -270,7 +278,7 @@ export const HistoryChart = ({
               />
               <circle
                 cx={x(hovered.t)}
-                cy={y(hovered.avg)}
+                cy={y(value(hovered))}
                 fill="var(--series-1)"
                 r={4}
                 stroke="var(--card)"
@@ -334,7 +342,7 @@ export const HistoryChart = ({
         >
           <div className="text-muted-foreground tabular-nums">{bucketSpan(hovered.t, stepMs)}</div>
           <div className="font-mono tabular-nums">
-            {format(hovered.avg, boolean)} {boolean ? "" : units}
+            {format(value(hovered), boolean)} {boolean ? "" : units}
           </div>
           {boolean || hovered.count === 1 ? null : (
             <div className="text-muted-foreground tabular-nums">

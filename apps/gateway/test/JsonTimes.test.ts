@@ -436,6 +436,7 @@ const NOT_TIMES: ReadonlySet<string> = new Set([
   "activeMs",
   "all",
   "avg",
+  "close",
   "buffered",
   "capacity",
   "clockSteps",

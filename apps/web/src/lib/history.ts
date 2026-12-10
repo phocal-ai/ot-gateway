@@ -100,6 +100,14 @@ export const segments = (
   return runs
 }
 
+/**
+ * The value a bucket's dot and line show. A point that comes on change of value holds what it last sent, so its line
+ * goes through the bucket's last read (`close`): the average of a bucket with a change in it (21 then 23) is a value
+ * the point never had (22), and the line would hold it until the next read. A measurement shows its average. A
+ * gateway that does not send `close`, or a rollup from before it was kept, falls back to the average.
+ */
+export const lineValue = (bucket: HistoryBucket, held: boolean) => (held ? (bucket.close ?? bucket.avg) : bucket.avg)
+
 /** About `count` round values covering `[min, max]`: 1, 2 or 5 times a power of ten apart. */
 export const valueTicks = (min: number, max: number, count = 4): ReadonlyArray<number> => {
   // No reads (the min and max of nothing are ±Infinity) or a value no axis can show: a plain 0 to 1, not a loop that

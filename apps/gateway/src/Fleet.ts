@@ -383,6 +383,9 @@ export const formatGatewayList = (
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`
 
+/** Free disk space: in GiB from one up (a disk has many thousands of MB), as doctor says it. */
+const diskSize = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : megabytes(bytes))
+
 /** The options of the text for a person: `brief` (a terminal, no --all) lists only what needs a look. */
 export interface FleetTextOptions {
   readonly brief?: boolean
@@ -407,7 +410,7 @@ export const formatGatewayStatus = (gateway: FleetGateway, now: number, options:
           `  host: ${[
             `memory ${megabytes(host.memoryBytes)}`,
             `event-loop lag ${Math.round(host.eventLoopLagMs)} ms`,
-            host.diskFreeBytes === undefined ? undefined : `disk free ${megabytes(host.diskFreeBytes)}`,
+            host.diskFreeBytes === undefined ? undefined : `disk free ${diskSize(host.diskFreeBytes)}`,
             host.temperatureC === undefined ? undefined : `${Math.round(host.temperatureC)} °C`,
             host.throttled === undefined || host.throttled.length === 0 ? undefined : host.throttled.join(", ")
           ]
