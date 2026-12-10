@@ -146,6 +146,27 @@ const devicesAppended = (raw: Readonly<Record<string, unknown>>, added: Readonly
   }
 }
 
+/**
+ * The config with the list's devices put in: one whose id the config has (`ids`, the config's device ids in its
+ * order) takes that device's place, the others follow its devices. `replaced` names the ones that took a place.
+ */
+const devicesReplaced = (
+  raw: Readonly<Record<string, unknown>>,
+  ids: ReadonlyArray<string>,
+  added: ReadonlyArray<PointsListDevice>
+) => {
+  const devices: ReadonlyArray<unknown> = Array.isArray(raw["devices"]) ? raw["devices"] : []
+  const byId = new Map(added.map((device) => [device.id, device] as const))
+  const replaced = ids.filter((id) => byId.has(id))
+  const kept = devices.map((device, index) => byId.get(ids[index] ?? "") ?? device)
+  const fresh = added.filter((device) => !ids.includes(device.id))
+  return {
+    text: `${JSON.stringify({ ...raw, devices: [...kept, ...fresh] }, null, 2)}\n`,
+    existing: devices.length,
+    replaced
+  }
+}
+
 export interface ImportResult {
   readonly added: ReadonlyArray<PointsListDevice>
   /** The same devices as the gateway reads them, with every default filled in. */
@@ -156,6 +177,8 @@ export interface ImportResult {
   readonly against: string | undefined
   /** Each unit the list writes and what goes out for it in `$meta`. */
   readonly units: ReadonlyArray<UnitMapping>
+  /** The ids of the devices that took the place of one in the config (`replace`); empty otherwise. */
+  readonly replaced: ReadonlyArray<string>
 }
 
 /**
@@ -208,6 +231,11 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
     readonly command?: string | undefined
     /** The list itself, when `listPath` is `-`. */
     readonly text?: string | undefined
+    /**
+     * A device of the list whose id the config has takes that device's place, as the list says it: for a list
+     * that was changed after its import. What a list cannot carry (a writable point and its limits) goes with it.
+     */
+    readonly replace?: boolean | undefined
   }
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -222,28 +250,44 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   }
   const existing = checkOnly ? [] : (yield* loadConfig(path)).devices.map((device) => device.id)
   const listText = yield* readPointsList(listPath, options.text)
-  const added = yield* devicesFromText(listText, listPath, existing)
+  const replace = options.replace === true
+  const added = yield* devicesFromText(listText, listPath, replace ? [] : existing).pipe(
+    Effect.catchTag("PointsListError", (error) =>
+      Effect.fail(
+        /is already in the config$/.test(error.message)
+          ? new PointsListError({
+              message: `${error.message}. For a list that changed since its import: ${cli} import ${listPath} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device> takes it out`
+            })
+          : error
+      )
+    )
+  )
   const units = unitsWritten(listText)
   // One read: the text the devices are appended to and the ETag the save checks, so a change in between is refused.
   const fileText = checkOnly ? "" : yield* fs.readFileString(path)
   const etag = etagOf(fileText)
   const raw = checkOnly ? checkOnlyConfig : yield* Schema.decodeUnknownEffect(ConfigObject)(fileText)
-  const { text, existing: devices } = devicesAppended(raw, added)
+  const {
+    text,
+    existing: devices,
+    replaced
+  } = replace ? devicesReplaced(raw, existing, added) : { ...devicesAppended(raw, added), replaced: [] }
   const target = checkOnly ? "a config" : path
   const outcome = options.dryRun ? "" : ", so nothing was written"
   const config = yield* parseConfig(text).pipe(
     Effect.catchTag("SchemaError", (error) =>
       Effect.fail(
         new PointsListError({
-          message: `the points list would make ${target} invalid${outcome}. Its devices start at devices[${devices}]:\n${error.message}`,
+          message: `the points list would make ${target} invalid${outcome}. ${replaced.length > 0 ? `Its devices replace ${replaced.join(", ")} and the others start` : "Its devices start"} at devices[${devices}]:\n${error.message}`,
           issues: configIssues(error.issue).map((issue) => ({ path: issue.path.join("."), message: issue.message }))
         })
       )
     )
   )
-  const decoded = config.devices.slice(devices)
+  const addedIds = new Set(added.map((device) => device.id))
+  const decoded = replace ? config.devices.filter((device) => addedIds.has(device.id)) : config.devices.slice(devices)
   const against = checkOnly ? undefined : path
-  if (options.dryRun) return { added, decoded, config: undefined, against, units } satisfies ImportResult
+  if (options.dryRun) return { added, decoded, config: undefined, against, units, replaced } satisfies ImportResult
   const store = yield* makeConfigStore(path)
   yield* store.save(text, etag).pipe(
     Effect.catchTags({
@@ -259,5 +303,5 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
         Effect.fail(new PointsListError({ message: `${error.message}; ${path} is as it was` }))
     })
   )
-  return { added, decoded, config, against, units } satisfies ImportResult
+  return { added, decoded, config, against, units, replaced } satisfies ImportResult
 })

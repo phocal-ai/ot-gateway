@@ -162,7 +162,7 @@ describe("findPoint and parseValue", () => {
       expect(parseValue(setpoint.device, setpoint.point, "40")).toMatchObject({
         code: "out-of-range",
         message: "room/setpoint: 40 is outside 15 to 30",
-        hint: "room/setpoint takes a number from 15 to 30 °C, or null to release the priority slot; to allow more, widen its limits in the config and restart the gateway"
+        hint: "room/setpoint takes a number from 15 to 30 °C, or null to release its priority slot where the object has one (a commandable value); to allow more, widen its limits in the config and restart the gateway"
       })
       expect(parseValue(setpoint.device, setpoint.point, "warm")).toMatchObject({ code: "wrong-type" })
       expect(parseValue(setpoint.device, setpoint.point, "Infinity")).toMatchObject({ code: "wrong-type" })
@@ -255,12 +255,23 @@ describe("ot-gateway write", () => {
       const control = makeBrokerControl()
       const gateway = yield* brokerAndConfig(control)
       let reason = "invalid-response"
-      yield* responder(gateway, () => JSON.stringify({ status: "failed", reason, message: "garbled", ts: 1 }))
+      let message = "garbled"
+      yield* responder(gateway, () => JSON.stringify({ status: "failed", reason, message, ts: 1 }))
       const garbled = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
       expect(garbled).toMatchObject({ code: "invalid-response", written: "unknown" })
       reason = "device-unavailable"
       const down = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
       expect(down).toMatchObject({ code: "device-unavailable", written: false })
+      // The device answered with an error of its own: it changed nothing.
+      reason = "protocol"
+      message = "device refused the write: property: invalid-data-type"
+      const refused = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
+      expect(refused).toMatchObject({ code: "protocol", written: false })
+      expect(refused?.hint).toContain("changed nothing")
+      // A protocol failure in other words may have come after the write.
+      message = "frame cut short"
+      const cut = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
+      expect(cut).toMatchObject({ code: "protocol", written: "unknown" })
     }).pipe(Effect.scoped)
   )
 

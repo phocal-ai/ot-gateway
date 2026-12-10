@@ -685,12 +685,18 @@ export interface UpgradeOptions extends DeployOptions {
   /** `OT_GATEWAY_TAG` in this environment: Compose would run it instead of compose.yaml's tag. */
   readonly envTag?: string | undefined
   readonly latest?: Effect.Effect<ReleaseInfo, DeployFailed> | undefined
+  /**
+   * For `--check` in a folder without a compose.yaml (macOS, an npm install): this CLI's release (`readVersion`)
+   * and the command that updates it. Without them, or from a checkout (`dev`), the check needs a compose.yaml.
+   */
+  readonly installed?: { readonly version: string; readonly update: string } | undefined
 }
 
 export interface UpgradeCheckReport {
   readonly ok: true
   readonly action: "upgrade-check"
-  readonly compose: string
+  /** The compose.yaml whose release was compared; null when it was this CLI's own (no compose.yaml in the folder). */
+  readonly compose: string | null
   readonly current: string
   readonly latest: string
   readonly available: boolean
@@ -750,6 +756,44 @@ const overridingTag = Effect.fn("overridingTag")(function* (paths: DeployPaths, 
  */
 export const upgrade = Effect.fn("upgrade")(function* (target: string, options: UpgradeOptions) {
   const paths = yield* deployPaths(target)
+  const installed = options.installed
+  if (
+    options.check &&
+    options.to === undefined &&
+    installed !== undefined &&
+    installed.version !== "dev" &&
+    !(yield* (yield* FileSystem.FileSystem).exists(paths.compose))
+  ) {
+    // No Compose here: the gateway of this folder is this CLI (start, run), so its own release is what to compare.
+    const release = yield* (options.latest ?? latestRelease).pipe(
+      Effect.mapError(
+        (error) =>
+          new DeployFailed({
+            code: error.code,
+            message: error.message,
+            ...(error.hint === undefined ? {} : { hint: error.hint })
+          })
+      )
+    )
+    const current = tagName(installed.version)
+    const order = compareTags(release.tag, current)
+    const newer = order === undefined ? release.tag !== current : order > 0
+    yield* Console.log(
+      newer
+        ? `${versionName(release.tag)} is out; this CLI is ${versionName(current)} (no compose.yaml here, so the gateway of this folder runs with it). Notes: ${release.url}`
+        : `✓ ${versionName(current)} is the newest release`
+    )
+    return {
+      ok: true,
+      action: "upgrade-check",
+      compose: null,
+      current,
+      latest: release.tag,
+      available: newer,
+      notes: newer ? release.url : null,
+      next: newer ? installed.update : null
+    } satisfies UpgradeCheckReport
+  }
   const text = yield* readCompose(paths, options)
   const current = composeTag(text)
   const image = composeImage(text)

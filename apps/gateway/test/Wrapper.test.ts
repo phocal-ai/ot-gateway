@@ -307,6 +307,22 @@ describe("packaging/ot-gateway", () => {
     expect(runCall(result.log)).toMatch(new RegExp(`--name ot-gateway-${command} ${image} ${command} --seconds 5$`))
   })
 
+  it("names the Modbus simulator on its own, so it runs next to the BACnet one", () => {
+    const result = runWrapper(["simulate", "modbus"], { FAKE_IMAGE_PRESENT: "1", FAKE_RUNNING: "ot-gateway-simulate" })
+    expect(result.status).toBe(0)
+    expect(runCall(result.log)).toMatch(new RegExp(`--name ot-gateway-simulate-modbus ${image} simulate modbus$`))
+  })
+
+  it("leaves a simulate that only prints a points list unnamed: it works while a simulator runs", () => {
+    const result = runWrapper(["simulate", "modbus", "--points-list", "192.0.2.10", "--output", "points.csv"], {
+      FAKE_IMAGE_PRESENT: "1",
+      FAKE_RUNNING: "ot-gateway-simulate-modbus"
+    })
+    expect(result.status).toBe(0)
+    expect(result.stderr).toBe("")
+    expect(runCall(result.log)).not.toContain("--name")
+  })
+
   it("refuses a second demo while one is running, saying how to stop it", () => {
     const result = runWrapper(["demo"], { FAKE_IMAGE_PRESENT: "1", FAKE_RUNNING: "ot-gateway-demo" })
     expect(result.status).toBe(1)

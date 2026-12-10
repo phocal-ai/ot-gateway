@@ -6,6 +6,9 @@
  *                  command, writes its pid next to the config (`.ot-gateway.pid` for ot-gateway.json, `.<name>.pid`
  *                  for another), then waits until every point
  *                  has a value, as `up` does
+ *   restart        (`restartBackground`, what `ot-gateway restart` does on macOS and for a folder whose gateway
+ *                  `start` runs) checks the config, stops that process and starts it again, so a changed config
+ *                  takes one command
  *   stop           stops the process the pid file names, after checking that it is still this gateway (a pid can
  *                  be reused after a reboot; one `ps` cannot confirm is left alone), and removes the file
  *
@@ -391,4 +394,35 @@ export const stopBackground = Effect.fn("stopBackground")(function* (
   yield* fs.remove(pidFileOf(paths.config)).pipe(Effect.ignore)
   yield* Console.log(`✓ stopped the gateway of ${paths.config} (pid ${pid})`)
   return report(true, pid)
+})
+
+/** Whether `start` runs the gateway of `target` in the background now: its pid file names a live gateway. */
+export const backgroundRuns = Effect.fn("backgroundRuns")(function* (target: string) {
+  const paths = yield* deployPaths(target)
+  const record = yield* readPid(paths.config)
+  if (Option.isNone(record)) return false
+  return (yield* pidState(record.value)) === "gateway"
+})
+
+export interface RestartReport extends Omit<StartReport, "action"> {
+  readonly action: "restart"
+  /** Whether a background gateway was running and was stopped first. */
+  readonly stopped: boolean
+}
+
+/**
+ * `restart` for a background gateway: stop it and start it again, so it reads the config and ot-gateway.env again.
+ * The config is checked first: a config that does not load leaves the running gateway alone. None running: it
+ * is started, as `restart` under Compose starts a stopped one.
+ */
+export const restartBackground = Effect.fn("restartBackground")(function* (
+  target: string,
+  options: BackgroundOptions
+) {
+  const paths = yield* deployPaths(target)
+  yield* loadConfig(paths.config)
+  const stopped = yield* stopBackground(target, options)
+  const started = yield* startBackground(target, options)
+  const report: RestartReport = { ...started, action: "restart", stopped: stopped.stopped }
+  return report
 })

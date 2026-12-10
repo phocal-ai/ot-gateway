@@ -65,9 +65,9 @@ describe("rollup and stepFor", () => {
         { device: "d", point: "q", ts: 0, value: 7 }
       ])
     ).toEqual([
-      { device: "d", point: "p", minute: 0, min: 1, max: 3, sum: 4, count: 2, first: 0, last: 59_999 },
-      { device: "d", point: "p", minute: 60_000, min: 5, max: 5, sum: 5, count: 1, first: 60_000, last: 60_000 },
-      { device: "d", point: "q", minute: 0, min: 7, max: 7, sum: 7, count: 1, first: 0, last: 0 }
+      { device: "d", point: "p", minute: 0, min: 1, max: 3, sum: 4, count: 2, first: 0, last: 59_999, close: 3 },
+      { device: "d", point: "p", minute: 60_000, min: 5, max: 5, sum: 5, count: 1, first: 60_000, last: 60_000, close: 5 },
+      { device: "d", point: "q", minute: 0, min: 7, max: 7, sum: 7, count: 1, first: 0, last: 0, close: 7 }
     ])
   })
 
@@ -85,8 +85,8 @@ describe("openHistory", () => {
       const history = yield* openHistory({ path: yield* tempPath, retentionDays: 7 }, { flushEveryMs: 5_000 })
       for (let second = 0; second < 10; second++) history.sink.record("ventilation-1", "temp", second, second * 1000)
       const expected = [
-        { t: 0, min: 0, max: 4, avg: 2, count: 5, first: 0, last: 4_000 },
-        { t: 5_000, min: 5, max: 9, avg: 7, count: 5, first: 5_000, last: 9_000 }
+        { t: 0, min: 0, max: 4, avg: 2, count: 5, first: 0, last: 4_000, close: 4 },
+        { t: 5_000, min: 5, max: 9, avg: 7, count: 5, first: 5_000, last: 9_000, close: 9 }
       ]
       // Before the first write, the reads waiting for it are in the answer already.
       const before = yield* history.series({ device: "ventilation-1", point: "temp", from: 0, to: 10_000, buckets: 2 })
@@ -110,7 +110,7 @@ describe("openHistory", () => {
         history.sink.record("d", "on", value, index * 1000)
       yield* TestClock.adjust("5 seconds")
       const series = yield* history.series({ device: "d", point: "on", from: 0, to: 4_000, buckets: 1 })
-      expect(series.buckets).toEqual([{ t: 0, min: 0, max: 1, avg: 0.75, count: 4, first: 0, last: 3_000 }])
+      expect(series.buckets).toEqual([{ t: 0, min: 0, max: 1, avg: 0.75, count: 4, first: 0, last: 3_000, close: 1 }])
       expect(series.changes).toBeUndefined()
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -167,8 +167,8 @@ describe("openHistory", () => {
         const older = yield* history.series({ device: "m", point: "power", from: 0, to: 120_000, buckets: 2 })
         expect(older).toMatchObject({ resolution: "minute", stepMs: 60_000 })
         expect(older.buckets).toEqual([
-          { t: 0, min: 0, max: 59, avg: 29.5, count: 60, first: 0, last: 59_000 },
-          { t: 60_000, min: 60, max: 119, avg: 89.5, count: 60, first: 60_000, last: 119_000 }
+          { t: 0, min: 0, max: 59, avg: 29.5, count: 60, first: 0, last: 59_000, close: 59 },
+          { t: 60_000, min: 60, max: 119, avg: 89.5, count: 60, first: 60_000, last: 119_000, close: 119 }
         ])
         // Two days on, the rollups are gone too.
         yield* TestClock.adjust(2 * DAY)
@@ -267,7 +267,7 @@ describe("a query between two writes", () => {
       history.sink.record("meter", "power", 102, 65_000)
       const series = yield* history.series({ device: "meter", point: "power", from: 0, to: 70_000, buckets: 2 })
       expect(series.buckets).toEqual([
-        { t: 0, min: 0, max: 30, avg: 15, count: 7, first: 0, last: 30_000 },
+        { t: 0, min: 0, max: 30, avg: 15, count: 7, first: 0, last: 30_000, close: 30 },
         {
           t: 35_000,
           min: 35,
@@ -275,7 +275,8 @@ describe("a query between two writes", () => {
           avg: (35 + 40 + 45 + 50 + 55 + 100 + 102) / 7,
           count: 7,
           first: 35_000,
-          last: 65_000
+          last: 65_000,
+          close: 102
         }
       ])
       // Asking wrote nothing.
@@ -450,8 +451,8 @@ describe("which table a range is read from", () => {
       const series = yield* history.series({ device: "m", point: "power", from: 0, to: 120_000, buckets: 240 })
       expect(series).toMatchObject({ resolution: "minute", stepMs: 60_000 })
       expect(series.buckets).toEqual([
-        { t: 0, min: 0, max: 59, avg: 29.5, count: 60, first: 0, last: 59_000 },
-        { t: 60_000, min: 60, max: 119, avg: 89.5, count: 60, first: 60_000, last: 119_000 }
+        { t: 0, min: 0, max: 59, avg: 29.5, count: 60, first: 0, last: 59_000, close: 59 },
+        { t: 60_000, min: 60, max: 119, avg: 89.5, count: 60, first: 60_000, last: 119_000, close: 119 }
       ])
       expect(tables).toEqual(["minutes"])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
@@ -473,7 +474,7 @@ describe("a file that goes corrupt while the gateway runs", () => {
       history.sink.record("d", "p", 2, 1_000)
       yield* TestClock.adjust("5 seconds")
       const series = yield* history.series({ device: "d", point: "p", from: 0, to: 2_000, buckets: 1 })
-      expect(series.buckets).toEqual([{ t: 0, min: 1, max: 2, avg: 1.5, count: 2, first: 0, last: 1_000 }])
+      expect(series.buckets).toEqual([{ t: 0, min: 1, max: 2, avg: 1.5, count: 2, first: 0, last: 1_000, close: 2 }])
       expect((yield* Metric.value(historyDisabled)).value).toBe(0)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -617,6 +618,44 @@ describe("buckets on whole multiples of their width", () => {
       const rolled = yield* history.series({ device: "m", point: "p", from: 0, to: 240_000, buckets: 4 })
       expect(rolled.resolution).toBe("minute")
       expect(times(rolled)).toEqual(times(waiting))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("say what the last read of each bucket was, from the waiting reads, the reads and the rollups alike", () =>
+    Effect.gen(function* () {
+      const history = yield* openHistory({ path: yield* tempPath, retentionDays: 7 }, { flushEveryMs: 60_000 })
+      // A setpoint at 21 that is set to 23 within one bucket: its average there, 22, is a value it never had.
+      history.sink.record("m", "p", 21, 10_000)
+      history.sink.record("m", "p", 21, 70_000)
+      history.sink.record("m", "p", 23, 80_000)
+      history.sink.record("m", "p", 23, 130_000)
+      const closes = (series: { readonly buckets: ReadonlyArray<{ readonly t: number; readonly close?: number }> }) =>
+        series.buckets.map((bucket) => [bucket.t, bucket.close])
+      const query = { device: "m", point: "p", from: 0, to: 180_000, buckets: 3 }
+      const expected = [
+        [0, 21],
+        [60_000, 23],
+        [120_000, 23]
+      ]
+      const waiting = yield* history.series(query)
+      expect(waiting.buckets[1]?.avg).toBe(22)
+      expect(closes(waiting)).toEqual(expected)
+      yield* TestClock.adjust("1 minute")
+      // Written: from every read.
+      expect(closes(yield* history.series(query))).toEqual(expected)
+      // A later batch into the same minute replaces what the minute closed at.
+      history.sink.record("m", "p", 25, 150_000)
+      yield* TestClock.adjust("1 minute")
+      yield* TestClock.adjust(DAY + 3_600_000)
+      const rolled = yield* history.series(query)
+      expect(rolled.resolution).toBe("minute")
+      expect(closes(rolled)).toEqual([
+        [0, 21],
+        [60_000, 23],
+        [120_000, 25]
+      ])
+      // Two minutes in one bucket: the later minute's last read.
+      expect(closes(yield* history.series({ ...query, buckets: 1 }))).toEqual([[0, 25]])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })

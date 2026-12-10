@@ -16,6 +16,7 @@
  */
 import { Console, Effect, Fiber, FileSystem, Option, Path, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { compareReleases, parseRelease } from "./GatewayRelease.ts"
 import { readVersion } from "./Version.ts"
@@ -75,6 +76,15 @@ export const updateCommand = (script: string) => {
   if (/[\\/]yarn[\\/](data[\\/])?global[\\/]/i.test(script)) return "yarn global add ot-gateway@latest"
   if (/[\\/]\.bun[\\/]install[\\/]global[\\/]/.test(script)) return "bun add -g ot-gateway@latest"
   return "npm i -g ot-gateway@latest"
+}
+
+/** This CLI's script with symlinks resolved, which is where `updateCommand` looks. */
+export const installedScript = (script = process.argv[1] ?? "") => {
+  try {
+    return realpathSync(script)
+  } catch {
+    return script
+  }
 }
 
 /** The line; pnpm's command names the release (see the top of this file). */

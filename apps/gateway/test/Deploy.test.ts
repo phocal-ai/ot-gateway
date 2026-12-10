@@ -377,6 +377,43 @@ describe("upgrade", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("--check without a compose.yaml compares this CLI's own release and names how to update it", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: false })
+      const docker = scriptedDocker()
+      const installed = { version: "0.15.0", update: "npm i -g ot-gateway@latest" }
+      const report = yield* upgrade(directory, { ...upgradeOptions(directory), check: true, installed }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({
+        action: "upgrade-check",
+        compose: null,
+        current: "v0.15.0",
+        latest: "v0.16.0",
+        available: true,
+        next: "npm i -g ot-gateway@latest"
+      })
+      const newest = yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        check: true,
+        installed: { ...installed, version: "0.16.0" }
+      }).pipe(Effect.provide(docker.layer))
+      expect(newest).toMatchObject({ available: false, next: null })
+      // A checkout has no release of its own, and an upgrade itself needs Compose.
+      for (const options of [
+        { check: true, installed: { ...installed, version: "dev" } },
+        { check: false, installed }
+      ]) {
+        const error = yield* upgrade(directory, { ...upgradeOptions(directory), ...options }).pipe(
+          Effect.provide(docker.layer),
+          Effect.flip
+        )
+        expect(error).toMatchObject({ code: "no-compose" })
+      }
+      expect(docker.calls).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("pulls, checks the config with the new release, switches the tag and waits for its values", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })

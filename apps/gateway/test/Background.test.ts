@@ -1,5 +1,5 @@
 /**
- * `start` and `stop` against scripted processes and a scripted status page: the pid file, the wait for values,
+ * `start`, `stop` and the background `restart` against scripted processes and a scripted status page: the pid file, the wait for values,
  * a gateway that exits or is someone else, and a pid that a reboot gave to another program.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -17,6 +17,8 @@ import {
   PID_FILE,
   pidFileOf,
   Processes,
+  backgroundRuns,
+  restartBackground,
   startBackground,
   stopBackground
 } from "../src/Background.ts"
@@ -276,4 +278,51 @@ describe("stop", () => {
     expect(isGatewayOf("node /x/main.mjs run /other/ot-gateway.json", "/site/ot-gateway.json")).toBe(false)
     expect(isGatewayOf("vim /site/ot-gateway.json", "/site/ot-gateway.json")).toBe(false)
   })
+})
+
+describe("restart", () => {
+  it.effect("stops the running gateway and starts it again, in one command", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const processes = yield* scripted()
+      expect(yield* backgroundRuns(directory).pipe(Effect.provide(processes.layer))).toBe(false)
+      yield* startBackground(directory, options(status(snapshot()))).pipe(Effect.provide(processes.layer))
+      expect(yield* backgroundRuns(directory).pipe(Effect.provide(processes.layer))).toBe(true)
+      const report = yield* restartBackground(directory, options(status(snapshot()))).pipe(
+        Effect.provide(processes.layer)
+      )
+      expect(report).toMatchObject({ action: "restart", stopped: true, pid: 4242 })
+      expect(report.values?.points).toBe(1)
+      expect(processes.signals).toEqual(["SIGTERM 4242"])
+      expect(existsSync(join(directory, PID_FILE))).toBe(true)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("starts the gateway when none runs", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const processes = yield* scripted()
+      const report = yield* restartBackground(directory, options(status(snapshot()))).pipe(
+        Effect.provide(processes.layer)
+      )
+      expect(report).toMatchObject({ action: "restart", stopped: false, pid: 4242 })
+      expect(processes.signals).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves the running gateway alone when the config does not load", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const processes = yield* scripted()
+      yield* startBackground(directory, options(status(snapshot()))).pipe(Effect.provide(processes.layer))
+      writeFileSync(join(directory, "ot-gateway.json"), "{ not json")
+      const exit = yield* restartBackground(directory, options(status(snapshot()))).pipe(
+        Effect.provide(processes.layer),
+        Effect.exit
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(processes.signals).toEqual([])
+      expect(processes.running.has(4242)).toBe(true)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
 })
