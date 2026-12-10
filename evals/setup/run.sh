@@ -78,13 +78,14 @@ How this request is run: you work alone, and nobody answers questions. Where the
     seconds=$(($(date +%s) - started))
     "$here/grade.sh" "$task" "$folder" >"$out/$name.grade.json" || true
     stop_leftovers
-    jq -s --arg run "$name" --argjson status "$status" --argjson seconds "$seconds" '
-      (.[0] // {}) as $r | .[1] as $g
-      | { run: $run, task: $g.task, pass: $g.pass, failed: [$g.checks[] | select(.ok | not) | .name],
+    jq -s --arg run "$name" --arg task "$task" --argjson status "$status" --argjson seconds "$seconds" '
+      (.[0] // {}) as $r | (.[1] // {pass: false, checks: [{name: "grade", ok: false}]}) as $g
+      | { run: $run, task: $task, pass: ($g.pass == true), failed: [$g.checks[]? | select(.ok | not) | .name],
           exit: $status, seconds: $seconds, turns: $r.num_turns, cost: $r.total_cost_usd,
           output_tokens: $r.usage.output_tokens,
           input_tokens: (($r.usage.input_tokens // 0) + ($r.usage.cache_read_input_tokens // 0) + ($r.usage.cache_creation_input_tokens // 0)) }' \
-      <(jq -c . "$out/$name.result.json" 2>/dev/null || echo '{}') "$out/$name.grade.json" >"$out/$name.run.json"
+      <(jq -c . "$out/$name.result.json" 2>/dev/null || echo '{}') \
+      <(jq -c . "$out/$name.grade.json" 2>/dev/null || echo 'null') >"$out/$name.run.json"
     cp "$folder/ot-gateway.json" "$out/$name.ot-gateway.json" 2>/dev/null || true
   done
 done

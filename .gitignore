@@ -38,4 +38,6 @@ next-env.d.ts
 
 # /improve: local plans for other agents (never committed; the repository is public)
 /plans/
+
+# The setup eval's results (evals/setup/run.sh)
 /evals/setup/results/

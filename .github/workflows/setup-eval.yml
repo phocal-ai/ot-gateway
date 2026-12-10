@@ -17,7 +17,7 @@ on:
         required: false
         default: ""
       runs:
-        description: "Runs per task"
+        description: "Runs per task, 1 to 5"
         required: false
         default: "3"
       model:
@@ -35,7 +35,8 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # Three tasks, five runs each, 20 minutes a run at most, and the install: GitHub's 6 hours.
+    timeout-minutes: 360
     env:
       CLAUDE_CODE_VERSION: 2.1.316
     steps:
@@ -48,7 +49,7 @@ jobs:
         run: |
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::Missing secret: CLAUDE_CODE_OAUTH_TOKEN"; exit 1; }
           [[ $TASKS =~ ^[a-z0-9\ -]*$ ]] || { echo "::error::tasks are names of letters, digits and dashes"; exit 1; }
-          [[ $RUNS =~ ^[1-9]$|^10$ ]] || { echo "::error::runs is 1 to 10"; exit 1; }
+          [[ $RUNS =~ ^[1-5]$ ]] || { echo "::error::runs is 1 to 5"; exit 1; }
           [[ $MODEL =~ ^[a-z0-9.-]+$ ]] || { echo "::error::model is a model id"; exit 1; }
 
       - uses: actions/checkout@v7
