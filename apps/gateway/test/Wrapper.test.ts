@@ -183,7 +183,10 @@ describe("packaging/ot-gateway", () => {
     })
     expect(stopped.status).toBe(1)
     expect(stopped.stderr).toContain("ot-gateway: Docker is not running")
-    expect(stopped.stderr).toContain("sudo systemctl start docker")
+    // The wrapper asks uname: systemd's command on Linux, Docker Desktop elsewhere.
+    expect(stopped.stderr).toContain(
+      process.platform === "linux" ? "sudo systemctl start docker" : "start Docker Desktop, then run the command again"
+    )
     expect(stopped.log.some((line) => line.startsWith("docker pull") || line.startsWith("docker run"))).toBe(false)
   })
 

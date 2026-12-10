@@ -164,6 +164,8 @@ import {
   DEFAULT_WAIT_SECONDS,
   fleetBroker,
   formatGatewayList,
+  forgetGateway,
+  formatForgotten,
   formatGatewayPoints,
   formatGatewayStatus,
   gatewayPoints,
@@ -907,10 +909,11 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     extended: picked.length > 0 ? merged.extended : [],
     unchanged,
     points,
+    // inConfig as the file is after this command: a device it just saved is in it.
     devices: foundOverview(
       drafts.filter((draft) => chosen.has(draft.id)),
       names,
-      configured,
+      writes ? new Set([...configured, ...chosen]) : configured,
       found.networks
     ),
     moved: found.moved,
@@ -1604,7 +1607,7 @@ const exportForce = Flag.Boolean("force").pipe(
 
 /**
  * A list of `devices export`, `topics export` or `gateways export` delivered: on stdout, or in the `--output` file
- * with one line on what was written; with `--json` its columns and rows (and the CSV when it went nowhere else).
+ * with one line on what was written; with `--json` its columns and, when it went into no file, its rows and the CSV.
  */
 const deliverExport = Effect.fnUntraced(function* (
   list: ExportList,
@@ -1634,7 +1637,9 @@ const deliverExport = Effect.fnUntraced(function* (
       format: options.format,
       ...(written === undefined ? {} : { output: written.path, bytes: written.bytes }),
       columns: list.columns,
-      rows: list.rows,
+      count: list.rows.length,
+      // In a file, the rows are there: the answer names it and stays short, whatever the size of the site.
+      ...(written === undefined ? { rows: list.rows } : {}),
       ...(options.format === "csv" && written === undefined ? { csv: text } : {})
     })
   }
@@ -1693,7 +1698,8 @@ const exportCommand = Command.make(
           devices: list.devices,
           points: list.rows.length,
           columns: list.columns,
-          rows: list.rows,
+          // In a file, the rows are there: the answer names it and stays short, whatever the size of the site.
+          ...(written === undefined ? { rows: list.rows } : {}),
           ...(format === "csv" && written === undefined ? { csv: text } : {}),
           notCarried: list.notCarried,
           next
@@ -1709,7 +1715,7 @@ const exportCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "The config's devices as a points list (CSV, or --format json) on stdout or in a file (--output), the columns import reads, so the list follows edits made in the config or on the status page. --protocol bacnet|modbus keeps one protocol; --columns all writes every column with the MQTT topic and whether a point is writable, --columns common every point with only what all protocols share. What a list cannot say (writable points, semantics, a register's bit, …) is named on stderr; --json: rows, columns, output (the file written) and notCarried [{kind, device, point, detail, skipped}]"
+    "The config's devices as a points list (CSV, or --format json) on stdout or in a file (--output), the columns import reads, so the list follows edits made in the config or on the status page. --protocol bacnet|modbus keeps one protocol; --columns all writes every column with the MQTT topic and whether a point is writable, --columns common every point with only what all protocols share. What a list cannot say (writable points, semantics, a register's bit, …) is named on stderr; --json: points, columns, rows (with --output the file's path instead of the rows) and notCarried [{kind, device, point, detail, skipped}]"
   ),
   Command.withExamples([
     { command: "ot-gateway points export > points.csv", description: "The list of ot-gateway.json" },
@@ -1750,7 +1756,7 @@ const devicesExportCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "The config's devices as a list (CSV, or --format json) on stdout or in a file (--output), one row each: device, protocol, where it is (host, port, unit_id or device_instance, address), interval_s, publish, how many points and how many writable, and the topics its values arrive on. No values; --json: columns and rows"
+    "The config's devices as a list (CSV, or --format json) on stdout or in a file (--output), one row each: device, protocol, where it is (host, port, unit_id or device_instance, address), interval_s, publish, how many points and how many writable, and the topics its values arrive on. No values; --json: columns, count and rows (with --output the file's path instead of the rows)"
   ),
   Command.withExamples([
     { command: "ot-gateway devices export > devices.csv", description: "The devices of ot-gateway.json" },
@@ -1788,7 +1794,7 @@ const topicsExportCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "The config's topic map (CSV, or --format json) on stdout or in a file (--output): one row per MQTT topic the gateway publishes or listens on, the health topic and each point's value, $meta and, when writable, $set and $set/result. Each row: topic, message (value, meta, health, command, command-result), direction, retained, qos, and for a point device, point, name, unit, value (number or boolean), writable, publish (sample, aggregate, change). The payloads are in ot-gateway contract. No values; --json: columns and rows"
+    "The config's topic map (CSV, or --format json) on stdout or in a file (--output): one row per MQTT topic the gateway publishes or listens on, the health topic and each point's value, $meta and, when writable, $set and $set/result. Each row: topic, message (value, meta, health, command, command-result), direction, retained, qos, and for a point device, point, name, unit, value (number or boolean), writable, publish (sample, aggregate, change). The payloads are in ot-gateway contract. No values; --json: columns, count and rows (with --output the file's path instead of the rows)"
   ),
   Command.withExamples([
     { command: "ot-gateway topics export > topics.csv", description: "The topic map of ot-gateway.json" },
@@ -2121,11 +2127,23 @@ const secretSetCommand = Command.make(
   ])
 )
 
-const secretListCommand = Command.make("list", { config: configFileFlag, json: jsonFlag }, ({ config, json }) =>
-  Effect.gen(function* () {
-    const report = yield* listSecrets(config, { command: yield* invocation })
-    yield* json ? printJson(report) : Console.log(formatSecretList(report))
-  }).pipe(jsonFailure(json, { path: config }))
+const secretListConfig = Argument.String("config").pipe(
+  Argument.withDescription(`Path of the gateway's JSON config, the same as --config (default ${defaultConfigPath})`),
+  Argument.optional,
+  Argument.map(Option.getOrUndefined)
+)
+
+const secretListCommand = Command.make(
+  "list",
+  { config: secretListConfig, configFlag: configFileFlag, json: jsonFlag },
+  ({ config: argument, configFlag, json }) => {
+    // The config as an argument too, as status and doctor take it; the flag stays for the scripts that use it.
+    const config = argument ?? configFlag
+    return Effect.gen(function* () {
+      const report = yield* listSecrets(config, { command: yield* invocation })
+      yield* json ? printJson(report) : Console.log(formatSecretList(report))
+    }).pipe(jsonFailure(json, { path: config }))
+  }
 ).pipe(
   Command.withDescription(
     "Which secrets the config needs and which ot-gateway.env has, by name only, never a value. --json: secrets [{secret, variable, needed, set}], missing, next"
@@ -2387,6 +2405,32 @@ const gatewaysPoints = Command.make(
   Command.withDescription("One gateway's points from their retained $meta on the broker: topic, name, unit, writable")
 )
 
+const gatewaysForget = Command.make(
+  "forget",
+  {
+    gateway: gatewayArgument,
+    ...fleetFlags,
+    dryRun: dryRunFlag("Clear nothing and name the topics it would clear")
+  },
+  ({ gateway, broker, username, config, wait, dryRun, json }) =>
+    fleetBroker({ broker, username, config }).pipe(
+      Effect.flatMap((settings) => forgetGateway(settings, gateway, Duration.seconds(wait), { dryRun })),
+      jsonFailure(json, { gateway }),
+      Effect.flatMap((report) => (json ? printJson(report) : Console.log(formatForgotten(report))))
+    )
+).pipe(
+  Command.withDescription(
+    "Take a gateway that is gone for good off the broker's list: clears its retained health and its points' retained $meta. Refused while it is online. --json: gateway, was, cleared, points"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway gateways forget my-site/main/old --dry-run",
+      description: "The topics it would clear"
+    },
+    { command: "ot-gateway gateways forget my-site/main/old", description: "Clear them" }
+  ])
+)
+
 const gatewaysExport = Command.make(
   "export",
   {
@@ -2411,7 +2455,7 @@ const gatewaysExport = Command.make(
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
-    "Every gateway whose health the broker keeps as a list (CSV, or --format json) on stdout or in a file (--output), one row each: gateway (site/building/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices and how many are ok, failing, starting, and its health topic. --json: columns and rows"
+    "Every gateway whose health the broker keeps as a list (CSV, or --format json) on stdout or in a file (--output), one row each: gateway (site/building/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices and how many are ok, failing, starting, and its health topic. --json: columns, count and rows (with --output the file's path instead of the rows)"
   )
 )
 
@@ -2419,7 +2463,7 @@ const gatewaysCommand = Command.make("gateways").pipe(
   Command.withDescription(
     "The gateways a broker knows, from the health and $meta they keep there: no config or status page needed (--broker)"
   ),
-  Command.withSubcommands([gatewaysList, gatewaysStatus, gatewaysPoints, gatewaysExport]),
+  Command.withSubcommands([gatewaysList, gatewaysStatus, gatewaysPoints, gatewaysExport, gatewaysForget]),
   Command.withExamples([
     { command: "ot-gateway gateways list --broker mqtt://broker.local:1883", description: "Every gateway on a broker" },
     { command: "ot-gateway gateways status site-1/building-a/main", description: "One gateway, device by device" },
@@ -2783,7 +2827,7 @@ const eventsCommand = Command.make(
     )
 ).pipe(
   Command.withDescription(
-    "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained"
+    "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained; then the commands of that time (--json: commands)"
   ),
   Command.withExamples([
     { command: "ot-gateway events", description: "The last hour" },
@@ -3949,7 +3993,7 @@ export const rootDescription = [
   "    start --json                     on macOS: the gateway in the background until every point has a value (stop stops it); on Linux: up",
   "    check --json                     every mistake in a config, with its path",
   "    broker --json                    the broker: MQTT version, limits, a round trip",
-  "    gateways list --json             every gateway on the broker (--broker <url>, no config needed); gateways status|points <gateway>, gateways export",
+  "    gateways list --json             every gateway on the broker (--broker <url>, no config needed); gateways status|points <gateway>, gateways export, gateways forget <gateway>",
   "    status --json                    the running gateway, device by device, with what to check; exits 1 when something fails",
   "    events --since 1h --json         what broke, since when and why, and when it came back (--follow: as it happens)",
   "    history <device/point> --json    what a point did lately: min, max, average per bucket, and the gaps",

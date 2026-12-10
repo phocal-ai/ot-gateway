@@ -10,6 +10,8 @@ import {
   ago,
   eventJson,
   eventsWithin,
+  commandsWithin,
+  formatCommands,
   formatEvents,
   formatStatus,
   intervalText,
@@ -264,6 +266,21 @@ describe("events", () => {
     expect(parseSince("all")).toBe(Number.POSITIVE_INFINITY)
     expect(parseSince("soon")).toBeUndefined()
     expect(parseSince("10")).toBeUndefined()
+  })
+
+  it("lists the commands of the window under the events, oldest first, a reason without control characters", () => {
+    const commands = [
+      { at: now - 60_000, device: "room", point: "setpoint", status: "rejected" as const, reason: "above\u001b[2J 28" },
+      { at: now - 120_000, device: "room", point: "setpoint", status: "written" as const },
+      { at: now - 3_600_000, device: "room", point: "setpoint", status: "written" as const }
+    ]
+    const within = commandsWithin(commands, now, 10 * 60_000)
+    expect(within.map((command) => command.status)).toEqual(["written", "rejected"])
+    const lines = formatCommands(within, now)
+    expect(lines).toHaveLength(3)
+    expect(lines[1]).toMatch(/room\/setpoint {2}written$/)
+    expect(lines[2]).toMatch(/room\/setpoint {2}rejected: above\?\[2J 28$/)
+    expect(formatCommands([], now)).toEqual([])
   })
 
   it("prints one line per event in local clock time, the subject aligned, within the window asked", () => {

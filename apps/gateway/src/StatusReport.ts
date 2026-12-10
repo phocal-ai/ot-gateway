@@ -1047,6 +1047,25 @@ export const eventsJson = (
   events
 })
 
+/** The commands of a status inside the window of `events`, oldest first as the events are. */
+export const commandsWithin = (commands: GatewayStatus["commands"], now: number, sinceMs: number) =>
+  commands.filter((command) => command.at >= now - sinceMs).toSorted((left, right) => left.at - right.at)
+
+/**
+ * The commands under the events: one line each, when it came, the point, and whether it was written. The reason is
+ * the device's or the sender's own words, so its control characters never reach the terminal.
+ */
+export const formatCommands = (commands: GatewayStatus["commands"], now: number) =>
+  commands.length === 0
+    ? []
+    : [
+        "commands (the latest the gateway keeps):",
+        ...commands.map(
+          (command) =>
+            `  ${localTime(command.at, now)}  ${command.device}/${command.point}  ${command.status}${command.reason === undefined ? "" : `: ${withoutControls(command.reason)}`}`
+        )
+      ]
+
 export interface EventsOptions {
   readonly since: string
   readonly sinceMs: number
@@ -1074,8 +1093,13 @@ export const eventsReport = Effect.fn("eventsReport")(function* (target: Gateway
   const context = { brokerHost: brokerHostOf(status.broker.url), started: status.since }
   const advice = adviseEvents(allEvents(log), deviceOf, context.brokerHost)
   const events = eventsWithin(log, options.sinceMs).map((event) => eventJson(event, advice))
+  // What was commanded in the window, from the status: a setpoint someone moved explains what the events do not.
+  const commands = commandsWithin(status.commands, log.now, options.sinceMs)
   if (options.json === true && options.follow !== true) {
-    return yield* printJsonWithLocalTimes(eventsJson(gateway, log, status.since, options.sinceMs, events))
+    return yield* printJsonWithLocalTimes({
+      ...eventsJson(gateway, log, status.since, options.sinceMs, events),
+      commands
+    })
   }
   if (options.json === true) {
     for (const event of events) yield* printResult(jsonLineWithLocalTimes(event))
@@ -1088,6 +1112,7 @@ export const eventsReport = Effect.fn("eventsReport")(function* (target: Gateway
         : ""
     yield* printResult(`${gatewayName(gateway)} at ${target.url}${window === "" ? "" : `, ${window}`}`)
     yield* printResult(formatEvents(log, options.sinceMs, options.since, deviceOf, context))
+    if (commands.length > 0) yield* printResult(formatCommands(commands, log.now).join("\n"))
   }
   if (options.follow !== true) return
   const follow = followEvents((after) => fetchGatewayEvents(target.url, after), allEvents(log).at(-1)?.id ?? 0, {

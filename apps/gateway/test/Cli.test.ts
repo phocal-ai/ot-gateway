@@ -191,7 +191,11 @@ describe("check --json", () => {
       yield* runCli(["check", path, "--json"])
       const [, withFiles] = yield* TestConsole.logLines
       const steps = nextCommands(withFiles)
-      expect(steps.some((command) => command.startsWith(`docker compose -f ${directory}/compose.yaml`))).toBe(true)
+      // On macOS the gateway runs in the background with start, whatever is in the folder: Docker Desktop
+      // reaches no device on the LAN.
+      const composes = steps.some((command) => command.startsWith(`docker compose -f ${directory}/compose.yaml`))
+      expect(composes).toBe(process.platform !== "darwin")
+      if (process.platform === "darwin") expect(steps.some((command) => command.includes(" start"))).toBe(true)
       expect(steps.some((command) => command.includes("points template"))).toBe(false)
     }).pipe(Effect.scoped, Effect.provide([TestConsole.layer, NodeServices.layer]))
   )

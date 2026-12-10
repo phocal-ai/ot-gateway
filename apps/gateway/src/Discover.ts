@@ -979,6 +979,7 @@ export const discoveredJson = (
             `${cli} discover${config} --save ${usable.map((draft) => draft.id).join(",")}`
           ]
   return {
+    ok: true as const,
     devices: drafts,
     found: foundOverview(drafts, names, configured, networks),
     moved,

@@ -724,7 +724,13 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
       hint: hostHint(host, report) ?? null
     })),
     notModbus: report.notModbus.map((each) => ({ endpoint: endpointText(each), message: each.message })),
-    next: next ?? null
+    next: next ?? null,
+    // Without a shell (the MCP server) there is no file to write: a device's rows go to import as they are.
+    ...(foundUnits(report).length > 0
+      ? {
+          nextTool: "import with a device's rows (rows, dryRun false) adds it to the config without a points list file"
+        }
+      : {})
   }
 }
 

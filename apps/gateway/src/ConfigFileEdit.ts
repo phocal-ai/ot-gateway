@@ -7,12 +7,13 @@
  * Nothing here talks to a running gateway: it reads the file when it restarts, which each command's `next` says.
  */
 import { type GatewayConfig, parseConfig } from "@ot-gateway/core"
-import { Effect, FileSystem, Schema } from "effect"
+import { Effect, FileSystem, Predicate, Schema } from "effect"
 import { describeConfigChange } from "./ConfigChange.ts"
 import { configIssues, describeIssues, etagOf, makeConfigStore } from "./ConfigStore.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { ConfigFileIssue, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
+import { closestMatch } from "./Suggest.ts"
 
 /** Why the config was not changed; nothing was written. */
 export class ConfigEditFailed extends Schema.TaggedError<ConfigEditFailed>()("ConfigEditFailed", {
@@ -60,6 +61,45 @@ export interface ConfigEdited<A> {
   readonly changes: ReadonlyArray<string>
 }
 
+type IssuePath = ReadonlyArray<string | number>
+
+const childOf = (value: unknown, key: string | number): unknown =>
+  Array.isArray(value)
+    ? value[Number(key)]
+    : Predicate.isObject(value) && Predicate.hasProperty(value, String(key))
+      ? value[String(key)]
+      : undefined
+
+/**
+ * An issue's path as `config set` takes it: a device or a point by its id, where the schema counts them
+ * (`devices.1.points.0.unit` is `devices.heat-pump.points.setpoint.unit`). An entry without an id keeps its number.
+ */
+export const pathByIds = (raw: unknown, path: IssuePath): IssuePath => {
+  let at: unknown = raw
+  return path.map((segment) => {
+    const listed = Array.isArray(at)
+    at = childOf(at, segment)
+    const id = listed ? childOf(at, "id") : undefined
+    return typeof id === "string" && id !== "" ? id : segment
+  })
+}
+
+/**
+ * The key that was meant by one the schema does not know: the closest of the keys its neighbours have in the
+ * config as it was read, defaults included (`pollIntervall` next to a `pollIntervalMs`).
+ */
+export const meantKey = (decoded: unknown, path: IssuePath): string | undefined => {
+  const key = path.at(-1)
+  if (typeof key !== "string") return undefined
+  const parent = path.slice(0, -1).reduce<unknown>(childOf, decoded)
+  if (typeof parent !== "object" || parent === null || Array.isArray(parent)) return undefined
+  // A key the config has is not a typo: its value is what the schema refused.
+  if (key in parent) return undefined
+  const known = new Map(Object.keys(parent).map((each) => [each.toLowerCase(), each]))
+  const closest = closestMatch(key, known.keys())
+  return closest === undefined ? undefined : known.get(closest)
+}
+
 /** The config at `path` with `edit` applied; a dry run checks and reports without writing. */
 export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
   path: string,
@@ -83,15 +123,22 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
   if (change instanceof ConfigEditFailed) return yield* change
 
   const text = configText(change.raw)
-  const invalid = (
-    issues: ReadonlyArray<{ readonly path: ReadonlyArray<string | number>; readonly message: string }>
-  ) =>
-    new ConfigEditFailed({
+  const invalid = (found: ReadonlyArray<{ readonly path: IssuePath; readonly message: string }>) => {
+    // As the command names things: devices and points by id, and for a key the schema does not know, the one meant.
+    const issues = found.map((issue) => {
+      const meant = meantKey(current, issue.path)
+      return {
+        path: pathByIds(change.raw, issue.path),
+        message: meant === undefined ? issue.message : `${issue.message}; did you mean ${meant}?`
+      }
+    })
+    return new ConfigEditFailed({
       message: `${edit.refused}${options.dryRun ? "" : ", so nothing was written"}:\n${describeIssues(issues).join("\n")}`,
       code: "invalid-config",
       hint: `fix what the message names, then run this again; ${cli} explain invalid-config`,
       issues: issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }))
     })
+  }
   const config = yield* parseConfig(text).pipe(
     Effect.catchTag("SchemaError", (error) => Effect.fail(invalid(configIssues(error.issue))))
   )

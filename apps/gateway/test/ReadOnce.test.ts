@@ -276,7 +276,7 @@ describe("formatReadReport", () => {
   it("is a line per point, aligned, a device not read with where and what to check, and the count", () => {
     expect(formatReadReport(report).split("\n")).toEqual([
       "demo-room/room-temperature  20.5 °C",
-      "demo-room/heating           false",
+      "demo-room/heating           off",
       "demo-room/ghost             error: object: unknown-object",
       "meter                       not read: no answer within 3s",
       "  10.0.0.5:502, unit 1",

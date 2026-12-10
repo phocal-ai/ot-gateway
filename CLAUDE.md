@@ -45,9 +45,9 @@ pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the
 pnpm ot-gateway simulate modbus --port 1502   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip[:port]> --output points.csv writes its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
 pnpm ot-gateway publish <topic> [payload]  # one message (--retain with no payload clears a retained topic)
 pnpm ot-gateway write <device/point> <value>   # a guarded command on the point's $set topic and its result (exit 1 with code and hint when not written)
-pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <site/building/id>; no config needed)
+pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <site/building/id>; gateways forget <gateway> clears the retained health and $meta of one that is gone; no config needed)
 pnpm ot-gateway status                     # the running gateway of ./ot-gateway.json (or a config named): its devices, one line each, what to check (exit 1 when one fails)
-pnpm ot-gateway events --since 1h          # what broke, since when and why, and when it came back (/api/events; --follow for what comes)
+pnpm ot-gateway events --since 1h          # what broke, since when and why, and when it came back, then the commands of that time (/api/events; --follow for what comes)
 pnpm ot-gateway history meter/power        # a point's last 10 minutes from the gateway's history: min, max, average per minute, gaps (on/off and switch times for a bool)
 pnpm ot-gateway messages                   # messages per topic since the gateway started, and how many reached the broker
 pnpm ot-gateway logs --level warn          # the running gateway's recent log lines from memory, without docker logs (/api/logs; --follow, --json)

@@ -7,6 +7,8 @@ import { makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Effect } from "effect"
 import { publishOnce } from "../src/Broker.ts"
 import {
+  forgetGateway,
+  formatForgotten,
   brokerSettings,
   fleetBroker,
   formatGatewayList,
@@ -214,6 +216,43 @@ describe("against a broker", () => {
 
       const missing = yield* Effect.flip(gatewayStatus(config.mqtt, "nope", "300 millis"))
       expect(missing._tag === "FleetError" ? missing.code : missing._tag).toBe("gateway-not-found")
+    }).pipe(Effect.scoped)
+  )
+  it.live("forgets a gateway that is gone, with its points' $meta, and refuses one that is online", () =>
+    Effect.gen(function* () {
+      const port = yield* startBroker
+      const config = yield* parseConfig(
+        JSON.stringify({ site: "s", building: "b", mqtt: { url: `mqtt://127.0.0.1:${port}` }, devices: [] })
+      )
+      const retained = { retain: true, qos: 1 } as const
+      const wait = "200 millis"
+      yield* publishOnce(
+        config,
+        "s/b/$gateway/main/health",
+        online({ room: { status: "ok", lastSuccess: now } }),
+        retained
+      )
+      yield* publishOnce(
+        config,
+        "s/b/$gateway/old/health",
+        JSON.stringify({ status: "offline", reason: "shutdown" }),
+        retained
+      )
+      yield* publishOnce(config, "s/b/room/temp/$meta", meta({ gateway: "main" }), retained)
+      yield* publishOnce(config, "s/b/attic/temp/$meta", meta({ gateway: "old" }), retained)
+      const running = yield* Effect.flip(forgetGateway(config.mqtt, "main", wait, { dryRun: false }))
+      expect(running._tag === "FleetError" ? running.code : running._tag).toBe("gateway-online")
+      const dry = yield* forgetGateway(config.mqtt, "old", wait, { dryRun: true })
+      expect(dry).toMatchObject({ gateway: "s/b/old", was: "offline", cleared: [], points: 1 })
+      expect(dry.wouldClear).toEqual(["s/b/$gateway/old/health", "s/b/attic/temp/$meta"])
+      const forgotten = yield* forgetGateway(config.mqtt, "old", wait, { dryRun: false })
+      expect(forgotten.cleared).toEqual(["s/b/$gateway/old/health", "s/b/attic/temp/$meta"])
+      expect(formatForgotten(forgotten)).toContain(
+        "forgot s/b/old: cleared its retained health and the $meta of 1 point"
+      )
+      const after = yield* gatewayPoints(config.mqtt, "main", wait)
+      expect(after.points.map((point) => point.topic)).toEqual(["s/b/room/temp"])
+      expect((yield* listGateways(config.mqtt, wait)).gateways.map((gateway) => gateway.name)).toEqual(["s/b/main"])
     }).pipe(Effect.scoped)
   )
 })

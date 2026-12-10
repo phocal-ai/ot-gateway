@@ -29,6 +29,8 @@ export interface EditField {
   readonly placeholder?: string
   readonly hint?: string
   readonly choices?: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  /** A number field typed in a larger unit than the file keeps: the file's value is the typed one times this. */
+  readonly scale?: number
 }
 
 export type EditCard = "gateway" | "mqtt" | "bacnet"
@@ -59,10 +61,12 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
     {
       key: "healthIntervalMs",
       path: ["healthIntervalMs"],
-      label: "Health message every (ms)",
+      label: "Health message every (s)",
       kind: "number",
       optional: true,
-      placeholder: "60000"
+      placeholder: "60",
+      // In seconds, as a device's interval is typed in; the file keeps milliseconds.
+      scale: 1000
     }
   ],
   mqtt: [
@@ -190,7 +194,8 @@ export const valuesFrom = (text: string, card: EditCard): EditValues | undefined
   return Object.fromEntries(
     editFields[card].map((field) => {
       const value = valueAt(config, field.path)
-      return [field.key, typeof value === "string" || typeof value === "number" ? String(value) : ""]
+      const shown = typeof value === "number" && field.scale !== undefined ? value / field.scale : value
+      return [field.key, typeof shown === "string" || typeof shown === "number" ? String(shown) : ""]
     })
   )
 }
@@ -201,7 +206,7 @@ const fileValue = (field: EditField, typed: string): unknown => {
   if (field.kind !== "number") return trimmed
   const number = Number(trimmed)
   // Not a number: written as typed, so the gateway's check names the field.
-  return trimmed !== "" && Number.isFinite(number) ? number : trimmed
+  return trimmed !== "" && Number.isFinite(number) ? Math.round(number * (field.scale ?? 1) * 1000) / 1000 : trimmed
 }
 
 /**

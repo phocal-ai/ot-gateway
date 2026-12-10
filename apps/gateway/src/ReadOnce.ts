@@ -380,6 +380,8 @@ export const readOnce = Effect.fn("readOnce")(function* (
 
 const valueText = (point: PointRead) => {
   if (point.value === undefined) return ""
+  // A switch in words, as the status page and history say it (write takes on and off too); --json keeps the boolean.
+  if (typeof point.value === "boolean") return point.value ? "on" : "off"
   const unit = unitLabel(point.unit)
   return unit === "" ? String(point.value) : `${point.value} ${unit}`
 }

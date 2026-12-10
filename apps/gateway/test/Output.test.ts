@@ -217,6 +217,7 @@ describe("watch --json", () => {
       JSON.parse(messageRecord({ topic: "s/b/ventilation-1/temp", payload: '{"value":21.5}', retain: false }, at))
     ).toEqual({
       at: "2026-11-06T10:00:00.000Z",
+      atLocal: expect.stringMatching(/^2026-11-06T\d\d:\d\d:00\.000[+-]\d\d:\d\d$/),
       topic: "s/b/ventilation-1/temp",
       retained: false,
       payload: { value: 21.5 }

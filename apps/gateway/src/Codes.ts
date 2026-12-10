@@ -324,6 +324,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway status"
   },
   {
+    code: "gateway-online",
+    area: "gateway",
+    reportedBy: ["gateways forget"],
+    meaning:
+      "The gateway to forget is online: its retained health says so. Clearing it would take a running gateway off the broker's list until its next heartbeat.",
+    fix: "Stop the gateway on its machine first (ot-gateway stop, or down under Docker Compose), then forget it; a gateway that only moved or was renamed needs no forgetting while it runs.",
+    next: "ot-gateway gateways list"
+  },
+  {
     code: "gateway-unhealthy",
     area: "gateway",
     reportedBy: ["doctor", "gateways status"],
