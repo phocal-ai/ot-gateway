@@ -94,6 +94,21 @@ describe("Modbus writes", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("refuses a value its checkWrite refuses, as a device out of range does, and keeps the old one", () =>
+    Effect.gen(function* () {
+      const { bank, control, driver } = yield* setup()
+      control.checkWrite = (_, request) =>
+        request.functionCode === FunctionCode.WriteSingleRegister && request.value > 5
+          ? ExceptionCode.IllegalDataValue
+          : undefined
+      yield* driver.write("mode", 4)
+      const refused = yield* Effect.flip(driver.write("mode", 6))
+      expect([refused.reason, refused.message]).toEqual(["protocol", "device refused the write: illegal_data_value"])
+      expect(bank.holding.get(10)).toBe(4)
+      expect(control.writes).toEqual([{ functionCode: FunctionCode.WriteSingleRegister, address: 10, value: 4 }])
+    }).pipe(Effect.scoped)
+  )
+
   it("maps each table and type to its request", () => {
     expect(writeRequestFor(point("p", "holding", 7, "int16"), -2)).toEqual({
       functionCode: FunctionCode.WriteSingleRegister,

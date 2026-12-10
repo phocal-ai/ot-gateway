@@ -81,6 +81,11 @@ export interface SimulatorControl {
   readonly writes: Array<WriteRequest>
   /** Refuse every write with this exception code (a device in local override, say). */
   refuseWrites?: number
+  /**
+   * Asked before a write to an address the device has is applied: an exception code refuses it, as a device refuses
+   * a value outside its range with illegal data value (spec §7, code 03); `undefined` applies it.
+   */
+  checkWrite?: (bank: RegisterBank, request: WriteRequest) => number | undefined
   /** Units whose requests are never answered: a serial device that is dead, behind a gateway that stays quiet. */
   readonly silentUnits: Set<number>
   /** Connections open at once beyond this are closed as soon as they are accepted. */
@@ -142,8 +147,8 @@ export const answerRead = (bank: RegisterBank, request: ReadRequest): Uint8Array
 
 /**
  * Apply one write to `bank` and return the response frame. Like a device, it
- * refuses an address it does not have; only coils and holding registers
- * can be written.
+ * refuses an address it does not have, and a value `control.checkWrite`
+ * refuses; only coils and holding registers can be written.
  */
 export const answerWrite = (
   bank: RegisterBank,
@@ -154,19 +159,23 @@ export const answerWrite = (
 ): Uint8Array => {
   const refuse = (code: number) => encodeExceptionResponse(transactionId, unitId, request.functionCode, code)
   if (control.refuseWrites !== undefined) return refuse(control.refuseWrites)
+  const known =
+    request.functionCode === FunctionCode.WriteSingleCoil
+      ? bank.coil.has(request.address)
+      : request.functionCode === FunctionCode.WriteSingleRegister
+        ? bank.holding.has(request.address)
+        : request.values.every((_, index) => bank.holding.has(request.address + index))
+  if (!known) return refuse(ExceptionCode.IllegalDataAddress)
+  const refusal = control.checkWrite?.(bank, request)
+  if (refusal !== undefined) return refuse(refusal)
   switch (request.functionCode) {
     case FunctionCode.WriteSingleCoil:
-      if (!bank.coil.has(request.address)) return refuse(ExceptionCode.IllegalDataAddress)
       bank.coil.set(request.address, request.value)
       break
     case FunctionCode.WriteSingleRegister:
-      if (!bank.holding.has(request.address)) return refuse(ExceptionCode.IllegalDataAddress)
       bank.holding.set(request.address, request.value)
       break
     case FunctionCode.WriteMultipleRegisters:
-      if (request.values.some((_, index) => !bank.holding.has(request.address + index))) {
-        return refuse(ExceptionCode.IllegalDataAddress)
-      }
       request.values.forEach((value, index) => bank.holding.set(request.address + index, value))
   }
   control.writes.push(request)
