@@ -5,7 +5,7 @@ paths:
   - "apps/**/*.ts"
 ---
 
-OT Gateway is on Effect 4 (`effect@4.1.2`). The source of truth is `repos/effect/` (see CLAUDE.md, "Reference repos"); v3 → v4 renames are in `repos/effect/migration/v3-to-v4.md`. This adds detail to CLAUDE.md's "Effect 4 conventions"; it does not repeat them. Apply it to new and changed code, and fix a violation in existing code when you are already editing that function.
+OT Gateway is on Effect 4 (the `effect` version in `pnpm-lock.yaml`, which `repos/effect/` matches). The source of truth is `repos/effect/` (see CLAUDE.md, "Reference repos"); v3 → v4 renames are in `repos/effect/migration/v3-to-v4.md`. This adds detail to CLAUDE.md's "Effect 4 conventions"; it does not repeat them. Apply it to new and changed code, and fix a violation in existing code when you are already editing that function.
 
 `pnpm typecheck` runs the Effect language service (`@effect/tsgo`, configured in `tsconfig.base.json`), so many of these rules fail the build. The rest are on you and on `/review-effect`.
 

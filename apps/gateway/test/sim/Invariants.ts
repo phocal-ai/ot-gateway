@@ -156,15 +156,42 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
       message.topic !== RESPONSES
   )
 
-  // 1. No value the gateway accepted is lost: it reaches the broker, through every outage and restart.
+  // A wall clock stepped back makes the gateway stamp a later read of an unchanged value (a point without a deadband
+  // publishes every read) with a `ts` it already used, so the same topic and payload is accepted again. Such an
+  // acceptance, after a backward step since the key's previous one, counts as a value of its own; any other repeat
+  // is one reading published twice, and is left to count as a duplicate (check 3).
+  const backSteps = run.faults
+    .filter((fault) => fault.kind === "clock-step" && (fault.stepMs ?? 0) < 0)
+    .map((fault) => fault.at)
+  const steppedBackBetween = (from: number, to: number) => backSteps.some((at) => from <= at && at <= to)
+  const acceptedCount = new Map<string, number>()
+  const firstAcceptedAt = new Map<string, number>()
+  const lastAcceptedAt = new Map<string, number>()
+  for (const message of run.accepted) {
+    const key = keyOf(message)
+    const previous = lastAcceptedAt.get(key)
+    if (previous === undefined) {
+      acceptedCount.set(key, 1)
+      firstAcceptedAt.set(key, message.at)
+    } else if (steppedBackBetween(previous, message.at)) {
+      acceptedCount.set(key, (acceptedCount.get(key) ?? 0) + 1)
+    }
+    lastAcceptedAt.set(key, message.at)
+  }
+
+  // 1. No value the gateway accepted is lost: it reaches the broker, through every outage and restart, once for each
+  // time it was accepted.
   const delivered = new Map<string, number>()
   for (const message of values) delivered.set(keyOf(message), (delivered.get(keyOf(message)) ?? 0) + 1)
-  const lost = run.accepted.filter((message) => !delivered.has(keyOf(message)))
-  if (lost.length > 0) {
-    violations.push(
-      `${lost.length} accepted value(s) never reached the broker, first: ${lost[0] === undefined ? "" : keyOf(lost[0])}`
-    )
+  let lost = 0
+  let firstLost = ""
+  for (const [key, count] of acceptedCount) {
+    const missing = count - (delivered.get(key) ?? 0)
+    if (missing <= 0) continue
+    lost += missing
+    firstLost ||= key
   }
+  if (lost > 0) violations.push(`${lost} accepted value(s) never reached the broker, first: ${firstLost}`)
 
   // 2. Per topic, values first arrive in the order they were accepted (resends may repeat older ones later).
   // A value accepted while the disk was full skips the outbox by design (BufferedPublisher.ts: publishing it
@@ -186,13 +213,20 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
     if (!order.has(message.payload)) order.set(message.payload, order.size)
     acceptedOrder.set(message.topic, order)
   }
+  // A key accepted again after a backward clock step (above) has no single place in the order; it is skipped.
   const seen = new Set<string>()
   const lastIndex = new Map<string, number>()
   let outOfOrder = 0
   let firstOutOfOrder = ""
   for (const message of values) {
-    if (seen.has(keyOf(message)) || bypassed.has(keyOf(message))) continue
-    seen.add(keyOf(message))
+    const key = keyOf(message)
+    if (seen.has(key) || bypassed.has(key) || (acceptedCount.get(key) ?? 0) > 1) continue
+    // Delivered, then accepted only after a backward clock step: a publish the gateway saw fail and could not keep
+    // (the broker cut off before its acknowledgement while the disk was full) still reached the broker, and the
+    // stepped-back clock read the same value again later. That later acceptance is its only place in the order,
+    // not where it first arrived, so it is skipped.
+    if (steppedBackBetween(message.at, firstAcceptedAt.get(key) ?? 0)) continue
+    seen.add(key)
     const index = acceptedOrder.get(message.topic)?.get(message.payload)
     if (index === undefined) continue
     if (index < (lastIndex.get(message.topic) ?? -1)) {
@@ -204,7 +238,11 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   if (outOfOrder > 0) violations.push(`${outOfOrder} value(s) arrived before older ones, first: ${firstOutOfOrder}`)
 
   // 3. Duplicates only from messages in flight when a connection broke.
-  const duplicates = [...delivered.values()].reduce((sum, count) => sum + count - 1, 0)
+  // Each acceptance after a backward clock step (above) may be delivered once more.
+  const duplicates = [...delivered].reduce(
+    (sum, [key, count]) => sum + Math.max(0, count - (acceptedCount.get(key) ?? 1)),
+    0
+  )
   const breaks = run.faults.filter((fault) => reconnectingFaults.has(fault.kind)).length
   // A restart during a full disk is the exception: the broker's acknowledgements of the rows delivered
   // meanwhile could not be deleted from the outbox, and only memory (`stale`) knew they were done. A restart
