@@ -60,6 +60,7 @@ pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
+evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 scripts/build-package.sh   # the ot-gateway npm package (the CLI bundled, with the status page) in dist/
 ```
 
@@ -174,7 +175,7 @@ Project hooks in `.claude/settings.json` back this up:
 
 ## Quickstart
 
-`/setup` (`.claude/skills/setup/SKILL.md`, which the npm package and the image carry as `guides/setup.md` for `guide setup` and the MCP server's `setup` prompt) takes a user from nothing to a running gateway through the CLI (`npx ot-gateway`, or `pnpm ot-gateway` in a checkout): `init` writes the folder, everything else becomes the standard points list, Docker Compose runs it. Every other agent gets the same file: the docs site serves it as `/docs/setup-guide` (and in `llms.txt`), `docs/agents.md` installs the MCP server in each client, and the Claude Code plugin (`.claude-plugin/marketplace.json`, `plugins/ot-gateway/`) is the server plus skills that only point at the server's guide (`setup`, and `setup-demo` with a demo's answers), and `teardown-demo`, which undoes `setup-demo` from the record it leaves in the folder and is the only plugin skill with steps of its own. None of the others holds steps of its own, so keep the steps in the skill, keep it agent-neutral, and update it when config or commands change. `AGENTS.md` sends agents here, or to the guide.
+`/setup` (`.claude/skills/setup/SKILL.md`, which the npm package and the image carry as `guides/setup.md` for `guide setup` and the MCP server's `setup` prompt) takes a user from nothing to a running gateway through the CLI (`npx ot-gateway`, or `pnpm ot-gateway` in a checkout): `init` writes the folder, everything else becomes the standard points list, Docker Compose runs it. Every other agent gets the same file: the docs site serves it as `/docs/setup-guide` (and in `llms.txt`), `docs/agents.md` installs the MCP server in each client, and the Claude Code plugin (`.claude-plugin/marketplace.json`, `plugins/ot-gateway/`) is the server plus skills that only point at the server's guide (`setup`, and `setup-demo` with a demo's answers), and `teardown-demo`, which undoes `setup-demo` from the record it leaves in the folder and is the only plugin skill with steps of its own. None of the others holds steps of its own, so keep the steps in the skill, keep it agent-neutral, and update it when config or commands change. Measure a change to the guide or the MCP tools with the setup eval (`evals/setup/`) before and after. `AGENTS.md` sends agents here, or to the guide.
 
 ## Health and budget
 
