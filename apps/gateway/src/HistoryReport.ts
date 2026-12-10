@@ -355,7 +355,10 @@ export const formatSeries = (point: PointInfo, series: HistorySeries, now: numbe
           ? // A change-of-value point that kept still: nothing missing, so not "no reads".
             atEnd
             ? "no change since then (it comes on change of value)"
-            : `no change for ${preciseDuration(gap.to - gap.from)}, until ${localTime(gap.to, now)} (it comes on change of value)`
+            : gap.from <= series.from
+              ? // Nothing read before it in this range: it kept still, or the gateway did not read the point yet.
+                `no read in this range before ${localTime(gap.to, now)} (it comes on change of value: no change until then, or the point was added then)`
+              : `no change for ${preciseDuration(gap.to - gap.from)}, until ${localTime(gap.to, now)} (it comes on change of value)`
           : live
             ? atEnd
               ? gap.emptyFrom >= series.to - series.stepMs

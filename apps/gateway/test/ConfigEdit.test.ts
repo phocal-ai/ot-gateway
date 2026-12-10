@@ -208,8 +208,14 @@ describe("config set and unset", () => {
         expect(refused).toMatchObject({
           _tag: "ConfigEditFailed",
           code: "invalid-config",
-          issues: [{ path: "devices.0.pollIntervalMs" }]
+          issues: [{ path: "devices.heat-pump.pollIntervalMs" }]
         })
+        // A key one typo away from one the device has: named by the device's id, with the key that was meant.
+        const typo = yield* Effect.flip(setConfigValue(path, "devices.heat-pump.pollIntervall", { set: "5000" }, write))
+        expect(typo.message).toContain("devices.heat-pump.pollIntervall")
+        expect(typo.message).toContain("did you mean pollIntervalMs?")
+        // A key the schema knows, set to a value it refuses, is no typo: no key is suggested.
+        expect(refused.message).not.toContain("did you mean")
         const unknown = yield* Effect.flip(setConfigValue(path, "mqtt.nope", { set: "1" }, write))
         expect(unknown).toMatchObject({ code: "invalid-config" })
         expect(yield* fs.readFileString(path)).toBe(text)

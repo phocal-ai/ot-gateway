@@ -13,13 +13,13 @@
 #
 # The first run pulls the image (retried, its progress kept off stdout, which carries --json output); the moving tags
 # dev and latest are checked for a newer image on every run. The long-running
-# commands get a fixed container name, so `docker stop ot-gateway-demo` (-run, -watch, -simulate) stops one started in the
+# commands get a fixed container name, so `docker stop ot-gateway-demo` (-run, -watch, -simulate, -simulate-modbus) stops one started in the
 # background; only one of each runs at a time. The Compose service's container is `ot-gateway`.
 set -eu
 
 image=${OT_GATEWAY_IMAGE:-ghcr.io/phocal-ai/ot-gateway}
 # Moved by each release with the other pins (CONTRIBUTING.md, "Branches").
-release=v0.25.1
+release=v0.25.2
 
 tag_of() {
   [ -f "$1" ] && sed -n 's/.*ot-gateway:\${OT_GATEWAY_TAG:-\([^}]*\)}.*/\1/p' "$1" | head -n 1
@@ -149,9 +149,17 @@ case ${1:-} in up | down | restart | upgrade)
   ;;
 esac
 
-# Long-running commands get a name to stop them by; the others may run side by side, unnamed.
+# Long-running commands get a name to stop them by; the others may run side by side, unnamed. The Modbus simulator
+# has a name of its own (as docs/try-modbus.md runs it), so it runs next to the BACnet one. A simulate that only
+# prints (--points-list, --help) starts no device: unnamed, so it works while a simulator runs.
 name=
 case ${1:-} in demo | run | watch | simulate) name=ot-gateway-$1 ;; esac
+if [ "${1:-}" = simulate ]; then
+  [ "${2:-}" = modbus ] && name=ot-gateway-simulate-modbus
+  for arg; do
+    case $arg in --points-list | --points-list=* | --help | -h) name= ;; esac
+  done
+fi
 # `secret set` asks for a password without showing it, which takes a terminal on stdin whatever stdout is: without
 # -t the container would read what is typed from a pipe, shown on the screen.
 typed=

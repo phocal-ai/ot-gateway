@@ -94,7 +94,7 @@ Whatever the user has becomes one standard points list, and the CLI judges it: `
    | BACnet `unknown-object`                 | The instance changed since discovery: discover again                                                                                                              |
    | BACnet `timeout`, device has an address | Its address may have changed: "A device moved", below                                                                                                             |
 
-   To redo the devices from a fixed list, run `init` again with `--force` and the same flags (it keeps `compose.yaml` and `ot-gateway.env`) and import again.
+   To redo a device from a fixed list, import the list again with `--replace` (the `import` tool with `replace` true): its devices take the place of theirs in the config, as the list says them now.
 
 4. Show the user a few real values with units, and the status page URL.
 5. Check every boolean point over the minutes since the start, not one snapshot: `otg history <device>/<point>[,<device>/<point>…]` shows on or off per minute and when it switched. Fill each alarm point's `alarm` column from what the user already said ("1 = tripped" counts as confirmed). Ask now only about an alarm point whose meaning nobody stated; put the rest in the wrap-up as one question: an alarm active at the end of setup (real, or polarity the other way round?) and one that already flapped (a chattering contact, or no alarm at all?). Import again after a fix and check those points once more.

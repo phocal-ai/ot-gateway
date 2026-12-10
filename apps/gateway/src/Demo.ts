@@ -93,7 +93,7 @@ export const demoPorts = Effect.fn("demoPorts")(function* (config: GatewayConfig
 
 /** What the demo says when another program holds one of its ports: the port, what it is for, what to do. */
 export const portInUseMessage = (port: ListenPort) =>
-  `port ${port.port} (${port.transport}, ${port.role}) is in use, probably by ${port.likelyHolder}: stop it and run the demo again, or skip the demo and describe your own building with init`
+  `port ${port.port} (${port.transport}, ${port.role}) is in use, probably by ${port.likelyHolder}: stop it and run the demo again, or skip the demo and describe your own building with init${port.instead === undefined ? "" : ` (${port.instead})`}`
 
 export interface DemoOptions {
   /** Address the status page listens on: `127.0.0.1`, or `0.0.0.0` in a container, so a published port reaches it. */

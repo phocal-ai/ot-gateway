@@ -40,7 +40,8 @@ export const configView = (config: GatewayConfig): ConfigView => {
       id: device.id,
       protocol: device.protocol,
       pointCount: device.points.length,
-      // The publish mode in words, as the Points tab shows it, and the default spelled out when the file has none.
+      // The device's own publish mode in words, as the Points tab shows a point's, and the default spelled out when
+      // the file has none. It is what a point without a mode of its own goes out with, which the page's label says.
       entries: [
         ...(raw !== undefined && isObject(raw) ? entriesOf(raw, ["id", "protocol", "points", "publish"]) : []),
         { key: "publish", value: publishLabel(device.publish ?? everyRead) }

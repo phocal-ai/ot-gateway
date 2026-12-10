@@ -293,6 +293,8 @@ export interface ListenPort {
   readonly role: string
   /** What usually holds it when another program does: `another MQTT broker or ot-gateway demo`. */
   readonly likelyHolder: string
+  /** What to do instead of stopping the holder, when that is the better way. */
+  readonly instead?: string
 }
 
 /** The ports `runBench` listens on for `config`, with the same `only` (a broker that is not local is not started). */
@@ -309,7 +311,9 @@ export const benchPorts = Effect.fn("benchPorts")(function* (
         host: address.host === "localhost" ? "127.0.0.1" : address.host,
         port: address.port,
         role: "the test MQTT broker",
-        likelyHolder: "another MQTT broker or ot-gateway demo"
+        likelyHolder: "another MQTT broker or ot-gateway demo",
+        // The demo brings its own broker; a setup of the user's own (init, the setup guide) uses the one that runs.
+        instead: `a broker of your own there is what a real setup uses: init --broker mqtt://localhost:${address.port} takes it`
       })
     }
   }

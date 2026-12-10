@@ -17,7 +17,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Console, Effect, Logger } from "effect"
 import { identity } from "effect/Function"
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net"
 import {
   commandPath,
@@ -40,7 +40,7 @@ import {
   stdoutClosed
 } from "./Output.ts"
 import { gatewayTeardown } from "./Shutdown.ts"
-import { configFolder, updateCommand, updateNoticeWanted, withUpdateNotice } from "./UpdateNotice.ts"
+import { configFolder, installedScript, updateCommand, updateNoticeWanted, withUpdateNotice } from "./UpdateNotice.ts"
 
 // First: Node 22's notice that node:sqlite is experimental is queued by the imports above and printed on the
 // next tick. It stays off stderr (NodeWarnings.ts); every other warning prints.
@@ -72,13 +72,7 @@ const agentHints = !json && runsUnderAgent(process.env)
 const takesJsonHere = takesJson(commandPath(toCliArgs(argv)))
 // A globally installed CLI says once a day when a newer release is out (UpdateNotice.ts); never for --json or mcp.
 // The script with symlinks resolved: bun and yarn link their bin folder to the install.
-const script = (() => {
-  try {
-    return realpathSync(process.argv[1] ?? "")
-  } catch {
-    return process.argv[1] ?? ""
-  }
-})()
+const script = installedScript()
 const notice = updateNoticeWanted(toCliArgs(argv), process.env, process.stderr.isTTY, script)
 
 runCli(argv).pipe(

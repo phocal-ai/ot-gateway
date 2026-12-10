@@ -724,7 +724,15 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
       hint: hostHint(host, report) ?? null
     })),
     notModbus: report.notModbus.map((each) => ({ endpoint: endpointText(each), message: each.message })),
-    next: next ?? null
+    next: next ?? null,
+    // Without a shell (the MCP server) there is no file to write: a demo room's rows go to import as they are. Any
+    // other unit's row is a placeholder to fill in from its datasheet, never to import as it is.
+    ...(foundUnits(report).some((unit) => unit.demoRoom !== undefined)
+      ? {
+          nextTool:
+            "import with the rows of a device that has a demoRoom (rows, dryRun false) adds that room to the config without a points list file; any other device's row is a placeholder for its datasheet's registers"
+        }
+      : {})
   }
 }
 

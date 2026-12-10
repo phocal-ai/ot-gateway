@@ -217,7 +217,11 @@ export interface SecretStatus {
   readonly set: boolean
 }
 
+/** Variables ot-gateway.env carries that are settings, not secrets: `secret list` leaves them out. */
+const notSecret: ReadonlySet<string> = new Set(["TZ", "OT_GATEWAY_TAG"])
+
 /** The secrets the config can use, each with whether it is needed and set, by name only. */
+
 export const secretStatuses = (
   config: GatewayConfig,
   fileText: string,
@@ -238,8 +242,9 @@ export const secretStatuses = (
       needed: lan
     }
   ]
+  // Every other variable of the file by name, except the settings that are no secret (the time zone init writes).
   const others = Object.keys(file)
-    .filter((variable) => known.every((each) => each.variable !== variable))
+    .filter((variable) => known.every((each) => each.variable !== variable) && !notSecret.has(variable))
     .map((variable) => ({ secret: variable, variable, what: "set in the file", needed: false }))
   return [...known, ...others].map((each) => ({ ...each, set: isSet(each.variable) }))
 }

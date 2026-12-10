@@ -32,7 +32,7 @@ import { Console, Deferred, Duration, Effect, Exit, Schema } from "effect"
 import { BrokerCommandError, brokerClient, firstDialOf } from "./Broker.ts"
 import { configIssues } from "./ConfigStore.ts"
 import { withoutControls } from "./Discover.ts"
-import { localTime, printResult } from "./Output.ts"
+import { localIsoTime, localTime, printResult } from "./Output.ts"
 import { metaGateway } from "./StaleMeta.ts"
 import { ago } from "./StatusReport.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
@@ -111,6 +111,8 @@ export const messageRecord = (
   }
   return JSON.stringify({
     at: at.toISOString(),
+    // The same moment on this machine's clock, as the other answers carry it (JsonTimes.ts).
+    atLocal: localIsoTime(at),
     topic: message.topic,
     retained: message.retain,
     ...(stale === undefined ? {} : { stale }),
@@ -512,4 +514,5 @@ export const formatBrokerRecord = (record: BrokerRecord, at: Date) =>
     : `${localTime(at)} -- broker back after ${ago(record.downMs)}`
 
 /** The same as a JSON line for `--json`, next to the messages': `at`, then the event. */
-export const brokerRecordLine = (record: BrokerRecord, at: Date) => JSON.stringify({ at: at.toISOString(), ...record })
+export const brokerRecordLine = (record: BrokerRecord, at: Date) =>
+  JSON.stringify({ at: at.toISOString(), atLocal: localIsoTime(at), ...record })

@@ -241,6 +241,8 @@ describe("mcp tools", () => {
       // The exports write over the file they name with force.
       "gateways_export",
       "write",
+      // With replace, a device of the list takes the place of one in the config.
+      "import",
       "points_export",
       "devices_export",
       "topics_export",

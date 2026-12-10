@@ -9,7 +9,7 @@
  *   ot-gateway doctor network [config]  this machine's networks and the BACnet devices on each, no config needed
  *   ot-gateway up [config]          start the folder's gateway with Docker Compose, wait until every point has a value
  *   ot-gateway down [config]        stop it (docker compose down)
- *   ot-gateway restart [config]     recreate its container, wait until every point has a value
+ *   ot-gateway restart [config]     recreate its container (or stop and start the background gateway), wait until every point has a value
  *   ot-gateway upgrade [config]     to the newest release, back again when values stop (--check: is one out)
  *   ot-gateway discover [config]    find BACnet devices and print a draft of their config
  *   ot-gateway discover modbus <range>  find Modbus TCP devices and unit ids on a range, read-only and rate-limited
@@ -75,10 +75,10 @@ import {
 } from "./SimulateModbus.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
-import { processesLayer, startBackground, stopBackground } from "./Background.ts"
+import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
-import { dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
 import {
   broadcastToSave,
   discover,
@@ -164,6 +164,8 @@ import {
   DEFAULT_WAIT_SECONDS,
   fleetBroker,
   formatGatewayList,
+  forgetGateway,
+  formatForgotten,
   formatGatewayPoints,
   formatGatewayStatus,
   gatewayPoints,
@@ -222,6 +224,7 @@ import {
   isJsonFlag,
   jsonFromEnvironment
 } from "./Output.ts"
+import { installedScript, runsFromPackageCache, updateCommand } from "./UpdateNotice.ts"
 import { readVersion } from "./Version.ts"
 import { humanLogger, runView } from "./RunView.ts"
 import { inColumn, plainUi, terminalUi, type Ui } from "./Ui.ts"
@@ -906,10 +909,11 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     extended: picked.length > 0 ? merged.extended : [],
     unchanged,
     points,
+    // inConfig as the file is after this command: a device it just saved is in it.
     devices: foundOverview(
       drafts.filter((draft) => chosen.has(draft.id)),
       names,
-      configured,
+      writes ? new Set([...configured, ...chosen]) : configured,
       found.networks
     ),
     moved: found.moved,
@@ -1401,21 +1405,29 @@ const importCommand = Command.make(
       "Check the list and print its devices instead of adding them; without a config named or here, on their own"
     ),
     text: listTextFlag,
+    replace: Flag.Boolean("replace").pipe(
+      Flag.withDescription(
+        "A device of the list that is in the config already takes its place, as the list says it now: for a list changed after its import. What a list cannot carry (a writable point, its limits) goes with the old device"
+      ),
+      Flag.withDefault(false)
+    ),
     all: allFlag,
     json: jsonFlag
   },
-  ({ list, config, dryRun, text, all, json }) =>
+  ({ list, config, dryRun, text, replace, all, json }) =>
     Effect.gen(function* () {
       const {
         added,
         decoded,
         config: written,
         against,
-        units
+        units,
+        replaced
       } = yield* importPointsList(list, config, {
         dryRun,
         command: yield* invocation,
-        text
+        text,
+        replace
       })
       const points = added.reduce((total, device) => total + device.points.length, 0)
       const alone = `no ${defaultConfigPath} here, so the devices were checked on their own; name a config to check them against it`
@@ -1427,6 +1439,7 @@ const importCommand = Command.make(
           ...(against === undefined ? { note: alone } : {}),
           points,
           units,
+          replaced,
           devices: added,
           summary: decoded.map(deviceSummary)
         })
@@ -1438,8 +1451,11 @@ const importCommand = Command.make(
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
         return yield* printJson({ devices: added })
       }
+      const fresh = added.length - replaced.length
       yield* Console.log(
-        `added ${plural(added.length, "device")} with ${plural(points, "point")} to ${against}, none writable`
+        replaced.length === 0
+          ? `added ${plural(added.length, "device")} with ${plural(points, "point")} to ${against}, none writable`
+          : `${fresh === 0 ? "" : `added ${plural(fresh, "device")} and `}replaced ${replaced.join(", ")} in ${against} as the list says ${replaced.length === 1 ? "it" : "them"}: ${plural(points, "point")}, none writable`
       )
       if (unitLines.length > 0) yield* Console.log(unitLines.join("\n"))
       yield* Console.log(describeConfig(written, { brief: process.stdout.isTTY && !all }))
@@ -1452,6 +1468,10 @@ const importCommand = Command.make(
     { command: "ot-gateway import points.csv", description: "Add them to ot-gateway.json" },
     { command: "ot-gateway import points.csv site-1/ot-gateway.json", description: "Add them to another config" },
     { command: "ot-gateway import points.csv --dry-run", description: "Only check and print them" },
+    {
+      command: "ot-gateway import points.csv --replace",
+      description: "A changed list again: its devices replace theirs"
+    },
     { command: "ot-gateway import points.json --dry-run --json", description: "The same for a JSON list, for agents" }
   ])
 )
@@ -1587,7 +1607,7 @@ const exportForce = Flag.Boolean("force").pipe(
 
 /**
  * A list of `devices export`, `topics export` or `gateways export` delivered: on stdout, or in the `--output` file
- * with one line on what was written; with `--json` its columns and rows (and the CSV when it went nowhere else).
+ * with one line on what was written; with `--json` its columns and, when it went into no file, its rows and the CSV.
  */
 const deliverExport = Effect.fnUntraced(function* (
   list: ExportList,
@@ -1617,7 +1637,9 @@ const deliverExport = Effect.fnUntraced(function* (
       format: options.format,
       ...(written === undefined ? {} : { output: written.path, bytes: written.bytes }),
       columns: list.columns,
-      rows: list.rows,
+      count: list.rows.length,
+      // In a file, the rows are there: the answer names it and stays short, whatever the size of the site.
+      ...(written === undefined ? { rows: list.rows } : {}),
       ...(options.format === "csv" && written === undefined ? { csv: text } : {})
     })
   }
@@ -1676,7 +1698,8 @@ const exportCommand = Command.make(
           devices: list.devices,
           points: list.rows.length,
           columns: list.columns,
-          rows: list.rows,
+          // In a file, the rows are there: the answer names it and stays short, whatever the size of the site.
+          ...(written === undefined ? { rows: list.rows } : {}),
           ...(format === "csv" && written === undefined ? { csv: text } : {}),
           notCarried: list.notCarried,
           next
@@ -1692,7 +1715,7 @@ const exportCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "The config's devices as a points list (CSV, or --format json) on stdout or in a file (--output), the columns import reads, so the list follows edits made in the config or on the status page. --protocol bacnet|modbus keeps one protocol; --columns all writes every column with the MQTT topic and whether a point is writable, --columns common every point with only what all protocols share. What a list cannot say (writable points, semantics, a register's bit, …) is named on stderr; --json: rows, columns, output (the file written) and notCarried [{kind, device, point, detail, skipped}]"
+    "The config's devices as a points list (CSV, or --format json) on stdout or in a file (--output), the columns import reads, so the list follows edits made in the config or on the status page. --protocol bacnet|modbus keeps one protocol; --columns all writes every column with the MQTT topic and whether a point is writable, --columns common every point with only what all protocols share. What a list cannot say (writable points, semantics, a register's bit, …) is named on stderr; --json: points, columns, rows (with --output the file's path instead of the rows) and notCarried [{kind, device, point, detail, skipped}]"
   ),
   Command.withExamples([
     { command: "ot-gateway points export > points.csv", description: "The list of ot-gateway.json" },
@@ -1733,7 +1756,7 @@ const devicesExportCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "The config's devices as a list (CSV, or --format json) on stdout or in a file (--output), one row each: device, protocol, where it is (host, port, unit_id or device_instance, address), interval_s, publish, how many points and how many writable, and the topics its values arrive on. No values; --json: columns and rows"
+    "The config's devices as a list (CSV, or --format json) on stdout or in a file (--output), one row each: device, protocol, where it is (host, port, unit_id or device_instance, address), interval_s, publish, how many points and how many writable, and the topics its values arrive on. No values; --json: columns, count and rows (with --output the file's path instead of the rows)"
   ),
   Command.withExamples([
     { command: "ot-gateway devices export > devices.csv", description: "The devices of ot-gateway.json" },
@@ -1771,7 +1794,7 @@ const topicsExportCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "The config's topic map (CSV, or --format json) on stdout or in a file (--output): one row per MQTT topic the gateway publishes or listens on, the health topic and each point's value, $meta and, when writable, $set and $set/result. Each row: topic, message (value, meta, health, command, command-result), direction, retained, qos, and for a point device, point, name, unit, value (number or boolean), writable, publish (sample, aggregate, change). The payloads are in ot-gateway contract. No values; --json: columns and rows"
+    "The config's topic map (CSV, or --format json) on stdout or in a file (--output): one row per MQTT topic the gateway publishes or listens on, the health topic and each point's value, $meta and, when writable, $set and $set/result. Each row: topic, message (value, meta, health, command, command-result), direction, retained, qos, and for a point device, point, name, unit, value (number or boolean), writable, publish (sample, aggregate, change). The payloads are in ot-gateway contract. No values; --json: columns, count and rows (with --output the file's path instead of the rows)"
   ),
   Command.withExamples([
     { command: "ot-gateway topics export > topics.csv", description: "The topic map of ot-gateway.json" },
@@ -2104,11 +2127,37 @@ const secretSetCommand = Command.make(
   ])
 )
 
-const secretListCommand = Command.make("list", { config: configFileFlag, json: jsonFlag }, ({ config, json }) =>
-  Effect.gen(function* () {
-    const report = yield* listSecrets(config, { command: yield* invocation })
-    yield* json ? printJson(report) : Console.log(formatSecretList(report))
-  }).pipe(jsonFailure(json, { path: config }))
+const secretListConfig = Argument.String("config").pipe(
+  Argument.withDescription(`Path of the gateway's JSON config, the same as --config (default ${defaultConfigPath})`),
+  Argument.optional,
+  Argument.map(Option.getOrUndefined)
+)
+
+const secretListConfigFlag = Flag.String("config").pipe(
+  Flag.withDescription(`Path of the gateway's JSON config (default ${defaultConfigPath})`),
+  Flag.optional,
+  Flag.map(Option.getOrUndefined)
+)
+
+const secretListCommand = Command.make(
+  "list",
+  { config: secretListConfig, configFlag: secretListConfigFlag, json: jsonFlag },
+  ({ config: argument, configFlag, json }) => {
+    // The config as an argument too, as status and doctor take it; the flag stays for the scripts that use it.
+    const config = argument ?? configFlag ?? defaultConfigPath
+    return Effect.gen(function* () {
+      if (argument !== undefined && configFlag !== undefined && argument !== configFlag) {
+        return yield* new UsageMistake({
+          message: `two configs were named: ${argument} and --config ${configFlag}`,
+          code: "usage",
+          missing: [],
+          hint: "name the config once, as the argument or with --config"
+        })
+      }
+      const report = yield* listSecrets(config, { command: yield* invocation })
+      yield* json ? printJson(report) : Console.log(formatSecretList(report))
+    }).pipe(jsonFailure(json, { path: config }))
+  }
 ).pipe(
   Command.withDescription(
     "Which secrets the config needs and which ot-gateway.env has, by name only, never a value. --json: secrets [{secret, variable, needed, set}], missing, next"
@@ -2370,6 +2419,32 @@ const gatewaysPoints = Command.make(
   Command.withDescription("One gateway's points from their retained $meta on the broker: topic, name, unit, writable")
 )
 
+const gatewaysForget = Command.make(
+  "forget",
+  {
+    gateway: gatewayArgument,
+    ...fleetFlags,
+    dryRun: dryRunFlag("Clear nothing and name the topics it would clear")
+  },
+  ({ gateway, broker, username, config, wait, dryRun, json }) =>
+    fleetBroker({ broker, username, config }).pipe(
+      Effect.flatMap((settings) => forgetGateway(settings, gateway, Duration.seconds(wait), { dryRun })),
+      jsonFailure(json, { gateway }),
+      Effect.flatMap((report) => (json ? printJson(report) : Console.log(formatForgotten(report))))
+    )
+).pipe(
+  Command.withDescription(
+    "Take a gateway that is gone for good off the broker's list: clears its retained health and its points' retained $meta. Refused while it is online. --json: gateway, was, cleared, points"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway gateways forget my-site/main/old --dry-run",
+      description: "The topics it would clear"
+    },
+    { command: "ot-gateway gateways forget my-site/main/old", description: "Clear them" }
+  ])
+)
+
 const gatewaysExport = Command.make(
   "export",
   {
@@ -2394,7 +2469,7 @@ const gatewaysExport = Command.make(
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
-    "Every gateway whose health the broker keeps as a list (CSV, or --format json) on stdout or in a file (--output), one row each: gateway (site/building/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices and how many are ok, failing, starting, and its health topic. --json: columns and rows"
+    "Every gateway whose health the broker keeps as a list (CSV, or --format json) on stdout or in a file (--output), one row each: gateway (site/building/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices and how many are ok, failing, starting, and its health topic. --json: columns, count and rows (with --output the file's path instead of the rows)"
   )
 )
 
@@ -2402,7 +2477,7 @@ const gatewaysCommand = Command.make("gateways").pipe(
   Command.withDescription(
     "The gateways a broker knows, from the health and $meta they keep there: no config or status page needed (--broker)"
   ),
-  Command.withSubcommands([gatewaysList, gatewaysStatus, gatewaysPoints, gatewaysExport]),
+  Command.withSubcommands([gatewaysList, gatewaysStatus, gatewaysPoints, gatewaysExport, gatewaysForget]),
   Command.withExamples([
     { command: "ot-gateway gateways list --broker mqtt://broker.local:1883", description: "Every gateway on a broker" },
     { command: "ot-gateway gateways status site-1/building-a/main", description: "One gateway, device by device" },
@@ -2766,7 +2841,7 @@ const eventsCommand = Command.make(
     )
 ).pipe(
   Command.withDescription(
-    "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained"
+    "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained; then, without --follow, the commands of that time (--json: commands)"
   ),
   Command.withExamples([
     { command: "ot-gateway events", description: "The last hour" },
@@ -3753,6 +3828,13 @@ const deployDone = (
   return lines.length === 0 ? Effect.void : Console.log(lines.join("\n"))
 }
 
+/** Whether the folder of `target` has a compose.yaml. */
+const hasCompose = Effect.fnUntraced(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* deployPaths(target)
+  return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
+})
+
 const upOrRestart = (recreate: boolean) =>
   Command.make(
     recreate ? "restart" : "up",
@@ -3760,15 +3842,24 @@ const upOrRestart = (recreate: boolean) =>
     ({ config, timeout, noWait, force, json }) =>
       Effect.gen(function* () {
         const context = yield* deployContext
-        const report = yield* up(config, {
-          ...context,
-          recreate,
-          force,
-          wait: !noWait,
-          timeout: Duration.seconds(timeout)
-        })
+        const wait = { wait: !noWait, timeout: Duration.seconds(timeout) }
+        // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
+        // --force keeps asking for the container, as it does for up.
+        // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
+        // (up --force), and a second gateway next to it would fight it for its topics; restart then refuses as up.
+        const background =
+          recreate &&
+          !force &&
+          ((yield* backgroundRuns(config)) || (context.platform === "darwin" && !(yield* hasCompose(config))))
+        const report = background
+          ? yield* restartBackground(config, { ...context, ...wait })
+          : yield* up(config, { ...context, recreate, force, ...wait })
         yield* deployDone(json, report)
-      }).pipe(Effect.provide(dockerLayer), jsonFailure(json, { action: recreate ? "restart" : "up", config }))
+      }).pipe(
+        Effect.provide(dockerLayer),
+        Effect.provide(processesLayer),
+        jsonFailure(json, { action: recreate ? "restart" : "up", config })
+      )
   )
 
 const upCommand = upOrRestart(false).pipe(
@@ -3783,9 +3874,9 @@ const upCommand = upOrRestart(false).pipe(
 
 const restartCommand = upOrRestart(true).pipe(
   Command.withDescription(
-    "Recreate the gateway's container (it reads the config and ot-gateway.env again) and wait until every point has a value"
+    "Restart the gateway of this folder so it reads the config and ot-gateway.env again, and wait until every point has a value: its container is recreated under Docker Compose; the gateway that start runs in the background (the way on macOS) is stopped and started"
   ),
-  Command.withExamples([{ command: "ot-gateway restart", description: "After editing ot-gateway.env" }])
+  Command.withExamples([{ command: "ot-gateway restart", description: "After editing ot-gateway.env or the config" }])
 )
 
 const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag }, ({ config, json }) =>
@@ -3859,8 +3950,19 @@ const upgradeCommand = Command.make(
     Effect.gen(function* () {
       const context = yield* deployContext
       const envTag = yield* Config.String("OT_GATEWAY_TAG").pipe(Config.option, Config.map(Option.getOrUndefined))
+      // A CLI installed as a package (not the image, which the wrapper and Compose pin) can answer --check for itself.
+      const fs = yield* FileSystem.FileSystem
+      const inContainer = yield* fs.exists("/.dockerenv").pipe(Effect.orElseSucceed(() => false))
+      const installed = inContainer
+        ? undefined
+        : {
+            version: yield* readVersion,
+            // Run from a cache (npx, pnpm dlx) there is no install to update: no command, the line says @latest.
+            update: runsFromPackageCache(installedScript()) ? null : updateCommand(installedScript())
+          }
       const report = yield* upgrade(config, {
         ...context,
+        installed,
         check: checkOnly,
         to,
         envTag,
@@ -3905,7 +4007,7 @@ export const rootDescription = [
   "    start --json                     on macOS: the gateway in the background until every point has a value (stop stops it); on Linux: up",
   "    check --json                     every mistake in a config, with its path",
   "    broker --json                    the broker: MQTT version, limits, a round trip",
-  "    gateways list --json             every gateway on the broker (--broker <url>, no config needed); gateways status|points <gateway>, gateways export",
+  "    gateways list --json             every gateway on the broker (--broker <url>, no config needed); gateways status|points <gateway>, gateways export, gateways forget <gateway>",
   "    status --json                    the running gateway, device by device, with what to check; exits 1 when something fails",
   "    events --since 1h --json         what broke, since when and why, and when it came back (--follow: as it happens)",
   "    history <device/point> --json    what a point did lately: min, max, average per bucket, and the gaps",

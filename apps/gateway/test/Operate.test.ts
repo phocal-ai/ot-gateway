@@ -639,6 +639,11 @@ describe("history", () => {
         cause: { kind: "no-change" }
       }
     ])
+    // A stretch with no read before it in the range may be from before the gateway read the point at all.
+    const late = { ...quiet, buckets: quiet.buckets.slice(1) }
+    expect(formatSeries(heatPump, late, now, { cov: true })[1]).toContain(
+      "no read in this range before 12:13:00 (it comes on change of value: no change until then, or the point was added then)"
+    )
     expect(formatSeries(heatPump, { ...quiet, buckets: [] }, now, { cov: true }).at(-1)).toBe(
       "  no reads in this range: it comes on change of value, so no change while its device answered"
     )

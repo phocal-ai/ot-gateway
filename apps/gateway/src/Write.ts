@@ -90,7 +90,15 @@ const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i
 /** What `point` takes, in a few words, for a hint. */
 export const takes = (device: Device, point: AnyPoint) => {
   const kind = writeKind(device, point)
-  const release = device.protocol === "bacnet-ip" ? ", or null to release the priority slot" : ""
+  // Outputs always have a priority array (clause 12); a value object only when it is commandable, which the
+  // config does not say, so the hint does not promise it.
+  const objectType = "objectType" in point && typeof point.objectType === "string" ? point.objectType : ""
+  const release =
+    device.protocol !== "bacnet-ip"
+      ? ""
+      : objectType.endsWith("-output")
+        ? ", or null to release the priority slot"
+        : ", or null to release its priority slot where the object has one (a commandable value)"
   if (kind === "binary") return `true or false (on/off, 1/0)${release}`
   const range = point.limits === undefined ? "" : ` from ${point.limits.min} to ${point.limits.max}`
   const unit = unitLabel(point.unit)
@@ -155,8 +163,25 @@ const decodeResult = Schema.decodeUnknownOption(Schema.fromJsonString(Result))
 /** The gateway's `failed` reasons that come before anything is sent to the device. */
 const notSentReasons: ReadonlySet<string> = new Set(["device-unavailable", "configuration", "not-implemented"])
 
+/**
+ * The Modbus exceptions that do not say the write was left undone: accepted and still being worked on (05), a
+ * failure while doing it (04), busy (06), and a gateway that lost the device or its answer (0A, 0B).
+ */
+const UNSURE_EXCEPTION = /acknowledge|server_device_failure|server_device_busy|gateway_/
+
+/**
+ * The device answered the write with an error of its own that leaves it undone (a BACnet error, a Modbus illegal
+ * function, address or value), which the drivers report as `protocol` in these words: it applied nothing, unlike a
+ * write that broke off, got a garbled answer, or was answered with an exception that may come after the fact.
+ */
+export const refusedByDevice = (reason: string, message: string) =>
+  reason === "protocol" && message.includes("device refused the write") && !UNSURE_EXCEPTION.test(message)
+
 /** What to do after the gateway's answer, by its reason. */
-export const outcomeHint = (reason: string, target: string, topic: string) => {
+export const outcomeHint = (reason: string, target: string, topic: string, message = "") => {
+  if (refusedByDevice(reason, message)) {
+    return `the device answered with an error and changed nothing: it does not take this value on ${target} (not writable there, a type it does not accept, or no priority array to release); ot-gateway logs --level warn shows the details (topic ${topic})`
+  }
   switch (reason) {
     case "unknown-point":
     case "not-writable":
@@ -313,10 +338,12 @@ export const writePoint = Effect.fn("writePoint")(function* (
     return yield* new WriteFailed({
       message: `${label}: ${status} by the gateway: ${message}`,
       code: reason,
-      hint: outcomeHint(reason, label, topic),
+      hint: outcomeHint(reason, label, topic, message),
       // A failed write may have reached the device (a garbled answer after it applied it, say), unless it failed
-      // before anything was sent: no running device, a config it cannot take, a write it cannot do.
-      written: status === "failed" && !notSentReasons.has(reason) ? "unknown" : false
+      // before anything was sent (no running device, a config it cannot take, a write it cannot do) or the
+      // device itself said no.
+      written:
+        status === "failed" && !notSentReasons.has(reason) && !refusedByDevice(reason, message) ? "unknown" : false
     })
   }
   const report: WriteReport = {

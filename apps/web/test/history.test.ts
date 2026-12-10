@@ -10,6 +10,7 @@ import {
   gapSentence,
   gatewayTime,
   heldUntil,
+  lineValue,
   nearest,
   segments,
   switchTimes,
@@ -417,5 +418,18 @@ describe("a point read on change of value", () => {
     expect(failuresOf([event(1, 100, "device-failing"), recovered], "energy-meter")).toEqual([
       { from: 100, to: 200, lastReadAt: 80 }
     ])
+  })
+})
+
+describe("lineValue", () => {
+  const changed = { t: 0, min: 21, max: 23, avg: 22, count: 2, close: 23 }
+  it("shows a point on change of value at its last read, not at an average it never had", () => {
+    expect(lineValue(changed, true)).toBe(23)
+  })
+  it("shows a measurement at its average", () => {
+    expect(lineValue(changed, false)).toBe(22)
+  })
+  it("falls back to the average for a bucket from a gateway that does not say its last read", () => {
+    expect(lineValue(bucket(0, 22), true)).toBe(22)
   })
 })

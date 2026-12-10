@@ -4,6 +4,22 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.25.2 (2026-12-10)
+
+Fixes from a full run of every user story on v0.25.1, on a Mac and a Raspberry Pi.
+
+- Status page: the 1 h and 24 h charts draw a point that comes on change of value (a setpoint, a mode) with the last value of each bucket instead of its average, so a setpoint that went from 21 to 23 no longer shows a 22 it never had. History buckets carry that value as `close` (`/api/history`, `history --json`); the history file gains a column on the first start.
+- CLI: on macOS, `restart` stops and starts the gateway that `start` runs in the background. It used to refuse there. `doctor` names `start` as the next step there.
+- CLI: `import --replace` takes a points list that changed since its import: its devices take the place of theirs in the config. Without it, the refusal names the flag.
+- CLI: a write the device itself refuses is reported as `written: false` (a Modbus exception that may come after the write stays `unknown`), and the hint for `null` promises a priority slot only where the object has one.
+- CLI: `gateways forget <gateway>` takes a gateway that is gone for good off the broker's list: it clears its retained health and its points' retained `$meta`. It refuses one that is online (code `gateway-online`).
+- CLI: `upgrade --check` answers in a folder without a compose.yaml too, for the installed CLI.
+- CLI: `config set` names a refused key by device and point id and says which key was meant. `events` lists the commands of its window. `read` prints a switch as on/off. `secret list` takes the config as an argument and no longer lists `TZ`. `gateways status` shows free disk in GiB.
+- CLI, for scripts and agents: `discover --json` has `ok`; `doctor network --json` has each network as fields (`address`, `prefix`, `kind`, and `broadcast` for a LAN; a VPN has none); `watch --json` has `atLocal`; `report draft` returns an absolute path; a publish to a topic with a wildcard fails with `code: "usage"`. An export with `--output` and `--json` names the file and leaves the rows out (`count` says how many): a script that read `rows` there reads the file instead.
+- Docker wrapper: `simulate modbus` runs under the name `ot-gateway-simulate-modbus`, and a `simulate` that only prints (`--points-list`, `--help`) runs next to a running simulator.
+- Status page: a point's name is no longer cut next to its writable badge, a unit fits on a phone, the health interval is typed in seconds, Settings calls a device's publish mode its default, and the page has an icon.
+- `devices export`: the `publish` column lists every mode the device's points go out with (`aggregate/change`), not only the device's own.
+
 ## v0.25.1 (2026-12-10)
 
 - CLI: `discover modbus` recognizes the demo room of `simulate modbus` by a marker in its input registers 1000 to 1008 and drafts its five named points instead of a placeholder (`demoRoom` and `rows` in `--json`, where the room's `row` is null). The marker is one more read-only request to an address that answered, left out with `--unit-ids` and behind a Modbus gateway. A simulator from v0.25.0 has no marker and shows as a plain unit: move it to this release.

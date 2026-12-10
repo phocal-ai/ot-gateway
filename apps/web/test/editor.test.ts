@@ -54,12 +54,14 @@ describe("withValues", () => {
   })
 
   it("writes a number field as a number, and leaves text that is not one for the check to name", () => {
-    const values = { site: "t", building: "b", id: "second", healthIntervalMs: "30000" }
+    // The health interval is typed in seconds, as a device's interval is; the file keeps milliseconds.
+    const values = { site: "t", building: "b", id: "second", healthIntervalMs: "30" }
     expect(JSON.parse(withValues(file, "gateway", values) ?? "")).toMatchObject({
       site: "t",
       id: "second",
       healthIntervalMs: 30_000
     })
+    expect(valuesFrom(withValues(file, "gateway", values) ?? "", "gateway")?.["healthIntervalMs"]).toBe("30")
     expect(JSON.parse(withValues(file, "gateway", { ...values, healthIntervalMs: "soon" }) ?? "")).toMatchObject({
       healthIntervalMs: "soon"
     })

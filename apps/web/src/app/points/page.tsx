@@ -58,12 +58,14 @@ const ROW_HEIGHT = 57
 const PointsHead = () => (
   <>
     <colgroup>
+      {/* The point's name takes what the others leave, so they stay as narrow as their content allows: a name next
+          to its writable badge is the first thing cut. The value fits "1,250.485 kWh" on a phone too. */}
       <col />
-      <col className="hidden md:table-column md:w-32 lg:w-40" />
-      <col className="w-32 sm:w-36" />
+      <col className="hidden md:table-column md:w-32 lg:w-36" />
+      <col className="w-36" />
       <col className="hidden sm:table-column sm:w-32" />
-      <col className="hidden md:table-column md:w-40 lg:w-56 xl:w-64" />
-      <col className="hidden lg:table-column lg:w-40" />
+      <col className="hidden md:table-column md:w-40 lg:w-52 xl:w-56" />
+      <col className="hidden lg:table-column lg:w-36" />
     </colgroup>
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
@@ -370,7 +372,11 @@ const PointsList = () => {
                           <span className="truncate" title={pointTitle(point)}>
                             {pointTitle(point)}
                           </span>
-                          {point.writable ? <Badge variant="outline">writable</Badge> : null}
+                          {point.writable ? (
+                            <Badge className="shrink-0" variant="outline">
+                              writable
+                            </Badge>
+                          ) : null}
                         </div>
                         <p className="truncate pl-4 text-xs text-muted-foreground" title={key}>
                           <span className="font-mono">

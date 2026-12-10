@@ -400,7 +400,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "import",
     title: "Import a points list",
     description:
-      "Check a points list and, with dryRun false, add its devices to the config (none writable). The list is a file (pointsList), its text (text: CSV, JSON rows or a BACnet EDE file) or rows (objects with the columns otg points schema lists), so no file has to be written first. dryRun defaults to true: only check and return the devices",
+      "Check a points list and, with dryRun false, add its devices to the config (none writable). The list is a file (pointsList), its text (text: CSV, JSON rows or a BACnet EDE file) or rows (objects with the columns otg points schema lists), so no file has to be written first. replace: a device of the list that is in the config already takes its place as the list says it now (for a list changed after its import; a writable point and its limits go with the old device), and replaced names them. dryRun defaults to true: only check and return the devices",
     input: {
       pointsList: optionalText("Path of the points list, when it is a file"),
       text: Schema.optionalKey(
@@ -414,10 +414,15 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       config: configArgument,
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({ description: "Only check and return the devices (default true)" })
+      ),
+      replace: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Devices of the list that are in the config already replace theirs (default false)"
+        })
       )
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    argv: ({ pointsList, text: given, rows, config, dryRun }) => {
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    argv: ({ pointsList, text: given, rows, config, dryRun, replace }) => {
       const mistake = oneOf({ pointsList, text: given, rows })
       if (mistake !== undefined) return mistake
       const inline = rows === undefined ? given : JSON.stringify(rows)
@@ -426,7 +431,8 @@ export const mcpTools: ReadonlyArray<McpTool> = [
         inline === undefined ? pointsList : "-",
         config,
         flag("text", inline),
-        flag("dry-run", dryRun ?? true)
+        flag("dry-run", dryRun ?? true),
+        flag("replace", replace)
       ]
     }
   }),
@@ -772,7 +778,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "restart",
     title: "Restart the gateway",
     description:
-      "Recreate the gateway's container (it reads the config and ot-gateway.env again) and wait until every point has a value. Values stop for the seconds of the restart",
+      "Restart the gateway so it reads the config and ot-gateway.env again, and wait until every point has a value: under Docker Compose its container is recreated; the gateway that start runs in the background (macOS) is stopped and started. Values stop for the seconds of the restart",
     input: { config: configArgument, timeout: Schema.optionalKey(waitSeconds) },
     annotations: { ...deploys, destructiveHint: true },
     argv: ({ config, timeout }) => ["restart", config, flag("timeout", timeout)]

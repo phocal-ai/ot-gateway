@@ -482,6 +482,57 @@ describe("importPointsList", () => {
   )
 })
 
+/** A one-device list whose register can be changed, as a list fixed after its import is. */
+const meterList = (register: number) =>
+  ["device,point,unit,host,register,type", `Meter,Active power,kW,10.0.0.1,${register},float32`].join("\n")
+
+describe("importPointsList with replace", () => {
+  it.effect("refuses a list imported again and names --replace; with it the device is as the list says now", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const configPath = `${directory}/gateway.json`
+      yield* fs.writeFileString(configPath, JSON.stringify(initConfig(answers, [])))
+      yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4100) })
+      yield* importPointsList(examplePoints, configPath, { dryRun: false })
+
+      const again = yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4200) }).pipe(Effect.flip)
+      expect(again.message).toContain('device id "meter" is already in the config')
+      expect(again.message).toContain("--replace")
+
+      const checked = yield* importPointsList("-", configPath, { dryRun: true, text: meterList(4200), replace: true })
+      expect(checked.replaced).toEqual(["meter"])
+      expect(yield* fs.readFileString(configPath)).toContain('"address": 4100')
+
+      const result = yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4200), replace: true })
+      expect(result.replaced).toEqual(["meter"])
+      expect(result.decoded.map((device) => device.id)).toEqual(["meter"])
+      // In its old place, the other devices untouched.
+      expect(result.config?.devices.map((device) => device.id)).toEqual([
+        "meter",
+        "energy-meter",
+        "pv-inverter",
+        "heat-pump"
+      ])
+      const written = yield* fs.readFileString(configPath)
+      expect(written).toContain('"address": 4200')
+      expect(written).not.toContain('"address": 4100')
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("adds a device the config does not have, as without it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const configPath = `${directory}/gateway.json`
+      yield* fs.writeFileString(configPath, JSON.stringify(initConfig(answers, [])))
+      const result = yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4100), replace: true })
+      expect(result.replaced).toEqual([])
+      expect(result.config?.devices.map((device) => device.id)).toEqual(["meter"])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
+
 describe("a points list as JSON", () => {
   const csv = [
     "device,point,unit,host,register,type,byte_order",

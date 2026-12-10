@@ -597,8 +597,10 @@ export type PointCatalog = typeof PointCatalog.Type
 /**
  * One bucket of a point's history: what its reads in `[t, t + stepMs)` were. Booleans count as 0 and 1. `first`
  * and `last` (Unix ms) are when its first and last read came, so a gap between buckets is known to the
- * millisecond: from the `last` of the bucket before it to the `first` of the bucket after it. Absent from gateways
- * before they were added, and from per-minute rollups written before then.
+ * millisecond: from the `last` of the bucket before it to the `first` of the bucket after it. `close` is the value
+ * of its last read: what a point that holds its value (a setpoint, a state) was at the bucket's end, where `avg`
+ * of a bucket with a change in it is a value the point never had. All three are absent from gateways before they
+ * were added, and from per-minute rollups written before then.
  */
 export const HistoryBucket = Schema.Struct({
   t: Schema.Number,
@@ -607,7 +609,8 @@ export const HistoryBucket = Schema.Struct({
   avg: Schema.Number,
   count: Schema.Number,
   first: Schema.optionalKey(Schema.Number),
-  last: Schema.optionalKey(Schema.Number)
+  last: Schema.optionalKey(Schema.Number),
+  close: Schema.optionalKey(Schema.Number)
 })
 export type HistoryBucket = typeof HistoryBucket.Type
 
