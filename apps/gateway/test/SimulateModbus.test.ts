@@ -107,12 +107,19 @@ describe("modbusStartBanner", () => {
 })
 
 describe("modbusRoomPointsList", () => {
+  it.effect("imports next to the BACnet room that discover saved as demo-room", () =>
+    Effect.gen(function* () {
+      const [device] = yield* devicesFromPointsList(modbusRoomPointsList("192.168.1.20", 502, 1), ["demo-room"])
+      expect(device).toMatchObject({ protocol: "modbus-tcp", id: "demo-room-modbus" })
+    })
+  )
+
   it.effect("imports as the BACnet room's points: the same ids, units and publishing, nothing writable", () =>
     Effect.gen(function* () {
       const [device] = yield* devicesFromPointsList(modbusRoomPointsList("192.168.1.20", 5020, 1))
       expect(device).toMatchObject({
         protocol: "modbus-tcp",
-        id: "demo-room",
+        id: "demo-room-modbus",
         host: "192.168.1.20",
         port: 5020,
         unitId: 1,

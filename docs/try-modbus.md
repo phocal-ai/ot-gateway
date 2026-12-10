@@ -58,7 +58,7 @@ npx ot-gateway probe 192.168.1.20 0 --table input
 
 ## 3. A points list, a broker and a config
 
-The device prints its points list for you, with the same point names, ids and units the BACnet room gets from `discover`, and the same publishing: the device read every 10 seconds, the temperature and the power sent as each minute's aggregate, the energy counter as its reading at the minute, the setpoint and the heating when they change. Nothing is writable:
+The device prints its points list for you, with the same point names, ids and units the BACnet room gets from `discover`, under the device `Demo room Modbus` (id `demo-room-modbus`, so it sits next to a BACnet room in one gateway), and the same publishing: the device read every 10 seconds, the temperature and the power sent as each minute's aggregate, the energy counter as its reading at the minute, the setpoint and the heating when they change. Nothing is writable:
 
 ```bash
 npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv
@@ -68,11 +68,11 @@ npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv
 
 ```csv
 device,point,unit,interval_s,publish,publish_s,host,port,unit_id,register,table,type
-Demo room,Room temperature,°C,10,aggregate,60,192.168.1.20,502,1,0,input,float32
-Demo room,Temperature setpoint,°C,10,change,,192.168.1.20,502,1,0,holding,float32
-Demo room,Heating,,10,change,,192.168.1.20,502,1,0,discrete,bool
-Demo room,Heating power,kW,10,aggregate,60,192.168.1.20,502,1,2,input,float32
-Demo room,Heating energy,kWh,10,sample,60,192.168.1.20,502,1,4,input,float32
+Demo room Modbus,Room temperature,°C,10,aggregate,60,192.168.1.20,502,1,0,input,float32
+Demo room Modbus,Temperature setpoint,°C,10,change,,192.168.1.20,502,1,0,holding,float32
+Demo room Modbus,Heating,,10,change,,192.168.1.20,502,1,0,discrete,bool
+Demo room Modbus,Heating power,kW,10,aggregate,60,192.168.1.20,502,1,2,input,float32
+Demo room Modbus,Heating energy,kWh,10,sample,60,192.168.1.20,502,1,4,input,float32
 ```
 
 A broker on the laptop and the config, as for BACnet:
@@ -83,16 +83,16 @@ docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mo
 
 ```bash
 npx ot-gateway init . --yes --site home --broker mqtt://localhost:1883 --points points.csv
-npx ot-gateway points allow-commands demo-room/temperature-setpoint --min=15 --max=28
-npx ot-gateway read demo-room
+npx ot-gateway points allow-commands demo-room-modbus/temperature-setpoint --min=15 --max=28
+npx ot-gateway read demo-room-modbus
 ```
 
 ```
-demo-room/room-temperature      19.71 °C
-demo-room/temperature-setpoint  21 °C
-demo-room/heating               true
-demo-room/heating-power         2 kW
-demo-room/heating-energy        1250.012 kWh
+demo-room-modbus/room-temperature      19.71 °C
+demo-room-modbus/temperature-setpoint  21 °C
+demo-room-modbus/heating               true
+demo-room-modbus/heating-power         2 kW
+demo-room-modbus/heating-energy        1250.012 kWh
 
 5 points of 1 device read in 6 ms
 ```
@@ -103,13 +103,24 @@ demo-room/heating-energy        1250.012 kWh
 npx ot-gateway run
 ```
 
-and in a second terminal `npx ot-gateway watch`. The topics are the BACnet room's: `home/main/demo-room/heating`, `…/temperature-setpoint` and the minute's measurements. Modbus has no change notifications, so a switch of the heating shows at the next read, within 10 s. Then:
+and in a second terminal `npx ot-gateway watch`. The topics are the BACnet room's under the device's own id: `home/main/demo-room-modbus/heating`, `…/temperature-setpoint` and the minute's measurements. Modbus has no change notifications, so a switch of the heating shows at the next read, within 10 s. Then:
 
 ```bash
-npx ot-gateway write demo-room/temperature-setpoint 24
+npx ot-gateway write demo-room-modbus/temperature-setpoint 24
 ```
 
 The device prints `write: Temperature setpoint set to 24 °C (FC 16, holding 0-1)`, and the heating switches on if it was off. Unlike BACnet, a gateway in Docker Desktop (macOS, Windows) reaches the device too: everything goes to its address.
+
+## Both rooms in one gateway
+
+To show BACnet/IP and Modbus TCP side by side, run both simulators on the device's machine, `simulate bacnet` (with `--network host` in Docker) and `simulate modbus`, which hold different ports (UDP 47808 and TCP 502). On the laptop, find the BACnet room as in [Try BACnet with two machines](try-bacnet.md), which saves it as `demo-room`, then add the Modbus one next to it:
+
+```bash
+npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv
+npx ot-gateway import points.csv
+```
+
+`demo-room` and `demo-room-modbus` then publish the same five points side by side, `home/main/demo-room/…` from BACnet and `home/main/demo-room-modbus/…` from Modbus, so the same room can be compared over both protocols.
 
 ## When it does not work
 
