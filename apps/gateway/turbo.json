@@ -24,6 +24,7 @@
         "../../plugins/**",
         "../../docs/agents.md",
         "../../AGENTS.md",
+        "../../CLAUDE.md",
         "../../profiles/**"
       ]
     }

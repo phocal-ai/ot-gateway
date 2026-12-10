@@ -11,13 +11,15 @@
  * - discrete input 0: Heating
  * - input registers 2-3: Heating power, kW
  * - input registers 4-5: Heating energy, kWh, a counter
+ * - input registers 1000-1008: the marker `ot-gateway room ` in ASCII and the map's version, 1, so `discover modbus`
+ *   recognizes the demo room and drafts these points (ModbusDemoRoom.ts)
  *
  * A write that would leave the setpoint not a number, infinite or outside its range is refused with exception 03,
  * illegal data value, as a device refuses a value out of range (Modbus Application Protocol §7), and the old value
  * stays. A single register (FC 06) may be written: it is checked as the float it leaves with the other half.
  */
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
-import { describeSocketServerError, type ModbusPoint } from "@ot-gateway/core"
+import { describeSocketServerError } from "@ot-gateway/core"
 import {
   decodeValue,
   ExceptionCode,
@@ -33,12 +35,17 @@ import { Console, Effect, FileSystem, type Scope } from "effect"
 import type * as SocketServer from "effect/socket/SocketServer"
 import { isIP } from "node:net"
 import { hostname, networkInterfaces } from "node:os"
-import { toCsv } from "./Csv.ts"
 import { MODBUS_PORT } from "./ModbusDiscover.ts"
+import {
+  DEMO_ROOM_MARKER,
+  DEMO_ROOM_MARKER_ADDRESS,
+  DEMO_ROOM_MARKER_QUANTITY,
+  demoRoomMarkerRegisters,
+  MODBUS_ROOM
+} from "./ModbusDemoRoom.ts"
 import { lanInterfaces } from "./Networks.ts"
 import { shellArgument } from "./Output.ts"
 import { parseEndpoint } from "./Probe.ts"
-import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS } from "./PublishDefaults.ts"
 import {
   type BannerNetwork,
   HEATING_POWER_KW,
@@ -64,28 +71,14 @@ export const OTHER_PORT = 1502
 export const SETPOINT_MIN = 5
 export const SETPOINT_MAX = 35
 
-const point = (
-  id: string,
-  name: string,
-  table: ModbusPoint["table"],
-  address: number,
-  dataType: ModbusPoint["dataType"]
-): ModbusPoint => ({ id, name, writable: false, table, address, dataType, byteOrder: "ABCD" })
+export { MODBUS_ROOM, MODBUS_ROOM_DEVICE, modbusRoomPointsList } from "./ModbusDemoRoom.ts"
 
-/** The device's points, with the ids `discover` gives the BACnet room's objects. */
-export const MODBUS_ROOM = {
-  temperature: point("room-temperature", "Room temperature", "input", 0, "float32"),
-  setpoint: point("temperature-setpoint", "Temperature setpoint", "holding", 0, "float32"),
-  heating: point("heating", "Heating", "discrete", 0, "bool"),
-  power: point("heating-power", "Heating power", "input", 2, "float32"),
-  energy: point("heating-energy", "Heating energy", "input", 4, "float32")
-} as const
-
-/** The room's register bank, at `START`. */
+/** The room's register bank, at `START`, with the marker that identifies it. */
 export const makeModbusRoomBank = (): RegisterBank => {
   const bank = makeRegisterBank()
   showModbusRoom(bank, START, START_ENERGY_KWH)
   setPointValue(bank, MODBUS_ROOM.setpoint, START_SETPOINT)
+  demoRoomMarkerRegisters().forEach((value, index) => bank.input.set(DEMO_ROOM_MARKER_ADDRESS + index, value))
   return bank
 }
 
@@ -204,58 +197,6 @@ const hostPort = (host: string, port: number) => (host.includes(":") ? `[${host}
 /** `host` with `port` when it is not 502, as `probe` and `discover modbus` take it. */
 const endpoint = (host: string, port: number) => (port === MODBUS_PORT ? host : hostPort(host, port))
 
-/**
- * The device's name in its points list, so its id (`demo-room-modbus`) does not collide with the BACnet room's
- * (`demo-room`, as `discover` names it) when both are demonstrated in one gateway.
- */
-export const MODBUS_ROOM_DEVICE = "Demo room Modbus"
-
-/**
- * The points list that imports the device at `host` as `MODBUS_ROOM_DEVICE`: the BACnet room's point names, ids and
- * units, and the publishing
- * `discover` drafts for it (measurements read every 10 s and sent once a minute, the counter as its reading at the
- * minute, the setpoint and the heating when they change). Nothing is writable, as from discover.
- */
-export const modbusRoomPointsList = (host: string, port: number, unitId: number): string => {
-  const interval = DRAFT_POLL_INTERVAL_MS / 1000
-  const minute = DRAFT_PUBLISH_INTERVAL_MS / 1000
-  const row = (roomPoint: ModbusPoint, unit: string, publish: string, publishSeconds: number | "") => [
-    MODBUS_ROOM_DEVICE,
-    roomPoint.name,
-    unit,
-    interval,
-    publish,
-    publishSeconds,
-    host,
-    port,
-    unitId,
-    roomPoint.address,
-    roomPoint.table,
-    roomPoint.dataType
-  ]
-  return toCsv([
-    [
-      "device",
-      "point",
-      "unit",
-      "interval_s",
-      "publish",
-      "publish_s",
-      "host",
-      "port",
-      "unit_id",
-      "register",
-      "table",
-      "type"
-    ],
-    row(MODBUS_ROOM.temperature, "°C", "aggregate", minute),
-    row(MODBUS_ROOM.setpoint, "°C", "change", ""),
-    row(MODBUS_ROOM.heating, "", "change", ""),
-    row(MODBUS_ROOM.power, "kW", "aggregate", minute),
-    row(MODBUS_ROOM.energy, "kWh", "sample", minute)
-  ])
-}
-
 /** A network as a line of the banner. */
 const networkLine = (lan: BannerNetwork) =>
   `  ${lan.address} (${lan.name}${lan.kind === "link-local" ? ", a direct cable: no DHCP" : ""})`
@@ -297,6 +238,7 @@ export const modbusStartBanner = (options: SimulateModbusOptions, place: BannerP
     `  discrete 0    Heating                on while the room is below the setpoint, switches every few minutes`,
     `  input 2-3     Heating power          kW, float32, ${HEATING_POWER_KW} while the heating runs`,
     `  input 4-5     Heating energy         kWh, float32, a meter's counter`,
+    `  input ${DEMO_ROOM_MARKER_ADDRESS}-${DEMO_ROOM_MARKER_ADDRESS + DEMO_ROOM_MARKER_QUANTITY - 1} "${DEMO_ROOM_MARKER.trim()}" in ASCII and the map's version: discover modbus names it the demo room`,
     ...(containerNetwork
       ? [
           "It runs in a container with a network of its own: another machine reaches its published port (docker run -p 502:502) at the address of the machine Docker runs on, not the container's."

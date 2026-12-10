@@ -58,6 +58,9 @@ describe("modbusStartBanner", () => {
     expect(lines).toContain("  discrete 0    Heating")
     expect(lines).toContain("  input 2-3     Heating power          kW")
     expect(lines).toContain("  input 4-5     Heating energy         kWh")
+    expect(lines).toContain(
+      '  input 1000-1008 "ot-gateway room" in ASCII and the map\'s version: discover modbus names it the demo room'
+    )
     expect(lines).toContain("This machine on its network:\n  192.168.1.20 (eth0)")
     expect(lines).toContain("npx ot-gateway discover modbus 192.168.1.20\n")
     expect(lines).toContain("npx ot-gateway probe 192.168.1.20 0 --table input ")

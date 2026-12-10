@@ -14,6 +14,8 @@ The same demo room as [Try BACnet with two machines](try-bacnet.md), over Modbus
 | input 2-3        | Heating power        | kW, float32, read-only. 2 while the heating runs, 0 otherwise                                         |
 | input 4-5        | Heating energy       | kWh, float32, read-only. A meter's counter of what the heating used, from 1250                        |
 
+Input registers 1000-1007 hold the marker `ot-gateway room ` (16 ASCII characters, two to a register, the first in the high byte) and input register 1008 the register map's version, 1. `discover modbus` reads that block once from a unit that answers when no `--unit-ids` are named and the address is no Modbus gateway, so it names this device the demo room and drafts its five points instead of a placeholder.
+
 The room behaves exactly as the BACnet one: the heating switches every few minutes around the setpoint, the setpoint moves on its own every 7 minutes, and a written setpoint switches the heating within a second. The device answers FC 01 to 04 (reads), 06 and 16 (writes), and prints every write it takes or refuses.
 
 A write that would leave the setpoint not a number, infinite or outside 5 to 35 °C is refused with exception 03 (illegal data value), as a device refuses a value out of range, and the setpoint stays as it was. Write both registers in one request (FC 16, as `ot-gateway write` does); a single register (FC 06) is taken too, when the float it leaves with the other half is a setpoint in range. Another unit id gets exception 0B, as from a Modbus gateway with no device behind that id.
@@ -48,7 +50,7 @@ mkdir demo-room && cd demo-room
 npx ot-gateway discover modbus 192.168.1.20
 ```
 
-with the address the device printed, or with Docker the address of the machine Docker runs on (`192.168.1.20:1502` on port 1502; a range such as `192.168.1.0/24` asks every address of the network, read-only and rate-limited). It lists the device with `unit 1` and the setpoint's high word in `holding register 0`, such as 16808 (21 °C). To see how a register reads, `probe` reads it once and shows every type and byte order:
+with the address the device printed, or with Docker the address of the machine Docker runs on (`192.168.1.20:1502` on port 1502; a range such as `192.168.1.0/24` asks every address of the network, read-only and rate-limited). It lists the device with `unit 1` as `the demo room of simulate modbus: Demo room Modbus`, by the marker above, and `--points-list points.csv` on the same command writes its five points, the list of step 3. To see how a register reads, `probe` reads it once and shows every type and byte order:
 
 ```bash
 npx ot-gateway probe 192.168.1.20 0 --table input
@@ -121,6 +123,8 @@ npx ot-gateway import points.csv
 ```
 
 `demo-room` and `demo-room-modbus` then publish the same five points side by side, `home/main/demo-room/…` from BACnet and `home/main/demo-room-modbus/…` from Modbus, so the same room can be compared over both protocols.
+
+With Claude Code and the ot-gateway plugin, `/ot-gateway:setup-demo bacnet and modbus` does all of this on the laptop, and `/ot-gateway:setup-demo modbus` adds the Modbus room to a demo that already runs ([Set it up with any agent](agents.md)).
 
 ## When it does not work
 
