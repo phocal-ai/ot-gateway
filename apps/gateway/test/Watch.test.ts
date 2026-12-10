@@ -265,7 +265,9 @@ describe("watch --seconds", () => {
         .map(String)
         .filter((line) => line.startsWith("{"))
         .map((line): unknown => JSON.parse(line))
-      expect(records).toEqual([{ at: expect.any(String), event: "broker-disconnected", error: expect.any(String) }])
+      expect(records).toEqual([
+        { at: expect.any(String), atLocal: expect.any(String), event: "broker-disconnected", error: expect.any(String) }
+      ])
     }).pipe(Effect.provide(TestConsole.layer))
   )
 

@@ -40,7 +40,8 @@ export const BrokerFailureCode = Schema.Literals([
   "broker-refused",
   "no-round-trip",
   "broker-lost",
-  "password-unset"
+  "password-unset",
+  "usage"
 ])
 export type BrokerFailureCode = typeof BrokerFailureCode.Type
 
@@ -289,6 +290,14 @@ export const publishOnce = Effect.fn("publishOnce")(function* (
   payload: string,
   options: PublishCommandOptions
 ) {
+  // A message goes to one topic: + and # are for subscribing (MQTT 5.0, 4.7.1), and a broker drops the client for it.
+  if (topic === "" || /[+#]/.test(topic)) {
+    return yield* new BrokerCommandError({
+      message: topic === "" ? "the topic is empty" : `${topic}: a topic to publish to has no wildcards (+ or #)`,
+      code: "usage",
+      hint: "name one topic in full, one call for each; diff lists the stale topics a config change left on the broker"
+    })
+  }
   const client = yield* brokerClient(config.mqtt, "publish")
   yield* firstDialOf(client, config.mqtt)
   // The client lowers the QoS to what the broker's CONNACK allows: report the one that was used.

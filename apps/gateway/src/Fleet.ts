@@ -23,7 +23,7 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { brokerClient, firstDialOf } from "./Broker.ts"
+import { BrokerCommandError, brokerClient, firstDialOf } from "./Broker.ts"
 import { withoutControls } from "./Discover.ts"
 import { type ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { localTime, UsageMistake } from "./Output.ts"
@@ -45,6 +45,7 @@ export const FleetCode = Schema.Literals([
   "gateway-not-found",
   "gateway-ambiguous",
   "gateway-offline",
+  "gateway-online",
   "gateway-unhealthy",
   "health-unreadable",
   "subscribe-refused"
@@ -339,6 +340,106 @@ export const gatewayPoints = Effect.fn("gatewayPoints")(function* (
   const gateway = yield* pickGateway(gatewaysOf(messages), ref, text)
   return { ok: true as const, gateway: gateway.name, status: gateway.status, points: pointsOf(gateway, messages) }
 })
+
+/**
+ * `gateways forget`: a gateway that is gone for good leaves the broker's list. Its retained health is cleared, and
+ * the retained `$meta` of its points with it (an empty retained message on each topic). One that is online is
+ * refused: it would publish both again, and a typo must not take a running gateway off the list. A dry run clears
+ * nothing and names the topics.
+ */
+export const forgetGateway = Effect.fn("forgetGateway")(function* (
+  settings: MqttSettings,
+  text: string,
+  wait: Duration.Input,
+  options: { readonly dryRun: boolean }
+) {
+  const ref = yield* parseGatewayRef(text)
+  const site = ref.site ?? "+"
+  const building = ref.building ?? "+"
+  const messages = yield* collectMessages(settings, [healthFilter(ref), `${site}/${building}/+/+/$meta`], wait)
+  const gateway = yield* pickGateway(gatewaysOf(messages), ref, text)
+  if (gateway.status === "online") {
+    return yield* new FleetError({
+      code: "gateway-online",
+      message: `${gateway.name} is online, so it stays on the broker's list`,
+      hint: "stop it first on its machine (ot-gateway stop or down in its folder); a gateway that runs publishes its health again"
+    })
+  }
+  // Health this CLI cannot read is most likely a newer release's, of a gateway that runs: only offline is gone.
+  if (gateway.status !== "offline") {
+    return yield* new FleetError({
+      code: "health-unreadable",
+      message: `${gateway.name} keeps health this CLI does not read, so whether it runs is unknown and it stays on the broker's list`,
+      hint: "use the release of ot-gateway that the gateway runs (ot-gateway upgrade --check), or clear its health topic by hand once you know it is gone"
+    })
+  }
+  const health = `${gateway.site}/${gateway.building}/$gateway/${gateway.id}/health`
+  const meta = pointsOf(gateway, messages).map((point) => `${point.topic}/$meta`)
+  const topics = [health, ...meta]
+  // $meta from a release that did not name its gateway: an offline gateway's health lists no devices, so whose
+  // they are cannot be told. They stay, and the answer names them.
+  const unnamed = messages
+    .filter((message) => {
+      const [messageSite, messageBuilding, , , suffix, ...rest] = message.topic.split("/")
+      if (messageSite !== gateway.site || messageBuilding !== gateway.building) return false
+      if (suffix !== "$meta" || rest.length > 0) return false
+      const decoded = Option.getOrUndefined(decodeMeta(message.payload))
+      return decoded !== undefined && decoded.gateway === undefined
+    })
+    .map((message) => message.topic)
+    .toSorted((left, right) => left.localeCompare(right))
+  if (!options.dryRun) {
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* brokerClient(settings, "gateways")
+        yield* firstDialOf(client, settings)
+        yield* Effect.forEach(
+          topics,
+          (topic) =>
+            client.publish(topic, "", { qos: 1, retain: true }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new BrokerCommandError({
+                    message: `${settings.url} did not take the clearing of ${topic}: ${error.message}`,
+                    hint: `the broker's access rules must let ${settings.username ?? "this login"} publish to that topic; what was cleared before it stays cleared`
+                  })
+              )
+            ),
+          { discard: true }
+        )
+      })
+    )
+  }
+  return {
+    ok: true as const,
+    dryRun: options.dryRun,
+    broker: settings.url,
+    gateway: gateway.name,
+    was: gateway.status,
+    ...(gateway.reason === undefined ? {} : { reason: gateway.reason }),
+    cleared: options.dryRun ? [] : topics,
+    ...(options.dryRun ? { wouldClear: topics } : {}),
+    points: meta.length,
+    ...(unnamed.length === 0 ? {} : { notCleared: unnamed })
+  }
+})
+
+/** What `gateways forget` did, or would do, in a line or two. */
+export const formatForgotten = (report: Effect.Success<ReturnType<typeof forgetGateway>>) => {
+  const points = report.points === 0 ? "" : ` and the $meta of ${plural(report.points, "point")}`
+  const kept =
+    report.notCleared === undefined
+      ? []
+      : [
+          `! ${plural(report.notCleared.length, "retained $meta")} under ${withoutControls(report.gateway.split("/").slice(0, 2).join("/"))} name no gateway, so whose they are is unknown and they stay: clear the ones of this gateway with ot-gateway publish <topic> --retain (--json lists them as notCleared)`
+        ]
+  return [
+    report.dryRun
+      ? `dry run, the broker is as it was. It would clear the retained health of ${withoutControls(report.gateway)}${points}`
+      : `✓ forgot ${withoutControls(report.gateway)}: cleared its retained health${points} on ${report.broker}`,
+    ...kept
+  ].join("\n")
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Text

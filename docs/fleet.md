@@ -32,6 +32,8 @@ ot-gateway gateways points site-1/building-b/main --broker mqtts://broker.exampl
 
 `ot-gateway gateways export -o ~/Downloads/gateways.csv` writes the list as a CSV (or `--format json`), one row per gateway with its status, contract, start and last heartbeat, and devices by status ([Operations](operations.md)).
 
+A gateway that is gone for good stays on the list as offline, because the broker keeps its last health. `ot-gateway gateways forget site-1/building-b/old` takes it off: it clears that retained health and the retained `$meta` of its points (`--dry-run` names the topics first). It refuses a gateway that is online, which would publish both again.
+
 `gateways list` prints one line per gateway:
 
 ```text

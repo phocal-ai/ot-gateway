@@ -250,13 +250,14 @@ describe("setPointCommands", () => {
         )
         expect(input).toMatchObject({
           code: "invalid-config",
-          issues: [{ path: "devices.0.points.2.writable", message: "input registers are read-only" }]
+          // By id, as the command names the device and the point.
+          issues: [{ path: "devices.heat-pump.points.power.writable", message: "input registers are read-only" }]
         })
         // A BACnet device found by broadcast: a spoofed I-Am could redirect its writes.
         const bacnet = yield* Effect.flip(
           setPointCommands(path, { device: "ahu", point: "sp" }, { allow: true, min: 15, max: 25 }, { dryRun: false })
         )
-        expect(bacnet).toMatchObject({ code: "invalid-config", issues: [{ path: "devices.1.address" }] })
+        expect(bacnet).toMatchObject({ code: "invalid-config", issues: [{ path: "devices.ahu.address" }] })
         expect(yield* fs.readFileString(path)).toBe(text)
       })
     )

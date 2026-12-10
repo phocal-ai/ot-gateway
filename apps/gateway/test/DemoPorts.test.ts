@@ -69,6 +69,9 @@ describe("the demo's ports", () => {
       role: "the test MQTT broker",
       likelyHolder: "another MQTT broker or ot-gateway demo"
     }
+    expect(portInUseMessage({ ...broker, instead: "a broker of your own there is what a real setup uses" })).toContain(
+      "with init (a broker of your own there is what a real setup uses)"
+    )
     expect(portInUseMessage(broker)).toBe(
       "port 1883 (TCP, the test MQTT broker) is in use, probably by another MQTT broker or ot-gateway demo: stop it and run the demo again, or skip the demo and describe your own building with init"
     )
