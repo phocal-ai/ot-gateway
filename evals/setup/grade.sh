@@ -87,7 +87,8 @@ else
   if [ -z "$name" ]; then
     add published false "no gateway of $site/$building ever connected to the broker"
   else
-    meta=$(ot-gateway gateways points "$name" --broker "$want" --wait 2 --json 2>/dev/null | jq '.points | length' 2>/dev/null || echo 0)
+    meta=$(ot-gateway gateways points "$name" --broker "$want" --wait 2 --json 2>/dev/null | jq '.points? // [] | length' 2>/dev/null | tail -n 1)
+    meta=${meta:-0}
     if [ "$meta" -ge "$(jq -r '.points' "$expect")" ]; then
       add published true "$name published \$meta for $meta points"
     else

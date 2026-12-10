@@ -102,7 +102,7 @@ Two of three need a look:
 site-1/building-a/main is fine: 3 of 3 devices ok.
 ```
 
-Each tool returns the command's `--json`, so the agent reads the same fields you would. The tools take `broker` and `username` (the password still comes from `OT_GATEWAY_BROKER_PASSWORD`), and they only read: nothing in them can change a gateway or a device. [Headless setup](headless.md#as-mcp-tools) lists every tool.
+Each tool returns the command's `--json`, so the agent reads the same fields you would. The commands take `--broker` and `--username` (the password still comes from `OT_GATEWAY_BROKER_PASSWORD`), and they only read: nothing in them can change a gateway or a device. [Headless setup](headless.md#as-mcp-tools) lists every tool.
 
 ## When it says something else
 

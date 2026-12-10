@@ -342,7 +342,10 @@ export const callTool = <R>(
     }
     const outcome = yield* runTool(server.run, argv.success, server.log, turnFor(tool)).pipe(
       Effect.tap((done) => Effect.annotateCurrentSpan({ "mcp.isError": done.isError })),
-      Effect.withSpan("mcp.tools/call", { attributes: { "mcp.tool": tool.name } })
+      // The otg tool runs many commands: its span names which one.
+      Effect.withSpan("mcp.tools/call", {
+        attributes: { "mcp.tool": tool.name, "mcp.command": argv.success.slice(0, 2).join(" ") }
+      })
     )
     return result(id, outcome)
   })

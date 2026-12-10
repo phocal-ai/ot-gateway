@@ -22,7 +22,7 @@ const dot: Readonly<Record<Status, string>> = {
 
 const readers = [
   { icon: SquareTerminal, title: "gateways list", detail: "your laptop, a CI job, a server" },
-  { icon: Bot, title: "An AI agent", detail: "gateways_list over MCP" },
+  { icon: Bot, title: "An AI agent", detail: "otg gateways list over MCP" },
   { icon: Workflow, title: "Your own software", detail: "the same topics, by the MQTT contract" }
 ] as const
 

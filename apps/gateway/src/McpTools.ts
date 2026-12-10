@@ -219,6 +219,7 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["contract"],
   ["explain"],
   ["gateways", "list"],
+  ["gateways", "ls"],
   ["gateways", "status"],
   ["gateways", "points"],
   ["points", "schema"],
@@ -227,6 +228,7 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["config", "get"],
   ["profiles", "list"],
   ["profiles", "show"],
+  ["profiles", "get"],
   ["profiles", "schema"],
   ["secret", "list"]
 ]
@@ -246,10 +248,23 @@ const writingFlags = new Set([
   "follow",
   "wizard",
   "completions",
-  "json"
+  // Help goes to the server's log, not to the result: setup_guide and this tool's description say what there is.
+  "help"
 ])
 
-const MAX_WATCH_SECONDS = 300
+/** How long a command that listens for a while (`watch`, and `events` or `logs` with `--seconds`) may. */
+const MAX_SECONDS = 300
+
+/** Control characters, C1 and DEL included: an argument reaches logs and terminals. */
+const isControl = (code: number) => code < 32 || (code >= 127 && code <= 159)
+
+/** The value a flag was given, as `--name=value` or `--name value`. */
+const flagValue = (args: ReadonlyArray<string>, name: string): string | undefined => {
+  const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`))
+  if (at === -1) return undefined
+  const arg = args[at] ?? ""
+  return arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : (args[at + 1] ?? "")
+}
 
 /** Why `args` is no read-only command line, or nothing when it is one. */
 export const refuseCommandLine = (args: ReadonlyArray<string>): string | undefined => {
@@ -258,29 +273,31 @@ export const refuseCommandLine = (args: ReadonlyArray<string>): string | undefin
   if (command === undefined) {
     const group = readCommands.filter((words) => words[0] === first && words.length > 1)
     return group.length > 0
-      ? `${first} ${second ?? ""}`.trim() +
-          ` is not read-only here; this tool runs ${group.map((words) => words.join(" ")).join(", ")}`
-      : `${first ?? "(nothing)"} is not a read-only command; see this tool's description, or the tool of its own`
+      ? `${`${first} ${second ?? ""}`.trim()} is not one of this tool's commands, which are ${group.map((words) => words.join(" ")).join(", ")}; a command that changes something is a tool of its own`
+      : `${first ?? "(nothing)"} is not one of this tool's commands (see its description); a command that changes something is a tool of its own`
   }
   for (const arg of args) {
-    if (Array.from({ length: arg.length }, (_, index) => arg.charCodeAt(index)).some((code) => code < 32)) {
+    if (Array.from({ length: arg.length }, (_, index) => arg.charCodeAt(index)).some(isControl)) {
       return "an argument holds a control character"
     }
     if (arg === "--") return "-- is not taken"
-    if (arg.startsWith("-") && !arg.startsWith("--"))
+    // A lone - is a value (standard input, as in points from-ede - --text=…), not a flag.
+    if (arg.startsWith("-") && !arg.startsWith("--") && arg !== "-") {
       return `${arg}: give flags in their long form (--name or --name=value)`
+    }
     const name = arg.startsWith("--") ? arg.slice(2).split("=")[0] : undefined
+    if (name === "help")
+      return "--help is not shown here: setup_guide and this tool's description say what each command takes"
     if (name !== undefined && writingFlags.has(name)) {
       return `--${name} writes, sends or runs until stopped, which this tool does not; use the tool of its own (setup_guide names them)`
     }
   }
-  if (command[0] === "watch") {
-    const at = args.findIndex((arg) => arg === "--seconds" || arg.startsWith("--seconds="))
-    const value = at === -1 ? undefined : args[at]?.includes("=") ? args[at]?.split("=")[1] : args[at + 1]
-    if (at === -1 && !args.includes("--until-values")) return "watch needs --seconds (1 to 300) or --until-values"
-    if (value !== undefined && !(Number(value) >= 1 && Number(value) <= MAX_WATCH_SECONDS)) {
-      return "watch --seconds is 1 to 300"
-    }
+  const seconds = flagValue(args, "seconds")
+  if (seconds !== undefined && !(Number(seconds) >= 1 && Number(seconds) <= MAX_SECONDS)) {
+    return `--seconds is 1 to ${MAX_SECONDS}`
+  }
+  if (command[0] === "watch" && seconds === undefined && !args.includes("--until-values")) {
+    return `watch needs --seconds (1 to ${MAX_SECONDS}) or --until-values`
   }
   return undefined
 }
@@ -291,9 +308,9 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     title: "Run a read-only command",
     description: [
       'Run one ot-gateway command that reads and changes nothing, as the setup guide writes it after `otg`, and get its --json result: args ["status"], ["discover", "--address", "192.168.1.20"], ["read", "meter/power"].',
-      `The commands: ${readCommands.map((words) => words.join(" ")).join(", ")}. Each takes --help.`,
+      `The commands: ${readCommands.map((words) => words.join(" ")).join(", ")}.`,
       "Commands that write a file, change the config, send or start something are tools of their own (init, import, discover_save, config_set, write, start, up and the rest), and their flags (--output, --save, --points-list, --publish, --force) are refused here.",
-      "watch needs --seconds (1 to 300) or --until-values. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
+      "watch needs --seconds (1 to 300) or --until-values, and events or logs take --seconds up to 300. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
     ].join(" "),
     input: {
       args: Schema.Array(Schema.String).annotate({
@@ -303,8 +320,10 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     },
     annotations: asks,
     argv: ({ args }) => {
-      const refused = refuseCommandLine(args)
-      return refused === undefined ? args : new InvalidToolArguments({ message: refused })
+      // The server adds --json; one the agent copied from the guide is dropped, not refused.
+      const line = args.filter((arg) => arg !== "--json")
+      const refused = refuseCommandLine(line)
+      return refused === undefined ? line : new InvalidToolArguments({ message: refused })
     }
   }),
   defineTool({

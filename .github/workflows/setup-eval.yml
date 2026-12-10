@@ -68,7 +68,8 @@ jobs:
           PRODUCT_REF: ${{ inputs.product_ref }}
         run: |
           git fetch --depth=1 origin "$PRODUCT_REF"
-          git checkout FETCH_HEAD -- apps packages plugins .claude/skills package.json pnpm-lock.yaml
+          # restore, not checkout: files only this branch has are removed too.
+          git restore --source=FETCH_HEAD --staged --worktree -- apps packages plugins .claude/skills package.json pnpm-lock.yaml
           echo "Product from $PRODUCT_REF ($(git rev-parse --short FETCH_HEAD)), eval from $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7

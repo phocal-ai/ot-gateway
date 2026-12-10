@@ -57,7 +57,7 @@ export const Fleet = () => (
       <p>
         <span className="text-[var(--series-1)]">&gt;</span> Which of our gateways need attention?
       </p>
-      <p className="text-fd-muted-foreground mt-2">gateways_list · gateways_status site-1/building-b/main</p>
+      <p className="text-fd-muted-foreground mt-2">otg gateways list · otg gateways status site-1/building-b/main</p>
       <p className="mt-2 font-sans text-sm">
         Two of three. On building-b, the heat pump has timed out since 10:41: it connects and does not answer. The plant
         gateway went offline with connection-lost, so its machine or network went away.

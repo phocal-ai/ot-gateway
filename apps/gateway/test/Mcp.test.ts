@@ -95,9 +95,14 @@ describe("mcp tools", () => {
     )
     expect(argvOf("otg", { args: ["watch", "--until-values"] })).toEqual(Exit.succeed(["watch", "--until-values"]))
     expect(argvOf("otg", { args: ["config", "get", "mqtt.url"] })).toEqual(Exit.succeed(["config", "get", "mqtt.url"]))
-    expect(argvOf("otg", { args: ["points", "schema", "--help"] })).toEqual(
-      Exit.succeed(["points", "schema", "--help"])
+    expect(argvOf("otg", { args: ["check", "--json"] })).toEqual(Exit.succeed(["check"]))
+    expect(argvOf("otg", { args: ["points", "from-ede", "-", "--text=#EDE"] })).toEqual(
+      Exit.succeed(["points", "from-ede", "-", "--text=#EDE"])
     )
+    expect(argvOf("otg", { args: ["profiles", "get", "eastron-sdm630"] })).toEqual(
+      Exit.succeed(["profiles", "get", "eastron-sdm630"])
+    )
+    expect(argvOf("otg", { args: ["events", "--seconds", "60"] })).toEqual(Exit.succeed(["events", "--seconds", "60"]))
   })
 
   it("otg refuses what writes, sends, changes the config or runs until stopped", () => {
@@ -116,7 +121,10 @@ describe("mcp tools", () => {
       ["events", "--follow"],
       ["points", "export", "--output=~/x.csv"],
       ["points", "from-ede", "a.csv", "--force"],
-      ["status", "--json"],
+      ["status", "--help"],
+      ["events", "--seconds", "100000"],
+      ["logs", "--seconds=0"],
+      ["explain", "a\u009b31m"],
       ["status", "-h"],
       ["status", "--"],
       ["status", "a\nb"],
