@@ -93,7 +93,13 @@ describe("mcp tools", () => {
     expect(argvOf("otg", { args: ["watch", "--seconds=10", "--check"] })).toEqual(
       Exit.succeed(["watch", "--seconds=10", "--check"])
     )
-    expect(argvOf("otg", { args: ["watch", "--until-values"] })).toEqual(Exit.succeed(["watch", "--until-values"]))
+    // Without --seconds, --until-values would wait for the slowest point, past an MCP call's time limit.
+    expect(argvOf("otg", { args: ["watch", "--until-values"] })).toEqual(
+      Exit.succeed(["watch", "--until-values", "--seconds=300"])
+    )
+    expect(argvOf("otg", { args: ["watch", "--until-values", "--seconds=60"] })).toEqual(
+      Exit.succeed(["watch", "--until-values", "--seconds=60"])
+    )
     expect(argvOf("otg", { args: ["config", "get", "mqtt.url"] })).toEqual(Exit.succeed(["config", "get", "mqtt.url"]))
     expect(argvOf("otg", { args: ["check", "--json"] })).toEqual(Exit.succeed(["check"]))
     expect(argvOf("otg", { args: ["points", "from-ede", "-", "--text=#EDE"] })).toEqual(
@@ -130,7 +136,9 @@ describe("mcp tools", () => {
       ["status", "a\nb"],
       ["watch"],
       ["watch", "--seconds=0"],
-      ["watch", "--seconds", "301"]
+      ["watch", "--seconds", "301"],
+      ["watch", "--seconds=10", "--seconds=100000"],
+      ["events", "--since", "1h", "--since=2h"]
     ]) {
       expect({ args, refused: Exit.isFailure(argvOf("otg", { args })) }).toEqual({ args, refused: true })
     }

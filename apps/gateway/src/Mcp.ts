@@ -31,7 +31,7 @@ import {
 import { CliError } from "effect/cli"
 import { Stdio } from "effect/Stdio"
 import { format } from "node:util"
-import { type McpTool, toolNamesUnique } from "./McpTools.ts"
+import { type McpTool, readCommandOf, toolNamesUnique } from "./McpTools.ts"
 import { failureFields, isUsageError, ResultConsole, usageFailure } from "./Output.ts"
 
 /** The protocol versions this server speaks, newest first; a client asking another gets the newest. */
@@ -342,9 +342,13 @@ export const callTool = <R>(
     }
     const outcome = yield* runTool(server.run, argv.success, server.log, turnFor(tool)).pipe(
       Effect.tap((done) => Effect.annotateCurrentSpan({ "mcp.isError": done.isError })),
-      // The otg tool runs many commands: its span names which one.
+      // The otg tool runs many commands: its span names which one, by the command's words only, never an argument
+      // (a path, an address or a point would leave this machine with the telemetry).
       Effect.withSpan("mcp.tools/call", {
-        attributes: { "mcp.tool": tool.name, "mcp.command": argv.success.slice(0, 2).join(" ") }
+        attributes: {
+          "mcp.tool": tool.name,
+          ...(tool.name === "otg" ? { "mcp.command": (readCommandOf(argv.success) ?? []).join(" ") } : {})
+        }
       })
     )
     return result(id, outcome)

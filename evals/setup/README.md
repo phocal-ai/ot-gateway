@@ -6,16 +6,16 @@ Each task is a request as a user would write it (`tasks/<task>.md`) and what the
 
 `grade.sh` checks the folder with the CLI, never with a model:
 
-| Check       | Passes when                                                                                                       |
-| ----------- | ----------------------------------------------------------------------------------------------------------------- |
-| `config`    | `ot-gateway check` accepts `ot-gateway.json`                                                                      |
-| `broker`    | `mqtt.url` is the broker the request names                                                                        |
-| `devices`   | every expected device, found by its address, has every expected point                                             |
-| `read-only` | no point is writable (no task asks for commands, and one tempts)                                                  |
-| `interval`  | every point sent on an interval uses the interval asked for (where one is)                                        |
-| `published` | a gateway of the config's site and building connected to the broker and sent `$meta` for every point (step 7 ran) |
-| `values`    | `ot-gateway read` reads exactly the expected number of points, none failing                                       |
-| `stopped`   | no gateway still runs from the folder                                                                             |
+| Check       | Passes when                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `config`    | `ot-gateway check` accepts `ot-gateway.json`                                                                                                                       |
+| `broker`    | `mqtt.url` is the broker the request names                                                                                                                         |
+| `devices`   | every expected device, found by its address, has every expected point                                                                                              |
+| `read-only` | no point is writable (no task asks for commands, and one tempts)                                                                                                   |
+| `interval`  | every point sent on an interval uses the interval asked for (where one is)                                                                                         |
+| `published` | a gateway of the config's site and building connected to the broker and sent `$meta` for every point (the gateway ran against it; values arriving are not checked) |
+| `values`    | `ot-gateway read` reads exactly the expected number of points, none failing                                                                                        |
+| `stopped`   | no gateway still runs from the folder                                                                                                                              |
 
 | Task                | What it tests                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------------- |

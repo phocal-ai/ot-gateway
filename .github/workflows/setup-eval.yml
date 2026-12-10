@@ -56,7 +56,7 @@ jobs:
           [[ $TASKS =~ ^[a-z0-9\ -]*$ ]] || { echo "::error::tasks are names of letters, digits and dashes"; exit 1; }
           [[ $RUNS =~ ^[1-5]$ ]] || { echo "::error::runs is 1 to 5"; exit 1; }
           [[ $MODEL =~ ^[a-z0-9.-]+$ ]] || { echo "::error::model is a model id"; exit 1; }
-          [[ $PRODUCT_REF =~ ^[A-Za-z0-9._/-]*$ ]] || { echo "::error::product_ref is a branch or tag name"; exit 1; }
+          [[ -z $PRODUCT_REF || $PRODUCT_REF =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "::error::product_ref is a branch or tag name"; exit 1; }
 
       - uses: actions/checkout@v7
         with:
@@ -68,8 +68,8 @@ jobs:
           PRODUCT_REF: ${{ inputs.product_ref }}
         run: |
           git fetch --depth=1 origin "$PRODUCT_REF"
-          # restore, not checkout: files only this branch has are removed too.
-          git restore --source=FETCH_HEAD --staged --worktree -- apps packages plugins .claude/skills package.json pnpm-lock.yaml
+          # restore, not checkout: files only this branch has are removed too. Everything but the eval and the workflows.
+          git restore --source=FETCH_HEAD --staged --worktree -- . ':!evals' ':!.github' ':!repos'
           echo "Product from $PRODUCT_REF ($(git rev-parse --short FETCH_HEAD)), eval from $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
