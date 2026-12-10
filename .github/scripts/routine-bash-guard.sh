@@ -16,6 +16,7 @@
 #     deps:   pnpm outdated | view | update | up | add (with -w or --filter)
 #     triage: SIM_SEEDS=… SIM_HOURS=… pnpm --filter @ot-gateway/gateway sim,
 #             SOAK_<NAME>=<number> … scripts/soak.sh <n>m|<n>s
+# - .github/scripts/routine-problem.sh, to report a broken task or environment
 # Everything else is denied, including the read-only commands Claude Code runs
 # without asking (cat, ls, echo, grep, find): files are read with the file tools.
 # Arguments are plain words or single-quoted strings. scripts/test-routines.sh tests it.
@@ -54,6 +55,7 @@ pkg='@ot-gateway/[a-z][a-z0-9-]*'
 
 patterns=(
   "^git +(diff|status|log|show)$words *\$"
+  "^\\.github/scripts/routine-problem\\.sh$words *\$"
   "^${run}pnpm +install( +--(frozen-lockfile|no-frozen-lockfile|lockfile-only|offline|prefer-offline))* *\$"
   "^${run}pnpm +(check|format|lint|lint:fix|typecheck|test)$words *\$"
   "^${run}pnpm +--filter +$pkg +(test|typecheck|build)$words *\$"

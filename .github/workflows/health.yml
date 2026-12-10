@@ -5,7 +5,9 @@ name: Health
 # findings as `health` issues. The prompt is .github/prompts/health.md. The
 # agent reaches GitHub only through .github/scripts/health-gh.sh, which keeps it
 # to `health` issues, and runs no other shell command (.github/scripts/
-# health-bash-guard.sh). Tests for both: scripts/test-health-gh.sh.
+# health-bash-guard.sh). Tests for both: scripts/test-health-gh.sh. The agent is
+# told its time limit and reports a broken task or environment with
+# .github/scripts/routine-problem.sh, posted on the `routine-problems` issue.
 #
 # Secrets (the job skips with a warning until all three exist):
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token`
@@ -92,12 +94,15 @@ jobs:
           GRAFANA_MCP_URL: ${{ secrets.GRAFANA_MCP_URL }}
           GRAFANA_MCP_READ_TOKEN: ${{ secrets.GRAFANA_MCP_READ_TOKEN }}
           GH_TOKEN: ${{ github.token }}
+          # The agent's time limit: the job's 20 minutes less the setup and the steps after it.
+          ROUTINE_MINUTES: 15
         run: |
           # Without pipefail, tee hides a Claude failure (bad token, CLI error) and the job passes.
           set -o pipefail
           # What the agent can reach:
-          # - Built-in tools: Read, Grep and Glob for the checkout, and Bash for one command,
-          #   .github/scripts/health-gh.sh (health-labelled issues only, only the bot's text).
+          # - Built-in tools: Read, Grep and Glob for the checkout, and Bash for two commands:
+          #   .github/scripts/health-gh.sh (health-labelled issues only, only the bot's text) and
+          #   .github/scripts/routine-problem.sh (a report of a broken task or environment).
           #   Naming Grep and Glob brings them back; on Linux they are not in the default set.
           # - blockReadsOutsideWorkingDirectories makes the file tools refuse paths outside the
           #   checkout. health-bash-guard.sh (a PreToolUse hook) denies every other shell
@@ -111,7 +116,7 @@ jobs:
             mcp__grafana__query_prometheus mcp__grafana__query_loki_logs mcp__grafana__query_loki_stats
             mcp__grafana__query_tempo_metrics mcp__grafana__search_tempo_traces
             mcp__grafana__list_prometheus_metric_names mcp__grafana__list_prometheus_label_values
-            "Bash(.github/scripts/health-gh.sh:*)"
+            "Bash(.github/scripts/health-gh.sh:*)" "Bash(.github/scripts/routine-problem.sh:*)"
           )
           denied=(
             "Read(./.git/**)" "Read(//proc/**)" "Read(//sys/**)" "Read(/$RUNNER_TEMP/**)" "Read(~/.config/**)"
@@ -120,10 +125,18 @@ jobs:
             permissions: { blockReadsOutsideWorkingDirectories: true },
             hooks: { PreToolUse: [ { matcher: "Bash", hooks: [
               { type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/.github/scripts/health-bash-guard.sh", timeout: 10 }
+            ] } ],
+            PostToolUse: [ { hooks: [
+              { type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/.github/scripts/routine-clock.sh", timeout: 5 }
             ] } ] }
           }')
-          npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-            -p "$(cat .github/prompts/health.md)" \
+          # Reports of a broken task or environment (routine-problem.sh), posted by the next step.
+          export ROUTINE_PROBLEMS="$RUNNER_TEMP/problems.md" ROUTINE_STARTED
+          ROUTINE_STARTED=$(date +%s)
+          # The agent is told the limit (routine-prompt.sh) and sees the minutes used after each
+          # tool call (routine-clock.sh); timeout stops it there, before the job's own limit.
+          timeout --kill-after=30s "${ROUTINE_MINUTES}m" npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+            -p "$(.github/scripts/routine-prompt.sh .github/prompts/health.md "$ROUTINE_MINUTES")" \
             --model "$CLAUDE_MODEL" \
             --mcp-config "$RUNNER_TEMP/mcp.json" --strict-mcp-config \
             --settings "$settings" \
@@ -131,7 +144,11 @@ jobs:
             --tools "$tools" \
             --allowedTools "${allowed[@]}" \
             --disallowedTools "${denied[@]}" \
-            --output-format text < /dev/null | tee "$RUNNER_TEMP/report.md"
+            --output-format text < /dev/null | tee "$RUNNER_TEMP/report.md" || {
+            status=$?
+            [ "$status" != 124 ] || echo "::error::The agent was stopped at its ${ROUTINE_MINUTES}-minute limit."
+            exit "$status"
+          }
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
           if ! grep -q '^OUTCOME: ' "$RUNNER_TEMP/report.md"; then
             echo "::error::Health check ended without an OUTCOME line; see the report."
@@ -141,3 +158,11 @@ jobs:
             echo "::error::Health check could not reach Grafana or GitHub; see the report."
             exit 1
           fi
+
+      - name: Post problem reports
+        if: always() && steps.secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .github/scripts/routine-problems-post.sh health "$RUNNER_TEMP/problems.md" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

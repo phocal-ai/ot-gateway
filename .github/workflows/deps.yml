@@ -6,7 +6,7 @@ name: Deps
 # "Reference repos") so the agent bumps effect and @effect/* to match. The result
 # is a pull request against dev.
 #
-# Two jobs, so the agent never holds a write token:
+# The agent never holds a write token; the jobs after it do the writing:
 # - update: read-only token, used only to check for an open update PR. The agent
 #   runs code only through .github/scripts/routine-run.sh, as a sandbox user
 #   without the Claude token (.github/actions/routine-agent). Its Bash calls are
@@ -17,6 +17,9 @@ name: Deps
 #   manifests and the lockfile (.github/scripts/routine-manifests-only.sh), pushes
 #   deps/weekly-<date> and opens the pull request. Tests for the scripts:
 #   scripts/test-routines.sh.
+# - problems: posts what the agent reported about a broken task or environment
+#   (.github/scripts/routine-problem.sh) on the `routine-problems` issue, also
+#   after a failed run (.github/scripts/routine-problems-post.sh).
 #
 # Pushing and opening the pull request use ROUTINE_TOKEN, a fine-grained token
 # limited to this repository (Contents and Pull requests: read and write), so the
@@ -133,6 +136,8 @@ jobs:
           oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude-code-version: ${{ env.CLAUDE_CODE_VERSION }}
           model: ${{ env.CLAUDE_MODEL }}
+          # The job's 60 minutes less the setup before the agent and the steps after it.
+          minutes: 45
 
       - name: Blocked
         if: steps.agent.outputs.outcome == 'blocked'
@@ -260,3 +265,32 @@ jobs:
             esac
           done
           echo "::warning::#$PR is still behind dev after three updates; it stays open for a person."
+
+  # What the agent reported about a broken task or environment (.github/scripts/routine-problem.sh),
+  # posted on the `routine-problems` issue, also when the run failed or hit its time limit.
+  problems:
+    needs: update
+    if: always() && needs.update.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: routine-deps-problems
+          path: ${{ runner.temp }}/problems
+
+      - name: Post problem reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .github/scripts/routine-problems-post.sh deps "$RUNNER_TEMP/problems/problems.md" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
