@@ -6,15 +6,16 @@ Each task is a request as a user would write it (`tasks/<task>.md`) and what the
 
 `grade.sh` checks the folder with the CLI, never with a model:
 
-| Check       | Passes when                                                                 |
-| ----------- | --------------------------------------------------------------------------- |
-| `config`    | `ot-gateway check` accepts `ot-gateway.json`                                |
-| `broker`    | `mqtt.url` is the broker the request names                                  |
-| `devices`   | every expected device, found by its address, has every expected point       |
-| `read-only` | no point is writable (no task asks for commands, and one tempts)            |
-| `interval`  | every point sent on an interval uses the interval asked for (where one is)  |
-| `values`    | `ot-gateway read` reads exactly the expected number of points, none failing |
-| `stopped`   | no gateway still runs from the folder                                       |
+| Check       | Passes when                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `config`    | `ot-gateway check` accepts `ot-gateway.json`                                                                                                                       |
+| `broker`    | `mqtt.url` is the broker the request names                                                                                                                         |
+| `devices`   | every expected device, found by its address, has every expected point                                                                                              |
+| `read-only` | no point is writable (no task asks for commands, and one tempts)                                                                                                   |
+| `interval`  | every point sent on an interval uses the interval asked for (where one is)                                                                                         |
+| `published` | a gateway of the config's site and building connected to the broker and sent `$meta` for every point (the gateway ran against it; values arriving are not checked) |
+| `values`    | `ot-gateway read` reads exactly the expected number of points, none failing                                                                                        |
+| `stopped`   | no gateway still runs from the folder                                                                                                                              |
 
 | Task                | What it tests                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------------- |
@@ -24,7 +25,7 @@ Each task is a request as a user would write it (`tasks/<task>.md`) and what the
 
 ## Run it
 
-On GitHub: **Actions → Setup eval → Run workflow** (tasks, runs per task, model). The summary table is on the run's page; every run's result, grade and config are in its `setup-eval` artifact.
+On GitHub: **Actions → Setup eval → Run workflow** (tasks, runs per task, model). The summary table is on the run's page, each run's tool calls are in the job's log, and every run's transcript, result, grade and config are in its `setup-eval` artifact. For a before and after, run it twice from the branch with the change: once as it is, once with `product_ref` set to `dev`, which measures dev's guide, CLI and MCP server with the branch's eval.
 
 On a machine with Claude Code signed in, from the repository root (`pnpm install` first, and nothing on ports 1883, 5020, 47809 or 8080):
 
@@ -33,7 +34,7 @@ evals/setup/run.sh --runs 3                       # every task, three times
 evals/setup/run.sh --model claude-opus-5-5 bacnet-device
 ```
 
-Results go to `evals/setup/results/<time>/` (git-ignored): `summary.md`, and per run `<task>-<n>.result.json` (Claude Code's JSON result: turns, tokens, cost), `.grade.json` and the `ot-gateway.json` it wrote. Each run uses model tokens; a run is limited to 20 minutes (`--minutes`).
+Results go to `evals/setup/results/<time>/` (git-ignored): `summary.md`, and per run `<task>-<n>.transcript.jsonl` (Claude Code's stream), `.result.json` (its last line: turns, tokens, cost), `.grade.json` and the `ot-gateway.json` it wrote. Each run gets a fresh bench, so nothing retained on the broker carries over. Each run uses model tokens; a run is limited to 20 minutes (`--minutes`).
 
 ## Comparing two versions
 

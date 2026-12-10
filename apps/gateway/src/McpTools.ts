@@ -2,9 +2,16 @@
  * The tools `ot-gateway mcp` offers: each one a CLI command with `--json`, so a tool's result is the JSON that
  * command prints and its guards are the command's own (`write` goes through the gateway's command guard, as
  * `ot-gateway write` does). A tool is a name, what an agent reads about it, its arguments as a Schema, and the
- * command line they make. To offer a new command, add one `defineTool` entry to `mcpTools`.
+ * command line they make.
  *
- * Arguments are decoded here, at the boundary: unknown keys are refused, and no argument can become a flag. A
+ * Commands that only read are one tool, `otg`, which takes the command line itself (`readCommands`): one general
+ * tool instead of a narrow one per command, so an agent need not pick among dozens of near-identical tools and
+ * every flag of a read-only command is there. It refuses any other command and every flag that writes a file,
+ * sends or runs until stopped. A command that changes something is a tool of its own with typed arguments, so its
+ * guard (a dry run unless told otherwise, a destructive hint, one call at a time) stays in code. To offer a new
+ * read-only command, add it to `readCommands`; any other, as one `defineTool` entry in `mcpTools`.
+ *
+ * Arguments of the other tools are decoded here, at the boundary: unknown keys are refused, and no argument can become a flag. A
  * flag's value is passed as `--name=value`, and a positional that starts with `-` is refused, so `{"config":
  * "--points-list=/etc/passwd"}` is a mistake, not a file written.
  *
@@ -17,8 +24,6 @@
  * otherwise, and marked destructive so a client asks its user first.
  */
 import { Effect, type JsonSchema, Schema } from "effect"
-import { contractMessageNames } from "./ContractReport.ts"
-import { probeTables } from "./Probe.ts"
 
 /** What an agent may assume about a tool (MCP `ToolAnnotations`). */
 export interface ToolAnnotations {
@@ -138,8 +143,6 @@ const waitSeconds = count("Seconds to wait until every point has a value (defaul
 
 const configArgument = optionalText("Path of the gateway's JSON config (default ./ot-gateway.json)")
 const urlArgument = flagText("Ask the status page at this address instead of the one the config gives")
-const pointsArgument = (what: string) =>
-  optionalText(`device/point, a device for all its points, or several of either comma-separated; ${what}`)
 
 /**
  * A value for `write`: a number in the point's unit, true or false for a switch, null to release a BACnet priority
@@ -172,8 +175,6 @@ const fleetArgv = (input: {
   flag("wait", input.wait)
 ]
 
-const gatewayName = text("The gateway as site/building/id (from gateways_list), or its id alone when no other has it")
-
 /** What every export tool takes besides where its list comes from: the format, and a file to write. */
 const exportFileInput = (example: string) => ({
   format: Schema.optionalKey(
@@ -196,69 +197,148 @@ const exportArgv = (input: {
 /** A tool that writes a file the user names: with force over one that is there, which may be anything they have. */
 const writesFile = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const
 
+/**
+ * The commands the `otg` tool runs: every one that reads and changes nothing, by its words before the arguments.
+ * A command that writes, sends or starts something stays a tool of its own, with its guard (dry runs by default,
+ * a destructive hint for the client to ask its user, one at a time).
+ */
+const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
+  ["check"],
+  ["doctor"],
+  ["broker"],
+  ["status"],
+  ["events"],
+  ["logs"],
+  ["history"],
+  ["messages"],
+  ["read"],
+  ["watch"],
+  ["discover"],
+  ["probe"],
+  ["diff"],
+  ["contract"],
+  ["explain"],
+  ["gateways", "list"],
+  ["gateways", "ls"],
+  ["gateways", "status"],
+  ["gateways", "points"],
+  ["points", "schema"],
+  ["points", "template"],
+  ["points", "from-ede"],
+  ["config", "get"],
+  ["profiles", "list"],
+  ["profiles", "show"],
+  ["profiles", "get"],
+  ["profiles", "schema"],
+  ["secret", "list"]
+]
+
+/**
+ * Flags that write a file, send to the broker, save into the config or run until stopped: those are other tools'
+ * work (`discover_save`, the exports, `import`) or no tool's (`--follow`).
+ */
+const writingFlags = new Set([
+  "output",
+  "points-list",
+  "append",
+  "save",
+  "force",
+  "publish",
+  "yes",
+  "follow",
+  "wizard",
+  "completions",
+  // Help goes to the server's log, not to the result: setup_guide and this tool's description say what there is.
+  "help"
+])
+
+/** How long a command that listens for a while (`watch`, and `events` or `logs` with `--seconds`) may. */
+const MAX_SECONDS = 300
+
+/** Control characters, C1 and DEL included: an argument reaches logs and terminals. */
+const isControl = (code: number) => code < 32 || (code >= 127 && code <= 159)
+
+/** The value a flag was given, as `--name=value` or `--name value`. */
+const flagValue = (args: ReadonlyArray<string>, name: string): string | undefined => {
+  const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`))
+  if (at === -1) return undefined
+  const arg = args[at] ?? ""
+  return arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : (args[at + 1] ?? "")
+}
+
+/** The read-only command `args` starts with (its words, never an argument), or nothing. */
+export const readCommandOf = (args: ReadonlyArray<string>): ReadonlyArray<string> | undefined =>
+  readCommands.find((words) => words.every((word, index) => args[index] === word))
+
+/** Why `args` is no read-only command line, or nothing when it is one. */
+export const refuseCommandLine = (args: ReadonlyArray<string>): string | undefined => {
+  const [first, second] = args
+  const command = readCommandOf(args)
+  if (command === undefined) {
+    const group = readCommands.filter((words) => words[0] === first && words.length > 1)
+    return group.length > 0
+      ? `${`${first} ${second ?? ""}`.trim()} is not one of this tool's commands, which are ${group.map((words) => words.join(" ")).join(", ")}; a command that changes something is a tool of its own`
+      : `${first ?? "(nothing)"} is not one of this tool's commands (see its description); a command that changes something is a tool of its own`
+  }
+  const seen = new Set<string>()
+  for (const arg of args) {
+    if (Array.from({ length: arg.length }, (_, index) => arg.charCodeAt(index)).some(isControl)) {
+      return "an argument holds a control character"
+    }
+    if (arg === "--") return "-- is not taken"
+    // A lone - is a value (standard input, as in points from-ede - --text=…), not a flag.
+    if (arg.startsWith("-") && !arg.startsWith("--") && arg !== "-") {
+      return `${arg}: give flags in their long form (--name or --name=value)`
+    }
+    const name = arg.startsWith("--") ? arg.slice(2).split("=")[0] : undefined
+    if (name === "help")
+      return "--help is not shown here: setup_guide and this tool's description say what each command takes"
+    if (name !== undefined && writingFlags.has(name)) {
+      return `--${name} writes, sends or runs until stopped, which this tool does not; use the tool of its own (setup_guide names them)`
+    }
+    // A flag given twice could pass the checks below with its first value and run with its second.
+    if (name !== undefined) {
+      if (seen.has(name)) return `--${name} is given twice`
+      seen.add(name)
+    }
+  }
+  const seconds = flagValue(args, "seconds")
+  if (seconds !== undefined && !(Number(seconds) >= 1 && Number(seconds) <= MAX_SECONDS)) {
+    return `--seconds is 1 to ${MAX_SECONDS}`
+  }
+  if (command[0] === "watch" && seconds === undefined && !args.includes("--until-values")) {
+    return `watch needs --seconds (1 to ${MAX_SECONDS}) or --until-values`
+  }
+  return undefined
+}
+
 export const mcpTools: ReadonlyArray<McpTool> = [
   defineTool({
-    name: "check",
-    title: "Check a config",
-    description:
-      "Validate a gateway config without connecting to anything. Returns the gateway it describes, or every mistake with its path (issues), and next: what to run after it",
-    input: { config: configArgument },
-    annotations: local,
-    argv: ({ config }) => ["check", config]
-  }),
-  defineTool({
-    name: "doctor",
-    title: "Run every check",
-    description:
-      "Every check in order: the config, the broker (a round trip), the running gateway, each device (read-only), the BACnet/IP port, the disk and the clock. Returns findings [{check, status, subject, message, code, hint, next}]; start here when something is wrong",
-    input: { config: configArgument },
+    name: "otg",
+    title: "Run a read-only command",
+    description: [
+      'Run one ot-gateway command that reads and changes nothing, as the setup guide writes it after `otg`, and get its --json result: args ["status"], ["discover", "--address", "192.168.1.20"], ["read", "meter/power"].',
+      `The commands: ${readCommands.map((words) => words.join(" ")).join(", ")}.`,
+      "Commands that write a file, change the config, send or start something are tools of their own (init, import, discover_save, config_set, write, start, up and the rest), and their flags (--output, --save, --points-list, --publish, --force) are refused here.",
+      "watch needs --seconds (1 to 300) or --until-values (which stops after 300 s here, so a point that sends every 15 minutes may not arrive in time), and events or logs take --seconds up to 300. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
+    ].join(" "),
+    input: {
+      args: Schema.Array(Schema.String).annotate({
+        description:
+          'The command line after otg, one word per item, without --json: ["history", "meter/power", "--since", "1h"]'
+      })
+    },
     annotations: asks,
-    argv: ({ config }) => ["doctor", config]
-  }),
-  defineTool({
-    name: "doctor_network",
-    title: "Check this machine's networks",
-    description:
-      "This machine's networks as BACnet discovery sees them, no config needed: each LAN with its subnet and broadcast (a 169.254 link-local one is a direct cable, which is fine), each VPN link (reaches addresses, no broadcast), one read-only Who-Is to every LAN and how many BACnet devices answered on each, and with a config its bacnet.broadcastAddress against these networks. Returns findings [{check, status, subject, message, code, hint, next}]; run it first when discover finds nothing",
-    input: { config: configArgument },
-    annotations: asks,
-    argv: ({ config }) => ["doctor", "network", config]
-  }),
-  defineTool({
-    name: "broker",
-    title: "Check the broker",
-    description:
-      "Connect to the config's MQTT broker: the MQTT version it speaks, what it allows, and a message there and back",
-    input: { config: configArgument },
-    annotations: asks,
-    argv: ({ config }) => ["broker", config]
-  }),
-  defineTool({
-    name: "gateways_list",
-    title: "List the gateways on a broker",
-    description:
-      "Every gateway whose retained health the broker keeps, across sites and buildings: name (site/building/id), online or offline (and why), when it started, its last heartbeat, and each device's status. Needs only a broker (broker, or the config's)",
-    input: fleetInput,
-    annotations: asks,
-    argv: (input) => ["gateways", "list", ...fleetArgv(input)]
-  }),
-  defineTool({
-    name: "gateways_status",
-    title: "One gateway's health from the broker",
-    description:
-      "One gateway's retained health: each device's status, why a failing one fails and since when, and its machine (memory, disk, temperature). isError when it is offline (code gateway-offline) or a device fails (gateway-unhealthy)",
-    input: { gateway: gatewayName, ...fleetInput },
-    annotations: asks,
-    argv: ({ gateway, ...input }) => ["gateways", "status", gateway, ...fleetArgv(input)]
-  }),
-  defineTool({
-    name: "gateways_points",
-    title: "One gateway's points from the broker",
-    description:
-      "One gateway's points from their retained $meta: topic, device, point, name, unit, writable. The topic is where its values arrive; a writable point takes commands with the write tool in the gateway's folder",
-    input: { gateway: gatewayName, ...fleetInput },
-    annotations: asks,
-    argv: ({ gateway, ...input }) => ["gateways", "points", gateway, ...fleetArgv(input)]
+    argv: ({ args }) => {
+      // The server adds --json; one the agent copied from the guide is dropped, not refused.
+      const line = args.filter((arg) => arg !== "--json")
+      const refused = refuseCommandLine(line)
+      if (refused !== undefined) return new InvalidToolArguments({ message: refused })
+      // Without --seconds, --until-values waits for the slowest point, which can outlast an MCP call's time limit.
+      return line[0] === "watch" && flagValue(line, "seconds") === undefined
+        ? [...line, `--seconds=${MAX_SECONDS}`]
+        : line
+    }
   }),
   defineTool({
     name: "gateways_export",
@@ -269,118 +349,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     // It writes over the file output names with force, and asks the broker.
     annotations: { ...writesFile, openWorldHint: true },
     argv: (input) => ["gateways", "export", ...fleetArgv(input), ...exportArgv(input)]
-  }),
-  defineTool({
-    name: "status",
-    title: "Gateway status",
-    description:
-      "The running gateway's status from its status page: its broker, buffer and each device, with hints for a failing one. isError when a device is failing or the broker is not connected",
-    input: {
-      config: configArgument,
-      url: urlArgument,
-      failOnAlarm: Schema.optionalKey(
-        Schema.Boolean.annotate({ description: "Also an error while an alarm is active" })
-      )
-    },
-    annotations: asks,
-    argv: ({ config, url, failOnAlarm }) => [
-      "status",
-      flag("config", config),
-      flag("url", url),
-      flag("fail-on-alarm", failOnAlarm)
-    ]
-  }),
-  defineTool({
-    name: "events",
-    title: "Recent events",
-    description:
-      "What changed lately in the running gateway, oldest first: devices failing and recovering, the broker lost and back, the buffer drained",
-    input: {
-      config: configArgument,
-      url: urlArgument,
-      since: flagText("How far back: 30s, 10m, 2h, 1d or all (default 1h)")
-    },
-    annotations: asks,
-    argv: ({ config, url, since }) => ["events", flag("config", config), flag("url", url), flag("since", since)]
-  }),
-  defineTool({
-    name: "logs",
-    title: "Recent log lines",
-    description:
-      "The running gateway's recent log lines from memory, oldest first: the warnings and errors behind status and events. Secrets are redacted",
-    input: {
-      config: configArgument,
-      url: urlArgument,
-      level: Schema.optionalKey(
-        Schema.Literals(["info", "warn", "error"]).annotate({ description: "The least severe level (default info)" })
-      ),
-      since: flagText("How far back: 30s, 10m, 2h, 1d or all (default 1h)")
-    },
-    annotations: asks,
-    argv: ({ config, url, level, since }) => [
-      "logs",
-      flag("config", config),
-      flag("url", url),
-      flag("level", level),
-      flag("since", since)
-    ]
-  }),
-  defineTool({
-    name: "history",
-    title: "Point history",
-    description:
-      "What points did lately, from the running gateway's history: per bucket the average, minimum, maximum and reads, and the gaps",
-    input: {
-      points: text(
-        "device/point, a device for all its points, or several of either comma-separated: energy-meter/active-power"
-      ),
-      config: configArgument,
-      url: urlArgument,
-      since: flagText("How far back: 30s, 10m, 2h or 1d (default 10m)"),
-      buckets: Schema.optionalKey(count("About how many buckets the range is cut into (default 10)", 1, 2000))
-    },
-    annotations: asks,
-    argv: ({ points, config, url, since, buckets }) => [
-      "history",
-      points,
-      flag("config", config),
-      flag("url", url),
-      flag("since", since),
-      flag("buckets", buckets)
-    ]
-  }),
-  defineTool({
-    name: "messages",
-    title: "Messages per topic",
-    description:
-      "How many messages the running gateway published per topic since it started (or in the last since, up to an hour), how many reached the broker, and the last one",
-    input: {
-      points: pointsArgument("every topic when left out"),
-      config: configArgument,
-      url: urlArgument,
-      since: flagText("Count only the last 30s, 10m or up to 60m")
-    },
-    annotations: asks,
-    argv: ({ points, config, url, since }) => [
-      "messages",
-      points,
-      flag("config", config),
-      flag("url", url),
-      flag("since", since)
-    ]
-  }),
-  defineTool({
-    name: "read",
-    title: "Read points once",
-    description:
-      "Read every configured point (or the ones named) once through the gateway's drivers, without a running gateway or a broker. Read-only. isError when a point was not read",
-    input: {
-      points: pointsArgument("every point when left out"),
-      config: configArgument,
-      timeout: Schema.optionalKey(count("Seconds each device may take (default 10)", 1, 600))
-    },
-    annotations: asks,
-    argv: ({ points, config, timeout }) => ["read", points, flag("config", config), flag("timeout", timeout)]
   }),
   defineTool({
     name: "write",
@@ -400,52 +368,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       writeValueArgument(value),
       flag("config", config),
       flag("timeout", timeout)
-    ]
-  }),
-  defineTool({
-    name: "watch",
-    title: "Watch the broker",
-    description:
-      "What arrives at the config's broker under its site and building for a few seconds, one JSON object per message and line, ending with a summary",
-    input: {
-      seconds: count("How long to watch", 1, 300),
-      config: configArgument,
-      topic: flagText("A topic filter instead of site/building/#"),
-      check: Schema.optionalKey(
-        Schema.Boolean.annotate({ description: "Only the messages off the MQTT contract, with what is wrong" })
-      ),
-      untilValues: Schema.optionalKey(
-        Schema.Boolean.annotate({ description: "Stop once every configured point sent a value" })
-      )
-    },
-    annotations: asks,
-    argv: ({ seconds, config, topic, check, untilValues }) => [
-      "watch",
-      config,
-      flag("seconds", seconds),
-      flag("topic", topic),
-      flag("check", check),
-      flag("until-values", untilValues)
-    ]
-  }),
-  defineTool({
-    name: "discover",
-    title: "Find BACnet devices",
-    description:
-      "Find the BACnet devices by broadcast (no address needed: Who-Is goes to every network of this machine, unless the config names a broadcast or interface names one network) through the config's BACnet settings, the defaults when there is no config yet. Returns found, one overview entry per device (id, name, instance, address, network: the interface it answered on, points, objectTypes) to show the user before choosing, devices, their draft config entries, moved (devices of the config that answer at another address now: from, to, writable, and the config set command that updates it), and next. Read-only: discover_save saves the ones the user picks. Nothing found: doctor_network",
-    input: {
-      config: configArgument,
-      address: flagText("Ask only the device at this ip or ip:port instead of a broadcast"),
-      interface: flagText("Ask only the network of this interface of this machine (eth0.20, en7)"),
-      wait: Schema.optionalKey(count("Listen for answers at least this many seconds (default 3)", 1, 30))
-    },
-    annotations: asks,
-    argv: ({ config, address, interface: iface, wait }) => [
-      "discover",
-      config,
-      flag("address", address),
-      flag("interface", iface),
-      flag("wait", wait)
     ]
   }),
   defineTool({
@@ -475,59 +397,10 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     ]
   }),
   defineTool({
-    name: "discover_modbus",
-    title: "Find Modbus TCP devices",
-    description:
-      "Find Modbus TCP devices and their unit ids on a range of addresses (192.168.1.0/24, 192.168.1.10-40, an address; at most a /22), read-only (one register read per unit) and rate-limited. Returns each unit with its draft points list row, the addresses that answered without a unit with a hint (a Modbus gateway: ask again with unitIds 1-247), and next. Scan only a range the user named or confirmed",
-    input: {
-      range: text("The addresses to ask: an address, host:port, a network, first-last, or several comma-separated"),
-      port: Schema.optionalKey(count("The TCP port where the range gives none (default 502)", 1, 65_535)),
-      unitIds: optionalText("The unit ids to ask on each address, as 1, 1,2,5 or 1-247 (default 1, then 255 and 0)"),
-      rate: Schema.optionalKey(count("At most this many requests a second across the scan (default 20)", 1, 200))
-    },
-    annotations: asks,
-    argv: ({ range, port, unitIds, rate }) => [
-      "discover",
-      "modbus",
-      range,
-      flag("port", port),
-      flag("unit-ids", unitIds),
-      flag("rate", rate)
-    ]
-  }),
-  defineTool({
-    name: "probe",
-    title: "Probe Modbus registers",
-    description:
-      "Read Modbus TCP registers once (read-only) and return every type and byte order they read as, with a points list row",
-    input: {
-      host: text("host or host:port of the Modbus TCP device"),
-      register: count(
-        "The first register's 0-based address, as the points list's register column: a datasheet's 40101 is usually holding register 100",
-        0,
-        65_535
-      ),
-      unitId: Schema.optionalKey(count("The Modbus unit id (default 1)", 0, 255)),
-      table: Schema.optionalKey(
-        Schema.Literals(probeTables).annotate({ description: "The register table (default holding)" })
-      ),
-      count: Schema.optionalKey(count("How many registers to read", 1, 125))
-    },
-    annotations: asks,
-    argv: ({ host, register, unitId, table, count: registers }) => [
-      "probe",
-      host,
-      String(register),
-      flag("unit-id", unitId),
-      flag("table", table),
-      flag("count", registers)
-    ]
-  }),
-  defineTool({
     name: "import",
     title: "Import a points list",
     description:
-      "Check a points list and, with dryRun false, add its devices to the config (none writable). The list is a file (pointsList), its text (text: CSV, JSON rows or a BACnet EDE file) or rows (objects with the columns points_schema lists), so no file has to be written first. dryRun defaults to true: only check and return the devices",
+      "Check a points list and, with dryRun false, add its devices to the config (none writable). The list is a file (pointsList), its text (text: CSV, JSON rows or a BACnet EDE file) or rows (objects with the columns otg points schema lists), so no file has to be written first. dryRun defaults to true: only check and return the devices",
     input: {
       pointsList: optionalText("Path of the points list, when it is a file"),
       text: Schema.optionalKey(
@@ -556,47 +429,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
         flag("dry-run", dryRun ?? true)
       ]
     }
-  }),
-  defineTool({
-    name: "points_template",
-    title: "Points list template",
-    description:
-      "A points list with example rows to fill in, as CSV text (csv): every column, or only one protocol's. Writes no file",
-    input: {
-      protocol: Schema.optionalKey(
-        Schema.Literals(["modbus", "bacnet"]).annotate({ description: "Only this protocol's rows and columns" })
-      )
-    },
-    annotations: local,
-    argv: ({ protocol }) => ["points", "template", flag("protocol", protocol)]
-  }),
-  defineTool({
-    name: "points_from_ede",
-    title: "Translate a BACnet EDE file",
-    description:
-      "A BACnet EDE file (the CSV export of BACnet engineering tools) as a points list: csv, with how many devices and points it has and what was skipped (schedules, trend logs). Give the file (edeFile) or its text. Writes no file; import reads EDE directly too",
-    input: {
-      edeFile: optionalText("Path of the EDE file"),
-      text: Schema.optionalKey(Schema.String.annotate({ description: "The EDE file's text instead of a path" }))
-    },
-    annotations: local,
-    argv: ({ edeFile, text: given }) =>
-      oneOf({ edeFile, text: given }) ?? [
-        "points",
-        "from-ede",
-        given === undefined ? edeFile : "-",
-        flag("text", given)
-      ]
-  }),
-  defineTool({
-    name: "points_schema",
-    title: "Points list columns",
-    description: "The points list's columns, rules and allowed values, for writing one",
-    input: {
-      brief: Schema.optionalKey(Schema.Boolean.annotate({ description: "Each column in short, without aliases" }))
-    },
-    annotations: local,
-    argv: ({ brief }) => ["points", "schema", flag("brief", brief)]
   }),
   defineTool({
     name: "points_export",
@@ -696,20 +528,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     argv: ({ point, config, dryRun }) => ["points", "read-only", point, config, flag("dry-run", dryRun)]
   }),
   defineTool({
-    name: "config_get",
-    title: "Read a config key",
-    description:
-      "A key's value in the config, or the whole config without key: value (as the file has it), set (whether the file has it) and effective (what the gateway runs with, defaults filled in). The config holds no secret",
-    input: {
-      key: optionalText(
-        "The key by its path, dots between, devices and points by id: mqtt.url, devices.heat-pump.pollIntervalMs"
-      ),
-      config: configArgument
-    },
-    annotations: local,
-    argv: ({ key, config }) => ["config", "get", key, flag("config", config)]
-  }),
-  defineTool({
     name: "config_set",
     title: "Set a config key",
     description:
@@ -777,43 +595,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     argv: ({ config, dryRun }) => ["config", "undo", flag("config", config), flag("dry-run", dryRun ?? true)]
-  }),
-  defineTool({
-    name: "diff",
-    title: "What a config change does",
-    description:
-      "What a config change does on the broker before it is applied, against the running gateway (or against an older config file): topics added, removed and moved (renames), points that take commands now, $meta and settings that change, and stale retained messages with the command that clears each (next)",
-    input: {
-      config: configArgument,
-      against: flagText(
-        "Compare with this config file instead of the running gateway (ot-gateway.json.bak: before the last save)"
-      ),
-      url: urlArgument
-    },
-    annotations: asks,
-    argv: ({ config, against, url }) => ["diff", config, flag("against", against), flag("url", url)]
-  }),
-  defineTool({
-    name: "contract",
-    title: "MQTT contract",
-    description:
-      "The MQTT contract: every topic the gateway publishes or listens on and its payload as a JSON Schema, or one message's schema",
-    input: {
-      message: Schema.optionalKey(
-        Schema.Literals(contractMessageNames).annotate({ description: "One message's JSON Schema only" })
-      )
-    },
-    annotations: local,
-    argv: ({ message }) => ["contract", message]
-  }),
-  defineTool({
-    name: "explain",
-    title: "Explain a code",
-    description:
-      "What a code means, what to do and the command to run next: any code a tool returned (its code, a doctor finding, a device's reason, a write result). Without code, every code",
-    input: { code: optionalText("A code as a tool returned it: broker-unreachable, timeout, out-of-range") },
-    annotations: local,
-    argv: ({ code }) => ["explain", code]
   }),
   defineTool({
     name: "support",
@@ -893,22 +674,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     ]
   }),
   defineTool({
-    name: "profiles_list",
-    title: "Device profiles",
-    description: "The device profiles a points list can name in its profile column",
-    input: {},
-    annotations: local,
-    argv: () => ["profiles", "list"]
-  }),
-  defineTool({
-    name: "profiles_show",
-    title: "One device profile",
-    description: "One profile's points: names, registers, types and units",
-    input: { profile: text("A profile id, or a path ending in .json") },
-    annotations: local,
-    argv: ({ profile }) => ["profiles", "show", profile]
-  }),
-  defineTool({
     name: "setup_guide",
     title: "The setup guide",
     description:
@@ -975,15 +740,6 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     input: { topic: text("The topic, without wildcards, as diff's stale lists it"), config: configArgument },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     argv: ({ topic, config }) => ["publish", topic, flag("config", config), "--retain"]
-  }),
-  defineTool({
-    name: "secret_list",
-    title: "Which secrets are set",
-    description:
-      "Which secrets the config needs (the broker password, the status page's edit token) and which ot-gateway.env has, by name only, never a value; missing lists the ones the gateway needs and lacks, and next the command the user runs to set each. There is no tool that sets a secret: the user types it into ot-gateway secret set, so it never passes through this conversation",
-    input: { config: configArgument },
-    annotations: local,
-    argv: ({ config }) => ["secret", "list", flag("config", config)]
   }),
   defineTool({
     name: "up",

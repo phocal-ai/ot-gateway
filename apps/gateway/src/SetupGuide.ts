@@ -27,17 +27,22 @@ export const withoutFrontmatter = (text: string) => text.replace(/^---\n[\s\S]*?
 
 /**
  * What an agent reads first when the guide comes over MCP: the guide names CLI commands (`otg init`), and each of
- * them is a tool of the server it is talking to.
+ * them is the `otg` tool (a command that only reads) or a tool of its own (one that changes something).
  */
 export const mcpPreface = [
-  "You are talking to the ot-gateway MCP server. The guide below names CLI commands as `otg <command>`: each one",
-  "with --json is a tool of this server (otg init is the init tool, otg discover --save the discover_save tool,",
-  "otg points allow-commands the points_allow_commands tool, otg start the start tool). Use the tools; where a step",
-  "needs something no tool does (a shell command such as uname or docker compose version), run it only if you can,",
-  "and otherwise ask the user. Steps about the repository checkout or `pnpm` do not apply. This server runs in",
-  "the folder your client started it in, which need not be the gateway's: give init a directory as an absolute",
-  "path (the user's choice, or an ot-gateway folder in their home), and every tool after it that folder's",
-  "ot-gateway.json as config, also as an absolute path.",
+  "You are talking to the ot-gateway MCP server. The guide below names CLI commands as `otg <command>`. One that",
+  'only reads is the otg tool with that command line as args (otg status is args ["status"], otg discover',
+  '--address 10.0.0.5 is ["discover", "--address", "10.0.0.5"]). One that changes something is a tool of its',
+  "own: otg init the init tool, otg import the import tool, otg discover --save the discover_save tool, otg config",
+  "set the config_set tool, otg points allow-commands the points_allow_commands tool, otg start the start tool,",
+  "otg points export --output the points_export tool. Where the guide writes discovered devices into a points list",
+  "(discover --points-list, --append), discover_save puts them straight into the config instead, and points_export",
+  "then gives the list. Use the tools; where a step needs something no tool does (a",
+  "shell command such as uname or docker compose version), run it only if you can, and otherwise ask the user.",
+  "Steps about the repository checkout or `pnpm` do not apply. This server runs in the folder your client started",
+  "it in, which need not be the gateway's: give init a directory as an absolute path (the user's choice, or an",
+  "ot-gateway folder in their home), and every command after it that folder's ot-gateway.json as config, also as",
+  "an absolute path.",
   ""
 ].join("\n")
 

@@ -176,7 +176,7 @@ ot-gateway secret list                       # which the config needs and which 
 
 `secret set` keeps every other line of the file, replaces it through a temporary file and leaves it readable by you alone. A name that is neither `broker-password` nor `edit-token` is taken as the variable itself (`secret set OTEL_EXPORTER_OTLP_HEADERS`). `--config` names a config in another folder. The running gateway reads the file when it starts, so `ot-gateway restart` follows; `--json` gives `variable`, `file`, `replaced` and `next`.
 
-An AI agent does not ask for a password and does not pipe one in: it runs `secret list --json`, and when `missing` names one it gives the person the command under `next` to run and type the secret into. That is also why the MCP server has `secret_list` and no tool that sets one.
+An AI agent does not ask for a password and does not pipe one in: it runs `secret list --json`, and when `missing` names one it gives the person the command under `next` to run and type the secret into. That is also why the MCP server reads `secret list` and has no tool that sets one.
 
 ## Editing in the status page
 
