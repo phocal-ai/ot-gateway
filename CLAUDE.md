@@ -42,7 +42,7 @@ pnpm ot-gateway broker ot-gateway.json     # the broker's MQTT version and limit
 pnpm ot-gateway read                       # every point of ./ot-gateway.json read once, without a running gateway or broker (read <device>[/<point>], --json, --publish also sends them to the broker once; exit 1 when one fails)
 pnpm ot-gateway probe 127.0.0.1:5020 100   # read Modbus registers once (read-only): every type and byte order they read as, a points list row
 pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the LAN (a room: temperature, writable setpoint, heating) to try from another machine (docs/try-bacnet.md)
-pnpm ot-gateway simulate modbus --port 5020   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip> prints its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
+pnpm ot-gateway simulate modbus --port 1502   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip[:port]> --output points.csv writes its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
 pnpm ot-gateway publish <topic> [payload]  # one message (--retain with no payload clears a retained topic)
 pnpm ot-gateway write <device/point> <value>   # a guarded command on the point's $set topic and its result (exit 1 with code and hint when not written)
 pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <site/building/id>; no config needed)

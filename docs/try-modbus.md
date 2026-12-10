@@ -26,15 +26,15 @@ On the machine that plays the device (the Pi), with Docker:
 docker run --rm -it -p 502:502 --name ot-gateway-simulate-modbus ghcr.io/phocal-ai/ot-gateway simulate modbus
 ```
 
-Modbus TCP needs no broadcast, so the port is published rather than shared with `--network host`. The image runs as a user that is not root, and on Linux such a process may not listen on a port below 1024 on the host's network; in a container of its own, as here, Docker allows it.
+Modbus TCP needs no broadcast, so the port is published rather than shared with `--network host`. The image runs as a user that is not root, and on Linux such a process may not listen on a port below 1024 on the host's network; in a container of its own, as here, Docker allows it. The container has an address of its own that no other machine reaches: the device says so instead of listing it, and from the laptop you use the address of the machine Docker runs on (`hostname -I` on a Pi lists it).
 
 Or with Node 22.18 or later:
 
 ```bash
-npx ot-gateway simulate modbus --port 5020
+npx ot-gateway simulate modbus --port 1502
 ```
 
-Port 502 needs root on Linux, so outside Docker take 5020 there (the device says so if 502 is not allowed), and add `:5020` to the address in every command below. It prints its registers, this machine's networks (wired first; a `169.254` address is named a direct cable) and the commands to find, read and import it. Stop it with Ctrl+C (`docker stop ot-gateway-simulate-modbus` from another terminal).
+Port 502 needs root on Linux, so outside Docker take 1502 there (the device says so if 502 is not allowed), and add `:1502` to the address in every command below. It prints its registers, this machine's networks (wired first; a `169.254` address is named a direct cable) and the commands to find, read and import it. Stop it with Ctrl+C (`docker stop ot-gateway-simulate-modbus` from another terminal).
 
 ## 2. Find it
 
@@ -48,7 +48,7 @@ mkdir demo-room && cd demo-room
 npx ot-gateway discover modbus 192.168.1.20
 ```
 
-with the address the device printed (`192.168.1.20:5020` on port 5020; a range such as `192.168.1.0/24` asks every address of the network, read-only and rate-limited). It lists the device with `unit 1` and `holding register 0 = 16808`, the setpoint's high word. To see how a register reads, `probe` reads it once and shows every type and byte order:
+with the address the device printed, or with Docker the address of the machine Docker runs on (`192.168.1.20:1502` on port 1502; a range such as `192.168.1.0/24` asks every address of the network, read-only and rate-limited). It lists the device with `unit 1` and the setpoint's high word in `holding register 0`, such as 16808 (21 °C). To see how a register reads, `probe` reads it once and shows every type and byte order:
 
 ```bash
 npx ot-gateway probe 192.168.1.20 0 --table input
@@ -61,10 +61,10 @@ npx ot-gateway probe 192.168.1.20 0 --table input
 The device prints its points list for you, with the same point names, ids and units the BACnet room gets from `discover`, and the same publishing: the device read every 10 seconds, the temperature and the power sent as each minute's aggregate, the energy counter as its reading at the minute, the setpoint and the heating when they change. Nothing is writable:
 
 ```bash
-npx ot-gateway simulate modbus --points-list 192.168.1.20 > points.csv
+npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv
 ```
 
-(`--port 5020` and `--unit-id` after the address when the device uses them.) It does not start a device; it prints these rows:
+(`192.168.1.20:1502` when the device runs on port 1502, `--unit-id` when it has another unit id; `--force` writes over a `points.csv` that is there. Without `--output` the list goes to stdout; a shell redirect works too, but not in Windows PowerShell, which writes a file `import` cannot read.) It does not start a device; it writes these rows:
 
 ```csv
 device,point,unit,interval_s,publish,publish_s,host,port,unit_id,register,table,type
@@ -113,10 +113,10 @@ The device prints `write: Temperature setpoint set to 24 °C (FC 16, holding 0-1
 
 ## When it does not work
 
-| Symptom                                                | Cause and fix                                                                                                                                                                                                                                    |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `simulate`: `not allowed to listen on TCP port 502`    | On Linux, outside a container, ports below 1024 need root. Run it with `--port 5020` and add `:5020` to the address in `discover modbus`, `probe` and the points list (`--points-list <ip> --port 5020`), or run it in Docker with `-p 502:502`. |
-| `simulate`: `TCP port 502 is in use`                   | Another simulator or a Modbus tool holds it on the device's machine; the demo holds 5020. Stop it, or take another port with `--port`.                                                                                                           |
-| `discover modbus` finds nothing                        | Check the address and the port the device printed, and that it runs. With Docker, that the port is published (`-p 502:502`). A firewall on the device's machine can drop TCP 502.                                                                |
-| `device refused the write: illegal_data_value`         | The setpoint was outside 5 to 35 °C, or not a number. The device prints `write refused: …` with the value it was given.                                                                                                                          |
-| `npx ot-gateway simulate modbus` is an unknown command | An ot-gateway from before `simulate modbus`: `npx ot-gateway@latest`, or pull the image again.                                                                                                                                                   |
+| Symptom                                                | Cause and fix                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `simulate`: `not allowed to listen on TCP port 502`    | On Linux, outside a container, ports below 1024 need root. Run it with `--port 1502` and add `:1502` to the address in `discover modbus`, `probe` and the points list (`--points-list <ip>:1502`), or run it in Docker with `-p 502:502`.                         |
+| `simulate`: `TCP port 502 is in use`                   | Another simulator or a Modbus tool holds it on the device's machine. Stop it, or take another port with `--port 1502`.                                                                                                                                            |
+| `discover modbus` finds nothing                        | Check the address and the port the device printed, and that it runs. With Docker, that the port is published (`-p 502:502`) and that you use the address of the machine Docker runs on, not the container's. A firewall on the device's machine can drop TCP 502. |
+| `device refused the write: illegal_data_value`         | The setpoint was outside 5 to 35 °C, or not a number. The device prints `write refused: …` with the value it was given.                                                                                                                                           |
+| `npx ot-gateway simulate modbus` is an unknown command | An ot-gateway from before `simulate modbus`: `npx ot-gateway@latest`, or pull the image again.                                                                                                                                                                    |
