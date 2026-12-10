@@ -44,6 +44,9 @@ for routine in deps triage; do
   passes $routine "$r pnpm --filter @ot-gateway/bacnet test"
   passes $routine "$r pnpm --filter @ot-gateway/bacnet exec vitest run test/Client.test.ts -t 'invoke ID rest'"
 
+  passes $routine ".github/scripts/routine-problem.sh 'pnpm check fails in the sandbox before any change: no write access to the store.'"
+  denied $routine ".github/scripts/routine-problem.sh \"\$CLAUDE_CODE_OAUTH_TOKEN\""
+  denied $routine ".github/scripts/routine-problem.sh x > /tmp/x"
   denied $routine "ls"
   denied $routine "cat /proc/self/environ"
   denied $routine "env"
@@ -203,6 +206,74 @@ if ! id ot-routine >/dev/null 2>&1; then
   (cd "$root" && "$runner" pnpm --version >/dev/null 2>&1) || status=$?
   [ "$status" = 2 ] || fail "runner without the sandbox user: expected exit 2, got $status"
 fi
+
+# The problem reports (routine-problem.sh), their prompt section and the clock
+problem="$root/.github/scripts/routine-problem.sh"
+problems="$work/problems.md"
+reply=$(ROUTINE_PROBLEMS=$problems "$problem" 'The prompt names .routine/run.json, which is missing.') ||
+  fail "problem: a plain report was refused"
+[[ $reply == Recorded.* ]] || fail "problem: unexpected answer: $reply"
+grep -qxF -- '- The prompt names .routine/run.json, which is missing.' "$problems" || fail "problem: report not recorded"
+ROUTINE_PROBLEMS=$problems "$problem" 'two
+lines' >/dev/null || fail "problem: a report over two lines was refused"
+[ "$(grep -c '^- ' "$problems")" = 2 ] || fail "problem: a report over two lines took more than one line"
+if ROUTINE_PROBLEMS=$problems CLAUDE_CODE_OAUTH_TOKEN=sk-test-123 "$problem" 'token sk-test-123' >/dev/null 2>&1; then
+  fail "problem: recorded a credential's value"
+fi
+grep -qF sk-test-123 "$problems" && fail "problem: the credential reached the file"
+if "$problem" 'no file' >/dev/null 2>&1; then fail "problem: ran without ROUTINE_PROBLEMS"; fi
+if ROUTINE_PROBLEMS=$problems "$problem" ' ' >/dev/null 2>&1; then fail "problem: recorded an empty report"; fi
+if ROUTINE_PROBLEMS=$problems "$problem" "$(printf '%1001s' x)" >/dev/null 2>&1; then fail "problem: recorded an overlong report"; fi
+for i in 3 4 5 6 7 8 9 10; do ROUTINE_PROBLEMS=$problems "$problem" "report $i" >/dev/null; done
+if ROUTINE_PROBLEMS=$problems "$problem" 'report 11' >/dev/null 2>&1; then fail "problem: recorded more than 10 reports"; fi
+
+# Posting them (routine-problems-post.sh), against a fake gh that logs its calls. The open
+# issues it lists: $FAKE_OPEN for the first lookup, $FAKE_OLDEST after a create.
+post="$root/.github/scripts/routine-problems-post.sh"
+mkdir -p "$work/bin"
+cat >"$work/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_LOG"
+case "$*" in
+  *"issues?labels=routine-problems&state=open&per_page=1"*) echo "${FAKE_OPEN:-}" ;;
+  *"direction=asc"*) echo "${FAKE_OLDEST:-}" ;;
+  *"title="*) echo 42 ;;
+esac
+GH
+chmod +x "$work/bin/gh"
+printf -- '- ask @someone about it\n' >"$work/post.md"
+log="$work/gh.log"
+run_post() { PATH="$work/bin:$PATH" FAKE_LOG=$log GITHUB_REPOSITORY=o/r "$post" deps "$1" https://run >/dev/null 2>&1; }
+: >"$log"
+FAKE_OPEN=7 run_post "$work/post.md" || fail "post: failed with an open issue"
+grep -q 'issues/7/comments' "$log" || fail "post: did not comment on the open issue"
+grep -q '@someone' "$log" && fail "post: left an @mention that notifies"
+: >"$log"
+FAKE_OLDEST=42 run_post "$work/post.md" || fail "post: failed without an open issue"
+grep -q 'issues/42/comments' "$log" || fail "post: did not comment on the issue it opened"
+: >"$log"
+FAKE_OLDEST=40 run_post "$work/post.md" || fail "post: failed when another run opened one too"
+grep -q 'issues/42 -f state=closed' "$log" || fail "post: kept a duplicate issue open"
+grep -q 'issues/40/comments' "$log" || fail "post: did not comment on the oldest issue"
+: >"$log"
+: >"$work/empty.md"
+run_post "$work/empty.md" || fail "post: failed on an empty file"
+[ -s "$log" ] && fail "post: called gh with nothing to post"
+printf -- '- token sk-test-456\n' >"$work/secret.md"
+if CLAUDE_CODE_OAUTH_TOKEN=sk-test-456 run_post "$work/secret.md"; then fail "post: posted a credential's value"; fi
+
+prompt=$("$root/.github/scripts/routine-prompt.sh" "$root/.github/prompts/deps.md" 45)
+[[ $prompt == "$(cat "$root/.github/prompts/deps.md")"* ]] || fail "prompt: does not start with the routine's prompt"
+[[ $prompt == *"You have 45 minutes"* ]] || fail "prompt: no time limit"
+[[ $prompt == *"routine-problem.sh"* ]] || fail "prompt: no problem reports"
+if "$root/.github/scripts/routine-prompt.sh" "$root/.github/prompts/deps.md" x >/dev/null 2>&1; then
+  fail "prompt: accepted minutes that are no number"
+fi
+
+clock="$root/.github/scripts/routine-clock.sh"
+text=$(echo '{}' | ROUTINE_STARTED=$(($(date +%s) - 600)) ROUTINE_MINUTES=45 "$clock" | jq -r '.hookSpecificOutput.additionalContext')
+[ "$text" = "Time: 10 of 45 minutes used." ] || fail "clock: unexpected text: $text"
+[ -z "$(echo '{}' | "$clock")" ] || fail "clock: printed without a start time"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)" >&2

@@ -31,7 +31,7 @@ describe("message history", () => {
     expect(cutPayload("short")).toBe("short")
   })
 
-  it("keeps 100 per topic on a small site and fewer, at least 10, as topics grow, silent topics too", () => {
+  it("keeps 100 per topic on a small site and fewer, at least 2, as topics grow, silent topics too", () => {
     const history = makeMessageHistory()
     for (let index = 0; index < 150; index++) history.record("busy", String(index), index, index)
     const busy = history.list("busy")
@@ -42,7 +42,10 @@ describe("message history", () => {
     for (let topic = 0; topic < 999; topic++) history.record(`t${topic}`, "x", 0, 0)
     expect(history.list("busy").messages).toHaveLength(20)
     for (let topic = 999; topic < 3_000; topic++) history.record(`t${topic}`, "x", 0, 0)
-    expect(history.list("busy")).toMatchObject({ kept: 10, messages: { length: 10 } })
+    expect(history.list("busy")).toMatchObject({ kept: 6, messages: { length: 6 } })
+    // 20,000 topics, the most the status page keeps: at least 2 each, 40,000 in all.
+    for (let topic = 3_000; topic < 20_000; topic++) history.record(`t${topic}`, "x", 0, 0)
+    expect(history.list("busy")).toMatchObject({ kept: 2, messages: { length: 2 } })
   })
 
   it("forgets a removed topic", () => {

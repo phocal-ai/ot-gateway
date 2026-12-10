@@ -1,15 +1,20 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { MessageStatus } from "@ot-gateway/api"
 import {
-  countKinds,
   countsNote,
-  matchesMessage,
   matchesWords,
   messageRanges,
+  pageFor,
+  pageTotals,
   topicHistoryNote,
   totalsNote,
+  wholePage,
   windowSince
 } from "../src/lib/messages.ts"
+
+/** The note under the table for these topics, as the gateway adds them up for a page. */
+const noteFor = (messages: ReadonlyArray<MessageStatus>, buffer?: { readonly dropped: number }) =>
+  totalsNote(pageTotals(wholePage({ messages, droppedTopics: 0 }).totals), messages.length, buffer)
 
 const counted = (topic: string, count: number, delivered: number, notSent = 0): MessageStatus => ({
   topic,
@@ -26,7 +31,7 @@ const counted = (topic: string, count: number, delivered: number, notSent = 0): 
 describe("message totals", () => {
   it("add up the topics shown by kind, and say how many reached the broker", () => {
     expect(
-      totalsNote([
+      noteFor([
         counted("s/b/meter/power", 1_200, 1_190),
         counted("s/b/meter/power/$meta", 1, 1),
         counted("s/b/$gateway/main/health", 12, 12)
@@ -36,16 +41,16 @@ describe("message totals", () => {
     )
     // The outage of the report: values went out from the buffer, 5 health messages missed the broker and that is fine.
     expect(
-      totalsNote([counted("s/b/meter/power", 1_420, 1_408), counted("s/b/$gateway/main/health", 14, 9, 5)], {
+      noteFor([counted("s/b/meter/power", 1_420, 1_408), counted("s/b/$gateway/main/health", 14, 9, 5)], {
         dropped: 0
       })
     ).toBe(
       "1,434 messages on 2 topics: 1,420 values, 0 metadata, 14 health; 1,417 reached the broker; 12 waiting in the buffer; 5 not sent while the broker was away: retained, not buffered, the latest goes out on reconnect."
     )
-    expect(totalsNote([counted("s/b/meter/valve/$set/result", 1, 1)])).toBe(
+    expect(noteFor([counted("s/b/meter/valve/$set/result", 1, 1)])).toBe(
       "1 message on 1 topic: 0 values, 0 metadata, 0 health, 1 other; 1 reached the broker."
     )
-    expect(totalsNote([])).toBeUndefined()
+    expect(noteFor([])).toBeUndefined()
   })
 })
 
@@ -98,35 +103,21 @@ describe("matchesWords", () => {
   })
 })
 
-describe("matchesMessage", () => {
-  it("keeps everything with no query and every kind", () => {
-    expect([value, meta, health].filter((m) => matchesMessage(m, { query: "", kind: "all" }))).toEqual([
-      value,
-      meta,
-      health
-    ])
-  })
-
-  it("keeps one kind of topic", () => {
-    expect([value, meta, health].filter((m) => matchesMessage(m, { query: "", kind: "metadata" }))).toEqual([meta])
-  })
-
-  it("needs every word in the topic or the payload, in any case", () => {
-    expect([value, meta, health].filter((m) => matchesMessage(m, { query: "AHU-1 deg_c", kind: "all" }))).toEqual([
-      meta
-    ])
-    expect(matchesMessage(health, { query: "online", kind: "all" })).toBe(true)
-    expect(matchesMessage(health, { query: "online", kind: "value" })).toBe(false)
+describe("wholePage", () => {
+  it("counts the topics of each kind, for a gateway that sends every topic", () => {
+    const page = wholePage({ messages: [value, meta, health, message("site/hq/ahu-1/fan")], droppedTopics: 0 })
+    expect(page).toMatchObject({ offset: 0, matching: 4, topics: 4, kinds: { value: 2, metadata: 1, health: 1 } })
   })
 })
 
-describe("countKinds", () => {
-  it("counts the topics of each kind", () => {
-    const counts = countKinds([value, meta, health, message("site/hq/ahu-1/fan")])
-    expect(counts.get("value")).toBe(2)
-    expect(counts.get("metadata")).toBe(1)
-    expect(counts.get("health")).toBe(1)
-    expect(counts.has("command result")).toBe(false)
+describe("pageFor", () => {
+  it("asks for the rows drawn and a margin, from a step, so a short scroll asks for the same page", () => {
+    expect(pageFor(0, 20)).toEqual({ offset: 0, limit: 160 })
+    expect(pageFor(100, 120)).toEqual(pageFor(110, 130))
+    const { offset, limit } = pageFor(1_000, 1_030)
+    expect(offset).toBeLessThanOrEqual(1_000 - 40)
+    expect(offset + limit).toBeGreaterThanOrEqual(1_030 + 40)
+    expect(pageFor(0, 10_000).limit).toBe(500)
   })
 })
 

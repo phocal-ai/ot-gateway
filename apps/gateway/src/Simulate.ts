@@ -16,6 +16,9 @@
  * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
  * every interface by default, so a broadcast Who-Is reaches it (on Linux a socket bound to one address does not
  * receive broadcasts). Unlike the bench's devices it is meant for the LAN, and it prints each write it takes.
+ *
+ * The room itself (`runRoom`) does not know BACnet: `simulate modbus` (SimulateModbus.ts) runs the same one over Modbus
+ * TCP.
  */
 import { type LanKind, lanInterfaces } from "./Networks.ts"
 import { makeSimulatedDevice, ObjectType, PropertyId, serveSimulatedDevice, setPresentValue } from "@ot-gateway/bacnet"
@@ -92,7 +95,7 @@ export const stepRoom = (state: RoomState, setpoint: number, seconds: number): R
   return { temperature: Math.round(moved * 1000) / 1000, heating }
 }
 
-/** The three objects, as `discover` finds them. */
+/** The five objects, as `discover` finds them. */
 export const ROOM_OBJECTS = {
   temperature: { objectType: "analog-input", instance: 1, name: "Room temperature" },
   setpoint: { objectType: "analog-value", instance: 1, name: "Temperature setpoint" },
@@ -226,6 +229,67 @@ const TICK = "1 second"
 /** The longest step taken at once, so a Pi that was suspended does not jump the room to its limits. */
 const MAX_STEP_SECONDS = 10
 
+/** What the room needs of a simulated device, whichever protocol serves it (BACnet here, Modbus in SimulateModbus.ts). */
+export interface RoomDevice {
+  /** The setpoint the device holds now: what was last written, or the schedule's. */
+  readonly setpoint: () => number
+  /** Put the schedule's setpoint into the device. */
+  readonly setSetpoint: (setpoint: number) => void
+  /** Put the room and the energy counter into the device. */
+  readonly show: (state: RoomState, energyKWh: number) => void
+  /** Whether a client wrote the setpoint since the last call, and a line for each write it took (or refused). */
+  readonly takeWrites: () => { readonly setpointWritten: boolean; readonly lines: ReadonlyArray<string> }
+}
+
+/**
+ * Move the room every second until interrupted: the schedule moves the setpoint every `SETPOINT_PERIOD_MS`, a written
+ * one holds `WRITTEN_HOLD_MS`, and every write and every switch of the heating is printed.
+ */
+export const runRoom = Effect.fn("runRoom")(function* (device: RoomDevice) {
+  let state = START
+  let energy = START_ENERGY_KWH
+  let last = yield* monotonicMillis
+  let setpointUntil = last + SETPOINT_PERIOD_MS
+  return yield* Effect.gen(function* () {
+    const now = yield* monotonicMillis
+    const seconds = Math.min(MAX_STEP_SECONDS, Math.max(0, (now - last) / 1000))
+    last = now
+    // A written setpoint holds a while; otherwise the schedule moves on.
+    const writes = device.takeWrites()
+    if (writes.setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
+    for (const line of writes.lines) yield* Console.log(line)
+    if (now >= setpointUntil) {
+      const setpoint = nextScheduledSetpoint(device.setpoint())
+      device.setSetpoint(setpoint)
+      setpointUntil = now + SETPOINT_PERIOD_MS
+      yield* Console.log(`setpoint ${setpoint} °C (schedule)`)
+    }
+    const next = stepRoom(state, device.setpoint(), seconds)
+    if (next.heating !== state.heating) {
+      yield* Console.log(`heating ${next.heating ? "on" : "off"} at ${next.temperature} °C`)
+    }
+    // The heating drew its power for the step it ran, before it switched.
+    energy = stepEnergy(energy, state.heating, seconds)
+    state = next
+    device.show(state, energy)
+  }).pipe(Effect.repeat(Schedule.spaced(TICK)))
+})
+
+/** The BACnet device as the room sees it. */
+const bacnetRoom = (device: SimulatedDevice): RoomDevice => ({
+  setpoint: () => roomSetpoint(device),
+  setSetpoint: (setpoint) => setPresentValue(device, ROOM_OBJECTS.setpoint, { type: "real", value: setpoint }),
+  show: (state, energyKWh) => showRoom(device, state, energyKWh),
+  takeWrites: () => ({
+    setpointWritten: device.writes.some(
+      (write) =>
+        write.object.objectType === ObjectType[ROOM_OBJECTS.setpoint.objectType] &&
+        write.object.instance === ROOM_OBJECTS.setpoint.instance
+    ),
+    lines: takeWrites(device)
+  })
+})
+
 /**
  * Run the simulated room until interrupted. `network` stands in for Node's UDP in tests.
  */
@@ -254,38 +318,7 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   )
   for (const line of startBanner(options, lans())) yield* Console.log(line)
 
-  let state = START
-  let energy = START_ENERGY_KWH
-  let last = yield* monotonicMillis
-  let setpointUntil = last + SETPOINT_PERIOD_MS
-  yield* Effect.gen(function* () {
-    const now = yield* monotonicMillis
-    const seconds = Math.min(MAX_STEP_SECONDS, Math.max(0, (now - last) / 1000))
-    last = now
-    // A written setpoint holds a while; otherwise the schedule moves on.
-    const setpointWritten = device.writes.some(
-      (write) =>
-        write.object.objectType === ObjectType[ROOM_OBJECTS.setpoint.objectType] &&
-        write.object.instance === ROOM_OBJECTS.setpoint.instance
-    )
-    if (setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
-    for (const line of takeWrites(device)) yield* Console.log(line)
-    if (now >= setpointUntil) {
-      const setpoint = nextScheduledSetpoint(roomSetpoint(device))
-      setPresentValue(device, ROOM_OBJECTS.setpoint, { type: "real", value: setpoint })
-      setpointUntil = now + SETPOINT_PERIOD_MS
-      yield* Console.log(`setpoint ${setpoint} °C (schedule)`)
-    }
-    const next = stepRoom(state, roomSetpoint(device), seconds)
-    if (next.heating !== state.heating) {
-      yield* Console.log(`heating ${next.heating ? "on" : "off"} at ${next.temperature} °C`)
-    }
-    // The heating drew its power for the step it ran, before it switched.
-    energy = stepEnergy(energy, state.heating, seconds)
-    state = next
-    showRoom(device, state, energy)
-  }).pipe(
-    Effect.repeat(Schedule.spaced(TICK)),
+  yield* runRoom(bacnetRoom(device)).pipe(
     // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.
     Effect.raceFirst(
       Deferred.await(stopped).pipe(

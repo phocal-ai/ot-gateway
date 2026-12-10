@@ -17,6 +17,14 @@ inputs:
   model:
     description: The model
     required: true
+  minutes:
+    description: >-
+      How long the agent may run. The prompt states it, a hook shows the minutes used after
+      each tool call, and `timeout` stops Claude Code there. Keep it under the job's
+      timeout-minutes with room for the steps before and after. Defaults to 45 for a
+      workflow on main that predates this input.
+    required: false
+    default: "45"
 
 outputs:
   outcome:
@@ -60,6 +68,7 @@ runs:
         ROUTINE: ${{ inputs.routine }}
         CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
         CLAUDE_MODEL: ${{ inputs.model }}
+        ROUTINE_MINUTES: ${{ inputs.minutes || '45' }}
       run: |
         # Without pipefail, tee hides a Claude failure (bad token, CLI error) and the job passes.
         set -o pipefail
@@ -71,10 +80,12 @@ runs:
         #   routine-run.sh, which runs code as the sandbox user.
         # - blockReadsOutsideWorkingDirectories keeps the file tools in the checkout.
         # - dontAsk denies whatever would need approval. No GitHub token is in this job.
+        # - .github/scripts/routine-problem.sh (allowed by the guard) records a report of a
+        #   broken task or environment in $ROUTINE_PROBLEMS, which a later job posts.
         tools="Read,Grep,Glob,Edit,Write,Bash"
         allowed=(
           "Read(./**)" "Edit(./**)" Grep Glob
-          "Bash(.github/scripts/routine-run.sh:*)"
+          "Bash(.github/scripts/routine-run.sh:*)" "Bash(.github/scripts/routine-problem.sh:*)"
           "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" "Bash(git show:*)"
         )
         denied=(
@@ -85,10 +96,17 @@ runs:
           permissions: { blockReadsOutsideWorkingDirectories: true },
           hooks: { PreToolUse: [ { matcher: "Bash", hooks: [
             { type: "command", command: ("\"$CLAUDE_PROJECT_DIR\"/.github/scripts/routine-bash-guard.sh " + $routine), timeout: 10 }
+          ] } ],
+          PostToolUse: [ { hooks: [
+            { type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/.github/scripts/routine-clock.sh", timeout: 5 }
           ] } ] }
         }')
-        npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-          -p "$(cat ".github/prompts/$ROUTINE.md")" \
+        export ROUTINE_PROBLEMS="$RUNNER_TEMP/problems.md" ROUTINE_STARTED
+        ROUTINE_STARTED=$(date +%s)
+        # The agent is told the limit (routine-prompt.sh) and sees the minutes used after each
+        # tool call (routine-clock.sh); timeout stops it there, before the job's own limit.
+        timeout --kill-after=30s "${ROUTINE_MINUTES}m" npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+          -p "$(.github/scripts/routine-prompt.sh ".github/prompts/$ROUTINE.md" "$ROUTINE_MINUTES")" \
           --model "$CLAUDE_MODEL" \
           --strict-mcp-config \
           --settings "$settings" \
@@ -96,7 +114,12 @@ runs:
           --tools "$tools" \
           --allowedTools "${allowed[@]}" \
           --disallowedTools "${denied[@]}" \
-          --output-format text < /dev/null | tee "$RUNNER_TEMP/report.md"
+          --output-format text < /dev/null | tee "$RUNNER_TEMP/report.md" || {
+          status=$?
+          # 124: stopped at the limit; 137: killed 30 s later, when it did not stop.
+          [ "$status" != 124 ] && [ "$status" != 137 ] || echo "::error::The agent was stopped at its ${ROUTINE_MINUTES}-minute limit."
+          exit "$status"
+        }
 
     - name: Collect the change
       id: collect
@@ -149,4 +172,31 @@ runs:
       with:
         name: routine-${{ inputs.routine }}
         path: ${{ runner.temp }}/routine-out/
+        retention-days: 7
+
+    # The agent's reports of a broken task or environment, kept even when the run failed or
+    # was stopped at its time limit; the workflow's problems job posts them.
+    - name: Collect the problem reports
+      if: always()
+      shell: bash
+      env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.oauth-token }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/routine-problems"
+        # Always uploaded, empty when there is nothing, so the problems job finds it.
+        : > "$RUNNER_TEMP/routine-problems/problems.md"
+        file="$RUNNER_TEMP/problems.md"
+        [ -s "$file" ] || exit 0
+        if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$file"; then
+          echo "::error::The problem reports contain the Claude token; they are not posted."
+          exit 1
+        fi
+        cp "$file" "$RUNNER_TEMP/routine-problems/problems.md"
+        { echo "## Problems the agent reported"; echo; cat "$file"; } >> "$GITHUB_STEP_SUMMARY"
+
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: routine-${{ inputs.routine }}-problems
+        path: ${{ runner.temp }}/routine-problems/
         retention-days: 7

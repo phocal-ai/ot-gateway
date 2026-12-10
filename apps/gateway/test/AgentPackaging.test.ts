@@ -86,7 +86,7 @@ describe("the agent packages", () => {
     const tools = mcpTools.map((tool) => tool.name)
     expect(skill).toContain(".ot-gateway-demo.json")
     expect(skill).toContain("Never `otg down`")
-    for (const tool of ["stop", "status"]) {
+    for (const tool of ["stop", "otg"]) {
       expect(skill).toContain(`the \`${tool}\` tool`)
       expect(tools).toContain(tool)
     }

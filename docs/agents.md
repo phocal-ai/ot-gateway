@@ -33,7 +33,7 @@ For a demo or a first use case, this prompt runs the whole path in a few minutes
 Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
 ```
 
-No BACnet device at hand? `ot-gateway simulate bacnet` runs one on another machine on the LAN ([Try BACnet](try-bacnet.md)), and any MQTT broker on port 1883 (Mosquitto, say) does for the broker.
+No BACnet device at hand? `ot-gateway simulate bacnet` runs one on another machine on the LAN ([Try BACnet](try-bacnet.md)), and `ot-gateway simulate modbus` the same room as a Modbus TCP device ([Try Modbus](try-modbus.md)), and any MQTT broker on port 1883 (Mosquitto, say) does for the broker.
 
 ## Install for your agent
 

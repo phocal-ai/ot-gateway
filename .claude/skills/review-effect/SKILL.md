@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Review the recent work in this conversation (or the diff against `dev` if there is none) and give an honest, critical assessment as a senior engineer, focused on **Effect-native design**.
 
-Effect's source is vendored read-only under `repos/effect/` at the version in our lockfile (`effect@4.1.2`; see CLAUDE.md, "Reference repos"). Check the code against it, not against memory or online examples, which are often Effect 3:
+Effect's source is vendored read-only under `repos/effect/` at the version in our lockfile (see CLAUDE.md, "Reference repos"). Check the code against it, not against memory or online examples, which are often Effect 3:
 
 - **v4 spellings only.** `Context.Service` classes wired by an explicit `Layer.effect`; `Context.Reference` for defaulted values; `Result` / `Effect.result`; `Schema.decodeUnknownEffect`, `Schema.Literals`, `Schema.optionalKey`. `repos/effect/migration/v3-to-v4.md` maps every rename.
 - **Services and layers.** Idiomatic construction; `Effect.fn("Name")` for named, traced functions.

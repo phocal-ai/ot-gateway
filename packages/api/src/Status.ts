@@ -340,11 +340,48 @@ export class ValuesQueryInvalid extends Schema.TaggedError<ValuesQueryInvalid>()
   { httpApiStatus: 400 }
 ) {}
 
-/** The latest message per topic, sorted by topic; a separate endpoint, so the page asks only while it shows them. */
+/** A topic's counts: what `messageShortfall` and `messageTotals` read of a `MessageStatus`. */
+export type MessageCounts = Pick<MessageStatus, "topic" | "count" | "delivered" | "notSent" | "lost">
+
+/** Messages of a list of topics added up (`MessageTotals`), as the gateway sends them for a page's filter. */
+export const MessageTotalsJson = Schema.Struct({
+  values: Schema.Number,
+  meta: Schema.Number,
+  health: Schema.Number,
+  other: Schema.Number,
+  all: Schema.Number,
+  /** Absent when a topic's count of it is not known. */
+  delivered: Schema.optionalKey(Schema.Number),
+  waiting: Schema.Number,
+  notSent: Schema.Number,
+  lost: Schema.Number
+})
+
+/**
+ * What a page of `/api/messages` is of: the topics matching the search and the kind (`matching`), from the
+ * `offset`th; how many topics there are without them (`topics`), and by kind (`kinds`, for the kind filter's counts);
+ * and every matching topic's messages added up (`totals`).
+ */
+export const MessagesPage = Schema.Struct({
+  offset: Schema.Number,
+  matching: Schema.Number,
+  topics: Schema.Number,
+  kinds: Schema.Record(Schema.String, Schema.Number),
+  totals: MessageTotalsJson
+})
+export type MessagesPage = typeof MessagesPage.Type
+
+/**
+ * The latest message per topic, sorted by topic; a separate endpoint, so the page asks only while it shows them.
+ * Every topic kept, unless a page is asked for (`limit`, `query`, `kind`): then the topics matching, from `offset`,
+ * and `page` says of what. The status page asks for the rows on screen: at 20,000 topics, all of them are some 6 MB.
+ */
 export const Messages = Schema.Struct({
   messages: Schema.Array(MessageStatus),
   /** Topics left out because the gateway keeps at most this many. */
   droppedTopics: Schema.Number,
+  /** Present when a page was asked for. */
+  page: Schema.optionalKey(MessagesPage),
   /**
    * Present in an answer for a window (`/api/messages/window`): the counts then run from `from` to `to` (Unix ms)
    * instead of since the gateway started, and only topics with a message published or delivered in it are listed.
@@ -371,7 +408,7 @@ export type TopicMessage = typeof TopicMessage.Type
 /**
  * The messages the gateway keeps for one topic (`/api/messages/topic`), newest first: the last ones it published,
  * from `since` when asked (measured back from now on the gateway's monotonic clock, so a clock step does not move it). Kept in memory since the gateway started, at most `kept` per topic (100 on a site of up to
- * 200 topics, fewer on a larger one, at least 10). An unknown topic has none.
+ * 200 topics, fewer on a larger one, at least 2). An unknown topic has none.
  */
 export const TopicMessages = Schema.Struct({
   topic: Schema.String,
@@ -382,7 +419,28 @@ export const TopicMessages = Schema.Struct({
 export type TopicMessages = typeof TopicMessages.Type
 
 /** What a topic carries: a point's value, its `$meta`, the gateway's health, a command's result, or something else. */
-export type TopicKind = "value" | "metadata" | "health" | "command result" | "other"
+export const topicKinds = ["value", "metadata", "health", "command result", "other"] as const
+export type TopicKind = (typeof topicKinds)[number]
+
+/** Whether `text` holds every word of `query`, in any case and order; an empty query matches everything. */
+export const matchesWords = (text: string, query: string) => {
+  const words = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "")
+  if (words.length === 0) return true
+  const lower = text.toLowerCase()
+  return words.every((word) => lower.includes(word))
+}
+
+/** The Messages tab's filter: words that must each be in the topic or the payload, and one kind (or every kind). */
+export const matchesMessage = (
+  message: { readonly topic: string; readonly payload: string },
+  query: string,
+  kind: TopicKind | undefined
+) =>
+  (kind === undefined || topicKind(message.topic) === kind) &&
+  matchesWords(`${message.topic} ${message.payload}`, query)
 
 /** The status page's name for each message of the MQTT contract; commands and other topics are `other`. */
 const kindOfMessage = {
@@ -421,7 +479,7 @@ export interface MessageTotals {
  * What became of one topic's messages that did not reach the broker (`MessageStatus`'s fields, filled in). Without
  * `delivered` (a gateway before v0.13) nothing is known to be waiting.
  */
-export const messageShortfall = (message: MessageStatus) => {
+export const messageShortfall = (message: MessageCounts) => {
   const notSent = message.notSent ?? 0
   const lost = message.lost ?? 0
   // Rows the buffer kept from before a restart can make `delivered` more than this run published.
@@ -430,7 +488,7 @@ export const messageShortfall = (message: MessageStatus) => {
 }
 
 /** The totals of `messages` (`count` and `delivered` per topic), for `ot-gateway messages` and the Messages tab. */
-export const messageTotals = (messages: ReadonlyArray<MessageStatus>): MessageTotals => {
+export const messageTotals = (messages: ReadonlyArray<MessageCounts>): MessageTotals => {
   let values = 0
   let meta = 0
   let health = 0
@@ -965,6 +1023,25 @@ export const EventLog = Schema.Struct({
 })
 export type EventLog = typeof EventLog.Type
 
+/** How many topics one page of `/api/messages` lists at most. */
+export const MAX_MESSAGES_PER_PAGE = 500
+
+/** The longest search a page of `/api/messages` takes; the Messages tab's search box stops there. */
+export const MAX_MESSAGES_QUERY = 200
+
+/**
+ * A page of `/api/messages` and `/api/messages/window`; with none of these, every topic. `limit` is cut to
+ * `MAX_MESSAGES_PER_PAGE`, `offset` past the end lists none.
+ */
+const messagesPageQuery = {
+  /** Words that must each be in the topic or the payload, in any case. */
+  query: Schema.optional(Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_MESSAGES_QUERY)))),
+  /** One kind of topic (`TopicKind`). */
+  kind: Schema.optional(Schema.Literals(topicKinds)),
+  offset: Schema.optional(Schema.FiniteFromString),
+  limit: Schema.optional(Schema.FiniteFromString)
+}
+
 export class StatusGroup extends HttpApiGroup.make("status")
   .add(
     HttpApiEndpoint.get("status", "/api/status", {
@@ -1001,7 +1078,7 @@ export class StatusGroup extends HttpApiGroup.make("status")
       success: EventLog
     })
   )
-  .add(HttpApiEndpoint.get("messages", "/api/messages", { success: Messages }))
+  .add(HttpApiEndpoint.get("messages", "/api/messages", { query: messagesPageQuery, success: Messages }))
   .add(
     HttpApiEndpoint.get("messagesWindow", "/api/messages/window", {
       query: {
@@ -1009,7 +1086,8 @@ export class StatusGroup extends HttpApiGroup.make("status")
          * Unix ms: count from then to now, in whole minutes (the minute it falls in counts whole), at most
          * `MESSAGE_WINDOW_MINUTES` back; an earlier one is cut to that, and `window.from` says where it starts.
          */
-        since: Schema.FiniteFromString
+        since: Schema.FiniteFromString,
+        ...messagesPageQuery
       },
       success: Messages
     })

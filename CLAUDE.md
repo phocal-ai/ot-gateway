@@ -42,6 +42,7 @@ pnpm ot-gateway broker ot-gateway.json     # the broker's MQTT version and limit
 pnpm ot-gateway read                       # every point of ./ot-gateway.json read once, without a running gateway or broker (read <device>[/<point>], --json, --publish also sends them to the broker once; exit 1 when one fails)
 pnpm ot-gateway probe 127.0.0.1:5020 100   # read Modbus registers once (read-only): every type and byte order they read as, a points list row
 pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the LAN (a room: temperature, writable setpoint, heating) to try from another machine (docs/try-bacnet.md)
+pnpm ot-gateway simulate modbus --port 1502   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip[:port]> --output points.csv writes its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
 pnpm ot-gateway publish <topic> [payload]  # one message (--retain with no payload clears a retained topic)
 pnpm ot-gateway write <device/point> <value>   # a guarded command on the point's $set topic and its result (exit 1 with code and hint when not written)
 pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <site/building/id>; no config needed)
@@ -60,6 +61,7 @@ pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
+evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 scripts/build-package.sh   # the ot-gateway npm package (the CLI bundled, with the status page) in dist/
 ```
 
@@ -108,11 +110,11 @@ Work happens on `dev`: branch off it and open pull requests against it. `main` i
 
 External sources live under `repos/` as squashed git subtrees, so they are always available without extra clones. They are read-only: never edit them and never import from `repos/` in our code.
 
-| Ref            | Path                          | Pinned to                                                                                    |
-| -------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
-| Effect         | `repos/effect/`               | tag `effect@4.1.2` of `https://github.com/Effect-TS/effect.git`, the version in our lockfile |
-| Security audit | `repos/security-audit-skill/` | commit `c1c8a8c14710` of `https://github.com/cloudflare/security-audit-skill.git` (MIT)      |
-| Improve        | `repos/improve-skill/`        | commit `cac56e1ebd3c` of `https://github.com/shadcn/improve.git` (MIT)                       |
+| Ref            | Path                          | Pinned to                                                                                               |
+| -------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Effect         | `repos/effect/`               | the `effect@<version>` tag of `https://github.com/Effect-TS/effect.git` for the version in our lockfile |
+| Security audit | `repos/security-audit-skill/` | commit `c1c8a8c14710` of `https://github.com/cloudflare/security-audit-skill.git` (MIT)                 |
+| Improve        | `repos/improve-skill/`        | commit `cac56e1ebd3c` of `https://github.com/shadcn/improve.git` (MIT)                                  |
 
 Keep the subtree on the same version as the installed `effect` package. After bumping it in the lockfile:
 
@@ -174,7 +176,7 @@ Project hooks in `.claude/settings.json` back this up:
 
 ## Quickstart
 
-`/setup` (`.claude/skills/setup/SKILL.md`, which the npm package and the image carry as `guides/setup.md` for `guide setup` and the MCP server's `setup` prompt) takes a user from nothing to a running gateway through the CLI (`npx ot-gateway`, or `pnpm ot-gateway` in a checkout): `init` writes the folder, everything else becomes the standard points list, Docker Compose runs it. Every other agent gets the same file: the docs site serves it as `/docs/setup-guide` (and in `llms.txt`), `docs/agents.md` installs the MCP server in each client, and the Claude Code plugin (`.claude-plugin/marketplace.json`, `plugins/ot-gateway/`) is the server plus skills that only point at the server's guide (`setup`, and `setup-demo` with a demo's answers), and `teardown-demo`, which undoes `setup-demo` from the record it leaves in the folder and is the only plugin skill with steps of its own. None of the others holds steps of its own, so keep the steps in the skill, keep it agent-neutral, and update it when config or commands change. `AGENTS.md` sends agents here, or to the guide.
+`/setup` (`.claude/skills/setup/SKILL.md`, which the npm package and the image carry as `guides/setup.md` for `guide setup` and the MCP server's `setup` prompt) takes a user from nothing to a running gateway through the CLI (`npx ot-gateway`, or `pnpm ot-gateway` in a checkout): `init` writes the folder, everything else becomes the standard points list, Docker Compose runs it. Every other agent gets the same file: the docs site serves it as `/docs/setup-guide` (and in `llms.txt`), `docs/agents.md` installs the MCP server in each client, and the Claude Code plugin (`.claude-plugin/marketplace.json`, `plugins/ot-gateway/`) is the server plus skills that only point at the server's guide (`setup`, and `setup-demo` with a demo's answers), and `teardown-demo`, which undoes `setup-demo` from the record it leaves in the folder and is the only plugin skill with steps of its own. None of the others holds steps of its own, so keep the steps in the skill, keep it agent-neutral, and update it when config or commands change. Measure a change to the guide or the MCP tools with the setup eval (`evals/setup/`) before and after. `AGENTS.md` sends agents here, or to the guide.
 
 ## Health and budget
 

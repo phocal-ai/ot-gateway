@@ -4,6 +4,14 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.25.0 (2026-12-10)
+
+- CLI: `ot-gateway simulate modbus` is the demo room as a Modbus TCP device, next to `simulate bacnet`: the same five points (room temperature, a writable setpoint, heating, heating power and the energy counter) with the same behaviour, on TCP 502, unit 1. `--points-list <address> --output points.csv` writes its points list for `import`, as the device `demo-room-modbus`, so both rooms fit in one gateway. A setpoint outside 5 to 35 °C is refused, as a device would. [Try Modbus with two machines](docs/try-modbus.md) walks through it; in Docker, publish the port (`-p 502:502`).
+- Status page: the Messages tab asks the gateway for the rows it shows, and the search and the kind filter run on the gateway, so a site keeps up to 20,000 topics instead of 2,000 and the tab no longer downloads all of them every 2 seconds. `/api/messages` takes `query`, `kind`, `offset` and `limit`; without them it answers as before.
+- MCP server: the read-only commands (`status`, `doctor`, `read`, `discover`, `history`, `explain` and the others) are one tool, `otg`, which takes the command line as `args`; it refuses every command or flag that writes. Tools that change something stay tools of their own, 25 in all instead of 51. An agent that called the old read-only tools by name calls `otg` instead.
+- Setup guide: about half the words, with a "Done when" paragraph.
+- Dependencies: the weekly update, Effect included.
+
 ## v0.24.5 (2026-12-03)
 
 - Gateway: a site of thousands of points no longer crashes at the first connect to the broker. Every value and `$meta` queued at once made the MQTT client's publishes run one inside the other until the stack overflowed.
