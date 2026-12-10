@@ -12,10 +12,14 @@
         "tsconfig.json",
         "../../tsconfig.base.json",
         "../../docs/*.md",
+        "../../docs/mqtt-contract/**",
         "../../README.md",
         "../../CHANGELOG.md",
         "../../.claude/skills/setup/SKILL.md"
-      ]
+      ],
+      "description": "pnpm content writes the docs pages (content/docs), the MQTT contract's schemas (public/mqtt-contract) and fumadocs-mdx's types (.source) before tsc; they are outputs so a cache hit, local or remote, restores them for the root lint, whose type-aware rules read .source",
+      "env": ["VERCEL_GIT_COMMIT_SHA"],
+      "outputs": [".source/**", "content/docs/**", "public/mqtt-contract/**"]
     },
     "test": {
       "inputs": [
