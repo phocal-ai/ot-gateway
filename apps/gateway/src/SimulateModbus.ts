@@ -29,13 +29,15 @@ import {
   setPointValue,
   type WriteRequest
 } from "@ot-gateway/modbus"
-import { Console, Effect, type Scope } from "effect"
+import { Console, Effect, FileSystem, type Scope } from "effect"
 import type * as SocketServer from "effect/socket/SocketServer"
 import { isIP } from "node:net"
-import { networkInterfaces } from "node:os"
+import { hostname, networkInterfaces } from "node:os"
 import { toCsv } from "./Csv.ts"
 import { MODBUS_PORT } from "./ModbusDiscover.ts"
 import { lanInterfaces } from "./Networks.ts"
+import { shellArgument } from "./Output.ts"
+import { parseEndpoint } from "./Probe.ts"
 import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS } from "./PublishDefaults.ts"
 import {
   type BannerNetwork,
@@ -52,8 +54,11 @@ import {
   WRITTEN_HOLD_MS
 } from "./Simulate.ts"
 
-/** The port to suggest where 502 cannot be had. */
-export const UNPRIVILEGED_PORT = 5020
+/**
+ * The port to suggest where 502 cannot be had: above 1024, so no root is needed, and not 5020, which the demo's
+ * simulated meter holds.
+ */
+export const OTHER_PORT = 1502
 
 /** The lowest and highest setpoint a write may set, in °C: frost protection to where the room stops warming. */
 export const SETPOINT_MIN = 5
@@ -207,9 +212,9 @@ const endpoint = (host: string, port: number) => (port === MODBUS_PORT ? host : 
 export const modbusRoomPointsList = (host: string, port: number, unitId: number): string => {
   const interval = DRAFT_POLL_INTERVAL_MS / 1000
   const minute = DRAFT_PUBLISH_INTERVAL_MS / 1000
-  const row = (p: ModbusPoint, unit: string, publish: string, publishSeconds: number | "") => [
+  const row = (roomPoint: ModbusPoint, unit: string, publish: string, publishSeconds: number | "") => [
     "Demo room",
-    p.name,
+    roomPoint.name,
     unit,
     interval,
     publish,
@@ -217,9 +222,9 @@ export const modbusRoomPointsList = (host: string, port: number, unitId: number)
     host,
     port,
     unitId,
-    p.address,
-    p.table,
-    p.dataType
+    roomPoint.address,
+    roomPoint.table,
+    roomPoint.dataType
   ]
   return toCsv([
     [
@@ -248,18 +253,36 @@ export const modbusRoomPointsList = (host: string, port: number, unitId: number)
 const networkLine = (lan: BannerNetwork) =>
   `  ${lan.address} (${lan.name}${lan.kind === "link-local" ? ", a direct cable: no DHCP" : ""})`
 
+/** Where the device runs, as the banner tells it: this machine's networks, and whether that is a container's own. */
+export interface BannerPlace {
+  readonly lans: ReadonlyArray<BannerNetwork>
+  /**
+   * In a container with a network of its own (Docker's bridge, `-p 502:502`): its addresses are the container's,
+   * which no other machine reaches; a published port is reached at the host's address.
+   */
+  readonly containerNetwork: boolean
+}
+
+const PLACEHOLDER = "<this machine's address>"
+
+/** An address or endpoint as a shell argument (a bracketed IPv6 one quoted, as zsh would glob it); a placeholder as is. */
+const argument = (value: string) => (value.startsWith("<") ? value : shellArgument(value))
+
 /** What the device prints on start: its register map, where it is and the commands that find, read and import it. */
-export const modbusStartBanner = (
-  options: SimulateModbusOptions,
-  lans: ReadonlyArray<BannerNetwork>
-): ReadonlyArray<string> => {
+export const modbusStartBanner = (options: SimulateModbusOptions, place: BannerPlace): ReadonlyArray<string> => {
+  const { lans, containerNetwork } = place
   const everyInterface = options.listen === "0.0.0.0" || options.listen === "::"
   const [first] = lans
-  const here = everyInterface ? (first?.address ?? "<this machine's address>") : options.listen
-  const loopback = options.listen.startsWith("127.") || options.listen === "::1"
-  const at = endpoint(here, options.port)
+  const here = containerNetwork ? PLACEHOLDER : everyInterface ? (first?.address ?? PLACEHOLDER) : options.listen
+  const loopback = !containerNetwork && (options.listen.startsWith("127.") || options.listen === "::1")
+  const at = argument(
+    here === PLACEHOLDER
+      ? options.port === MODBUS_PORT
+        ? here
+        : `${here}:${options.port}`
+      : endpoint(here, options.port)
+  )
   const unitFlag = options.unitId === 1 ? "" : ` --unit-id ${options.unitId}`
-  const pointsFlags = `${options.port === MODBUS_PORT ? "" : ` --port ${options.port}`}${unitFlag}`
   return [
     `Simulated Modbus TCP device "Demo room", unit ${options.unitId}, on TCP ${hostPort(options.listen, options.port)}, 5 points (0-based addresses; float32 high word first, ABCD):`,
     `  input 0-1     Room temperature       °C, float32, moves towards the setpoint`,
@@ -267,33 +290,92 @@ export const modbusStartBanner = (
     `  discrete 0    Heating                on while the room is below the setpoint, switches every few minutes`,
     `  input 2-3     Heating power          kW, float32, ${HEATING_POWER_KW} while the heating runs`,
     `  input 4-5     Heating energy         kWh, float32, a meter's counter`,
-    ...(everyInterface && lans.length > 0
-      ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
-      : []),
+    ...(containerNetwork
+      ? [
+          "It runs in a container with a network of its own: another machine reaches its published port (docker run -p 502:502) at the address of the machine Docker runs on, not the container's."
+        ]
+      : everyInterface && lans.length > 0
+        ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
+        : []),
     loopback
       ? "Find and read it from this machine (a loopback address is not on the network):"
       : "Find and read it from another machine on this network:",
     `  npx ot-gateway discover modbus ${at}${options.unitId === 1 ? "" : ` --unit-ids ${options.unitId}`}`,
     `  npx ot-gateway probe ${at} 0 --table input${unitFlag}     (the room temperature)`,
     `Its points list, to import into a gateway's config (Modbus has no names on the wire):`,
-    `  npx ot-gateway simulate modbus --points-list ${here}${pointsFlags} > points.csv`,
+    `  npx ot-gateway simulate modbus --points-list ${at}${unitFlag} --output points.csv`,
     `Writes are printed here. Stop with Ctrl+C.`
   ]
 }
 
-/** The port to suggest when `port` is taken or not allowed. */
-export const otherModbusPort = (port: number) =>
-  port === UNPRIVILEGED_PORT ? UNPRIVILEGED_PORT + 1 : UNPRIVILEGED_PORT
+/**
+ * Whether this process runs in a container with a network of its own. Docker marks a container with `/.dockerenv`
+ * (Podman with `/run/.containerenv`); with `--network host`, as the ot-gateway wrapper runs it, the container takes
+ * the host's name, otherwise its hostname is the container's short id, twelve hex digits. A container given its own
+ * `--hostname` is taken for host networking: the banner then lists the addresses it sees, as outside a container.
+ */
+export const isContainerNetwork = (inContainer: boolean, name: string) => inContainer && /^[0-9a-f]{12}$/.test(name)
 
-/** Why the device could not listen, in words that say what to do. */
-export const listenFailure = (options: SimulateModbusOptions, error: SocketServer.SocketServerError): string => {
+/** `isContainerNetwork` for this process. */
+export const containerNetwork = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const marked = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false))
+  const inContainer = (yield* marked("/.dockerenv")) || (yield* marked("/run/.containerenv"))
+  return isContainerNetwork(inContainer, hostname())
+})
+
+/** Where `--points-list` says the device is: its host and port, or why that cannot be. */
+export type PointsListTarget =
+  | { readonly _tag: "Target"; readonly host: string; readonly port: number }
+  | { readonly _tag: "Invalid"; readonly message: string }
+  | { readonly _tag: "Conflict"; readonly message: string }
+
+/**
+ * The device `--points-list <host[:port]>` names: a port with the address wins over the default, and one that
+ * differs from an explicit `--port` is a usage mistake. A file name is refused: the list goes to `--output`.
+ */
+export const pointsListTarget = (text: string, portFlag: number | undefined): PointsListTarget => {
+  const trimmed = text.trim()
+  const parsed = /\.(csv|json|txt)$/i.test(trimmed) || trimmed.includes(",") ? undefined : parseEndpoint(trimmed)
+  if (parsed === undefined) {
+    return {
+      _tag: "Invalid",
+      message: `--points-list takes the device's address (192.168.1.20 or 192.168.1.20:1502), not ${text}; the file is --output: --points-list 192.168.1.20 --output points.csv`
+    }
+  }
+  const explicitPort = /\]:\d+$/.test(trimmed) || (!trimmed.startsWith("[") && trimmed.split(":").length === 2)
+  if (explicitPort && portFlag !== undefined && portFlag !== parsed.port) {
+    return {
+      _tag: "Conflict",
+      message: `--points-list ${trimmed} names port ${parsed.port}, --port ${portFlag}: give the port once`
+    }
+  }
+  return { _tag: "Target", host: parsed.host, port: explicitPort ? parsed.port : (portFlag ?? MODBUS_PORT) }
+}
+
+/** The port to suggest when `port` is taken or not allowed: 1502, or 1503 when 1502 was it. */
+export const otherModbusPort = (port: number) => (port === OTHER_PORT ? OTHER_PORT + 1 : OTHER_PORT)
+
+/** Why the device could not listen, in words that say what to do; `platform` is `process.platform`. */
+export const listenFailure = (
+  options: SimulateModbusOptions,
+  error: SocketServer.SocketServerError,
+  platform: string = process.platform
+): string => {
   const errno: unknown = Reflect.get(Object(error.reason.cause), "code")
   const other = otherModbusPort(options.port)
+  const elsewhere = `--port ${other} (then probe <this machine>:${other}, discover modbus <this machine>:${other})`
   if (errno === "EADDRINUSE") {
-    return `TCP port ${options.port} is in use, probably by another simulator, a Modbus tool or the demo on this machine: stop it, or run on another port with --port ${other} (then probe <this machine>:${other}, discover modbus <this machine>:${other})`
+    const holder =
+      options.port === 5020
+        ? "the demo's simulated meter, another simulator or a Modbus tool"
+        : "another simulator or a Modbus tool"
+    return `TCP port ${options.port} is in use, probably by ${holder} on this machine: stop it, or run on another port with ${elsewhere}`
   }
   if (errno === "EACCES" || errno === "EPERM") {
-    return `not allowed to listen on TCP port ${options.port}: ports below 1024 need root on Linux. Run on another port with --port ${other} (then probe <this machine>:${other}, discover modbus <this machine>:${other}), or in Docker publish the port: docker run --rm -it -p 502:502 ghcr.io/phocal-ai/ot-gateway simulate modbus`
+    return platform === "linux" && options.port < 1024
+      ? `not allowed to listen on TCP port ${options.port}: ports below 1024 need root on Linux. Run on another port with ${elsewhere}, or in Docker publish the port: docker run --rm -it -p 502:502 ghcr.io/phocal-ai/ot-gateway simulate modbus`
+      : `not allowed to listen on TCP port ${options.port} on this machine: run on another port with ${elsewhere}`
   }
   if (errno === "EADDRNOTAVAIL") {
     return `${options.listen} is not an address of this machine: leave out --listen to listen on every interface`
@@ -312,33 +394,33 @@ const nodeListen: Listen = (host, port) => NodeSocketServer.make({ host, port })
 /** Whether `listen` is an IP address this command can bind. */
 export const isListenAddress = (listen: string) => isIP(listen) !== 0
 
-/** Run the simulated room over Modbus TCP until interrupted, or until its server stops (a failure, for Docker). */
+/** How long a client may send nothing before the device lets it go: far above a gateway's 10 s poll. */
+export const IDLE_TIMEOUT = "5 minutes"
+/** Clients at once; more are closed as they connect, so a misbehaving one cannot pile up sockets on a Pi. */
+export const MAX_CONNECTIONS = 32
+
+/** Run the simulated room over Modbus TCP until interrupted. */
 export const simulateModbus = Effect.fn("simulateModbus")(function* (
   options: SimulateModbusOptions,
   listen: Listen = nodeListen,
-  lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
+  place: () => BannerPlace = () => ({ lans: lanInterfaces(networkInterfaces()), containerNetwork: false })
 ) {
   const bank = makeModbusRoomBank()
   const control = makeSimulatorControl()
+  control.idleTimeout = IDLE_TIMEOUT
+  control.maxConnections = MAX_CONNECTIONS
   const room = modbusRoom(bank, control)
   const server = yield* listen(options.listen, options.port).pipe(
     Effect.catchTag("SocketServerError", (error) =>
       Effect.fail(new SimulateError({ message: listenFailure(options, error) }))
     )
   )
-  for (const line of modbusStartBanner(options, lans())) yield* Console.log(line)
+  for (const line of modbusStartBanner(options, place())) yield* Console.log(line)
   yield* runRoom(room).pipe(
-    // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.
     Effect.raceFirst(
-      serveModbus(server, new Map([[options.unitId, bank]]), control).pipe(
-        Effect.catchTag("SocketServerError", (error) =>
-          Effect.fail(
-            new SimulateError({
-              message: `the simulated device stopped answering on TCP ${hostPort(options.listen, options.port)}: ${describeSocketServerError(error)}`
-            })
-          )
-        )
-      )
+      // Once Node's server listens, its `run` never fails (an error on one connection ends that connection only), so
+      // a failure here is a defect, not something to tell the user.
+      Effect.orDie(serveModbus(server, new Map([[options.unitId, bank]]), control))
     )
   )
 })

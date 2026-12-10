@@ -204,6 +204,9 @@ describe("failures of one-shot commands", () => {
     expect(isLongRunning(["check", "x.json"])).toBe(false)
     expect(isLongRunning(["--check", "x.json"])).toBe(false)
     expect(isLongRunning(["discover", "--points-list", "bacnet.csv"])).toBe(false)
+    // simulate runs a device, unless it only prints the device's points list.
+    expect(isLongRunning(["simulate", "modbus"])).toBe(true)
+    expect(isLongRunning(["simulate", "modbus", "--points-list", "192.168.1.20"])).toBe(false)
   })
 })
 

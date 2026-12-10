@@ -65,7 +65,14 @@ import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
-import { isListenAddress, modbusRoomPointsList, simulateModbus } from "./SimulateModbus.ts"
+import {
+  containerNetwork,
+  isListenAddress,
+  modbusRoomPointsList,
+  OTHER_PORT,
+  pointsListTarget,
+  simulateModbus
+} from "./SimulateModbus.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { processesLayer, startBackground, stopBackground } from "./Background.ts"
@@ -3258,9 +3265,10 @@ const simulateModbusCommand = Command.make(
   {
     port: Flag.Int("port").pipe(
       Flag.withDescription(
-        "The TCP port; 502 to be found by discover modbus, 5020 where 502 is not allowed (Linux, not as root)"
+        `The TCP port; ${MODBUS_PORT} (the default) to be found by discover modbus, ${OTHER_PORT} where ${MODBUS_PORT} is not allowed (Linux, not as root) or taken`
       ),
-      Flag.withDefault(MODBUS_PORT)
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     ),
     unitId: Flag.Int("unit-id").pipe(Flag.withDescription("The unit id it answers as, 0 to 255"), Flag.withDefault(1)),
     listen: Flag.String("listen").pipe(
@@ -3269,33 +3277,54 @@ const simulateModbusCommand = Command.make(
     ),
     pointsList: Flag.String("points-list").pipe(
       Flag.withDescription(
-        "Print the points list (CSV) that imports the device at this address, with --port and --unit-id, instead of running it"
+        "Instead of running the device, its points list (CSV) for import, for the device at this address (host or host:port; --unit-id too), on stdout or in --output"
       ),
       Flag.optional,
       Flag.map(Option.getOrUndefined)
-    )
+    ),
+    output: exportOutput("points.csv"),
+    force: exportForce
   },
-  ({ port, unitId, listen, pointsList }) =>
+  ({ port: portFlag, unitId, listen, pointsList, output, force }) =>
     Effect.gen(function* () {
+      const port = portFlag ?? MODBUS_PORT
       if (!Number.isInteger(port) || port < 1 || port > 65_535) {
         return yield* new SimulateError({ message: `--port takes 1 to 65535, not ${port}` })
       }
       if (!Number.isInteger(unitId) || unitId < 0 || unitId > 255) {
         return yield* new SimulateError({ message: `--unit-id takes 0 to 255, not ${unitId}` })
       }
+      if (pointsList === undefined && output !== undefined) {
+        return yield* new SimulateError({
+          message: "--output writes the points list: give the device's address with --points-list <address>"
+        })
+      }
       if (pointsList !== undefined) {
-        const host = pointsList.trim()
-        if (host === "" || /[\s,/]/.test(host) || /\.(csv|json|txt)$/i.test(host)) {
-          return yield* new SimulateError({
-            message: `--points-list takes the device's address (192.168.1.20), not ${pointsList}; the list goes to stdout: --points-list 192.168.1.20 > points.csv`
+        const target = pointsListTarget(pointsList, portFlag)
+        if (target._tag === "Invalid") return yield* new SimulateError({ message: target.message })
+        if (target._tag === "Conflict") {
+          return yield* new UsageMistake({
+            message: target.message,
+            code: "usage",
+            missing: [],
+            hint: "give the port in --points-list (192.168.1.20:1502) or with --port, not both"
           })
         }
-        return yield* Effect.sync(() => process.stdout.write(modbusRoomPointsList(host, port, unitId)))
+        const csv = modbusRoomPointsList(target.host, target.port, unitId)
+        // Written by the command, not by a shell redirect, which on Windows PowerShell is UTF-16 that import cannot read.
+        if (output === undefined) return yield* Effect.sync(() => process.stdout.write(csv))
+        const written = yield* writeExport(output, csv, { force, visibleFolder: yield* visibleFolder })
+        yield* printResult(`✓ the demo room's points list in ${written.path}`)
+        return yield* printResult(`next: ${yield* invocation} import ${shellArgument(written.path)} --dry-run`)
       }
       if (!isListenAddress(listen)) {
         return yield* new SimulateError({ message: `--listen takes an IP address, not ${listen}` })
       }
-      return yield* simulateModbus({ port, unitId, listen })
+      const inContainerNetwork = yield* containerNetwork
+      return yield* simulateModbus({ port, unitId, listen }, undefined, () => ({
+        lans: lanInterfaces(networkInterfaces()),
+        containerNetwork: inContainerNetwork
+      }))
     }).pipe(
       Effect.scoped,
       // Nothing has run yet: one plain line, like a one-shot command's answer, not a log line.
@@ -3310,11 +3339,11 @@ const simulateModbusCommand = Command.make(
   Command.withExamples([
     { command: "ot-gateway simulate modbus", description: "Unit 1 on TCP 502, found by discover modbus on the LAN" },
     {
-      command: "ot-gateway simulate modbus --port 5020",
-      description: "Where 502 is not allowed or taken; probe and discover it at <ip>:5020"
+      command: "ot-gateway simulate modbus --port 1502",
+      description: "Where 502 is not allowed or taken; probe and discover it at <ip>:1502"
     },
     {
-      command: "ot-gateway simulate modbus --points-list 192.168.1.20 > points.csv",
+      command: "ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv",
       description: "Its points list for import, the device at 192.168.1.20"
     }
   ])
@@ -4119,4 +4148,9 @@ export const withFirstRun = (
 const longRunning = new Set(["run", "demo", "simulate"])
 
 /** Whether `argv` (without node and the script) runs until stopped, the forms from before the subcommands too. */
-export const isLongRunning = (argv: ReadonlyArray<string>) => longRunning.has(toCliArgs(argv)[0] ?? "")
+export const isLongRunning = (argv: ReadonlyArray<string>) => {
+  const args = toCliArgs(argv)
+  // `simulate modbus --points-list` prints a points list and ends, as a one-shot command does.
+  const printsList = args.some((arg) => arg === "--points-list" || arg.startsWith("--points-list="))
+  return longRunning.has(args[0] ?? "") && !(args[0] === "simulate" && printsList)
+}
