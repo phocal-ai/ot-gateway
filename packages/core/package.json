@@ -14,6 +14,6 @@
     "contract:write": "node scripts/write-contract.ts"
   },
   "dependencies": {
-    "effect": "4.1.5"
+    "effect": "4.1.7"
   }
 }
