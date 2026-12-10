@@ -63,6 +63,16 @@ export interface Finding {
   readonly hint?: string
   /** One command to run next. */
   readonly next?: string
+  /**
+   * A `network` finding's network as fields, for a script or an agent that scans it (`discover modbus
+   * <address>/<prefix>`): `kind` is `lan`, `link-local` (a direct cable) or `point-to-point` (a VPN, no broadcast).
+   */
+  readonly network?: {
+    readonly address: string
+    readonly prefix: number
+    readonly broadcast?: string
+    readonly kind: string
+  }
 }
 
 export interface DoctorReport {

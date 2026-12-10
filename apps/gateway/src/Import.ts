@@ -254,7 +254,7 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const added = yield* devicesFromText(listText, listPath, replace ? [] : existing).pipe(
     Effect.catchTag("PointsListError", (error) =>
       Effect.fail(
-        /is already in the config$/.test(error.message)
+        error.message.endsWith("is already in the config")
           ? new PointsListError({
               message: `${error.message}. For a list that changed since its import: ${cli} import ${listPath} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device> takes it out`
             })

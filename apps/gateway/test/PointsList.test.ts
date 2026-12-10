@@ -482,28 +482,29 @@ describe("importPointsList", () => {
   )
 })
 
-describe("importPointsList with replace", () => {
-  const list = (register: number) =>
-    ["device,point,unit,host,register,type", `Meter,Active power,kW,10.0.0.1,${register},float32`].join("\n")
+/** A one-device list whose register can be changed, as a list fixed after its import is. */
+const meterList = (register: number) =>
+  ["device,point,unit,host,register,type", `Meter,Active power,kW,10.0.0.1,${register},float32`].join("\n")
 
+describe("importPointsList with replace", () => {
   it.effect("refuses a list imported again and names --replace; with it the device is as the list says now", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
       const configPath = `${directory}/gateway.json`
       yield* fs.writeFileString(configPath, JSON.stringify(initConfig(answers, [])))
-      yield* importPointsList("-", configPath, { dryRun: false, text: list(4100) })
+      yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4100) })
       yield* importPointsList(examplePoints, configPath, { dryRun: false })
 
-      const again = yield* importPointsList("-", configPath, { dryRun: false, text: list(4200) }).pipe(Effect.flip)
+      const again = yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4200) }).pipe(Effect.flip)
       expect(again.message).toContain('device id "meter" is already in the config')
       expect(again.message).toContain("--replace")
 
-      const checked = yield* importPointsList("-", configPath, { dryRun: true, text: list(4200), replace: true })
+      const checked = yield* importPointsList("-", configPath, { dryRun: true, text: meterList(4200), replace: true })
       expect(checked.replaced).toEqual(["meter"])
       expect(yield* fs.readFileString(configPath)).toContain('"address": 4100')
 
-      const result = yield* importPointsList("-", configPath, { dryRun: false, text: list(4200), replace: true })
+      const result = yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4200), replace: true })
       expect(result.replaced).toEqual(["meter"])
       expect(result.decoded.map((device) => device.id)).toEqual(["meter"])
       // In its old place, the other devices untouched.
@@ -525,7 +526,7 @@ describe("importPointsList with replace", () => {
       const directory = yield* fs.makeTempDirectoryScoped()
       const configPath = `${directory}/gateway.json`
       yield* fs.writeFileString(configPath, JSON.stringify(initConfig(answers, [])))
-      const result = yield* importPointsList("-", configPath, { dryRun: false, text: list(4100), replace: true })
+      const result = yield* importPointsList("-", configPath, { dryRun: false, text: meterList(4100), replace: true })
       expect(result.replaced).toEqual([])
       expect(result.config?.devices.map((device) => device.id)).toEqual(["meter"])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))

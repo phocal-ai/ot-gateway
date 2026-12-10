@@ -66,7 +66,18 @@ describe("rollup and stepFor", () => {
       ])
     ).toEqual([
       { device: "d", point: "p", minute: 0, min: 1, max: 3, sum: 4, count: 2, first: 0, last: 59_999, close: 3 },
-      { device: "d", point: "p", minute: 60_000, min: 5, max: 5, sum: 5, count: 1, first: 60_000, last: 60_000, close: 5 },
+      {
+        device: "d",
+        point: "p",
+        minute: 60_000,
+        min: 5,
+        max: 5,
+        sum: 5,
+        count: 1,
+        first: 60_000,
+        last: 60_000,
+        close: 5
+      },
       { device: "d", point: "q", minute: 0, min: 7, max: 7, sum: 7, count: 1, first: 0, last: 0, close: 7 }
     ])
   })
@@ -569,6 +580,10 @@ describe("tracing", () => {
   })
 })
 
+/** Each bucket's start and the value of its last read. */
+const closes = (series: { readonly buckets: ReadonlyArray<HistoryBucket> }) =>
+  series.buckets.map((bucket) => [bucket.t, bucket.close])
+
 /** Each bucket's start and the times of its first and last read. */
 const times = (series: { readonly buckets: ReadonlyArray<HistoryBucket> }) =>
   series.buckets.map(({ t, first, last }) => ({ t, first, last }))
@@ -629,8 +644,6 @@ describe("buckets on whole multiples of their width", () => {
       history.sink.record("m", "p", 21, 70_000)
       history.sink.record("m", "p", 23, 80_000)
       history.sink.record("m", "p", 23, 130_000)
-      const closes = (series: { readonly buckets: ReadonlyArray<{ readonly t: number; readonly close?: number }> }) =>
-        series.buckets.map((bucket) => [bucket.t, bucket.close])
       const query = { device: "m", point: "p", from: 0, to: 180_000, buckets: 3 }
       const expected = [
         [0, 21],

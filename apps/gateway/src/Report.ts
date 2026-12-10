@@ -754,7 +754,8 @@ export const draftReport = Effect.fn("draftReport")(function* (options: DraftOpt
   // A comment goes to an issue that is still open; a closed one was fixed or declined, which the list says.
   const open = existing.find((issue) => issue.state === "open")
   return {
-    path: options.output,
+    // Absolute: an MCP server's folder is not the agent's, so a relative name would point nowhere for it.
+    path: resolve(options.output),
     title,
     text,
     fingerprint,

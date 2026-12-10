@@ -1465,7 +1465,10 @@ const importCommand = Command.make(
     { command: "ot-gateway import points.csv", description: "Add them to ot-gateway.json" },
     { command: "ot-gateway import points.csv site-1/ot-gateway.json", description: "Add them to another config" },
     { command: "ot-gateway import points.csv --dry-run", description: "Only check and print them" },
-    { command: "ot-gateway import points.csv --replace", description: "A changed list again: its devices replace theirs" },
+    {
+      command: "ot-gateway import points.csv --replace",
+      description: "A changed list again: its devices replace theirs"
+    },
     { command: "ot-gateway import points.json --dry-run --json", description: "The same for a JSON list, for agents" }
   ])
 )
@@ -3777,8 +3780,7 @@ const upOrRestart = (recreate: boolean) =>
         const wait = { wait: !noWait, timeout: Duration.seconds(timeout) }
         // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
         // --force keeps asking for the container, as it does for up.
-        const background =
-          recreate && !force && (context.platform === "darwin" || (yield* backgroundRuns(config)))
+        const background = recreate && !force && (context.platform === "darwin" || (yield* backgroundRuns(config)))
         const report = background
           ? yield* restartBackground(config, { ...context, ...wait })
           : yield* up(config, { ...context, recreate, force, ...wait })
@@ -3804,9 +3806,7 @@ const restartCommand = upOrRestart(true).pipe(
   Command.withDescription(
     "Restart the gateway of this folder so it reads the config and ot-gateway.env again, and wait until every point has a value: its container is recreated under Docker Compose; the gateway that start runs in the background (the way on macOS) is stopped and started"
   ),
-  Command.withExamples([
-    { command: "ot-gateway restart", description: "After editing ot-gateway.env or the config" }
-  ])
+  Command.withExamples([{ command: "ot-gateway restart", description: "After editing ot-gateway.env or the config" }])
 )
 
 const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag }, ({ config, json }) =>

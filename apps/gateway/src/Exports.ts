@@ -25,6 +25,7 @@ import {
   publishOf
 } from "@ot-gateway/core"
 import type { FleetGateway } from "./Fleet.ts"
+import { publishModesOf } from "./PointCatalog.ts"
 import type { ExportRow } from "./PointsExport.ts"
 
 /** A list as the exports write it: its columns in order, and its rows with the columns they have a value in. */
@@ -85,7 +86,10 @@ export const exportDevices = (config: Pick<GatewayConfig, "site" | "building" | 
       protocol: device.protocol,
       ...whereColumns(device),
       interval_s: seconds(device.pollIntervalMs),
-      publish: (device.publish ?? { mode: "sample" }).mode,
+      // What its points go out with (a point's own mode before the device's): one mode, or each, as `aggregate/change`.
+      publish: publishModesOf(device)
+        .map((publish) => publish.mode)
+        .join("/"),
       points: device.points.length,
       writable: device.points.filter((point) => point.writable).length,
       topics: pointTopic({ site: config.site, building: config.building, device: device.id, point: "+" })

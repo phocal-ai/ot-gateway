@@ -9,6 +9,7 @@ import {
   type BacnetPoint,
   covPointIds,
   type Device,
+  everyRead,
   deviceReadIntervalMs,
   type GatewayConfig,
   type ModbusPoint,
@@ -24,6 +25,22 @@ export const durationLabel = (ms: number) => {
   if (ms < 60_000) return `${Number((ms / 1000).toFixed(1))} s`
   if (ms < 3_600_000) return `${Number((ms / 60_000).toFixed(1))} min`
   return `${Number((ms / 3_600_000).toFixed(1))} h`
+}
+
+/**
+ * The publish modes a device's points go out with (`publishOf`), each once, in the order they first appear. One
+ * entry when all points agree; the device's own mode for one without points.
+ */
+export const publishModesOf = (device: {
+  readonly publish?: Publish | undefined
+  readonly points: ReadonlyArray<{ readonly publish?: Publish; readonly deadband?: number }>
+}): ReadonlyArray<Publish> => {
+  const seen = new Map<string, Publish>()
+  for (const point of device.points) {
+    const publish = publishOf(device.publish, point)
+    if (!seen.has(publish.mode)) seen.set(publish.mode, publish)
+  }
+  return seen.size === 0 ? [device.publish ?? everyRead] : [...seen.values()]
 }
 
 /**

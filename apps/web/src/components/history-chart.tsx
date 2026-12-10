@@ -256,7 +256,12 @@ export const HistoryChart = ({
                   strokeWidth={2}
                 />
                 {run.length === 1 && !holds ? (
-                  <circle cx={x(run[0]?.t ?? 0)} cy={y(run[0] === undefined ? 0 : value(run[0]))} fill="var(--series-1)" r={3} />
+                  <circle
+                    cx={x(run[0]?.t ?? 0)}
+                    cy={y(run[0] === undefined ? 0 : value(run[0]))}
+                    fill="var(--series-1)"
+                    r={3}
+                  />
                 ) : null}
               </g>
             )

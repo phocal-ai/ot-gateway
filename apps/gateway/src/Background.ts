@@ -23,11 +23,10 @@ import { type GatewayConfig, monotonicMillis } from "@ot-gateway/core"
 import { Console, Context, Duration, Effect, FileSystem, Layer, Option, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { basename, dirname, join, resolve } from "node:path"
-import { DeployFailed, deployPaths, type FetchSnapshot, liveSnapshot, waitForValues } from "./Deploy.ts"
+import { DeployFailed, deployPaths, type FetchSnapshot, liveSnapshot, valuesFlowLine, waitForValues } from "./Deploy.ts"
 import { gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
-import { plural } from "./Words.ts"
 
 /** The file next to the folder's ot-gateway.json that names its background gateway's process. */
 export const PID_FILE = ".ot-gateway.pid"
@@ -334,9 +333,7 @@ export const startBackground = Effect.fn("startBackground")(function* (target: s
           )
         )
       )
-      yield* Console.log(
-        `✓ values flow: ${plural(values.points, "point")} with a value after ${Math.round(values.ms / 1000)} s`
-      )
+      yield* Console.log(valuesFlowLine(values))
       return report({ points: values.points, ms: values.ms })
     })
   )
@@ -415,10 +412,7 @@ export interface RestartReport extends Omit<StartReport, "action"> {
  * The config is checked first: a config that does not load leaves the running gateway alone. None running: it
  * is started, as `restart` under Compose starts a stopped one.
  */
-export const restartBackground = Effect.fn("restartBackground")(function* (
-  target: string,
-  options: BackgroundOptions
-) {
+export const restartBackground = Effect.fn("restartBackground")(function* (target: string, options: BackgroundOptions) {
   const paths = yield* deployPaths(target)
   yield* loadConfig(paths.config)
   const stopped = yield* stopBackground(target, options)

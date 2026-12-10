@@ -314,6 +314,12 @@ type Observation =
       readonly devices: number
     }
 
+/** The line after the wait: how many points have a value, or that the gateway runs with no device to read yet. */
+export const valuesFlowLine = (values: { readonly points: number; readonly ms: number }) =>
+  values.points === 0
+    ? "✓ the gateway runs; its config has no points yet, so there are no values to wait for: add devices on the status page (Settings), or with discover or import"
+    : `✓ values flow: ${plural(values.points, "point")} with a value after ${Math.round(values.ms / 1000)} s`
+
 /** What one status answer says: values flow, or what is missing. */
 export const observe = (
   snapshot: GatewaySnapshot,
@@ -554,9 +560,7 @@ const valuesFor = Effect.fn("valuesFor")(function* (
     cli: options.cli,
     logs: logsCommand(paths, options)
   })
-  yield* Console.log(
-    `✓ values flow: ${plural(values.points, "point")} with a value after ${Math.round(values.ms / 1000)} s`
-  )
+  yield* Console.log(valuesFlowLine(values))
   return values
 })
 

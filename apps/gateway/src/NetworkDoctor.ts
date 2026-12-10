@@ -241,7 +241,8 @@ export const runNetworkDoctor = Effect.fn("runNetworkDoctor")(function* (
       check: "network",
       status: "ok",
       subject: lan.name,
-      message: lanMessage(lan) + (count === undefined ? "" : `; ${answeredText(count)}`)
+      message: lanMessage(lan) + (count === undefined ? "" : `; ${answeredText(count)}`),
+      network: { address: lan.address, prefix: lan.prefix, broadcast: lan.broadcast, kind: lan.kind }
     })
   }
   for (const link of links) {
@@ -249,7 +250,8 @@ export const runNetworkDoctor = Effect.fn("runNetworkDoctor")(function* (
       check: "network",
       status: "ok",
       subject: link.name,
-      message: `${link.address}/32, point-to-point (a VPN): reaches addresses, carries no broadcast: devices there are found with discover --address`
+      message: `${link.address}/32, point-to-point (a VPN): reaches addresses, carries no broadcast: devices there are found with discover --address`,
+      network: { address: link.address, prefix: 32, kind: "point-to-point" }
     })
   }
   if (asked !== undefined && Result.isFailure(asked)) findings.push(asked.failure)
