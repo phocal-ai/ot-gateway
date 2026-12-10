@@ -29,7 +29,8 @@
  *   ot-gateway logs [config]        the running gateway's recent log lines: warnings and errors, and info
  *   ot-gateway read [device[/point]] [config]  read every configured point (or the ones named) once, without a running gateway
  *   ot-gateway probe <host[:port]> <register>  read Modbus registers once and show every type and byte order they read as
- *   ot-gateway simulate bacnet      a simulated BACnet/IP device with three objects on the LAN, to try against
+ *   ot-gateway simulate bacnet      a simulated BACnet/IP device (a room, five objects) on the LAN, to try against
+ *   ot-gateway simulate modbus      the same room as a Modbus TCP device (--points-list <ip>: its points list)
  *   ot-gateway mcp                  these commands as MCP tools over stdio, for agents without a shell (McpTools.ts)
  *
  * A config is a positional argument after the others, as `ot-gateway.json` in this folder when left out. `publish`
@@ -64,6 +65,7 @@ import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
+import { isListenAddress, modbusRoomPointsList, simulateModbus } from "./SimulateModbus.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { processesLayer, startBackground, stopBackground } from "./Background.ts"
@@ -3251,6 +3253,73 @@ const simulateBacnetCommand = Command.make(
   ])
 )
 
+const simulateModbusCommand = Command.make(
+  "modbus",
+  {
+    port: Flag.Int("port").pipe(
+      Flag.withDescription(
+        "The TCP port; 502 to be found by discover modbus, 5020 where 502 is not allowed (Linux, not as root)"
+      ),
+      Flag.withDefault(MODBUS_PORT)
+    ),
+    unitId: Flag.Int("unit-id").pipe(Flag.withDescription("The unit id it answers as, 0 to 255"), Flag.withDefault(1)),
+    listen: Flag.String("listen").pipe(
+      Flag.withDescription("The IP address to listen on: 0.0.0.0, every IPv4 interface"),
+      Flag.withDefault("0.0.0.0")
+    ),
+    pointsList: Flag.String("points-list").pipe(
+      Flag.withDescription(
+        "Print the points list (CSV) that imports the device at this address, with --port and --unit-id, instead of running it"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    )
+  },
+  ({ port, unitId, listen, pointsList }) =>
+    Effect.gen(function* () {
+      if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+        return yield* new SimulateError({ message: `--port takes 1 to 65535, not ${port}` })
+      }
+      if (!Number.isInteger(unitId) || unitId < 0 || unitId > 255) {
+        return yield* new SimulateError({ message: `--unit-id takes 0 to 255, not ${unitId}` })
+      }
+      if (pointsList !== undefined) {
+        const host = pointsList.trim()
+        if (host === "" || /[\s,/]/.test(host) || /\.(csv|json|txt)$/i.test(host)) {
+          return yield* new SimulateError({
+            message: `--points-list takes the device's address (192.168.1.20), not ${pointsList}; the list goes to stdout: --points-list 192.168.1.20 > points.csv`
+          })
+        }
+        return yield* Effect.sync(() => process.stdout.write(modbusRoomPointsList(host, port, unitId)))
+      }
+      if (!isListenAddress(listen)) {
+        return yield* new SimulateError({ message: `--listen takes an IP address, not ${listen}` })
+      }
+      return yield* simulateModbus({ port, unitId, listen })
+    }).pipe(
+      Effect.scoped,
+      // Nothing has run yet: one plain line, like a one-shot command's answer, not a log line.
+      Effect.catchTag("SimulateError", (error) =>
+        Console.error(failureLine(error.message)).pipe(Effect.andThen(Effect.sync(() => (process.exitCode = 1))))
+      )
+    )
+).pipe(
+  Command.withDescription(
+    "A simulated Modbus TCP device on this machine's network: the same room as simulate bacnet (temperature, writable setpoint, heating, power, energy) at fixed registers, to find, read and write from another machine"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway simulate modbus", description: "Unit 1 on TCP 502, found by discover modbus on the LAN" },
+    {
+      command: "ot-gateway simulate modbus --port 5020",
+      description: "Where 502 is not allowed or taken; probe and discover it at <ip>:5020"
+    },
+    {
+      command: "ot-gateway simulate modbus --points-list 192.168.1.20 > points.csv",
+      description: "Its points list for import, the device at 192.168.1.20"
+    }
+  ])
+)
+
 const doctorNetworkCommand = Command.make(
   "network",
   {
@@ -3784,7 +3853,7 @@ const upgradeCommand = Command.make(
 
 const simulate = Command.make("simulate").pipe(
   Command.withDescription("Simulated devices on the network, to try the gateway against without a building"),
-  Command.withSubcommands([simulateBacnetCommand])
+  Command.withSubcommands([simulateBacnetCommand, simulateModbusCommand])
 )
 
 /** The top of `--help`: what it is, then the short way through for agents, which read help first. */

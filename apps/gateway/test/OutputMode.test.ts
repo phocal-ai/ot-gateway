@@ -31,7 +31,7 @@ describe("the output rule across commands", () => {
       .filter((command) => !command.flags.has("json"))
       .map((command) => command.words)
     // A new command takes --json, or joins this list on purpose.
-    expect(withoutJson.toSorted()).toEqual(["demo", "mcp", "run", "simulate bacnet"])
+    expect(withoutJson.toSorted()).toEqual(["demo", "mcp", "run", "simulate bacnet", "simulate modbus"])
   })
 
   it("gives --all only to commands that also take --json, since a pipe and --json always get every row", () => {
