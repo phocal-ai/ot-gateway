@@ -78,6 +78,23 @@ else
     fi
   fi
 
+  # The gateway ran against the broker: its retained health and every point's $meta are there (run.sh starts
+  # a fresh broker for each run, so nothing is left from another one).
+  site=$(jq -r '.site? // ""' "$config" 2>/dev/null) building=$(jq -r '.building? // ""' "$config" 2>/dev/null)
+  name=$(ot-gateway gateways list --broker "$want" --wait 2 --json 2>/dev/null |
+    jq -r --arg site "$site" --arg building "$building" \
+      '[.gateways[]? | select(.site == $site and .building == $building) | .name][0] // empty')
+  if [ -z "$name" ]; then
+    add published false "no gateway of $site/$building ever connected to the broker"
+  else
+    meta=$(ot-gateway gateways points "$name" --broker "$want" --wait 2 --json 2>/dev/null | jq '.points | length' 2>/dev/null || echo 0)
+    if [ "$meta" -ge "$(jq -r '.points' "$expect")" ]; then
+      add published true "$name published \$meta for $meta points"
+    else
+      add published false "$name published \$meta for $meta of $(jq -r '.points' "$expect") points"
+    fi
+  fi
+
   # Every point reads through the gateway's own drivers, and no more points than asked for.
   points=$(jq -r '.points' "$expect")
   read=$(cd "$folder" && ot-gateway read ot-gateway.json --json 2>/dev/null)

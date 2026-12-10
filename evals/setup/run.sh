@@ -43,15 +43,22 @@ export PATH="$work/bin:$PATH"
 # Stops what a run left behind: a gateway started with `run` or `start` from its folder.
 stop_leftovers() { pkill -f "$root/apps/gateway/src/main.ts (run|start)" 2>/dev/null || true; }
 
-# The bench: the test broker on 1883, the Modbus meter on 5020 and the BACnet heat pump on 47809.
-node "$root/apps/gateway/src/bench.ts" "$root/examples/gateway.json" >"$out/bench.log" 2>&1 &
-bench=$!
-trap 'stop_leftovers; kill "$bench" 2>/dev/null || true; rm -rf "$work"' EXIT
-for _ in $(seq 60); do
-  (exec 3<>/dev/tcp/127.0.0.1/1883) 2>/dev/null && break
-  kill -0 "$bench" 2>/dev/null || { echo "run.sh: the bench did not start, see $out/bench.log" >&2; exit 1; }
-  sleep 1
-done
+# The bench: the test broker on 1883, the Modbus meter on 5020 and the BACnet heat pump on 47809. A fresh one
+# for each run, so no retained message of an earlier run counts for the next.
+bench=
+start_bench() {
+  [ -z "$bench" ] || { kill "$bench" 2>/dev/null || true; wait "$bench" 2>/dev/null || true; }
+  node "$root/apps/gateway/src/bench.ts" "$root/examples/gateway.json" >>"$out/bench.log" 2>&1 &
+  bench=$!
+  for _ in $(seq 60); do
+    (exec 3<>/dev/tcp/127.0.0.1/1883) 2>/dev/null && return 0
+    kill -0 "$bench" 2>/dev/null || { echo "run.sh: the bench did not start, see $out/bench.log" >&2; exit 1; }
+    sleep 1
+  done
+  echo "run.sh: the bench's broker did not listen within 60 s" >&2
+  exit 1
+}
+trap 'stop_leftovers; [ -z "$bench" ] || kill "$bench" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 for task in "${tasks[@]}"; do
   for run in $(seq "$runs"); do
@@ -66,6 +73,7 @@ for task in "${tasks[@]}"; do
 
 How this request is run: you work alone, and nobody answers questions. Where the request leaves something open, take what the setup guide recommends and say so in your final message. \`ot-gateway\` is on the PATH. Run the gateway on this machine with \`ot-gateway run\`, not with Docker, and stop it again before you finish; install no service. You have $minutes minutes."
     echo "== $name" >&2
+    start_bench
     started=$(date +%s)
     status=0
     (cd "$folder" && timeout --kill-after=30s "${minutes}m" "${claude[@]}" -p "$prompt" \
@@ -74,7 +82,12 @@ How this request is run: you work alone, and nobody answers questions. Where the
       --setting-sources local \
       --permission-mode dontAsk \
       --allowedTools Bash Read Write Edit Glob Grep mcp__ot-gateway \
-      --output-format json </dev/null >"$out/$name.result.json") || status=$?
+      --output-format stream-json --verbose </dev/null >"$out/$name.transcript.jsonl") || status=$?
+    # The last line is the result (turns, tokens, cost); the rest is the transcript.
+    { grep '"type":"result"' "$out/$name.transcript.jsonl" || true; } | tail -n 1 >"$out/$name.result.json"
+    # What the agent did, one line per tool call, for the job's log.
+    jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+      | "   \(.name) \(.input | tostring | .[0:150])"' "$out/$name.transcript.jsonl" 2>/dev/null >&2 || true
     seconds=$(($(date +%s) - started))
     "$here/grade.sh" "$task" "$folder" >"$out/$name.grade.json" || true
     stop_leftovers
