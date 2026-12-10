@@ -1,17 +1,23 @@
 /**
  * `ot-gateway simulate bacnet`: one simulated BACnet/IP device on the LAN, to try discovery, reads and writes from
- * another machine (a gateway on a laptop, the device on a Pi) without a building. It is a room with three objects:
+ * another machine (a gateway on a laptop, the device on a Pi) without a building. It is a room with five objects:
  *
  * - `analog-input 1` "Room temperature" (°C, read-only), which the heating moves towards the setpoint
  * - `analog-value 1` "Temperature setpoint" (°C, writable), 21 °C to start with
  * - `binary-input 1` "Heating" (read-only), on while the room is more than `HYSTERESIS` below the setpoint
+ * - `analog-input 2` "Heating power" (kW, read-only), `HEATING_POWER_KW` while the heating runs, else 0
+ * - `analog-input 3` "Heating energy" (kWh, read-only), a meter's counter of what the heating used
  *
- * so a written setpoint shows within seconds: the heating switches and the temperature follows. It answers Who-Is,
+ * so a written setpoint shows within seconds: the heating switches and the temperature follows. Left alone, the
+ * heating switches on and off every few minutes around the setpoint, an event sent by change of value, and the
+ * setpoint itself moves through 21, 22 and 20 °C in turn every 7 minutes (`SETPOINT_PROGRAM`), another one. Power and
+ * energy are there to try what a meter's points want: the power as a minute's average, the counter as its reading
+ * once a minute. It answers Who-Is,
  * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
  * every interface by default, so a broadcast Who-Is reaches it (on Linux a socket bound to one address does not
  * receive broadcasts). Unlike the bench's devices it is meant for the LAN, and it prints each write it takes.
  */
-import { lanInterfaces } from "./Init.ts"
+import { type LanKind, lanInterfaces } from "./Networks.ts"
 import { makeSimulatedDevice, ObjectType, PropertyId, serveSimulatedDevice, setPresentValue } from "@ot-gateway/bacnet"
 import type { SimulatedDevice } from "@ot-gateway/bacnet"
 import { describeDatagramSocketError, monotonicMillis, type Network } from "@ot-gateway/core"
@@ -27,16 +33,46 @@ export interface RoomState {
   readonly heating: boolean
 }
 
-/** How far below the setpoint the heating switches on, and above it off, in K. */
-export const HYSTERESIS = 0.3
-/** How fast the heating warms the room, in K per second: a written setpoint 3 K up shows in about a minute. */
-export const HEATING_RATE = 0.05
-/** How fast the room cools with the heating off, in K per second, down to `COLDEST`. */
-export const COOLING_RATE = 0.02
+/**
+ * How far below the setpoint the heating switches on, and above it off, in K. With the rates below, the heating
+ * runs for about 100 s and rests for about 200 s: it switches every few minutes, as a thermostat does, so a change of
+ * value shows on the broker between the measurements sent once a minute.
+ */
+export const HYSTERESIS = 0.5
+/** How fast the heating warms the room, in K per second: 0.6 K a minute. */
+export const HEATING_RATE = 0.01
+/** How fast the room cools with the heating off, in K per second, down to `COLDEST`: 0.3 K a minute. */
+export const COOLING_RATE = 0.005
 /** Where the room stops cooling, in °C: the heating is off, not the building. */
 export const COLDEST = 12
 /** Where it stops warming, in °C, whatever the setpoint. */
 export const WARMEST = 35
+
+/** What the heating draws while it runs, in kW. */
+export const HEATING_POWER_KW = 2
+/** Where the heating's energy counter starts, in kWh: a meter that has run for a while. */
+export const START_ENERGY_KWH = 1250
+
+/** The heating's energy counter `seconds` later, in kWh. */
+export const stepEnergy = (energyKWh: number, heating: boolean, seconds: number): number =>
+  heating ? energyKWh + (HEATING_POWER_KW * seconds) / 3600 : energyKWh
+
+/**
+ * The setpoints the room moves through on its own, one after another, as a building's schedule or an occupant would:
+ * every `SETPOINT_PERIOD_MS` the next one, so a change of value on the setpoint shows too. A written setpoint holds for
+ * `WRITTEN_HOLD_MS` before the schedule moves on, long enough to watch the room follow it.
+ */
+export const SETPOINT_PROGRAM = [21, 22, 20] as const
+/** How long a setpoint holds before the schedule moves to the next one: 7 minutes. */
+export const SETPOINT_PERIOD_MS = 7 * 60_000
+/** How long a written setpoint holds before the schedule takes over again: 15 minutes. */
+export const WRITTEN_HOLD_MS = 15 * 60_000
+
+/** The setpoint after `current` in `SETPOINT_PROGRAM`; from one it does not hold (a written 24 °C), its first. */
+export const nextScheduledSetpoint = (current: number): number => {
+  const at = SETPOINT_PROGRAM.findIndex((setpoint) => setpoint === current)
+  return SETPOINT_PROGRAM[(at + 1) % SETPOINT_PROGRAM.length] ?? START_SETPOINT
+}
 
 /** Where the room starts: a little below the setpoint, so the heating is on and the temperature climbs. */
 export const START: RoomState = { temperature: 19.5, heating: true }
@@ -52,18 +88,23 @@ export const stepRoom = (state: RoomState, setpoint: number, seconds: number): R
   const moved = heating
     ? Math.min(WARMEST, state.temperature + HEATING_RATE * seconds)
     : Math.max(COLDEST, state.temperature - COOLING_RATE * seconds)
-  return { temperature: Math.round(moved * 100) / 100, heating }
+  // To the mK, not the shown hundredth: rounding each 1 s step to 0.01 K would turn 0.005 K into 0.01 K.
+  return { temperature: Math.round(moved * 1000) / 1000, heating }
 }
 
 /** The three objects, as `discover` finds them. */
 export const ROOM_OBJECTS = {
   temperature: { objectType: "analog-input", instance: 1, name: "Room temperature" },
   setpoint: { objectType: "analog-value", instance: 1, name: "Temperature setpoint" },
-  heating: { objectType: "binary-input", instance: 1, name: "Heating" }
+  heating: { objectType: "binary-input", instance: 1, name: "Heating" },
+  power: { objectType: "analog-input", instance: 2, name: "Heating power" },
+  energy: { objectType: "analog-input", instance: 3, name: "Heating energy" }
 } as const
 
-/** BACnetEngineeringUnits degrees-Celsius. */
+/** BACnetEngineeringUnits degrees-Celsius, kilowatts and kilowatt-hours. */
 const DEGREES_CELSIUS = 62
+const KILOWATTS = 48
+const KILOWATT_HOURS = 19
 
 /** The simulated room device, at `START`. */
 export const makeRoomDevice = (instance: number): SimulatedDevice =>
@@ -77,7 +118,13 @@ export const makeRoomDevice = (instance: number): SimulatedDevice =>
         units: DEGREES_CELSIUS
       },
       { ...ROOM_OBJECTS.setpoint, presentValue: { type: "real", value: START_SETPOINT }, units: DEGREES_CELSIUS },
-      { ...ROOM_OBJECTS.heating, presentValue: { type: "enumerated", value: START.heating ? 1 : 0 } }
+      { ...ROOM_OBJECTS.heating, presentValue: { type: "enumerated", value: START.heating ? 1 : 0 } },
+      {
+        ...ROOM_OBJECTS.power,
+        presentValue: { type: "real", value: START.heating ? HEATING_POWER_KW : 0 },
+        units: KILOWATTS
+      },
+      { ...ROOM_OBJECTS.energy, presentValue: { type: "real", value: START_ENERGY_KWH }, units: KILOWATT_HOURS }
     ]
   })
 
@@ -88,10 +135,15 @@ export const roomSetpoint = (device: SimulatedDevice): number => {
   return value?.type === "real" ? value.value : START_SETPOINT
 }
 
-/** Put `state` into the device's temperature and heating objects (subscribers hear of each change). */
-export const showRoom = (device: SimulatedDevice, state: RoomState) => {
-  setPresentValue(device, ROOM_OBJECTS.temperature, { type: "real", value: state.temperature })
+/**
+ * Put `state` and the energy counter into the device's objects (subscribers hear of each change), the counter to the
+ * Wh, as a meter's register shows it.
+ */
+export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: number) => {
+  setPresentValue(device, ROOM_OBJECTS.temperature, { type: "real", value: Math.round(state.temperature * 100) / 100 })
   setPresentValue(device, ROOM_OBJECTS.heating, { type: "enumerated", value: state.heating ? 1 : 0 })
+  setPresentValue(device, ROOM_OBJECTS.power, { type: "real", value: state.heating ? HEATING_POWER_KW : 0 })
+  setPresentValue(device, ROOM_OBJECTS.energy, { type: "real", value: Math.round(energyKWh * 1000) / 1000 })
 }
 
 /** A line for each write the device took since the last call, which it then forgets (it runs for days). */
@@ -120,28 +172,41 @@ export interface SimulateOptions {
   readonly port: number
 }
 
-/** What the device prints on start: what it is, where, and how to find it from another machine. */
-export const startBanner = (
-  options: SimulateOptions,
-  lans: ReadonlyArray<{ readonly name: string; readonly address: string }>
-): ReadonlyArray<string> => {
+/** A network of this machine as the banner names it. */
+export interface BannerNetwork {
+  readonly name: string
+  readonly address: string
+  readonly kind?: LanKind
+}
+
+/** A network as a line of the banner: a link-local one named for what it is, a cable with no DHCP server on it. */
+const networkLine = (lan: BannerNetwork) =>
+  `  ${lan.address} (${lan.name}${lan.kind === "link-local" ? ", a direct cable: no DHCP" : ""})`
+
+/**
+ * What the device prints on start: what it is, where (this machine's networks, wired first, as `lanInterfaces` orders
+ * them), and how to find it from another machine.
+ */
+export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<BannerNetwork>): ReadonlyArray<string> => {
   const portSuffix = options.port === 47_808 ? "" : `:${options.port}`
   const [first] = lans
   const everyInterface = options.listen === "0.0.0.0"
   const here = everyInterface ? first?.address : options.listen
   const loopback = options.listen.startsWith("127.")
   return [
-    `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 3 objects:`,
+    `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
     `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
-    `  analog-value 1   Temperature setpoint   °C, writable, ${START_SETPOINT} to start with`,
-    `  binary-input 1   Heating                on while the room is below the setpoint`,
+    `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
+    `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
+    `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
+    `  analog-input 3   Heating energy         kWh, a meter's counter`,
     ...(everyInterface && lans.length > 0
-      ? [`This machine on the LAN: ${lans.map((lan) => `${lan.address} (${lan.name})`).join(", ")}`]
+      ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
       : []),
     loopback ? `Find it from this machine (a loopback address is not on the network):` : FIND_IT,
     // A broadcast reaches a socket on every interface and port 47808 only (on Linux, one bound to an address gets none).
     everyInterface && options.port === 47_808
-      ? `  npx ot-gateway discover${here === undefined ? "" : `     (or discover --address ${here} where broadcasts do not arrive)`}`
+      ? `  npx ot-gateway discover${here === undefined ? "" : `     (it asks every network; or discover --address ${here} where broadcasts do not arrive)`}`
       : `  npx ot-gateway discover --address ${here ?? "<this machine's address>"}${portSuffix}     (${
           options.port === 47_808
             ? "it listens on one address, where a broadcast Who-Is does not arrive"
@@ -167,8 +232,7 @@ const MAX_STEP_SECONDS = 10
 export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   options: SimulateOptions,
   network?: Pick<Network, "udp">,
-  lans: () => ReadonlyArray<{ readonly name: string; readonly address: string }> = () =>
-    lanInterfaces(networkInterfaces())
+  lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
 ) {
   const device = makeRoomDevice(options.instance)
   const stopped = yield* Deferred.make<never, DatagramSocket.DatagramSocketError>()
@@ -191,18 +255,35 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   for (const line of startBanner(options, lans())) yield* Console.log(line)
 
   let state = START
+  let energy = START_ENERGY_KWH
   let last = yield* monotonicMillis
+  let setpointUntil = last + SETPOINT_PERIOD_MS
   yield* Effect.gen(function* () {
     const now = yield* monotonicMillis
     const seconds = Math.min(MAX_STEP_SECONDS, Math.max(0, (now - last) / 1000))
     last = now
+    // A written setpoint holds a while; otherwise the schedule moves on.
+    const setpointWritten = device.writes.some(
+      (write) =>
+        write.object.objectType === ObjectType[ROOM_OBJECTS.setpoint.objectType] &&
+        write.object.instance === ROOM_OBJECTS.setpoint.instance
+    )
+    if (setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
     for (const line of takeWrites(device)) yield* Console.log(line)
+    if (now >= setpointUntil) {
+      const setpoint = nextScheduledSetpoint(roomSetpoint(device))
+      setPresentValue(device, ROOM_OBJECTS.setpoint, { type: "real", value: setpoint })
+      setpointUntil = now + SETPOINT_PERIOD_MS
+      yield* Console.log(`setpoint ${setpoint} °C (schedule)`)
+    }
     const next = stepRoom(state, roomSetpoint(device), seconds)
     if (next.heating !== state.heating) {
       yield* Console.log(`heating ${next.heating ? "on" : "off"} at ${next.temperature} °C`)
     }
+    // The heating drew its power for the step it ran, before it switched.
+    energy = stepEnergy(energy, state.heating, seconds)
     state = next
-    showRoom(device, state)
+    showRoom(device, state, energy)
   }).pipe(
     Effect.repeat(Schedule.spaced(TICK)),
     // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.

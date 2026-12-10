@@ -6,6 +6,7 @@
  */
 import type { GatewayStatus, PointReading } from "@ot-gateway/api"
 import { useEffect, useRef, useState } from "react"
+import { schedulePoll } from "@/lib/poll"
 import { Badge } from "@/components/ui/badge"
 import { eventsAfter, type KnownEvents, mergeEvents } from "@/lib/events"
 import { withReadings } from "@/lib/points"
@@ -33,7 +34,7 @@ export const useStatus = () => {
   const known = useRef<KnownEvents | undefined>(undefined)
   useEffect(() => {
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
     const askEvents = async (since: number) => {
       const result = await settle(fetchEvents(eventsAfter(known.current, since)))
       if (cancelled || result._tag !== "Success") return
@@ -55,16 +56,35 @@ export const useStatus = () => {
         })
         if (result._tag === "Success") await askEvents(result.success.since)
         if (cancelled) return
-        timer = setTimeout(() => void poll(), POLL_MS)
+        stop = schedulePoll(() => void poll(), POLL_MS)
       })
     void poll()
     return () => {
       cancelled = true
-      if (timer !== undefined) clearTimeout(timer)
+      stop?.()
     }
   }, [])
   return { load, events }
 }
+
+/**
+ * The reads every page has had, and the keys they answered, kept across tab switches (the layout stays mounted, the
+ * pages do not): coming back to the Status tab shows its values at once and lays out without waiting for them again.
+ * At most one reading per point of the config.
+ */
+let lastReadings: ReadonlyMap<string, PointReading> = new Map()
+const everAnswered = new Set<string>()
+/** When an answer last came (`performance.now()`, monotonic). */
+let lastAnswerAt = Number.NEGATIVE_INFINITY
+
+/**
+ * Up to a minute old is the cache worth starting from (each reading carries its own read time, so an old one shows as
+ * stale): a page left for longer (the gateway restarted meanwhile, its config changed) waits for a fresh answer as on
+ * its first load.
+ */
+const CACHE_FRESH_MS = 60_000
+
+const cacheFresh = () => performance.now() - lastAnswerAt < CACHE_FRESH_MS
 
 /** Wait this long after the keys change before asking: a scroll changes the shown rows many times a second. */
 const SETTLE_MS = 80
@@ -73,11 +93,16 @@ const SETTLE_MS = 80
  * The last reads of the points shown (`device/point` keys), asked for every two seconds like the status, and at
  * once (after `SETTLE_MS`) when the shown points change. What was read before stays known, so a row scrolled back
  * into view has its value while the next answer is on its way. While the gateway does not answer, the last reads
- * are kept; the status poll says it is unreachable.
+ * are kept; the status poll says it is unreachable. `answered` says the keys asked for now have had an answer (always
+ * true for none), so a page can wait for its first values rather than lay out without them and again with them.
  */
-export const useValues = (keys: ReadonlyArray<string>) => {
+export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   const wanted = keys.join(",")
-  const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() => new Map())
+  // A page shown again starts from what the last one read, so it does not wait for a first answer it had already.
+  const [readings, setReadings] = useState<ReadonlyMap<string, PointReading>>(() =>
+    cacheFresh() ? lastReadings : new Map()
+  )
+  const [answered, setAnswered] = useState<string | undefined>(undefined)
   useEffect(() => {
     if (wanted === "") return
     const asked = wanted.split(",")
@@ -85,17 +110,29 @@ export const useValues = (keys: ReadonlyArray<string>) => {
     const poll = () =>
       settle(fetchValues(asked)).then((result) => {
         if (cancelled) return
-        if (result._tag === "Success") setReadings((known) => withReadings(known, result.success))
-        timer = setTimeout(() => void poll(), POLL_MS)
+        if (result._tag === "Success") {
+          lastReadings = withReadings(lastReadings, result.success)
+          lastAnswerAt = performance.now()
+          setReadings((known) => withReadings(known, result.success))
+          for (const key of asked) everAnswered.add(key)
+          setAnswered(wanted)
+        }
+        stop = schedulePoll(() => void poll(), POLL_MS)
       })
-    let timer: ReturnType<typeof setTimeout> = setTimeout(() => void poll(), SETTLE_MS)
+    let stop = schedulePoll(() => void poll(), SETTLE_MS)
     return () => {
       cancelled = true
-      clearTimeout(timer)
+      stop()
     }
   }, [wanted])
-  return readings
+  return {
+    readings,
+    answered: wanted === "" || answered === wanted || (cacheFresh() && keys.every((key) => everAnswered.has(key)))
+  }
 }
+
+/** `useValuesLoad`'s readings alone. */
+export const useValues = (keys: ReadonlyArray<string>) => useValuesLoad(keys).readings
 
 /** The page's own freshness, once for everything on it: live while the gateway answers every two seconds. */
 export const LiveBadge = ({ load }: { readonly load: Load }) => {

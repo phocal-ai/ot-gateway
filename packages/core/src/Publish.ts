@@ -10,6 +10,8 @@
  *
  * Windows are aligned to the clock: a 15-minute window closes at :00, :15, :30 and :45 UTC, on every gateway,
  * so its values line up with meter intervals and with each other. That is why an interval must divide a day.
+ * Devices are read on the same clock (`Tick.ts`), and a window that closes on a read's tick takes that read as its
+ * last value: a minute's meter reading is the one read at hh:mm:00.
  * Everything here is pure; the pipeline (`Pipeline.ts`) holds the state and the timers.
  */
 import { Schema } from "effect"
@@ -73,6 +75,29 @@ export const publishOf = (
 /** The interval at which a mode sends on a timer, if it does. */
 export const windowIntervalMs = (publish: Publish): number | undefined =>
   publish.mode === "aggregate" ? publish.intervalMs : publish.mode === "sample" ? publish.intervalMs : undefined
+
+/**
+ * Whether a point takes its values by BACnet change of value when its device subscribes (`cov`): a point that
+ * publishes on a timer (`sample` with an interval, `aggregate`) is read on every tick instead, so its window holds
+ * a read every `pollIntervalMs` whatever the device notifies. Change of value is for events (states, alarms,
+ * modes) and for points sent on every read.
+ */
+export const takesChangeOfValue = (device: Publish | undefined, point: Parameters<typeof publishOf>[1]): boolean =>
+  windowIntervalMs(publishOf(device, point)) === undefined
+
+/**
+ * How often a point needs reading, with its device read every `pollIntervalMs`: a point sent as its value once per
+ * `intervalMs` (`sample` with an interval, a meter's reading at the minute) only on the tick that closes its window,
+ * when that interval is a whole number of reads; every other point on every tick, since an aggregate averages every
+ * read and a change has to be seen. A meter read once a minute instead of six times sends the same messages.
+ */
+export const readIntervalMs = (publish: Publish, pollIntervalMs: number): number =>
+  publish.mode === "sample" &&
+  publish.intervalMs !== undefined &&
+  publish.intervalMs > pollIntervalMs &&
+  publish.intervalMs % pollIntervalMs === 0
+    ? publish.intervalMs
+    : pollIntervalMs
 
 /** The end of the clock-aligned window that `nowMs` falls in: the next multiple of `intervalMs` after it. */
 export const windowEnd = (nowMs: number, intervalMs: number) => Math.floor(nowMs / intervalMs) * intervalMs + intervalMs

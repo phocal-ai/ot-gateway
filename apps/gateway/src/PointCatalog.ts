@@ -9,11 +9,13 @@ import {
   type BacnetPoint,
   covPointIds,
   type Device,
+  deviceReadIntervalMs,
   type GatewayConfig,
   type ModbusPoint,
   type Publish,
   pointTopic,
   publishOf,
+  readIntervalMs,
   type SimulatedPoint
 } from "@ot-gateway/core"
 
@@ -79,14 +81,24 @@ const sourcedPoints = (device: Device): ReadonlyArray<readonly [AnyPoint, string
 
 /** How a point's values are read, as configured; whether a device sends change-of-value notifications shows at run time. */
 export const readLabel = (device: Device, cov: ReadonlySet<string>, point: AnyPoint) => {
-  const polled = `polled every ${durationLabel(device.pollIntervalMs)}`
+  const everyMs = pointReadIntervalMs(device, point)
+  if (everyMs !== undefined) return `read every ${durationLabel(everyMs)}, on the tick it is sent at`
+  const polled = `polled every ${durationLabel(deviceReadIntervalMs(device))}`
   return cov.has(point.id) ? `on change of value where the device supports it, ${polled} otherwise` : polled
+}
+
+/** How often `point` is read when that is less often than its device (`readIntervalMs` in core), else `undefined`. */
+const pointReadIntervalMs = (device: Device, point: AnyPoint) => {
+  const deviceMs = deviceReadIntervalMs(device)
+  const everyMs = readIntervalMs(publishOf(device.publish, point), deviceMs)
+  return everyMs > deviceMs ? everyMs : undefined
 }
 
 export const pointCatalog = (config: GatewayConfig): PointCatalog => ({
   points: config.devices.flatMap((device) => {
     const cov = new Set(covPointIds(device))
     return sourcedPoints(device).map(([point, source]): PointInfo => {
+      const readEveryMs = pointReadIntervalMs(device, point)
       const semantics = point.semantics
       return {
         device: device.id,
@@ -98,6 +110,7 @@ export const pointCatalog = (config: GatewayConfig): PointCatalog => ({
         source,
         read: readLabel(device, cov, point),
         cov: cov.has(point.id),
+        ...(readEveryMs === undefined ? {} : { readIntervalMs: readEveryMs }),
         publish: publishLabel(publishOf(device.publish, point), cov.has(point.id)),
         ...(point.limits === undefined ? {} : { limits: point.limits }),
         ...(point.scaling === undefined ? {} : { scaling: point.scaling }),

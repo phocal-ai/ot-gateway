@@ -5,7 +5,20 @@
  * points' values concurrently, so across points they reach the broker in no set order (each carries its own `ts`);
  * one point's values keep the order they were read in.
  */
-import { Clock, Duration, Effect, Metric, Option, Random, Result, Schedule, Semaphore, Stream } from "effect"
+import {
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Metric,
+  Option,
+  Random,
+  Result,
+  Schedule,
+  Semaphore,
+  Stream
+} from "effect"
 import type { Driver, PointValue, Reading } from "./Driver.ts"
 import type { HealthReason, HealthRegistry } from "./Health.ts"
 import { applyScaling, exceedsDeadband } from "./Normalize.ts"
@@ -22,11 +35,13 @@ import {
   openWindow,
   type Publish,
   publishOf,
+  readIntervalMs,
   type Window,
   windowEnd,
   windowIntervalMs
 } from "./Publish.ts"
 import { Publisher } from "./Publisher.ts"
+import { delayToNextTick } from "./Tick.ts"
 import {
   deviceLastSuccess,
   makeValueCounters,
@@ -160,6 +175,26 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const policies = new Map(driver.points.map((p) => [p.id, publishOf(ctx.publish, p)] as const))
   const policyOf = (pointId: string) => policies.get(pointId) ?? everyRead
   const covPoints = new Set(ctx.covPoints)
+  /**
+   * Points read less often than every tick (`readIntervalMs`: a meter sent as its reading once a minute), each with
+   * its interval, and those of them due at a tick that did not deliver them yet: read again at the next tick. Their
+   * window closes without a value then, as any point's does when its device fails; the next one has the retry.
+   */
+  const sparse = new Map(
+    driver.points.flatMap((p) => {
+      const everyMs = readIntervalMs(policyOf(p.id), ctx.pollIntervalMs)
+      return everyMs > ctx.pollIntervalMs ? [[p.id, everyMs] as const] : []
+    })
+  )
+  const owed = new Set<string>()
+  /** The points to read at the tick `tickAt` (wall time), or `undefined` for all of them. */
+  const dueAt = (tickAt: number | undefined): ReadonlySet<string> | undefined => {
+    if (tickAt === undefined || sparse.size === 0 || driver.readPoints === undefined) return undefined
+    for (const [pointId, everyMs] of sparse) if (tickAt % everyMs === 0) owed.add(pointId)
+    const due = new Set(driver.points.flatMap((p) => (!sparse.has(p.id) || owed.has(p.id) ? [p.id] : [])))
+    // Nothing due (meters of different intervals between their windows): read all, so the device is still heard.
+    return due.size === 0 || due.size === driver.points.length ? undefined : due
+  }
   /** Change mode: the last value sent, and when (monotonic), for the deadband and `maxSilenceMs`. */
   const last = new Map<string, PointValue>()
   const lastSentAt = new Map<string, number>()
@@ -353,7 +388,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         return nothing
       }
       case "aggregate": {
-        const atMono = yield* monotonicMillis
+        // A polled value counts from its cycle's start, the tick it was read on, so the read's latency is not
+        // credited to the value before it (nor, on a closing tick, to the window it closes).
+        const atMono = polledSince === undefined ? yield* monotonicMillis : Number(polledSince / 1_000_000n)
         windows.set(point.id, addReading(windows.get(point.id) ?? openWindow(atMono), value, atMono, reading.timestamp))
         return nothing
       }
@@ -430,8 +467,8 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * to it (a broker that is down would make each wait for the publish timeout), and the failure is reported once,
    * after the loop. A sample point whose latest value was not sent keeps it fresh, so the next boundary offers it.
    */
-  const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number) {
-    const atMono = yield* monotonicMillis
+  /** Closes the `intervalMs` windows labelled to `endMs`, at `atMono`, the monotonic instant of their closing tick. */
+  const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number, atMono: number) {
     let failed: PublishError | undefined
     for (const point of driver.points) {
       const policy = policyOf(point.id)
@@ -486,109 +523,147 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         )
     })
 
-  const pollCycle = Effect.gen(function* () {
-    if (unpublishedMeta.size > 0) yield* publishMeta
-    const polledSince = yield* Clock.monotonicTimeNanos
-    const readings = yield* driver.readAll.pipe(
-      Effect.retry({
-        ...retryPolicy,
-        while: (error) => isRetryable(driver, error)
-      })
-    )
-    const readAt = yield* Clock.currentTimeMillis
-    yield* Metric.update(deviceLastSuccess, readAt / 1000)
-    yield* Effect.annotateCurrentSpan("ot_gateway.readings", readings.length)
-    // Two phases, both under the permit and the cycle's deadline. First every reading is decided one after another
-    // (history, deadband, windows: nothing that waits), so a broker that is down cannot keep any point out of the
-    // history and the status page. Then the values to send are published `PUBLISH_CONCURRENCY` at a time, so a slow
-    // uplink costs one round trip per batch instead of one per point. After the first broker failure no new publish
-    // starts (`send`), and the failure is reported once, after all of them. A cycle that read a point twice is
-    // handled one reading at a time, so a point's values never overtake each other or race its deadband.
-    const failedPublish = yield* handling.withPermit(
-      Effect.gen(function* () {
-        unavailable = undefined
-        if (new Set(readings.map((reading) => reading.pointId)).size < readings.length) {
-          for (const reading of readings) {
-            const handled = yield* Effect.result(handleReading(reading, polledSince))
-            if (Result.isFailure(handled)) unavailable ??= handled.failure
+  const pollCycle = (tickAt: number | undefined) =>
+    Effect.gen(function* () {
+      if (unpublishedMeta.size > 0) yield* publishMeta
+      const polledSince = yield* Clock.monotonicTimeNanos
+      const due = dueAt(tickAt)
+      const read = due === undefined || driver.readPoints === undefined ? driver.readAll : driver.readPoints(due)
+      const readings = yield* read.pipe(
+        Effect.retry({
+          ...retryPolicy,
+          while: (error) => isRetryable(driver, error)
+        })
+      )
+      for (const reading of readings) owed.delete(reading.pointId)
+      const readAt = yield* Clock.currentTimeMillis
+      yield* Metric.update(deviceLastSuccess, readAt / 1000)
+      yield* Effect.annotateCurrentSpan("ot_gateway.readings", readings.length)
+      // Two phases, both under the permit and the cycle's deadline. First every reading is decided one after another
+      // (history, deadband, windows: nothing that waits), so a broker that is down cannot keep any point out of the
+      // history and the status page. Then the values to send are published `PUBLISH_CONCURRENCY` at a time, so a slow
+      // uplink costs one round trip per batch instead of one per point. After the first broker failure no new publish
+      // starts (`send`), and the failure is reported once, after all of them. A cycle that read a point twice is
+      // handled one reading at a time, so a point's values never overtake each other or race its deadband.
+      const failedPublish = yield* handling.withPermit(
+        Effect.gen(function* () {
+          unavailable = undefined
+          if (new Set(readings.map((reading) => reading.pointId)).size < readings.length) {
+            for (const reading of readings) {
+              const handled = yield* Effect.result(handleReading(reading, polledSince))
+              if (Result.isFailure(handled)) unavailable ??= handled.failure
+            }
+            return unavailable
           }
+          const outgoing: Array<Outgoing> = []
+          for (const reading of readings) {
+            const decided = yield* decideReading(reading, polledSince)
+            if (decided !== undefined) outgoing.push(decided)
+          }
+          yield* Effect.forEach(outgoing, publishOutgoing, { concurrency: PUBLISH_CONCURRENCY, discard: true })
           return unavailable
-        }
-        const outgoing: Array<Outgoing> = []
-        for (const reading of readings) {
-          const decided = yield* decideReading(reading, polledSince)
-          if (decided !== undefined) outgoing.push(decided)
-        }
-        yield* Effect.forEach(outgoing, publishOutgoing, { concurrency: PUBLISH_CONCURRENCY, discard: true })
-        return unavailable
-      }).pipe(
-        // Also when the cycle's deadline interrupts it: pushed values and closing windows must not skip publishing.
-        Effect.ensuring(
-          Effect.sync(() => {
-            unavailable = undefined
-          })
+        }).pipe(
+          // Also when the cycle's deadline interrupts it: pushed values and closing windows must not skip publishing.
+          Effect.ensuring(
+            Effect.sync(() => {
+              unavailable = undefined
+            })
+          )
         )
       )
+      // The device is `ok` once its values were handled: a broker that refuses or is down does not make the device
+      // failing, but a cycle that hangs in publishing (and hits the deadline) never gets here.
+      ctx.health?.recordSuccess(driver.deviceId, readAt)
+      yield* deviceRecovered
+      if (failedPublish !== undefined) return yield* failedPublish
+      yield* countCycle("ok")
+    }).pipe(
+      deadline("poll-cycle"),
+      Effect.catchTags({
+        DriverError: (error) =>
+          Effect.all([
+            recordFailure(error.reason, error.message),
+            handling.withPermit(interruptWindows),
+            deviceFailed(error.reason, "device read failed", { reason: error.reason, error: error.message }),
+            Effect.annotateCurrentSpan({ "ot_gateway.outcome": "read_failed", "ot_gateway.reason": error.reason }),
+            Metric.update(Metric.withAttributes(readFailures, { reason: error.reason }), 1),
+            countCycle("read_failed")
+          ]),
+        PublishError: (error) =>
+          Effect.all([
+            publishFailed("values", "publish failed", { topic: error.topic, error: error.message }),
+            Effect.annotateCurrentSpan({ "ot_gateway.outcome": "publish_failed" }),
+            Metric.update(publishFailures, 1),
+            countCycle("publish_failed")
+          ]),
+        PipelineTimeout: (error) =>
+          Effect.all([
+            recordFailure("cycle-timeout", error.message),
+            handling.withPermit(interruptWindows),
+            deviceFailed("cycle-timeout", "polling cycle hung, abandoned it", {
+              timeoutMs: error.timeoutMs,
+              error: error.message
+            }),
+            Effect.annotateCurrentSpan({ "ot_gateway.outcome": "timed_out" }),
+            countCycle("timed_out")
+          ])
+      }),
+      Effect.timed,
+      Effect.flatMap(([duration]) => Metric.update(pollDuration, Duration.toSeconds(duration)))
     )
-    // The device is `ok` once its values were handled: a broker that refuses or is down does not make the device
-    // failing, but a cycle that hangs in publishing (and hits the deadline) never gets here.
-    ctx.health?.recordSuccess(driver.deviceId, readAt)
-    yield* deviceRecovered
-    if (failedPublish !== undefined) return yield* failedPublish
-    yield* countCycle("ok")
-  }).pipe(
-    deadline("poll-cycle"),
-    Effect.catchTags({
-      DriverError: (error) =>
-        Effect.all([
-          recordFailure(error.reason, error.message),
-          handling.withPermit(interruptWindows),
-          deviceFailed(error.reason, "device read failed", { reason: error.reason, error: error.message }),
-          Effect.annotateCurrentSpan({ "ot_gateway.outcome": "read_failed", "ot_gateway.reason": error.reason }),
-          Metric.update(Metric.withAttributes(readFailures, { reason: error.reason }), 1),
-          countCycle("read_failed")
-        ]),
-      PublishError: (error) =>
-        Effect.all([
-          publishFailed("values", "publish failed", { topic: error.topic, error: error.message }),
-          Effect.annotateCurrentSpan({ "ot_gateway.outcome": "publish_failed" }),
-          Metric.update(publishFailures, 1),
-          countCycle("publish_failed")
-        ]),
-      PipelineTimeout: (error) =>
-        Effect.all([
-          recordFailure("cycle-timeout", error.message),
-          handling.withPermit(interruptWindows),
-          deviceFailed("cycle-timeout", "polling cycle hung, abandoned it", {
-            timeoutMs: error.timeoutMs,
-            error: error.message
-          }),
-          Effect.annotateCurrentSpan({ "ot_gateway.outcome": "timed_out" }),
-          countCycle("timed_out")
-        ])
-    }),
-    Effect.timed,
-    Effect.flatMap(([duration]) => Metric.update(pollDuration, Duration.toSeconds(duration)))
-  )
 
   // Head sampling: the decision is made when the cycle starts.
   const sampleRatio = ctx.traceSampleRatio ?? 1
-  const tracedCycle = Effect.gen(function* () {
-    const draw = yield* Random.next
-    return yield* pollCycle.pipe(
-      Effect.withSpan("Device.pollCycle", {
-        root: true,
-        sampled: draw < sampleRatio,
-        attributes: {
-          "ot_gateway.site": ctx.site,
-          "ot_gateway.building": ctx.building,
-          "ot_gateway.device": driver.deviceId
-        }
-      })
-    )
-  })
+  const tracedCycle = (tickAt: number | undefined) =>
+    Effect.gen(function* () {
+      const draw = yield* Random.next
+      return yield* pollCycle(tickAt).pipe(
+        Effect.withSpan("Device.pollCycle", {
+          root: true,
+          sampled: draw < sampleRatio,
+          attributes: {
+            "ot_gateway.site": ctx.site,
+            "ot_gateway.building": ctx.building,
+            "ot_gateway.device": driver.deviceId
+          }
+        })
+      )
+    })
 
-  const polling = tracedCycle.pipe(Effect.repeat(Schedule.spaced(ctx.pollIntervalMs)))
+  /**
+   * The first read right away, so a starting gateway has values at once; then on the clock (`Tick.ts`): every 5 s
+   * at :00, :05, :10…, every minute at hh:mm:00. The tick is computed again from the wall clock before every wait,
+   * and the wait is a monotonic sleep. A cycle that ran past a tick reads at the next one.
+   */
+  let nextRead: { readonly at: number; readonly done: Deferred.Deferred<void> } | undefined
+  const polling = Effect.gen(function* () {
+    const startedMono = yield* monotonicMillis
+    // The first read takes every point, so a starting gateway has all its values at once.
+    yield* tracedCycle(nextRead?.at).pipe(
+      Effect.ensuring(nextRead === undefined ? Effect.void : Deferred.done(nextRead.done, Exit.void))
+    )
+    const now = yield* Clock.currentTimeMillis
+    const sinceStart = (yield* monotonicMillis) - startedMono
+    const delayMs = delayToNextTick(now, ctx.pollIntervalMs, sinceStart)
+    nextRead = { at: now + delayMs, done: yield* Deferred.make<void>() }
+    yield* Effect.sleep(delayMs)
+  }).pipe(Effect.forever)
+
+  /**
+   * A window that closes on a read's tick waits for that read, so the value read at hh:mm:00 is the one a minute's
+   * window ends with: the meter reading at the full minute, not the one before. It waits half the window at most
+   * (or the cycle's deadline, if shorter), so a slow device cannot hold the next window's close: the window then
+   * closes without that read, which goes into the next one. A cycle that slow shows in the poll duration metric, and
+   * one that hangs fails the device with `cycle-timeout`.
+   */
+  const readOnTick = (endMs: number, intervalMs: number) => {
+    const pending = nextRead
+    return pending === undefined || pending.at !== endMs
+      ? Effect.void
+      : Deferred.await(pending.done).pipe(
+          Effect.timeoutOrElse({ duration: Math.min(deadlineMs, intervalMs / 2), orElse: () => Effect.void })
+        )
+  }
   // A broker outage fails every pushed value: each is counted, and logged only if publishing was not failing yet.
   const pushLost = (message: string, annotations: Record<string, unknown>) =>
     Effect.all([publishFailed("values", message, annotations), Metric.update(publishFailures, 1)])
@@ -634,7 +709,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       const endMs = windowEnd(Math.max(now, closedUpTo), intervalMs)
       closedUpTo = endMs
       yield* Effect.sleep(endMs - now)
-      yield* handling.withPermit(closeWindows(intervalMs, endMs)).pipe(
+      const tickMono = yield* monotonicMillis
+      yield* readOnTick(endMs, intervalMs)
+      yield* handling.withPermit(closeWindows(intervalMs, endMs, tickMono)).pipe(
         deadline("publish-window"),
         Effect.catchTags({
           PublishError: (error) => pushLost("publishing a window failed", { topic: error.topic, error: error.message }),

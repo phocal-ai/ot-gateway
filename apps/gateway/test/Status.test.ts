@@ -380,7 +380,7 @@ describe("status", () => {
         state.recordUnsent("s/b/meter/power", "lost")
         state.recordUnsent("other/site/meter/power", "lost")
         state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 14 })
-        expect(yield* state.messages).toEqual({
+        expect(yield* state.messages()).toEqual({
           messages: [
             {
               topic: "s/b/$gateway/main/health",
@@ -434,12 +434,46 @@ describe("status", () => {
     })
   )
 
+  it.effect("keeps a topic's earlier messages, newest first, and forgets them when the topic is cleared", () =>
+    Effect.gen(function* () {
+      let monotonic = 1_000
+      const state = makeStatusState(
+        yield* config,
+        makeHealthRegistry(["meter"]),
+        0,
+        undefined,
+        0,
+        undefined,
+        () => monotonic
+      )
+      state.recordPublish("s/b/meter/power", '{"value":1,"ts":10}', { retained: false, at: 10 })
+      monotonic = 2_000
+      state.recordPublish("s/b/meter/power", '{"value":2,"ts":20}', { retained: false, at: 20 })
+      // Another site's topic is not the gateway's and is not kept.
+      state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 30 })
+      expect(yield* state.topicMessages("s/b/meter/power")).toEqual({
+        topic: "s/b/meter/power",
+        messages: [
+          { payload: '{"value":2,"ts":20}', truncated: false, at: 20, afterMs: 1_000 },
+          { payload: '{"value":1,"ts":10}', truncated: false, at: 10 }
+        ],
+        kept: 100
+      })
+      // The wall clock (the TestClock's 0) is 500 ms past `since`: measured back on the monotonic clock, from 1,500.
+      expect((yield* state.topicMessages("s/b/meter/power", -500)).messages.map((message) => message.at)).toEqual([20])
+      expect((yield* state.topicMessages("other/site/meter/power")).messages).toEqual([])
+      state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
+      state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
+      expect((yield* state.topicMessages("s/b/meter/old/$meta")).messages).toEqual([])
+    })
+  )
+
   it.effect("forgets a topic cleared with an empty retained message", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
       state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
-      expect((yield* state.messages).messages).toEqual([])
+      expect((yield* state.messages()).messages).toEqual([])
     })
   )
 
@@ -483,25 +517,45 @@ describe("status", () => {
       // Since the start: everything, with the window cut to the hour it keeps.
       expect((yield* state.messagesWindow(-10 * 3_600_000)).messages.map((message) => message.count)).toEqual([6, 1])
       // The counts since start are unchanged by it.
-      expect((yield* state.messages).messages.map((message) => message.count)).toEqual([6, 1])
+      expect((yield* state.messages()).messages.map((message) => message.count)).toEqual([6, 1])
     })
   )
 
-  it.effect("bounds what it keeps: 2,000 topics, and 2,000 characters of each payload", () =>
+  it.effect("bounds what it keeps: 20,000 topics, and 2,000 characters of each payload", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
-      for (let index = 0; index < 2_005; index++) {
+      // 20,000 topics are kept, a site of 10,000 points; those past it are each counted, past 2,000 too.
+      for (let index = 0; index < 40_000; index++) {
         state.recordPublish(`s/b/meter/p${index}`, "x".repeat(index === 0 ? 2_500 : 1), { retained: false, at: index })
       }
+      // The gateway's health is kept past the cap: a full site still shows it.
+      state.recordPublish("s/b/$gateway/main/health", "{}", { retained: true, at: 1 })
       // A topic already kept is still updated once the cap is reached.
       state.recordPublish("s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
-      const { messages, droppedTopics } = yield* state.messages
-      expect(messages).toHaveLength(2_000)
-      expect(droppedTopics).toBe(5)
+      const { messages, droppedTopics } = yield* state.messages()
+      expect(messages).toHaveLength(20_001)
+      expect(messages.some((message) => message.topic === "s/b/$gateway/main/health")).toBe(true)
+      expect(droppedTopics).toBe(20_000)
       const first = messages.find((message) => message.topic === "s/b/meter/p0")
       expect(first?.payload).toHaveLength(2_000)
       expect(first?.truncated).toBe(true)
       expect(first?.count).toBe(2)
+    })
+  )
+
+  it.effect("no longer counts a topic as not kept once a cleared one made room for it", () =>
+    Effect.gen(function* () {
+      const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
+      for (let index = 0; index < 20_000; index++) {
+        state.recordPublish(`s/b/meter/p${index}`, "1", { retained: true, at: index })
+      }
+      state.recordPublish("s/b/meter/late", "1", { retained: false, at: 1 })
+      expect((yield* state.messages()).droppedTopics).toBe(1)
+      state.recordPublish("s/b/meter/p0", "", { retained: true, at: 2 })
+      state.recordPublish("s/b/meter/late", "2", { retained: false, at: 3 })
+      const { messages, droppedTopics } = yield* state.messages()
+      expect(messages.some((message) => message.topic === "s/b/meter/late")).toBe(true)
+      expect(droppedTopics).toBe(0)
     })
   )
 
@@ -510,13 +564,13 @@ describe("status", () => {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       // Below the topic cap: not kept.
       state.recordPublish(`s/b/${"x".repeat(600)}/p/$set/result`, "{}", { retained: false, at: 1 })
-      expect((yield* state.messages).messages).toEqual([])
+      expect((yield* state.messages()).messages).toEqual([])
       for (let index = 0; index < 2_000; index++) {
         state.recordPublish(`s/b/meter/p${index}`, "x", { retained: false, at: index })
       }
       // At the cap: not counted as a dropped topic either.
       state.recordPublish(`s/b/meter/p0/${"y".repeat(600)}`, "{}", { retained: false, at: 3_001 })
-      const { messages, droppedTopics } = yield* state.messages
+      const { messages, droppedTopics } = yield* state.messages()
       expect(messages).toHaveLength(2_000)
       expect(messages.every((message) => message.topic.length <= 512)).toBe(true)
       expect(droppedTopics).toBe(0)
@@ -580,7 +634,7 @@ describe("status", () => {
       expect((yield* client.status.status({ query: { points: "none" } })).devices[0]?.points).toEqual([])
       const { readings } = yield* client.status.values({ query: { points: "meter/power" } })
       expect(readings).toEqual([{ device: "meter", point: "power", value: 3, ts: 700 }])
-      const { messages } = yield* client.status.messages()
+      const { messages } = yield* client.status.messages({ query: {} })
       expect(messages.map((message) => message.topic)).toEqual(["s/b/meter/power"])
       const { points } = yield* client.status.points()
       expect(points.map((point) => [point.topic, point.source])).toEqual([
@@ -760,7 +814,7 @@ describe("the running gateway's delivery counts", () => {
         const reconnect = log.events.find((each) => each.type === "broker-connected")
         if (reconnect?.type === "broker-connected") connected = reconnect
       }
-      const { messages } = yield* client.status.messages()
+      const { messages } = yield* client.status.messages({ query: {} })
       const power = messages.find((message) => message.topic === "s/b/meter/power")
       const meta = messages.find((message) => message.topic === "s/b/meter/power/$meta")
       // Every value the broker took came from the buffer or went straight, and the drained event counted the former.

@@ -84,15 +84,15 @@ Reads are written in batches every 30 s (sooner on a busy gateway); a chart is n
 
 One UDP socket serves every BACnet device. Present with defaults even when the block is left out.
 
-| Key                  | Type              | Default           | Meaning                                                                                                                                                      |
-| -------------------- | ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bindAddress`        | IPv4              | `0.0.0.0`         | Local address. On Linux a socket bound to one address does not receive broadcasts, so devices answering Who-Is by broadcast are found only with the default. |
-| `port`               | 1–65535           | 47808             | The gateway's UDP port. Devices broadcast I-Am to 47808; on another port only devices that answer directly are heard.                                        |
-| `broadcastAddress`   | `ip` or `ip:port` | `255.255.255.255` | Where Who-Is goes. Set the subnet's broadcast (`192.168.1.255`): the default leaves through one interface only.                                              |
-| `bbmdAddress`        | `ip` or `ip:port` | none              | The subnet's BBMD. Only it may forward messages from other subnets; without it, a forwarded message counts only if it comes from the device it names.        |
-| `requestTimeoutMs`   | 100–60000         | 3000              | How long to wait for an answer before resending.                                                                                                             |
-| `retries`            | 0–10              | 2                 | Resends after a timeout. A request's whole deadline is `requestTimeoutMs × (retries + 1)`.                                                                   |
-| `covLifetimeSeconds` | 10–86400          | 300               | Lifetime requested for change-of-value subscriptions, renewed at half of it.                                                                                 |
+| Key                  | Type              | Default           | Meaning                                                                                                                                                                                                                                                                                                     |
+| -------------------- | ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bindAddress`        | IPv4              | `0.0.0.0`         | Local address. On Linux a socket bound to one address does not receive broadcasts, so devices answering Who-Is by broadcast are found only with the default.                                                                                                                                                |
+| `port`               | 1–65535           | 47808             | The gateway's UDP port. Devices broadcast I-Am to 47808; on another port only devices that answer directly are heard.                                                                                                                                                                                       |
+| `broadcastAddress`   | `ip` or `ip:port` | `255.255.255.255` | Where the gateway's Who-Is goes, for devices without an `address`. Set the subnet's broadcast (`192.168.1.255`): the default leaves through one interface only. With the default, `discover` asks the broadcast of every network of the machine and the default too; a broadcast set here it uses as it is. |
+| `bbmdAddress`        | `ip` or `ip:port` | none              | The subnet's BBMD. Only it may forward messages from other subnets; without it, a forwarded message counts only if it comes from the device it names.                                                                                                                                                       |
+| `requestTimeoutMs`   | 100–60000         | 3000              | How long to wait for an answer before resending.                                                                                                                                                                                                                                                            |
+| `retries`            | 0–10              | 2                 | Resends after a timeout. A request's whole deadline is `requestTimeoutMs × (retries + 1)`.                                                                                                                                                                                                                  |
+| `covLifetimeSeconds` | 10–86400          | 300               | Lifetime requested for change-of-value subscriptions, renewed at half of it.                                                                                                                                                                                                                                |
 
 ## Modbus TCP devices
 
@@ -105,7 +105,7 @@ One UDP socket serves every BACnet device. Present with defaults even when the b
 | `host`                | string        | required   | IP address or host name.                                                                                                                                         |
 | `port`                | 1–65535       | 502        |                                                                                                                                                                  |
 | `unitId`              | 0–255         | 1          | MBAP unit identifier: 1 or 255 for a plain TCP device, the slave id behind a Modbus gateway.                                                                     |
-| `pollIntervalMs`      | 100–86400000  | 5000       | How often the device is read.                                                                                                                                    |
+| `pollIntervalMs`      | 100–86400000  | 5000       | How often the device is read, on the clock: [reads on the clock](#reads-on-the-clock).                                                                           |
 | `cycleTimeoutMs`      | 1000–86400000 | see below  | How long one cycle (read with retries, then publish) may take before it is abandoned as hung.                                                                    |
 | `publish`             | object        | every read | How the device's points are sent: [publish](#publish). A point's own `publish` or `deadband` overrides it.                                                       |
 | `requestGapMs`        | 0–10000       | 0          | Minimum pause after each request before the next one. Slow Modbus gateways and serial bridges drop requests sent back to back; 50–200 ms helps.                  |
@@ -114,6 +114,12 @@ One UDP socket serves every BACnet device. Present with defaults even when the b
 | `points`              | array         | required   | [Modbus points](#modbus-points), at least one, ids unique.                                                                                                       |
 
 `cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s.
+
+### Reads on the clock
+
+Every device, whatever its protocol, is read on the clock, as cron runs: `pollIntervalMs` 60000 reads at every full minute (hh:mm:00), 5000 at :00, :05, :10 and so on, 900000 at :00, :15, :30 and :45. Ticks are counted in UTC from midnight, so every gateway reads on the same instants and the reads line up with the [publish](#publish) windows; an interval that does not divide a day (7000) starts again at midnight, so the day's last gap is shorter. Choose one that divides a day. A starting gateway reads once right away and then waits for the next tick at least half an interval away. A cycle that runs past a tick (a slow device, retries) skips it and reads at the next one instead of catching up. The `ts` of a value is when it was read, a few milliseconds after the tick.
+
+**Meters are read when they are sent.** A point sent as its value once per interval (`sample` with `intervalMs`, a meter's reading at the minute) is read only at the tick that closes its window, when that interval is a whole number of `pollIntervalMs`, and at the first read: a meter sent once a minute from a device read every 10 s is read once a minute, not six times, and sends the same messages. A read on its tick that fails leaves that window without a value, as a failing device does, and is tried again at the next tick. A device whose points are all such meters is read only as often as their windows close (every minute for meters sent once a minute and once in 15 minutes), and the status page and `status` show that interval. Points sent on every read, on change or as an aggregate are read on every tick.
 
 **Several devices behind one Modbus gateway** (RS-485 meters behind an RTU-to-TCP converter, say) are configured as one device each, with the gateway's `host` and `port` and each meter's own `unitId`. Devices with the same `host` and `port` share one TCP connection, since many gateways accept only one or two, and their requests take turns, as the serial bus needs anyway. The largest `requestGapMs` among them applies to all of them. A meter that stops answering delays the others by up to the request timeout (2 s) per cycle, but does not cost them the connection; the gateway reconnects only when none of them answers.
 
@@ -133,9 +139,9 @@ One UDP socket serves every BACnet device. Present with defaults even when the b
 | `publish`        | object            | every read |                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `points`         | array             | required   | [BACnet points](#bacnet-points).                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-**Change of value.** With `cov` on, every point that reads `present-value` is subscribed to: its values come when the device notifies a change, not on the poll. `pollIntervalMs` is the fallback, for points on other properties and for objects whose device refuses the subscription or stops notifying. So a COV point can arrive more often than `pollIntervalMs` (a device that notifies every second sends a value every second) or less often (a value that holds still sends nothing until it changes or the subscription is renewed, at half of `bacnet.covLifetimeSeconds`). How much change a notification takes is the device's own `COV_Increment` property on analog objects (any change of state on binary and multi-state ones); the gateway does not set it, and `bacnet.covLifetimeSeconds` only sets how long a subscription lasts, not how often it notifies. To send fewer messages, use `publish` `change` with a `deadband`, or `sample` with an `intervalMs` (the latest value once per interval), or set `cov` to `false` to poll every point. `ot-gateway check` and `import` say which points are asked for by COV (`covPoints` with `--json`), the status page shows it as each point's "Read" and marks its value "COV" rather than stale while it does not change, and its retained `$meta` has `"cov": true`. Whether the device actually notifies shows only once the gateway runs.
+**Change of value.** With `cov` on, every point that reads `present-value` is subscribed to, unless it publishes on a timer (`sample` with an `intervalMs`, or `aggregate`): its values come when the device notifies a change, not on the poll. A point sent once a minute is read on every tick instead, so its minute holds a read every `pollIntervalMs` whatever the device notifies: change of value is for events (on and off, alarms, modes), not for measurements. `pollIntervalMs` is the fallback, for points on other properties and for objects whose device refuses the subscription or stops notifying. So a COV point can arrive more often than `pollIntervalMs` (a device that notifies every second sends a value every second) or less often (a value that holds still sends nothing until it changes or the subscription is renewed, at half of `bacnet.covLifetimeSeconds`). How much change a notification takes is the device's own `COV_Increment` property on analog objects (any change of state on binary and multi-state ones); the gateway does not set it, and `bacnet.covLifetimeSeconds` only sets how long a subscription lasts, not how often it notifies. To send fewer messages, use `publish` `change` with a `deadband`, or `sample` with an `intervalMs` (the latest value once per interval), or set `cov` to `false` to poll every point. `ot-gateway check` and `import` say which points are asked for by COV (`covPoints` with `--json`), the status page shows it as each point's "Read" and marks its value "COV" rather than stale while it does not change, and its retained `$meta` has `"cov": true`. Whether the device actually notifies shows only once the gateway runs.
 
-`node apps/gateway/src/main.ts --discover ot-gateway.json` finds the devices on the network and prints their entries, read-only. An entry's `address` is where the device's answer came from: before any point of the device becomes writable, confirm it against a source you trust (commissioning sheet, device display, DHCP reservation). When more than one address answers for the same instance (two devices may share the instance, or one device answers on several addresses), `--discover` names them all on stderr and drafts that device without `address` or points: take its address from that source, using the list only to see which hosts to check. A device already in the config with an `address` is read at that address, and its entry in the draft, under its config id, holds only the objects it has no point for yet, to merge into its `points`.
+`node apps/gateway/src/main.ts --discover ot-gateway.json` finds the devices on the network and prints their entries, read-only. An entry's `address` is where the device's answer came from: before any point of the device becomes writable, confirm it against a source you trust (commissioning sheet, device display, DHCP reservation). When more than one address answers for the same instance (two devices may share the instance, or one device answers on several addresses), `--discover` names them all on stderr and drafts that device without `address` or points: take its address from that source, using the list only to see which hosts to check. One device on several networks of the discovering machine (a cable and Wi-Fi) is one device: when every address is on another network, none behind a router, and the device object answers at each with the same name, vendor and model, discover keeps the address on the network listed first (wired before Wi-Fi where the interface names say so; macOS names both `en`). Each network is asked from its own address, so a device on a cable answers on the cable. A device already in the config with an `address` is read at that address, and its entry in the draft, under its config id, holds only the objects it has no point for yet, to merge into its `points`.
 
 ## Simulated devices
 
@@ -208,9 +214,46 @@ How a point's values go out. Reading (`pollIntervalMs`) and sending are separate
 | `deadband`     | ≥ 0                             | any change            | `change` only: minimum change, after scaling, before a value is sent again.                                                   |
 | `maxSilenceMs` | 1000–86400000                   | none                  | `change` only: send the value again after this long without a change, so a consumer can tell a quiet point from a gone one.   |
 
-With BACnet change of value (`cov`, on by default), every notification is a read: in `sample` mode without `intervalMs` each one is sent, as often as the device notifies, and the polling cycle does not send the point again. `change` with a `deadband` or `sample` with an `intervalMs` limits the rate; nothing drops a notification in `sample` mode.
+With BACnet change of value (`cov`, on by default), every notification is a read: in `sample` mode without `intervalMs` each one is sent, as often as the device notifies, and the polling cycle does not send the point again. `change` with a `deadband` limits the rate. A point with `sample` and an `intervalMs`, or `aggregate`, is not subscribed to: it is read every `pollIntervalMs` on the clock and sent once per interval.
+
+`discover` (and the status page's Discover) drafts every point this way: binary and multi-state objects (on and off, alarms, modes) and analog values (setpoints) `change`, by change of value; analog inputs (temperatures, power, flow) `aggregate` once a minute; counters (energy in Wh, kWh, MWh, J, BTU, therms, volume in m³, litres, gallons, ft³, run hours) and analog outputs (valve and damper positions) `sample` once a minute, their value at the minute; the device read every 10 s (`pollIntervalMs` 10000). New points of a device already in the config are sent as its other points when it has a `publish` of its own or is read less often than once a minute.
 
 Windows line up with the clock in UTC: a 15-minute window (`900000`) closes at :00, :15, :30 and :45 on every gateway, so its values line up with meter intervals and with each other. That is why `intervalMs` must divide a day (60000, 300000, 900000, 3600000, …).
+
+A read on the tick a window closes on belongs to that window: with reads every 5 s and `sample` once a minute, the value sent for 10:01 is the one read at 10:01:00, a meter reading on the full minute, not the one from 10:00:55. The window waits for that read, at most the device's `cycleTimeoutMs`. In an aggregate, that read is the window's `last` and counts in its `min`, `max` and `count`; it holds into the next window for the average.
+
+For a meter, publish the counter (kWh) with `sample` and the power (kW) with `aggregate`, both read every few seconds:
+
+```json
+{
+  "protocol": "modbus-tcp",
+  "id": "energy-meter",
+  "host": "192.168.1.30",
+  "pollIntervalMs": 5000,
+  "points": [
+    {
+      "id": "energy",
+      "name": "Energy",
+      "unit": "unit:KiloW-HR",
+      "table": "input",
+      "address": 0,
+      "dataType": "uint32",
+      "publish": { "mode": "sample", "intervalMs": 60000 }
+    },
+    {
+      "id": "active-power",
+      "name": "Active power",
+      "unit": "unit:KiloW",
+      "table": "holding",
+      "address": 100,
+      "dataType": "float32",
+      "publish": { "mode": "aggregate", "intervalMs": 60000 }
+    }
+  ]
+}
+```
+
+The counter goes out once a minute as the meter reading at the full minute, the power as that minute's average, minimum and maximum.
 
 An aggregate message replaces the plain `{ value, unit, ts }`:
 

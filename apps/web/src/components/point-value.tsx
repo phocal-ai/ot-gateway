@@ -36,6 +36,13 @@ export const PointValue = ({
   const active = alarm !== undefined && alarmOn(value?.value, alarm)
   const tone = stale ? "text-muted-foreground" : active ? "font-semibold text-destructive" : ""
   const read = readLabel(value?.ts, now, stale, onChange)
+  // The value keeps the width of the widest it has shown (in characters, as the digits are tabular), and an on/off
+  // one the width of "off" from the start: a value that gets shorter (9.5 after 10.25, on after off) does not pull
+  // the unit and everything after it to the left, and back again on the next read.
+  const text = formatValue(value?.value)
+  const chars = Math.max(text.length, typeof value?.value === "boolean" ? 3 : 0)
+  const [widest, setWidest] = useState(chars)
+  if (chars > widest) setWidest(chars)
   return (
     <span
       key={value?.ts}
@@ -43,7 +50,9 @@ export const PointValue = ({
       data-stale={stale ? "" : undefined}
       title={read}
     >
-      {formatValue(value?.value)}{" "}
+      <span className="inline-block text-right" style={{ minWidth: `${widest}ch` }}>
+        {text}
+      </span>{" "}
       <span className={active && !stale ? "" : stale ? "text-muted-foreground/70" : "text-muted-foreground"}>
         {unitLabel(unit)}
       </span>
@@ -68,7 +77,7 @@ export const PointRead = ({
 }: {
   readonly state: PointFreshness
   readonly now: number
-  /** For a narrow column: "COV" and the time, the words on hover. */
+  /** For a narrow column: the time alone, the words on hover (the Publishes column says "on change"). */
   readonly short?: boolean
 }) => {
   if (state._tag === "none") return <>–</>
@@ -76,14 +85,7 @@ export const PointRead = ({
   if (state._tag !== "unchanged") return <>{clockTime(state.ts, now)}</>
   return (
     <span title={`Unchanged since ${clockTime(state.ts, now)}. ${ON_CHANGE_HINT}`}>
-      {short ? (
-        <>
-          <span className="mr-1 rounded border px-1 text-[10px] font-medium">COV</span>
-          {clockTime(state.ts, now)}
-        </>
-      ) : (
-        `unchanged since ${clockTime(state.ts, now)}`
-      )}
+      {short ? clockTime(state.ts, now) : `unchanged since ${clockTime(state.ts, now)}`}
     </span>
   )
 }

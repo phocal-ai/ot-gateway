@@ -14,15 +14,20 @@ import { describe, expect, it } from "@effect/vitest"
 import {
   type DescribedDevice,
   type FoundDevice,
+  makeBacnetNetwork,
   makeSimulatedDevice,
   MAX_CONFLICTS,
   parseDeviceAddress,
   serveSimulatedDevice
 } from "@ot-gateway/bacnet"
-import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
+import { type BacnetDevice, makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber, FileSystem, Result } from "effect"
+import * as NetAddress from "effect/net/NetAddress"
 import { TestClock, TestConsole } from "effect/testing"
+import type { LanInterface } from "../src/Networks.ts"
 import {
+  broadcastEndpoints,
+  broadcastToSave,
   discover,
   discoveredJson,
   type DiscoverOptions,
@@ -37,7 +42,8 @@ import {
   pointColumn,
   withoutDeviceName,
   printable,
-  slugify
+  slugify,
+  whoIsOnEachNetwork
 } from "../src/Discover.ts"
 import { devicesFromPointsList } from "../src/PointsList.ts"
 
@@ -80,6 +86,23 @@ describe("printable", () => {
   })
 })
 
+/** Device 2001 as the config has it, with `device`'s keys. */
+const configuredAhu = (device: object) =>
+  Effect.map(
+    parseConfig(
+      JSON.stringify({
+        site: "s",
+        building: "b",
+        mqtt: { url: "mqtt://broker" },
+        devices: [{ protocol: "bacnet-ip", id: "ahu", deviceInstance: 2001, points: [fan], ...device }]
+      })
+    ),
+    (config) => {
+      const [ahu] = config.devices
+      return ahu?.protocol === "bacnet-ip" ? ahu : undefined
+    }
+  )
+
 describe("draftDevices", () => {
   it("keeps ids unique, falls back to type and instance, and gives addresses only on this network", () => {
     const draft = draftDevices(
@@ -110,17 +133,31 @@ describe("draftDevices", () => {
         id: "ventilation-2",
         deviceInstance: 2001,
         address: "10.0.0.5",
+        pollIntervalMs: 10_000,
         points: [
           {
             id: "supply-temp",
             name: "Supply Temp",
             unit: "unit:DEG_C",
+            publish: { mode: "aggregate", intervalMs: 60_000 },
             objectType: "analog-input",
             instance: 1
           },
-          { id: "supply-temp-2", name: "Supply Temp", objectType: "analog-input", instance: 2 },
-          { id: "binary-output-3", name: "binary-output-3", objectType: "binary-output", instance: 3 },
-          { id: "fan-status", name: "Fan Status", objectType: "binary-input", instance: 4 }
+          {
+            id: "supply-temp-2",
+            name: "Supply Temp",
+            publish: { mode: "aggregate", intervalMs: 60_000 },
+            objectType: "analog-input",
+            instance: 2
+          },
+          {
+            id: "binary-output-3",
+            name: "binary-output-3",
+            publish: { mode: "change" },
+            objectType: "binary-output",
+            instance: 3
+          },
+          { id: "fan-status", name: "Fan Status", publish: { mode: "change" }, objectType: "binary-input", instance: 4 }
         ]
       },
       {
@@ -128,18 +165,53 @@ describe("draftDevices", () => {
         id: "ventilation-2-2002",
         deviceInstance: 2002,
         address: "10.0.0.6:47810",
-        points: [{ id: "setpoint", name: "Setpoint", objectType: "analog-value", instance: 9 }]
+        pollIntervalMs: 10_000,
+        points: [
+          {
+            id: "setpoint",
+            name: "Setpoint",
+            publish: { mode: "change" },
+            objectType: "analog-value",
+            instance: 9
+          }
+        ]
       },
       // Behind a router: found by Who-Is, so no address.
-      { protocol: "bacnet-ip", id: "device-3001", deviceInstance: 3001, points: [] }
+      { protocol: "bacnet-ip", id: "device-3001", deviceInstance: 3001, pollIntervalMs: 10_000, points: [] }
     ])
   })
+
+  it.effect("sends new points of a device in the config as its others when it says how or is read slowly", () =>
+    Effect.gen(function* () {
+      const objects = [{ objectType: "analog-input" as const, instance: 1, name: "Supply" }]
+      const draftFor = (device: BacnetDevice | undefined) => {
+        const input = found(2001, "10.0.0.5", { name: "AHU", listed: 1, objects })
+        const [draft] = draftDevices([device === undefined ? input : { ...input, configured: device }])
+        return draft
+      }
+      // Read every 5 s, sent on every read: the point is drafted like any other, and the device keeps its interval.
+      const plain = draftFor(yield* configuredAhu({}))
+      expect(plain?.pollIntervalMs).toBeUndefined()
+      expect(plain?.points[0]?.publish).toEqual({ mode: "aggregate", intervalMs: 60_000 })
+      // A device that says how its points go out, or is read less often than a drafted window: as its others.
+      const fifteen = yield* configuredAhu({ publish: { mode: "aggregate", intervalMs: 900_000 } })
+      expect(draftFor(fifteen)?.points[0]?.publish).toBeUndefined()
+      const slow = yield* configuredAhu({ pollIntervalMs: 300_000 })
+      expect(draftFor(slow)?.points[0]?.publish).toBeUndefined()
+    })
+  )
 
   it("leaves the address out for a device that more than one address answered for", () => {
     const [draft] = draftDevices([
       found(2001, "10.0.0.5", { name: "", listed: 0, objects: [] }, { conflicts: ["10.0.0.9:47809"] })
     ])
-    expect(draft).toEqual({ protocol: "bacnet-ip", id: "device-2001", deviceInstance: 2001, points: [] })
+    expect(draft).toEqual({
+      protocol: "bacnet-ip",
+      id: "device-2001",
+      deviceInstance: 2001,
+      pollIntervalMs: 10_000,
+      points: []
+    })
   })
 
   it.effect("drafts devices the config schema accepts as they are", () =>
@@ -163,10 +235,10 @@ describe("draftDevices", () => {
   )
 })
 
-const ahu = (instance: number) =>
+const ahu = (instance: number, name = "Ventilation 2") =>
   makeSimulatedDevice({
     instance,
-    name: "Ventilation 2",
+    name,
     objects: [
       {
         objectType: "analog-input",
@@ -187,6 +259,9 @@ const supplyTemp = {
   instance: 1
 }
 const fan = { id: "fan", name: "Fan", objectType: "binary-output", instance: 2 }
+/** The two as discovery drafts them: the temperature read every 10 s and sent as a minute's aggregate, the fan on change. */
+const supplyTempDraft = { ...supplyTemp, publish: { mode: "aggregate", intervalMs: 60_000 } }
+const fanDraft = { ...fan, publish: { mode: "change" } }
 
 /**
  * Serve an AHU with each instance from its own host, run `--discover` from
@@ -195,11 +270,17 @@ const fan = { id: "fan", name: "Fan", objectType: "binary-output", instance: 2 }
  */
 const run = Effect.fnUntraced(
   function* (
-    hosts: ReadonlyArray<{ readonly ip: string; readonly instance: number; readonly port?: number }>,
+    hosts: ReadonlyArray<{
+      readonly ip: string
+      readonly instance: number
+      readonly port?: number
+      readonly name?: string
+    }>,
     devices: ReadonlyArray<unknown> = [],
     options: DiscoverOptions = {},
     /** Another program on the discovering host already holds its BACnet port. */
-    portTaken = false
+    portTaken = false,
+    bacnet: object = {}
   ) {
     const network = makeMemoryNetwork()
     if (portTaken) {
@@ -209,25 +290,31 @@ const run = Effect.fnUntraced(
         (socket) => socket.reader
       )
     }
-    yield* Effect.forEach(hosts, ({ ip, instance, port }) =>
+    yield* Effect.forEach(hosts, ({ ip, instance, port, name }) =>
       Effect.flatMap(network.host(ip).udp({ address: ip, port: port ?? 47_808 }), (socket) =>
-        serveSimulatedDevice(socket, ahu(instance))
+        serveSimulatedDevice(socket, ahu(instance, name))
       )
     )
     const config = yield* parseConfig(
-      JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, devices })
+      JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, bacnet, devices })
     )
     const running = yield* discover(config, network.host("10.0.0.1"), options).pipe(Effect.forkChild)
     yield* TestClock.adjust("4 seconds")
+    // Long enough for the reply timeouts and retries of a device asked at an address where nothing answers.
+    yield* TestClock.adjust("60 seconds")
     yield* Fiber.join(running)
     const [draft] = yield* TestConsole.logLines
     const errors = yield* TestConsole.errorLines
-    const parsed: { readonly devices: unknown; readonly found: unknown; readonly next: unknown } = JSON.parse(
-      String(draft)
-    )
+    const parsed: {
+      readonly devices: unknown
+      readonly found: unknown
+      readonly moved: unknown
+      readonly next: unknown
+    } = JSON.parse(String(draft))
     return {
       draft: { devices: parsed.devices },
       found: parsed.found,
+      moved: parsed.moved,
       next: parsed.next,
       errors: errors.map(String),
       warnings: errors.map(String).filter((line) => line.includes("WARNING"))
@@ -247,7 +334,9 @@ describe("discover", () => {
     Effect.gen(function* () {
       const { draft, warnings } = yield* run(twoHosts)
       expect(draft).toEqual({
-        devices: [{ protocol: "bacnet-ip", id: "device-2001", deviceInstance: 2001, points: [] }]
+        devices: [
+          { protocol: "bacnet-ip", id: "device-2001", deviceInstance: 2001, pollIntervalMs: 10_000, points: [] }
+        ]
       })
       expect(warnings).toHaveLength(1)
       expect(warnings[0]).toContain("device 2001")
@@ -302,12 +391,104 @@ describe("discover", () => {
             id: "ahu",
             deviceInstance: 2001,
             address: "10.0.2.1",
-            points: [{ ...fan, id: "fan-2" }]
+            points: [{ ...fanDraft, id: "fan-2" }]
           }
         ]
       })
       expect(warnings).toEqual([])
       expect(errors.some((line) => line.includes("in the config as ahu, read at 10.0.2.1: 1 point"))).toBe(true)
+    })
+  )
+
+  it.effect("names a device in the config that answered at another address, and the command that updates it", () =>
+    Effect.gen(function* () {
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1",
+        points: [{ id: "fan", name: "Supply Temp", objectType: "0", instance: 1 }]
+      }
+      const { draft, errors, next, moved } = yield* run([{ ip: "10.0.2.7", instance: 2001 }], [configured], {
+        configPath: "site/ot-gateway.json",
+        command: "otg"
+      })
+      const command = "otg config set devices.ahu.address 10.0.2.7 --config=site/ot-gateway.json"
+      expect(moved).toEqual([
+        { id: "ahu", deviceInstance: 2001, from: "10.0.2.1", to: "10.0.2.7", writable: false, command }
+      ])
+      expect(next).toEqual([
+        command,
+        "otg discover site/ot-gateway.json --save all",
+        "otg discover site/ot-gateway.json --save ahu"
+      ])
+      // Read at the address it answered from, so its other objects are still drafted under its id.
+      expect(draft).toEqual({
+        devices: [
+          {
+            protocol: "bacnet-ip",
+            id: "ahu",
+            deviceInstance: 2001,
+            address: "10.0.2.1",
+            points: [{ ...fanDraft, id: "fan-2" }]
+          }
+        ]
+      })
+      expect(errors.some((line) => line.includes("in the config as ahu at 10.0.2.1, answered at 10.0.2.7"))).toBe(true)
+      expect(errors.some((line) => line.includes("left out"))).toBe(false)
+    })
+  )
+
+  it.effect("leaves moving a device whose points take commands to a person", () =>
+    Effect.gen(function* () {
+      const writable = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1:47808",
+        points: [{ ...supplyTemp, writable: true, limits: { min: 10, max: 30 } }]
+      }
+      const moved = yield* run([{ ip: "10.0.2.7", instance: 2001 }], [writable])
+      expect(moved.moved).toMatchObject([{ id: "ahu", from: "10.0.2.1:47808", to: "10.0.2.7", writable: true }])
+      expect(moved.next).not.toContainEqual(expect.stringContaining("config set"))
+      expect(moved.errors.some((line) => line.includes("make them read-only (points read-only)"))).toBe(true)
+      // Not read at an address nobody checked: what answers there drafts nothing under its id.
+      expect(moved.draft).toEqual({ devices: [] })
+    })
+  )
+
+  it.effect("leaves a device that still answers at its own address alone when it answers a broadcast elsewhere", () =>
+    Effect.gen(function* () {
+      // On a port a broadcast does not reach, and on another host as well: two networks, one device.
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1:47809",
+        points: [supplyTemp]
+      }
+      const hosts = [
+        { ip: "10.0.2.1", instance: 2001, port: 47_809 },
+        { ip: "10.0.2.7", instance: 2001 }
+      ]
+      const { moved, errors } = yield* run(hosts, [configured])
+      expect(moved).toEqual([])
+      expect(errors.some((line) => line.includes("in the config as ahu, read at 10.0.2.1:47809"))).toBe(true)
+    })
+  )
+
+  it.effect("leaves a device that answered at its address alone, with or without the default port", () =>
+    Effect.gen(function* () {
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1:47808",
+        points: [supplyTemp]
+      }
+      const { moved, next } = yield* run([{ ip: "10.0.2.1", instance: 2001 }], [configured])
+      expect(moved).toEqual([])
+      expect(next).not.toContainEqual(expect.stringContaining("config set"))
     })
   )
 
@@ -321,13 +502,260 @@ describe("discover", () => {
             id: "ventilation-2",
             deviceInstance: 2001,
             address: "10.0.2.1",
-            points: [supplyTemp, fan]
+            pollIntervalMs: 10_000,
+            points: [supplyTempDraft, fanDraft]
           }
         ]
       })
       expect(warnings).toEqual([])
     })
   )
+})
+
+/** A gateway on a BACnet VLAN and a laptop's direct cable (link-local), as `lanInterfaces` gives them. */
+const twoNetworks: ReadonlyArray<LanInterface> = [
+  {
+    name: "eth0.20",
+    address: "192.168.20.14",
+    broadcast: "192.168.20.255",
+    netmask: "255.255.255.0",
+    prefix: 24,
+    kind: "lan"
+  },
+  {
+    name: "en7",
+    address: "169.254.12.7",
+    broadcast: "169.254.255.255",
+    netmask: "255.255.0.0",
+    prefix: 16,
+    kind: "link-local"
+  }
+]
+
+/** Where `broadcastEndpoints` sends for `twoNetworks`, as host:port, with and without the limited broadcast. */
+const hosts = (limited: boolean) =>
+  broadcastEndpoints({ broadcastAddress: "255.255.255.255:47809" }, twoNetworks, limited).map(
+    (address) => `${NetAddress.formatHost(address)}:${address.port}`
+  )
+
+describe("discover on every network of this machine", () => {
+  const onBoth = [
+    { ip: "192.168.20.31", instance: 2001 },
+    { ip: "169.254.3.3", instance: 2002 }
+  ]
+
+  it.effect("sends Who-Is to each network's broadcast and says which network each device answered on", () =>
+    Effect.gen(function* () {
+      const asked = yield* run(onBoth, [], { lans: twoNetworks })
+      // And the limited broadcast: a device on the default route's wire with an address in no subnet answers it.
+      expect(asked.errors[0]).toContain(
+        "Who-Is to 192.168.20.255 (eth0.20), 169.254.255.255 (en7), 255.255.255.255 (the default route)"
+      )
+      expect(asked.found).toMatchObject([
+        { deviceInstance: 2001, address: "192.168.20.31", network: "eth0.20" },
+        { deviceInstance: 2002, address: "169.254.3.3", network: "en7" }
+      ])
+    })
+  )
+
+  it.effect("sends each network's Who-Is from that network's own address, so a device answers on its own network", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      // A device on the cable that records where each Who-Is came from.
+      const sources: Array<string> = []
+      const device = yield* network.host("169.254.3.3").udp({ address: "169.254.3.3", port: 47_808 })
+      const reader = yield* device.reader
+      yield* reader.pull.pipe(
+        Effect.tap((batch) =>
+          Effect.sync(() => sources.push(...batch.map((datagram) => NetAddress.formatHost(datagram.address))))
+        ),
+        Effect.forever,
+        Effect.forkScoped
+      )
+      const config = yield* parseConfig(
+        JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, devices: [] })
+      )
+      const laptop = network.host("10.0.0.1")
+      const main = yield* makeBacnetNetwork(config.bacnet, laptop)
+      const asking = yield* whoIsOnEachNetwork(
+        main,
+        config.bacnet,
+        twoNetworks,
+        true,
+        { within: "1 second" },
+        laptop
+      ).pipe(Effect.forkChild)
+      yield* TestClock.adjust("2 seconds")
+      yield* Fiber.join(asking)
+      // Each network's own address, and the limited broadcast from the BACnet port.
+      expect(new Set(sources)).toEqual(new Set(["192.168.20.14", "169.254.12.7", "10.0.0.1"]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes one device on two networks of this machine for one, at the address on the wired network", () =>
+    Effect.gen(function* () {
+      // A Pi on the cable and on Wi-Fi answers on each; en7 is listed after eth0.20, so the VLAN's address wins.
+      const both = [
+        { ip: "169.254.3.3", instance: 2001 },
+        { ip: "192.168.20.31", instance: 2001 }
+      ]
+      const { draft, warnings, errors } = yield* run(both, [], { lans: twoNetworks })
+      expect(warnings).toEqual([])
+      expect(draft).toEqual({
+        devices: [
+          {
+            protocol: "bacnet-ip",
+            id: "ventilation-2",
+            deviceInstance: 2001,
+            address: "192.168.20.31",
+            pollIntervalMs: 10_000,
+            points: [supplyTempDraft, fanDraft]
+          }
+        ]
+      })
+      expect(errors.some((line) => line.includes("one device on several networks of this machine"))).toBe(true)
+    })
+  )
+
+  it.effect("keeps two answers for one instance a conflict when the names differ", () =>
+    Effect.gen(function* () {
+      const two = [
+        { ip: "169.254.3.3", instance: 2001, name: "Pump" },
+        { ip: "192.168.20.31", instance: 2001 }
+      ]
+      const { draft, warnings } = yield* run(two, [], { lans: twoNetworks })
+      expect(warnings).toHaveLength(1)
+      expect(draft).toEqual({
+        devices: [
+          { protocol: "bacnet-ip", id: "device-2001", deviceInstance: 2001, pollIntervalMs: 10_000, points: [] }
+        ]
+      })
+    })
+  )
+
+  it.effect("keeps two answers for one instance a conflict when the device gives no name", () =>
+    Effect.gen(function* () {
+      const two = [
+        { ip: "169.254.3.3", instance: 2001, name: "" },
+        { ip: "192.168.20.31", instance: 2001, name: "" }
+      ]
+      const { warnings } = yield* run(two, [], { lans: twoNetworks })
+      expect(warnings).toHaveLength(1)
+    })
+  )
+
+  it.effect("keeps two answers for one instance on one network a conflict, even with the same name", () =>
+    Effect.gen(function* () {
+      const two = [
+        { ip: "192.168.20.31", instance: 2001 },
+        { ip: "192.168.20.32", instance: 2001 }
+      ]
+      const { warnings } = yield* run(two, [], { lans: twoNetworks })
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain("Two devices may share instance 2001")
+    })
+  )
+
+  it.effect("keeps a broadcast the config names, and asks one network with --interface", () =>
+    Effect.gen(function* () {
+      const named = yield* run(onBoth, [], { lans: twoNetworks }, false, { broadcastAddress: "192.168.20.255" })
+      expect(named.errors[0]).toContain("Who-Is to 192.168.20.255,")
+      const one = yield* run(onBoth, [], { lans: twoNetworks, interface: "en7" })
+      // The console is the test's: the second run's lines come after the first's.
+      expect(one.errors.some((line) => line.startsWith("Who-Is to 169.254.255.255 (en7),"))).toBe(true)
+      expect(one.errors.some((line) => line.includes("(the default route)") && line.includes("(en7)"))).toBe(false)
+    })
+  )
+
+  it.effect(
+    "refuses an interface this machine does not have, naming its networks, and --interface with --address",
+    () =>
+      Effect.gen(function* () {
+        const unknown = yield* run(onBoth, [], { lans: twoNetworks, interface: "eth1" }).pipe(Effect.flip)
+        expect(unknown).toMatchObject({
+          _tag: "UnknownInterface",
+          code: "unknown-interface",
+          message: "no network eth1 on this machine; its networks: eth0.20 192.168.20.14/24, en7 169.254.12.7/16"
+        })
+        const both = yield* run(onBoth, [], { lans: twoNetworks, interface: "en7", address: "169.254.3.3" }).pipe(
+          Effect.flip
+        )
+        expect(both.message).toContain("give one of them, not both")
+      })
+  )
+
+  it("sends each network's broadcast once, on the config's port, and the limited broadcast when asked to", () => {
+    expect(hosts(true)).toEqual(["192.168.20.255:47809", "169.254.255.255:47809", "255.255.255.255:47809"])
+    expect(hosts(false)).toEqual(["192.168.20.255:47809", "169.254.255.255:47809"])
+  })
+
+  it.effect("names doctor network when nothing answered on any of them", () =>
+    Effect.gen(function* () {
+      const { errors } = yield* run([], [], { lans: twoNetworks })
+      expect(errors.some((line) => line.includes("No device answered on eth0.20, en7"))).toBe(true)
+      expect(errors.some((line) => line.includes("doctor network"))).toBe(true)
+    })
+  )
+})
+
+/** A BACnet device picked to save, with or without its address. */
+const picked = (deviceInstance: number, address?: string) => ({
+  protocol: "bacnet-ip",
+  deviceInstance,
+  ...(address === undefined ? {} : { address })
+})
+
+describe("broadcastToSave", () => {
+  const networks = new Map<number, LanInterface>()
+  for (const [index, lan] of twoNetworks.entries()) networks.set(2001 + index, lan)
+  const device = picked
+
+  it("writes nothing when every device has its address", () => {
+    expect(broadcastToSave([device(2001, "192.168.20.31")], { networks, asked: twoNetworks })).toEqual({})
+  })
+
+  it("writes the broadcast of the network the devices without an address answered on", () => {
+    expect(broadcastToSave([device(2001), device(2003, "10.0.0.1")], { networks, asked: twoNetworks })).toEqual({
+      broadcast: "192.168.20.255"
+    })
+  })
+
+  it("writes none, and says why, when they answered on different networks", () => {
+    const saved = broadcastToSave([device(2001), device(2002)], { networks, asked: twoNetworks })
+    expect(saved.broadcast).toBeUndefined()
+    expect(saved.warning).toContain("2 devices without an address (2001, 2002)")
+  })
+
+  it("leaves the default broadcast alone, and says so, when the config has devices without an address already", () => {
+    const config = { bacnet: { broadcastAddress: "255.255.255.255" }, devices: [device(3001), device(2001)] }
+    const saved = broadcastToSave([device(2001)], { networks, asked: twoNetworks }, config)
+    expect(saved.broadcast).toBeUndefined()
+    expect(saved.warning).toContain("the config has 1 device without an address already (3001)")
+    // The device picked again is not one of the others.
+    expect(
+      broadcastToSave([device(2001)], { networks, asked: twoNetworks }, { ...config, devices: [device(2001)] })
+    ).toEqual({ broadcast: "192.168.20.255" })
+  })
+
+  it("says so when the config names a broadcast of its own that the devices do not answer on", () => {
+    const own = { bacnet: { broadcastAddress: "10.9.9.255:47808" }, devices: [] }
+    const saved = broadcastToSave([device(2001)], { networks, asked: [] }, own)
+    expect(saved.broadcast).toBeUndefined()
+    expect(saved.warning).toContain("bacnet.broadcastAddress is 10.9.9.255:47808")
+    expect(
+      broadcastToSave(
+        [device(2001)],
+        { networks, asked: [] },
+        { ...own, bacnet: { broadcastAddress: "192.168.20.255" } }
+      )
+    ).toEqual({})
+  })
+
+  it("writes the only network's broadcast for a device it cannot place, as on a machine with one network", () => {
+    expect(broadcastToSave([device(4001)], { networks: new Map(), asked: twoNetworks.slice(0, 1) })).toEqual({
+      broadcast: "192.168.20.255"
+    })
+  })
 })
 
 describe("discover --address", () => {
@@ -406,14 +834,19 @@ describe("draftPointsList", () => {
         })
       ])
       const list = draftPointsList(drafts)
-      expect(list.split("\n")[0]).toBe("device,point,unit,publish,device_instance,address,object_type,object_instance")
-      expect(list).toContain('ventilation-2,"Supply Temp, °C",unit:DEG_C,sample,2001,10.0.0.5,analog-input,1')
+      expect(list.split("\n")[0]).toBe(
+        "device,point,unit,interval_s,publish,publish_s,device_instance,address,object_type,object_instance"
+      )
+      expect(list).toContain('ventilation-2,"Supply Temp, °C",unit:DEG_C,10,aggregate,60,2001,10.0.0.5,analog-input,1')
       expect(list).not.toContain("=HYPERLINK")
       const [device] = yield* devicesFromPointsList(list)
       expect(device?.id).toBe("ventilation-2")
       expect(device?.points.map((point) => point.id)).toEqual(drafts[0]?.points.map((point) => point.id))
-      // Every read, written out so the list shows where to change it.
-      expect(device?.points.map((point) => point.publish?.mode)).toEqual(["sample", "sample", "sample", "sample"])
+      // Measurements read every 10 s and sent once a minute, states on change: written out, so the list shows where
+      // to change it, and import gives the points what discover would have.
+      expect(device?.pollIntervalMs).toBe(10_000)
+      expect(device?.points.map((point) => point.publish)).toEqual(drafts[0]?.points.map((point) => point.publish))
+      expect(device?.points.map((point) => point.publish?.mode)).toEqual(["aggregate", "aggregate", "change", "change"])
     }).pipe(Effect.runSync))
 
   it("names points without the device's name in front, and import keeps the ids and takes the names", () =>
@@ -433,10 +866,10 @@ describe("draftPointsList", () => {
       ])
       const list = draftPointsList(drafts)
       expect(list.split("\n").slice(1, 5)).toEqual([
-        "heat-pump,Flow temperature,unit:DEG_C,sample,2001,127.0.0.1:47809,analog-input,1",
-        "heat-pump,Return temperature,unit:DEG_C,sample,2001,127.0.0.1:47809,analog-input,2",
-        "heat-pump,Compressor running,,sample,2001,127.0.0.1:47809,binary-input,1",
-        "heat-pump,compressor-running-2,,sample,2001,127.0.0.1:47809,binary-input,2"
+        "heat-pump,Flow temperature,unit:DEG_C,10,aggregate,60,2001,127.0.0.1:47809,analog-input,1",
+        "heat-pump,Return temperature,unit:DEG_C,10,aggregate,60,2001,127.0.0.1:47809,analog-input,2",
+        "heat-pump,Compressor running,,10,change,,2001,127.0.0.1:47809,binary-input,1",
+        "heat-pump,compressor-running-2,,10,change,,2001,127.0.0.1:47809,binary-input,2"
       ])
       const [device] = yield* devicesFromPointsList(list)
       expect(device?.points.map((point) => [point.id, point.name])).toEqual([
@@ -563,10 +996,10 @@ describe("discover --points-list", () => {
       expect(yield* appendOnce).toEqual({ path, devices: 1, points: 2, added: 2, skipped: 0, appended: true, next })
       const list = yield* fs.readFileString(path)
       expect(list.split("\n")).toEqual([
-        "device;point;unit;host;register;type;publish;device_instance;address;object_type;object_instance",
-        "boiler;Supply temperature;°C;10.0.1.5;100;int16;;;;;",
-        "ventilation-2;Supply Temp;unit:DEG_C;;;;sample;2001;10.0.2.1;analog-input;1",
-        "ventilation-2;Fan;;;;;sample;2001;10.0.2.1;binary-output;2",
+        "device;point;unit;host;register;type;interval_s;publish;publish_s;device_instance;address;object_type;object_instance",
+        "boiler;Supply temperature;°C;10.0.1.5;100;int16;;;;;;;",
+        "ventilation-2;Supply Temp;unit:DEG_C;;;;10;aggregate;60;2001;10.0.2.1;analog-input;1",
+        "ventilation-2;Fan;;;;;10;change;;2001;10.0.2.1;binary-output;2",
         ""
       ])
       const devices = yield* devicesFromPointsList(list)
@@ -624,7 +1057,13 @@ describe("discover without a config", () => {
 })
 
 describe("discover's overview and --save", () => {
-  const flow = { id: "flow", name: "Flow", objectType: "analog-input" as const, instance: 1 }
+  const flow = {
+    id: "flow",
+    name: "Flow",
+    publish: { mode: "aggregate" as const, intervalMs: 60_000 },
+    objectType: "analog-input" as const,
+    instance: 1
+  }
   const boiler = {
     protocol: "bacnet-ip" as const,
     id: "boiler",
@@ -632,8 +1071,20 @@ describe("discover's overview and --save", () => {
     address: "10.0.2.1",
     points: [
       flow,
-      { id: "return", name: "Return", objectType: "analog-input" as const, instance: 2 },
-      { id: "pump", name: "Pump", objectType: "binary-output" as const, instance: 3 }
+      {
+        id: "return",
+        name: "Return",
+        publish: { mode: "aggregate" as const, intervalMs: 60_000 },
+        objectType: "analog-input" as const,
+        instance: 2
+      },
+      {
+        id: "pump",
+        name: "Pump",
+        publish: { mode: "change" as const },
+        objectType: "binary-output" as const,
+        instance: 3
+      }
     ]
   }
   const roof = { ...boiler, id: "ahu-1", deviceInstance: 1002, address: "10.0.2.2", points: [flow] }

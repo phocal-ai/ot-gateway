@@ -20,11 +20,12 @@ pnpm gateway          # build the status page (cached), then run apps/gateway wi
 pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml out (the CLI: apps/gateway/src/Cli.ts)
 pnpm ot-gateway init . --yes --site s --broker mqtt://host:1883 --points points.csv   # the same without questions
 pnpm ot-gateway check ot-gateway.json      # validate a config without connecting
-pnpm ot-gateway doctor ot-gateway.json     # every check in order (config, broker, gateway, devices, BACnet port (another ot-gateway holding it is a warning), disk, clock), one line each and the next command (--json: findings with code, hint, next; exit 1 when one fails)
+pnpm ot-gateway doctor ot-gateway.json     # every check in order (config, broker, gateway, network (bacnet.broadcastAddress against this machine's networks), devices, BACnet port (another ot-gateway holding it is a warning), disk, clock), one line each and the next command (--json: findings with code, hint, next; exit 1 when one fails)
+pnpm ot-gateway doctor network             # this machine's networks (LAN, link-local = a direct cable, VPN = no broadcast), one Who-Is to each and the BACnet devices that answered; no config needed, with one its bacnet block too (apps/gateway/src/NetworkDoctor.ts)
 pnpm ot-gateway up                         # the folder's gateway under Docker Compose (compose.yaml written when missing), until every point has a value (down, restart; exit 1 with code, hint, next)
 pnpm ot-gateway upgrade --check            # is a newer release out (upgrade: pull, check the config with it, switch compose.yaml's tag, wait for values, roll back when they do not come)
 pnpm ot-gateway start                      # the folder's gateway in the background on this machine (macOS: Docker Desktop reaches no LAN device), until every point has a value; stop stops it (.ot-gateway.pid; apps/gateway/src/Background.ts)
-pnpm ot-gateway discover ot-gateway.json   # find devices; in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
+pnpm ot-gateway discover ot-gateway.json   # find devices (BACnet: Who-Is to every network of the machine, --interface <name> for one); in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
 pnpm ot-gateway discover modbus 192.168.1.0/24   # find Modbus TCP devices and unit ids on a range, read-only and rate-limited (--unit-ids 1-247 behind a gateway, --points-list writes draft rows)
 pnpm ot-gateway import points.csv          # add a points list's devices to ot-gateway.json (examples/points.csv)
 pnpm ot-gateway points schema              # the points list's columns (--json; --brief --json in short); points template prints a list to fill in (--protocol modbus|bacnet: only that protocol's columns)
@@ -59,6 +60,7 @@ pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
+evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 scripts/build-package.sh   # the ot-gateway npm package (the CLI bundled, with the status page) in dist/
 ```
 
@@ -173,7 +175,7 @@ Project hooks in `.claude/settings.json` back this up:
 
 ## Quickstart
 
-`/setup` (`.claude/skills/setup/SKILL.md`, which the npm package and the image carry as `guides/setup.md` for `guide setup` and the MCP server's `setup` prompt) takes a user from nothing to a running gateway through the CLI (`npx ot-gateway`, or `pnpm ot-gateway` in a checkout): `init` writes the folder, everything else becomes the standard points list, Docker Compose runs it. Every other agent gets the same file: the docs site serves it as `/docs/setup-guide` (and in `llms.txt`), `docs/agents.md` installs the MCP server in each client, and the Claude Code plugin (`.claude-plugin/marketplace.json`, `plugins/ot-gateway/`) is the server plus a skill that only points at the server's guide. None of them holds steps of its own, so keep the steps in the skill, keep it agent-neutral, and update it when config or commands change. `AGENTS.md` sends agents here, or to the guide.
+`/setup` (`.claude/skills/setup/SKILL.md`, which the npm package and the image carry as `guides/setup.md` for `guide setup` and the MCP server's `setup` prompt) takes a user from nothing to a running gateway through the CLI (`npx ot-gateway`, or `pnpm ot-gateway` in a checkout): `init` writes the folder, everything else becomes the standard points list, Docker Compose runs it. Every other agent gets the same file: the docs site serves it as `/docs/setup-guide` (and in `llms.txt`), `docs/agents.md` installs the MCP server in each client, and the Claude Code plugin (`.claude-plugin/marketplace.json`, `plugins/ot-gateway/`) is the server plus skills that only point at the server's guide (`setup`, and `setup-demo` with a demo's answers), and `teardown-demo`, which undoes `setup-demo` from the record it leaves in the folder and is the only plugin skill with steps of its own. None of the others holds steps of its own, so keep the steps in the skill, keep it agent-neutral, and update it when config or commands change. Measure a change to the guide or the MCP tools with the setup eval (`evals/setup/`) before and after. `AGENTS.md` sends agents here, or to the guide.
 
 ## Health and budget
 

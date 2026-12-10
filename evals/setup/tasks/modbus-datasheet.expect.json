@@ -1,0 +1,14 @@
+{
+  "mqttUrl": "mqtt://localhost:1883",
+  "points": 3,
+  "devices": [
+    {
+      "match": { "protocol": "modbus-tcp", "host": "127.0.0.1", "port": 5020, "unitId": 1 },
+      "points": [
+        { "table": "holding", "address": 100, "dataType": "float32" },
+        { "table": "input", "address": 0, "dataType": "uint32" },
+        { "table": "discrete", "address": 0 }
+      ]
+    }
+  ]
+}

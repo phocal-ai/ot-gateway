@@ -14,7 +14,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import { Console, Deferred, Effect, Fiber, FileSystem, Random, Schema } from "effect"
 import { networkInterfaces } from "node:os"
 import { fileURLToPath } from "node:url"
-import { lanInterfaces } from "./Init.ts"
+import { lanInterfaces } from "./Networks.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { benchPorts, firstPortInUse, type ListenPort, runBench } from "./TestBench.ts"
 

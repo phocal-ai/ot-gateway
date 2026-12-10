@@ -25,20 +25,30 @@ My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user
 
 Put what you know on the second line (the devices and how they are reached, the broker, the site and building names, a points list or EDE file and where it is, "on my Mac"): the guide asks only for what is missing. It discovers BACnet devices by broadcast and asks which ones you want, never makes a point writable unless you name it with its limits, and keeps the broker password out of the config and out of the chat (you type it into `ot-gateway secret set broker-password` yourself).
 
+### Try it first
+
+For a demo or a first use case, this prompt runs the whole path in a few minutes, with or without the MCP server: it finds every BACnet device on the machine's networks, publishes their points to a broker on the same machine, checks that each point sends a value, then stops the test gateway and suggests how to go on.
+
+```text
+Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
+```
+
+No BACnet device at hand? `ot-gateway simulate bacnet` runs one on another machine on the LAN ([Try BACnet](try-bacnet.md)), and any MQTT broker on port 1883 (Mosquitto, say) does for the broker.
+
 ## Install for your agent
 
 Each of these starts the same server, `npx -y ot-gateway mcp` (Node.js 22.18 or newer). With `ot-gateway` installed globally (`npm i -g ot-gateway` or `pnpm add -g ot-gateway`), use `ot-gateway mcp` instead: it starts faster and works without the network.
 
 ### Claude Code
 
-The plugin brings the MCP server and a `setup` skill that reads the server's guide:
+The plugin brings the MCP server, a `setup` skill that reads the server's guide, and `setup-demo` and `teardown-demo` for a demo on your own devices:
 
 ```text
 /plugin marketplace add phocal-ai/ot-gateway
 /plugin install ot-gateway@ot-gateway
 ```
 
-Then `/ot-gateway:setup`, or the prompt above. Without the plugin, the server alone:
+Then `/ot-gateway:setup`, or the prompt above. `/ot-gateway:setup-demo` is the demo prompt with the gateway kept running: in the current folder, every BACnet device to `mqtt://localhost:1883`, every point checked, and the status page link at the end. `/ot-gateway:teardown-demo` stops that gateway and, after you confirm the list, removes the files it wrote in the folder; the broker is left alone. The prompt each one runs is in its `SKILL.md` under [plugins/ot-gateway/skills](../plugins/ot-gateway/skills). Without the plugin, the server alone:
 
 ```bash
 claude mcp add ot-gateway -- npx -y ot-gateway mcp

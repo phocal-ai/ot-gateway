@@ -118,7 +118,7 @@ export const DiscoverPanel = ({
   /** The device to add, with the objects ticked as its points: opened in the device form. */
   readonly onPicked: (draft: DeviceDraft) => void
   readonly onCancel: () => void
-  /** Open the BACnet/IP card's form: when no device answered, its port or broadcast address may be what to change. */
+  /** Open the BACnet/IP settings' form: when no device answered, its port or broadcast address may be what to change. */
   readonly onBacnetSettings: () => void
 }) => {
   const [address, setAddress] = useState("")
@@ -230,12 +230,9 @@ export const DiscoverPanel = ({
   const found = step._tag === "found" ? step.outcome : undefined
   return (
     <div className="grid gap-4">
-      <div className="grid gap-1">
-        <h3 className="font-medium">Find BACnet devices</h3>
-        <p className="text-sm text-muted-foreground">
-          The gateway asks which BACnet devices are there and reads the objects of the one you pick. It only reads.
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        The gateway asks which BACnet devices are there and reads the objects of the one you pick. It only reads.
+      </p>
       {askForm}
       {step._tag === "reading" ? (
         <p className="text-sm text-muted-foreground" role="status">

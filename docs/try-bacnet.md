@@ -4,15 +4,17 @@ The demo runs everything on one machine. To try BACnet/IP the way it works in a 
 
 ## The simulated device
 
-`ot-gateway simulate bacnet` is one BACnet/IP device, instance 1001, named "Demo room", with three objects:
+`ot-gateway simulate bacnet` is one BACnet/IP device, instance 1001, named "Demo room", with five objects:
 
-| Object           | Name                 | What it does                                                                     |
-| ---------------- | -------------------- | -------------------------------------------------------------------------------- |
-| `analog-input 1` | Room temperature     | °C, read-only. Rises 3 K a minute while the heating runs, falls slowly otherwise |
-| `analog-value 1` | Temperature setpoint | °C, writable, 21 to start with                                                   |
-| `binary-input 1` | Heating              | Read-only. On while the room is more than 0.3 K below the setpoint               |
+| Object           | Name                 | What it does                                                                                 |
+| ---------------- | -------------------- | -------------------------------------------------------------------------------------------- |
+| `analog-input 1` | Room temperature     | °C, read-only. Rises 0.6 K a minute while the heating runs, falls 0.3 K a minute otherwise   |
+| `analog-value 1` | Temperature setpoint | °C, writable; 21, 22 and 20 in turn every 7 minutes, a written one holds for 15              |
+| `binary-input 1` | Heating              | Read-only. On below the setpoint by 0.5 K, off above it by 0.5 K: switches every few minutes |
+| `analog-input 2` | Heating power        | kW, read-only. 2 while the heating runs, 0 otherwise                                         |
+| `analog-input 3` | Heating energy       | kWh, read-only. A meter's counter of what the heating used, from 1250                        |
 
-Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
+Left alone, the heating runs for about a minute and a half and rests for about three, as a thermostat does: an event, which the gateway gets by change of value within a second, as it gets a new setpoint. The setpoint moves on its own too, as a building's schedule moves it: 21, 22 and 20 °C in turn, every 7 minutes. Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Temperature, power and energy are measurements, read every 10 s and sent once a minute: the temperature and the power as the minute's average, minimum and maximum, the energy counter as its reading at the minute ([step 4](#4-run-it)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
 
 ## 1. Start the device
 
@@ -32,7 +34,15 @@ ot-gateway simulate bacnet
 npx ot-gateway simulate bacnet
 ```
 
-It prints its objects, its addresses on the LAN and the command to find it. `--network host` matters: Docker's port publishing (`-p 47808:47808/udp`) does not pass the broadcast Who-Is through to a container. Stop it with Ctrl+C (`docker stop ot-gateway-simulate` from another terminal).
+It prints its objects, this machine's networks (wired first; a `169.254` address is named a direct cable) and the command to find it. `--network host` matters: Docker's port publishing (`-p 47808:47808/udp`) does not pass the broadcast Who-Is through to a container. Stop it with Ctrl+C (`docker stop ot-gateway-simulate` from another terminal).
+
+### Or let an agent take steps 2 to 4
+
+With the device running and a broker on the laptop (step 3's Mosquitto), give any agent that can run commands this prompt ([Set it up with any agent](agents.md)). It discovers the device, publishes its five points the way discover drafts them (measurements read every 10 s and sent once a minute, the heating's on and off when it changes), checks that each sends a value, stops the test gateway and says how to go on:
+
+```text
+Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883 (measurements read every 10 s and sent once a minute, states on change), and verify every point sends a value.
+```
 
 ## 2. Find it
 
@@ -46,7 +56,7 @@ mkdir demo-room && cd demo-room
 npx ot-gateway discover --points-list points.csv
 ```
 
-It broadcasts Who-Is, lists what answers (`device 1001 at 192.168.1.20:47808: "Demo room", 3 points`) and writes its three points to `points.csv`. If nothing answers, ask the device by its address, which the device printed when it started: `npx ot-gateway discover --address 192.168.1.20 --points-list points.csv`. [When it does not work](#when-it-does-not-work) has the usual causes.
+It sends Who-Is to the broadcast of every network the laptop is on (Wi-Fi and a cable alike), lists what answers and on which network (`device 1001 at 192.168.1.20:47808: "Demo room", 5 points`) and writes its five points to `points.csv`, with the device's address and how each is read and sent: `interval_s` 10 for the device; `aggregate` once a minute (`publish_s` 60) for the temperature and the power, `sample` once a minute for the energy counter, `change` for the setpoint and the heating. `--interface en7` asks one network only. If nothing answers, `npx ot-gateway doctor network` lists the laptop's networks and how many BACnet devices answered on each; or ask the device by its address, which the device printed when it started: `npx ot-gateway discover --address 192.168.1.20 --points-list points.csv`. [When it does not work](#when-it-does-not-work) has the usual causes.
 
 ## 3. A broker and a config
 
@@ -82,6 +92,14 @@ It writes `writable` and the `limits` into `ot-gateway.json`:
 }
 ```
 
+The points went in as discover drafted them: the device read every 10 seconds, on the clock (:00, :10, :20…); the measurements sent once a minute, the heating when it switches. Every read instead, for a closer look at one point:
+
+```bash
+npx ot-gateway config set devices.demo-room.points.room-temperature.publish '{"mode":"sample"}'
+```
+
+([publish](configuration.md#publish) has every mode; in a points list it is the `publish` and `publish_s` columns, and `interval_s` for the reads.)
+
 ```bash
 npx ot-gateway check
 npx ot-gateway read
@@ -90,7 +108,7 @@ npx ot-gateway read
 `read` asks the device once for each point and exits, without the broker. In a terminal it says how many were read and names any that failed:
 
 ```
-3 points of 1 device read in 42 ms
+5 points of 1 device read in 42 ms
 
 --all shows every value, read <device> one device's
 ```
@@ -101,11 +119,13 @@ npx ot-gateway read
 demo-room/room-temperature      20.5 °C
 demo-room/temperature-setpoint  21 °C
 demo-room/heating               true
+demo-room/heating-power         2 kW
+demo-room/heating-energy        1250.4 kWh
 
-3 points of 1 device read in 42 ms
+5 points of 1 device read in 42 ms
 ```
 
-`read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
+The setpoint may read 22 or 20 instead, depending on where its schedule is. `read demo-room/temperature-setpoint` reads one point, `--json` gives each value with its unit and topic, or why it failed.
 
 ## 4. Run it
 
@@ -119,7 +139,15 @@ On macOS and Windows, run the gateway this way rather than in Docker: Docker Des
 npx ot-gateway watch
 ```
 
-`home/main/demo-room/room-temperature` arrives every second while it changes, since the gateway subscribes to the device's changes (COV).
+`home/main/demo-room/heating` arrives within a second of each switch, every few minutes, since the gateway subscribes to the device's changes of it (COV); so does `home/main/demo-room/temperature-setpoint`, once at the start, every 7 minutes as it moves on its own, and whenever it is written. On every full minute come the measurements: the temperature and the power from the six reads of that minute, the energy counter from the one read on the minute, the only time the gateway asks for it:
+
+```
+home/main/demo-room/heating-energy {"value":1250.712,"ts":1796201760001,"unit":"unit:KiloW-HR"}
+home/main/demo-room/heating-power {"value":1.33,"min":0,"max":2,"avg":1.33,"last":0,"count":6,"from":1796201700000,"to":1796201760000,"ts":1796201760000,"unit":"unit:KiloW"}
+home/main/demo-room/room-temperature {"value":21.38,"min":21.3,"max":21.42,"avg":21.38,"last":21.4,"count":6,"from":1796201700000,"to":1796201760000,"ts":1796201760000,"unit":"unit:DEG_C"}
+```
+
+The counter's value is its reading at that minute. The power read 2 kW until the heating switched off 40 s into the minute, so its `avg` of 1.33 says the heating ran two thirds of it.
 
 ## 5. Write the setpoint
 
@@ -129,6 +157,22 @@ npx ot-gateway write demo-room/temperature-setpoint 24
 
 The device prints `write: Temperature setpoint set to 24 °C (priority 8)` (and `heating on at …`, if the heating was off), `watch` shows the heating at `true` and the temperature rising, and `write` prints `✓ demo-room/temperature-setpoint = 24 °C (written in 90 ms)`. It sends what any MQTT client would, `{"value": 24}` on `home/main/demo-room/temperature-setpoint/$set`, and waits for the gateway's answer on `…/$set/result`. A value outside `limits` is refused before it is sent, and by the gateway too, and never reaches the device.
 
+## A demo kit: one cable, no network
+
+The device's machine and the laptop need no network of their own: a cable straight from the Pi to the laptop (a USB Ethernet adapter on a laptop without a port) is one. With no DHCP server on the cable, both ends take a link-local address (`169.254.x.y`) by themselves, within about a minute of plugging in. Nothing to set up:
+
+- `simulate bacnet` lists that address as `169.254.12.7 (eth0, a direct cable: no DHCP)`.
+- `npx ot-gateway discover` on the laptop asks the cable's network as well as its Wi-Fi, which stays its way to the internet, and finds the device there. `npx ot-gateway doctor network` shows the cable as a link-local network, which is how it should be.
+- `ssh pi@<hostname>.local` reaches the Pi over the cable by its name (mDNS), whatever its address is today.
+
+To have the device answer whenever the Pi is on, run it in the background and let Docker start it again after a reboot:
+
+```bash
+docker run -d --restart unless-stopped --network host --name ot-gateway-simulate ghcr.io/phocal-ai/ot-gateway simulate bacnet
+```
+
+Do not run a DHCP server on the Pi for this. It is not needed, and it would hand out addresses on any network the Pi is plugged into later, a building's included. The Pi's Wi-Fi works as a second way in at the same time: the device listens on every interface, so the laptop finds it on whichever network they share.
+
 ## From another network, over a VPN
 
 The device's machine can stay at home while the laptop travels: put both on an overlay VPN such as Tailscale or WireGuard, and the device's machine gets an IPv4 address of its own there (Tailscale's are `100.x.y.z`; `tailscale ip -4 <host name>` prints it). SSH and everything that goes to an address work across it as on the LAN. A broadcast does not: the VPN carries packets to one address, not to a subnet, so `discover` without an address finds nothing. Name the device instead:
@@ -137,16 +181,16 @@ The device's machine can stay at home while the laptop travels: put both on an o
 npx ot-gateway discover --address 100.101.102.103 --points-list points.csv
 ```
 
-`discover` writes that address into the device's entry, so `read`, `run` and `write` go there too. A config made on the LAN reads over the VPN once the device's `address` is its VPN address: an `address` takes an IPv4 address, not a host name. This reaches a device on the VPN host itself, such as this simulator. A device elsewhere on that LAN needs the host to route for the subnet (a Tailscale subnet router, `--advertise-routes=192.168.1.0/24`), and is still found only by its address.
+`discover` writes that address into the device's entry, so `read`, `run` and `write` go there too. For a gateway that runs on a site's own machine and is operated from a laptop over a VPN, run the CLI on that machine instead: [A gateway on two networks](operations.md#a-gateway-on-two-networks-operated-over-a-vpn). A config made on the LAN reads over the VPN once the device's `address` is its VPN address: an `address` takes an IPv4 address, not a host name. This reaches a device on the VPN host itself, such as this simulator. A device elsewhere on that LAN needs the host to route for the subnet (a Tailscale subnet router, `--advertise-routes=192.168.1.0/24`), and is still found only by its address.
 
 ## When it does not work
 
-| Symptom                                                         | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `discover` finds nothing, `--address` does                      | The broadcast does not arrive. A guest Wi-Fi or one with client isolation drops it, and so does a router between two subnets. A VPN on the laptop can take the broadcast out of the wrong interface: `255.255.255.255` leaves through the default route's. Use `--address`; for the config, `bacnet.broadcastAddress` set to the subnet's broadcast (`192.168.1.255`) or the device's fixed `address` (which `discover` writes anyway). |
-| `discover` finds nothing, `--address` neither                   | Nothing reaches the device. Check that it runs and that the address is the one it printed; with Docker, that it has `--network host`. A firewall on the device's machine can drop UDP 47808.                                                                                                                                                                                                                                            |
-| The temperature arrives every 5 seconds, not every second       | The device's change notifications do not reach the gateway, so it reads every `pollIntervalMs` (5 s) instead. On macOS, allow incoming connections for `node` when the firewall asks (System Settings, Network, Firewall).                                                                                                                                                                                                              |
-| `the BACnet/IP port 0.0.0.0:47808 is in use by another program` | On the laptop: a running gateway, the demo or a BACnet tool (a BACnet explorer) holds UDP 47808. `lsof -nP -iUDP:47808` names it; stop it. `discover --address` works anyway, from a free port.                                                                                                                                                                                                                                         |
-| `simulate`: `UDP port 47808 is in use`                          | On the device's machine, a gateway with BACnet devices, the demo or another simulator holds it. Stop it, or run the device on another port: `simulate bacnet --port 47810`. A broadcast Who-Is goes to 47808 only, so discover it with `--address 192.168.1.20:47810`.                                                                                                                                                                  |
-| `more than one address answered` for device 1001                | Two simulators run with the same instance: give each its own with `--instance 1002`.                                                                                                                                                                                                                                                                                                                                                    |
-| `npx ot-gateway simulate` is an unknown command                 | An ot-gateway from before `simulate`: `npx ot-gateway@latest`, or pull the image again.                                                                                                                                                                                                                                                                                                                                                 |
+| Symptom                                                         | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `discover` finds nothing, `--address` does                      | The broadcast does not arrive. A guest Wi-Fi or one with client isolation drops it, and so does a router between two subnets; a VPN carries none. `discover` asks every network of the laptop, each at its own broadcast and `255.255.255.255` as well: `npx ot-gateway doctor network` lists them and what answered on each. Use `--address`. The running gateway is different: with the default `bacnet.broadcastAddress` (`255.255.255.255`) its Who-Is for a device without an `address` leaves through the default route's network only, so keep the device's `address` in the config (which `discover` writes) or set the broadcast of its subnet (`192.168.1.255`). |
+| `discover` finds nothing, `--address` neither                   | Nothing reaches the device. Check that it runs and that the address is the one it printed; with Docker, that it has `--network host`. A firewall on the device's machine can drop UDP 47808.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| The heating shows a switch up to 10 s late, not within a second | The device's change notifications do not reach the gateway, so it reads every `pollIntervalMs` (10 s) instead. On macOS, allow incoming connections for `node` when the firewall asks (System Settings, Network, Firewall).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `the BACnet/IP port 0.0.0.0:47808 is in use by another program` | On the laptop: a running gateway, the demo or a BACnet tool (a BACnet explorer) holds UDP 47808. `lsof -nP -iUDP:47808` names it; stop it. `discover --address` works anyway, from a free port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `simulate`: `UDP port 47808 is in use`                          | On the device's machine, a gateway with BACnet devices, the demo or another simulator holds it. Stop it, or run the device on another port: `simulate bacnet --port 47810`. A broadcast Who-Is goes to 47808 only, so discover it with `--address 192.168.1.20:47810`.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `more than one address answered` for device 1001                | Two simulators run with the same instance: give each its own with `--instance 1002`. One machine on two networks (a cable and Wi-Fi) is one device, not this: discover reads it at the wired address. With two names or two addresses on one network it stays a warning.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `npx ot-gateway simulate` is an unknown command                 | An ot-gateway from before `simulate`: `npx ot-gateway@latest`, or pull the image again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |

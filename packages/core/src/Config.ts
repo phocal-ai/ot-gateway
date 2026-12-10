@@ -4,7 +4,7 @@
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
-import { Publish, publishOf, windowIntervalMs } from "./Publish.ts"
+import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
 const pollIntervalMs = Schema.Int.pipe(
   Schema.check(Schema.isBetween({ minimum: 100, maximum: 86_400_000 })),
@@ -193,14 +193,29 @@ export type Device = typeof Device.Type
 
 /**
  * The points the config asks to receive by change of value: a BACnet device's
- * present-value points while its `cov` is on. Whether they do depends on the
- * device, which only the running gateway finds out; the others, and these
- * while the device does not notify, are polled every `pollIntervalMs`.
+ * present-value points while its `cov` is on, except those that publish on a
+ * timer (`takesChangeOfValue`). Whether they do depends on the device, which
+ * only the running gateway finds out; the others, and these while the device
+ * does not notify, are polled every `pollIntervalMs`.
  */
 export const covPointIds = (device: Device): ReadonlyArray<string> =>
   device.protocol === "bacnet-ip" && device.cov
-    ? device.points.filter((point) => isPresentValue(point)).map((point) => point.id)
+    ? device.points
+        .filter((point) => isPresentValue(point) && takesChangeOfValue(device.publish, point))
+        .map((point) => point.id)
     : []
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+
+/**
+ * How often a device is read: its `pollIntervalMs`, or, when every point of it is sent as its value once per a
+ * longer interval (a device of meters read for their reading at the minute, `readIntervalMs`), the longest tick
+ * that still lands on the close of each of their windows. Its points are then all due on every tick it reads.
+ */
+export const deviceReadIntervalMs = (device: Device): number =>
+  device.points.length === 0
+    ? device.pollIntervalMs
+    : device.points.map((point) => readIntervalMs(publishOf(device.publish, point), device.pollIntervalMs)).reduce(gcd)
 
 /** Strings in the MQTT CONNECT packet are length-prefixed: keep them well inside the 65,535-byte limit. */
 const ConnectString = Schema.NonEmptyString.pipe(Schema.check(Schema.isMaxLength(1_024)))

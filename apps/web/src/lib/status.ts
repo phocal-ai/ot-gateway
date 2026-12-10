@@ -11,7 +11,9 @@ import {
   type Messages,
   OtGatewayApi,
   type PointCatalog,
-  type PointReading
+  type PointReading,
+  type TopicKind,
+  type TopicMessages
 } from "@ot-gateway/api"
 import { Effect, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -84,20 +86,45 @@ export const fetchValues = (
   )
 
 /** The latest message per topic, for the messages view; asked for only while it is open. */
-export const fetchMessages: Effect.Effect<Messages, StatusUnavailable> = gateway.pipe(
-  Effect.flatMap((client) => client.status.messages()),
-  Effect.provide(FetchHttpClient.layer),
-  withinThreeSeconds
-)
+export const fetchMessages = (page: MessagesQuery): Effect.Effect<Messages, StatusUnavailable> =>
+  gateway.pipe(
+    Effect.flatMap((client) => client.status.messages({ query: page })),
+    Effect.provide(FetchHttpClient.layer),
+    withinThreeSeconds
+  )
+
+/**
+ * A page of the Messages tab: the topics matching `query` and `kind`, `limit` of them from the `offset`th (the gateway
+ * answers with what the page is of, `Messages.page`).
+ */
+export interface MessagesQuery {
+  readonly query: string
+  readonly kind?: TopicKind | undefined
+  readonly offset: number
+  readonly limit: number
+}
 
 /**
  * The messages per topic from `since` (Unix ms, the gateway's clock) to now, in whole minutes and at most
  * `MESSAGE_WINDOW_MINUTES` back (`/api/messages/window`): only the topics with a message in it, and `window` says
  * where the counts start.
  */
-export const fetchMessagesWindow = (since: number): Effect.Effect<Messages, StatusUnavailable> =>
+export const fetchMessagesWindow = (since: number, page: MessagesQuery): Effect.Effect<Messages, StatusUnavailable> =>
   gateway.pipe(
-    Effect.flatMap((client) => client.status.messagesWindow({ query: { since } })),
+    Effect.flatMap((client) => client.status.messagesWindow({ query: { since, ...page } })),
+    Effect.provide(FetchHttpClient.layer),
+    withinThreeSeconds
+  )
+
+/**
+ * The messages the gateway keeps for one topic, newest first, from `since` (Unix ms, the gateway's clock) when given
+ * (`/api/messages/topic`): the Messages tab's dialog.
+ */
+export const fetchTopicMessages = (topic: string, since?: number): Effect.Effect<TopicMessages, StatusUnavailable> =>
+  gateway.pipe(
+    Effect.flatMap((client) =>
+      client.status.topicMessages({ query: since === undefined ? { topic } : { topic, since } })
+    ),
     Effect.provide(FetchHttpClient.layer),
     withinThreeSeconds
   )

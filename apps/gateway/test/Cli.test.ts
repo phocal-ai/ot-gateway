@@ -11,6 +11,7 @@ import type { NetworkInterfaceInfo } from "node:os"
 import type { BrokerReport } from "../src/Broker.ts"
 import {
   brokerOutcome,
+  commandPath,
   configSummary,
   describeConfig,
   messagesArguments,
@@ -20,6 +21,7 @@ import {
   pointsListOutcome,
   refuseConfigAsPayload,
   runCli,
+  takesJson,
   toCliArgs,
   versionLine
 } from "../src/Cli.ts"
@@ -337,6 +339,63 @@ describe("discover --points-list", () => {
     Effect.gen(function* () {
       const error = yield* Effect.flip(runCli(["discover", exampleConfigPath, "--append"]))
       expect(error.message).toContain("--append adds to the file --points-list names")
+    }).pipe(Effect.provide([TestConsole.layer, NodeServices.layer]))
+  )
+})
+
+describe("doctor and doctor network", () => {
+  it("tells the subcommand from a config path", () => {
+    expect(commandPath(["doctor", "network"])).toEqual(["ot-gateway", "doctor", "network"])
+    expect(commandPath(["doctor", "network", "site-1/ot-gateway.json", "--json"])).toEqual([
+      "ot-gateway",
+      "doctor",
+      "network"
+    ])
+    expect(commandPath(["doctor", "site-1/ot-gateway.json"])).toEqual(["ot-gateway", "doctor"])
+    expect(takesJson(["ot-gateway", "doctor", "network"])).toBe(true)
+  })
+
+  it.effect("runs doctor for a config path and doctor network for network, each with its own report", () =>
+    Effect.gen(function* () {
+      // A named config that is not there: doctor checks the disk and the clock, doctor network stops at once.
+      yield* Effect.flip(runCli(["doctor", "no/such/ot-gateway.json", "--json"]))
+      yield* Effect.flip(runCli(["doctor", "network", "no/such/ot-gateway.json", "--json"]))
+      const [doctor, network] = (yield* TestConsole.logLines).map((line) => JSON.parse(String(line)))
+      expect(doctor.findings.map((finding: { readonly check: string }) => finding.check)).toEqual([
+        "config",
+        "broker",
+        "gateway",
+        "disk",
+        "clock"
+      ])
+      expect(network).toMatchObject({
+        ok: false,
+        config: "no/such/ot-gateway.json",
+        findings: [{ check: "config", status: "fail", code: "no-config" }]
+      })
+    }).pipe(Effect.provide([TestConsole.layer, NodeServices.layer]))
+  )
+})
+
+describe("discover --interface", () => {
+  it.effect("refuses a name that is no network of this machine, as JSON with its code", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(runCli(["discover", "--interface", "no-such-if0", "--json"]))
+      expect(error).toMatchObject({ _tag: "UnknownInterface", code: "unknown-interface" })
+      const [line] = yield* TestConsole.logLines
+      expect(JSON.parse(String(line))).toMatchObject({
+        ok: false,
+        code: "unknown-interface",
+        error: expect.stringContaining("no network no-such-if0 on this machine"),
+        next: expect.stringContaining("doctor network")
+      })
+    }).pipe(Effect.provide([TestConsole.layer, NodeServices.layer]))
+  )
+
+  it.effect("refuses --interface together with --address", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(runCli(["discover", "--interface", "eth0", "--address", "10.0.0.9"]))
+      expect(error.message).toContain("give one of them, not both")
     }).pipe(Effect.provide([TestConsole.layer, NodeServices.layer]))
   )
 })

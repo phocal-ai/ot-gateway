@@ -95,6 +95,11 @@ Three scheduled agents keep the repository maintained. Each runs Claude Code in 
 | Deps    | `deps.yml`, `.github/prompts/deps.md`     | Mondays, and by hand                                                   | One pull request against `dev` at a time (`deps/weekly-<date>`): dependency updates within their ranges, Effect and `repos/effect` bumped together |
 | Triage  | `triage.yml`, `.github/prompts/triage.md` | After CI, Soak, Interop or Image fails on `dev`; by hand with a run ID | A fix as a pull request against `dev` (`fix/ci-triage-<run>`), or one issue labelled `ci-failure` per failing job and test                         |
 
+Every routine's prompt ends with the same two sections (`.github/scripts/routine-prompt.sh`):
+
+- **Time.** The agent is told how many minutes it has (15 for Health, 45 for Deps and Triage, the job's limit less its other steps) and sees the minutes used after each tool call (`.github/scripts/routine-clock.sh`, a `PostToolUse` hook). `timeout` stops Claude Code there, so the job's own limit never cuts a run off without a trace.
+- **Problem reports.** When the task or its environment looks broken (a missing file, a command that fails without saying why, a guard that denies a command the prompt asks for, a prompt that contradicts the repository), the agent runs `.github/scripts/routine-problem.sh '<what is broken>'`. After the run, even a failed one, the workflow posts the reports as one comment on the open issue labelled `routine-problems` (`.github/scripts/routine-problems-post.sh`), and opens that issue when there is none. Fix the cause and close the issue. These reports show where the routines' setup gets in the agents' way.
+
 Deps and Triage change code, so they hold no write token while the agent runs:
 
 - The agent edits the checkout and runs tests, builds and package scripts only through `.github/scripts/routine-run.sh`, as a sandbox user without the Claude token, git credentials or sudo. `.git/`, `.github/` and `.claude/` are read-only for that user (`.github/scripts/routine-sandbox-perms.sh`).

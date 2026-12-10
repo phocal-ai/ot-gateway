@@ -7,6 +7,7 @@
  */
 import { type PointInfo, readGapMs } from "@ot-gateway/api"
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { schedulePoll } from "@/lib/poll"
 import { useGatewayEvents } from "@/components/gateway-shell"
 import { HistoryChart } from "@/components/history-chart"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
@@ -51,7 +52,7 @@ const useHistory = (device: string, point: string, range: Range, now: number, ch
   }, [now])
   useEffect(() => {
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
     const load = () =>
       settle(fetchHistory(device, point, range, gatewayTime(clock.current, performance.now()), changes)).then(
         (result) => {
@@ -61,13 +62,13 @@ const useHistory = (device: string, point: string, range: Range, now: number, ch
               ? { of, series: result.success }
               : { ...previous, unreachable: result.failure.message }
           )
-          timer = setTimeout(() => void load(), refreshMs(range))
+          stop = schedulePoll(() => void load(), refreshMs(range))
         }
       )
     void load()
     return () => {
       cancelled = true
-      if (timer !== undefined) clearTimeout(timer)
+      stop?.()
     }
   }, [device, point, range, changes, of])
   return { ...history, stale: history.of !== of }
@@ -289,7 +290,13 @@ export const PointSheet = ({
           </div>
           <div className={`transition-opacity duration-200 ${history.stale ? "opacity-40" : ""}`}>
             {history.series === undefined ? (
-              <div className="h-[150px] animate-pulse rounded-md bg-muted" />
+              // As tall as the chart that takes its place, with the lines under it that can be told before it comes:
+              // "No history before …" when the gateway started within the range, and an on/off point's switches.
+              <div aria-hidden="true">
+                <div className="h-[150px] animate-pulse rounded-md bg-muted" />
+                {since !== undefined && now - since < range.ms ? <div className="mt-1 h-4" /> : null}
+                {boolean ? <div className="mt-1 h-4" /> : null}
+              </div>
             ) : history.series._tag === "off" ? (
               <p className="flex h-[150px] items-center justify-center text-sm text-muted-foreground">
                 {history.series.message}
@@ -301,7 +308,7 @@ export const PointSheet = ({
                 cov={point.cov}
                 failures={failures}
                 label={pointTitle(point)}
-                readGapMs={device === undefined ? undefined : readGapMs(device.pollIntervalMs)}
+                readGapMs={device === undefined ? undefined : readGapMs(point.readIntervalMs ?? device.pollIntervalMs)}
                 startedAt={since}
                 series={history.series.series}
                 unit={point.unit}

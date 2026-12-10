@@ -4,6 +4,67 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.24.5 (2026-12-03)
+
+- Gateway: a site of thousands of points no longer crashes at the first connect to the broker. Every value and `$meta` queued at once made the MQTT client's publishes run one inside the other until the stack overflowed.
+- Status page: the Messages table no longer stays empty until the first scroll when the topics arrive before the status. A site with more than 2,000 topics now says how many are not shown, up to 50,000, instead of stopping at 2,000.
+- Status page: a device form with many points (from Find BACnet devices or a points list) draws 25 with a search over names, ids and registers or objects, and "Show 25 more"; a point with a problem is always drawn. At 800 points a key stroke went from about half a second to 15 ms.
+- Status page: the Status tab adds 50 devices at a time instead of "Show all", and lists devices with a problem up to 50, so a site of a thousand devices, or one whose network is down, no longer stalls the page on every update. A checked points list shows its first 50 devices and every one it cannot add.
+
+## v0.24.4 (2026-12-03)
+
+- Status page: Status and Settings show a skeleton in the shape the page had last time, at its heights on that screen width, instead of "Loading…", so nothing moves when the data arrives; switching tabs shows the last data at once. The Settings tab's intro is gone, and the Gateway card names the config file a save writes.
+- Status page: device forms on the Settings tab (add a Modbus or BACnet device, edit one, find BACnet devices, upload a points list) open in a dialog over the page, as the Gateway and Broker forms do, so the device list no longer moves. Esc asks first when the form holds something a close would lose.
+- Status page: loads faster. The gateway sends its scripts compressed (about 0.37 MB instead of 1.4 MB) and lets the browser keep them until the next release; pages are checked with the gateway on each load. A tab in the background stops asking the gateway for updates until it is shown again. On a phone, a tab's count sits next to its title.
+
+## v0.24.3 (2026-12-03)
+
+- Status page: a stuck table header on the Messages and Points tabs keeps the card's rounded top edge, and rows scrolling behind it no longer show at its corners.
+- Status page: nothing moves under the reader any more on load, on live updates or after a click. The Status tab lays out once its first data is in, device rows keep their alarm points in place, filtering Points no longer resizes its columns, and a topic's earlier messages no longer jump when they arrive.
+- Site: no layout shifts on load or after a click (the docs' table of contents, the search shortcut, the setup and prompt tabs, the copy buttons).
+
+## v0.24.2 (2026-12-02)
+
+- Status page: on the Messages and Points tabs, the search, the filters and the table header stay at the top while a long list scrolls; on a phone the Messages range and kind filter share one line. The Messages tab's intro paragraph is gone.
+- Status page: a topic's earlier messages keep their title, note and a new search over the payloads fixed while up to 100 messages scroll under them, and a long payload scrolls in its own box.
+
+## v0.24.1 (2026-12-02)
+
+- `simulate bacnet`'s setpoint moves on its own, 21, 22 and 20 °C in turn every 7 minutes, so its change of value shows in a demo; a written setpoint holds for 15 minutes before the schedule takes over again.
+- Claude Code plugin: /ot-gateway:setup-demo runs the demo prompt in the current folder and keeps the gateway running with the status page link; /ot-gateway:teardown-demo stops it and, after a yes, removes the files it made.
+
+## v0.24.0 (2026-12-02)
+
+- **Setpoints on change.** `discover`, `discover --points-list`, `init` and the status page's Find BACnet devices draft analog values (setpoints) `change`, by change of value, instead of `sample` once a minute: someone sets them, rarely, and the broker has a new one within a second. Analog outputs, which a control loop moves all the time, and counters stay `sample` once a minute, whatever their object type. Discovery now knows litres, gallons, ft³, J, BTU, therms and ton-hours, and sends them as counters. Points already in a config keep what they have.
+- **Meters read when they are sent.** A point sent as its value once per interval (`sample` with `intervalMs`, a meter's reading at the minute) is read only on the tick that closes its window, plus the first read, instead of on every tick: a meter sent once a minute from a device read every 10 s is asked for once a minute instead of six times, and the messages are the same. A failed read on its tick leaves that window without a value and is tried again at the next tick. A device of only such meters is read as often as their windows close, which `status`, the status page and `/api/status`'s `pollIntervalMs` show; `/api/points` gives such a point's `readIntervalMs`, and the status page counts its value stale only after a few of those.
+- The status page's Points tab no longer shows a COV badge next to the read time: the Publishes column says "on change" already. Hovering the time still says why it can be old.
+
+## v0.23.0 (2026-12-02)
+
+- **Measurements on an interval, events by change of value.** `discover`, `discover --points-list`, `init` and the status page's Find BACnet devices draft every device read every 10 s, and each point by what it is: on and off, alarms and modes (binary and multi-state objects) `change`; temperatures, power and other analog inputs `aggregate` once a minute; counters (energy, m³, run hours), analog values and outputs `sample` once a minute. Discovery now knows MWh and m³. The setup guide recommends the same.
+- **Change of value only for points that send on change.** A BACnet point that publishes on a timer (`sample` with `intervalMs`, or `aggregate`) is no longer subscribed to by COV: it is read every `pollIntervalMs`, so its window holds a read on every tick. A setup with `cov` on and such points notices this: they are polled now, their `$meta` no longer says `"cov": true`, and an aggregate's `count` is the reads of the window instead of the notifications.
+- `simulate bacnet`'s heating switches on and off every few minutes (0.5 K either side of the setpoint, slower warming and cooling), so change of value shows between the once-a-minute measurements. The demo reads every 10 s, sends measurements once a minute and states on change.
+
+## v0.22.0 (2026-12-02)
+
+- **Reads on the clock.** Every device, whatever its protocol, is read on clock ticks counted in UTC from midnight, as cron runs: every 5 s at :00, :05, :10, every minute at hh:mm:00, after one read at start. A publish window that closes on a tick waits for that tick's read, so a minute's `sample` is the value read on the full minute and an aggregate's `last` is that read. An existing setup reads at the same rate as before, only on different instants; choose a `pollIntervalMs` that divides a day ([configuration](docs/configuration.md#reads-on-the-clock)).
+- **A topic's earlier messages.** The gateway keeps the last messages per topic in memory (100 each, up to 200 topics, payloads cut to 1,000 characters) and serves them on `/api/messages/topic`. A row on the status page's Messages tab opens them, newest first, with each one's time and the gap to the one before.
+- **Settings in a dialog.** Edit on the status page's Gateway and Broker cards opens the form in a dialog, so the cards never move. The Status page and BACnet/IP cards are gone from the Settings tab; the BACnet/IP form still opens from Find BACnet devices.
+- `simulate bacnet` gains a heating power and an energy counter, and [Try BACnet](docs/try-bacnet.md) publishes them the way a meter is. The demo reads every device every 5 s and sends meters once a minute.
+
+## v0.21.1 (2026-12-01)
+
+- **Discovery over a direct cable on macOS.** `discover` and `doctor network` send each network's Who-Is from that network's own address. Sent from the BACnet port, a Who-Is to a link-local broadcast left macOS with the Wi-Fi's address, so a device on the cable answered there or not at all.
+- A device on two networks of the machine (a cable and Wi-Fi) that answers on each, with the same name, vendor and model, is one device: `discover` keeps the address on the network listed first instead of warning about a duplicate.
+
+## v0.21.0 (2026-12-01)
+
+- **Discovery asks every network.** `discover` sends Who-Is to the broadcast of every network of the machine, a direct cable's link-local one included, and says which network each device answered on (`network` in `--json`); `--interface <name>` asks one. A broadcast set in the config is used as it is. The status page's discovery does the same.
+- **`doctor network`.** This machine's networks (LAN, a direct cable, a VPN link), one read-only Who-Is to each and how many BACnet devices answered, and whether the config's `bacnet.broadcastAddress` is one of them. Works without a config; the full `doctor` checks the same. New codes: `no-network`, `unknown-interface`, `bacnet-no-answer`, `bacnet-broadcast-off-network`, `bacnet-several-networks`.
+- **Devices that changed address.** `discover` names a device of the config that no longer answers at its address but answers at another one (a DHCP lease ran out, a new link-local address after a reboot), as `moved` with the `config set` command that updates it. A device whose points take commands is left to a person to check and move. The setup guide runs discovery again first when a device stops answering.
+- The setup guide stops the gateway it started for its check, ends with next steps, and the docs have a prompt to try.
+- The home page's How it works has three tabs: with AI, npm or pnpm, and Docker.
+
 ## v0.20.0 (2026-11-28)
 
 - **Exports.** `points export` writes the config's devices as a points list per protocol (`--protocol bacnet|modbus`), or with every column, the MQTT topic and whether a point takes commands (`--columns all`), or the columns every protocol shares (`--columns common`). `devices export` lists the devices, one row each; `topics export` maps every topic to its point, unit, value type and whether it is writable; `gateways export` lists the gateways a broker keeps health of. Each writes CSV or `--format json` to stdout or a file (`--output`, `--force`).

@@ -43,30 +43,43 @@ export const PageHeader = ({
     count === undefined
       ? undefined
       : `${count.matching === undefined ? "" : `${formatNumber(count.matching)} of `}${formatNumber(count.total)} ${count.total === 1 ? count.noun : `${count.noun}s`}`
+  const where = status === undefined ? undefined : `${status.site} / ${status.building} · gateway ${status.id}`
+  const running =
+    status === undefined
+      ? undefined
+      : `${status.host === undefined ? "" : `version ${status.host.version} · `}up ${since(status.since, status.now)}`
   return (
     <header className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">OT Gateway</h1>
-          {status === undefined ? null : (
-            <p className="text-sm text-muted-foreground">
-              {status.site} / {status.building} · gateway {status.id}
-              {status.host === undefined ? "" : ` · version ${status.host.version}`} · up{" "}
-              {since(status.since, status.now)}
-            </p>
-          )}
+      <div>
+        {/* The badge sits beside the title, never wrapped under it, so the row is as tall with it as without. Below
+            400 px a list page's count sits here too: the tabs and the count do not fit in one row there, and a line
+            of its own on the list pages only would move the tabs down and up on every switch to and from them. */}
+        <div className="flex items-center gap-2">
+          <h1 className="mr-auto shrink-0 text-2xl font-semibold tracking-tight">OT Gateway</h1>
+          <span
+            aria-live="polite"
+            className="min-w-0 truncate text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
+          >
+            {counted}
+          </span>
+          <LiveBadge load={load} />
         </div>
-        <LiveBadge load={load} />
-      </div>
-      {/* Below 400 px the four tabs and the count do not fit in one row: the count gets its own line above them. */}
-      {counted === undefined ? null : (
+        {/* As tall before the status comes as after: two cut-off lines on a phone, one from 640 px. */}
         <p
-          aria-live="polite"
-          className="-mb-2 text-right text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
+          className="h-10 text-sm text-muted-foreground sm:h-5 sm:truncate"
+          title={where === undefined ? undefined : `${where} · ${running}`}
         >
-          {counted}
+          {where === undefined ? null : (
+            <>
+              <span className="block truncate sm:inline">{where}</span>
+              <span className="block truncate sm:inline">
+                <span className="hidden sm:inline"> · </span>
+                {running}
+              </span>
+            </>
+          )}
         </p>
-      )}
+      </div>
       <nav aria-label="Pages" className="flex gap-1 border-b">
         {pages.map((page) => (
           <Link

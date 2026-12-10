@@ -69,6 +69,21 @@ const config = parseConfig(
   })
 )
 
+/** A simulated device read every 10 s with a point per entry, sent as its value at that interval or on every read. */
+const sim = (id: string, publishes: ReadonlyArray<number | undefined>) => ({
+  protocol: "simulator",
+  id,
+  pollIntervalMs: 10_000,
+  points: publishes.map((intervalMs, index) => ({
+    id: `p-${index}`,
+    name: "P",
+    waveform: "sine",
+    min: 0,
+    max: 1,
+    ...(intervalMs === undefined ? {} : { publish: { mode: "sample", intervalMs } })
+  }))
+})
+
 describe("point catalog", () => {
   it.effect("lists every point in config order with its topic, source, publish mode and semantics", () =>
     Effect.gen(function* () {
@@ -122,6 +137,27 @@ describe("point catalog", () => {
         "every read"
       ])
       expect(points[3]?.limits).toEqual({ min: 16, max: 26 })
+    })
+  )
+
+  it.effect("says a meter sent once a minute is read once a minute, and a device of meters only then", () =>
+    Effect.gen(function* () {
+      const { points } = pointCatalog(
+        yield* parseConfig(
+          JSON.stringify({
+            site: "s",
+            building: "b",
+            mqtt: { url: "mqtt://broker" },
+            devices: [sim("mixed", [undefined, 60_000]), sim("meters", [60_000, 900_000])]
+          })
+        )
+      )
+      expect(points.map((point) => [point.read, point.readIntervalMs])).toEqual([
+        ["polled every 10 s", undefined],
+        ["read every 1 min, on the tick it is sent at", 60_000],
+        ["polled every 1 min", undefined],
+        ["read every 15 min, on the tick it is sent at", 900_000]
+      ])
     })
   )
 

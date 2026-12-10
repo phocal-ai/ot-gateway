@@ -159,6 +159,13 @@ export interface DiscoverOptions {
   readonly range?: NonNullable<WhoIs["range"]>
   /** Ask one address instead of broadcasting. */
   readonly target?: DeviceAddress
+  /**
+   * Broadcast the same Who-Is to each of these instead of the client's `broadcastAddress`: the directed broadcast of
+   * every network a machine is on, since one to 255.255.255.255 leaves through the default route's network only.
+   * Answers from all of them are collected in the one listening window, one entry per instance as ever. None (an
+   * empty list) sends no Who-Is and only listens: for the I-Am broadcasts that answer Who-Is sent from other sockets.
+   */
+  readonly broadcastAddresses?: ReadonlyArray<NetAddress.InetAddress>
   /** How long to collect I-Am answers (default: the request timeout). */
   readonly within?: Duration.Input
   /**
@@ -760,14 +767,53 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         )
     )
 
-  const sendWhoIs = (whoIs: WhoIs, target: DeviceAddress | undefined) =>
+  const sendWhoIs = (
+    whoIs: WhoIs,
+    target: DeviceAddress | undefined,
+    broadcast: NetAddress.InetAddress = options.broadcastAddress
+  ) =>
     send(
       encodeFrame(
         { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
         target === undefined ? { broadcast: true, destination: GLOBAL_BROADCAST } : routedTo(target)
       ),
-      target?.address ?? options.broadcastAddress
+      target?.address ?? broadcast
     )
+
+  /**
+   * Who-Is to `target`, or broadcast to each of `broadcasts` (the client's `broadcastAddress` when there are none).
+   * One network that refuses the send (no route to its broadcast now) does not keep the others from being asked:
+   * it is logged, and the send fails only when every one failed.
+   */
+  const sendWhoIsToAll = (
+    whoIs: WhoIs,
+    target: DeviceAddress | undefined,
+    broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
+  ): Effect.Effect<void, BacnetSocketError> => {
+    if (target === undefined && broadcasts !== undefined && broadcasts.length === 0) return Effect.void
+    if (target !== undefined || broadcasts === undefined || broadcasts.length <= 1) {
+      return sendWhoIs(whoIs, target, broadcasts?.[0])
+    }
+    return Effect.gen(function* () {
+      const sent = yield* Effect.forEach(broadcasts, (broadcast) =>
+        Effect.result(sendWhoIs(whoIs, undefined, broadcast))
+      )
+      const failures = sent.flatMap((result, index) =>
+        Result.isFailure(result) ? [{ error: result.failure, to: broadcasts[index] }] : []
+      )
+      const [first] = failures
+      if (first === undefined) return
+      if (failures.length === sent.length) return yield* first.error
+      yield* Effect.forEach(
+        failures,
+        ({ error, to }) =>
+          Effect.logWarning("could not send Who-Is to one network's broadcast; the others were asked").pipe(
+            Effect.annotateLogs({ to: to === undefined ? "?" : keyOf(to), error: error.message })
+          ),
+        { discard: true }
+      )
+    })
+  }
 
   /** Run `use` while `listener` sees every I-Am that arrives. */
   const listening = <A, E>(listener: (device: DiscoveredDevice) => void, use: Effect.Effect<A, E>) =>
@@ -828,7 +874,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
             if (target !== undefined && !sameDevice(device, target)) return
             if (whoIsMatches(whoIs, device.instance)) found.add(device)
           },
-          sendWhoIs(whoIs, discoverOptions.target).pipe(
+          sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses).pipe(
             Effect.andThen(Effect.sleep(Duration.millis(within))),
             Effect.andThen(settle(within))
           )

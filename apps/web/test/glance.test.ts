@@ -113,6 +113,12 @@ describe("pointFreshness", () => {
     expect(pointFreshness(point(polled), old, now, false)._tag).toBe("stale")
   })
 
+  it("keeps a meter read once a minute fresh for a few of its own minutes, not of its device's interval", () => {
+    const meter = point({ read: "read every 1 min, on the tick it is sent at", readIntervalMs: 60_000 })
+    expect(pointFreshness(meter, { value: at(now - 59_000), device: device() }, now, false)._tag).toBe("fresh")
+    expect(pointFreshness(meter, { value: at(now - 10 * 60_000), device: device() }, now, false)._tag).toBe("stale")
+  })
+
   it("calls every read stale while its device fails or is late, or the gateway is not reached", () => {
     const value = at(now - 2000)
     const failing = device({ status: "failing", reason: "timeout" })
@@ -159,10 +165,10 @@ describe("glanceKeys, glancePoints and activeAlarms", () => {
     expect(glanceKeys(catalog, ["meter"], 2)).toEqual(["meter/p1", "meter/p2", "meter/breaker-tripped"])
   })
 
-  it("puts an alarm that is on first, and counts the rest for the Points tab", () => {
+  it("puts the alarm points first, on or off, so a value that trips moves nothing", () => {
     const devicePoints = [...meter, breaker]
     expect(glancePoints(devicePoints, readings([[breaker, false]]), 4)).toEqual({
-      shown: meter.slice(0, 4),
+      shown: [breaker, ...meter.slice(0, 3)],
       more: 3
     })
     expect(glancePoints(devicePoints, readings([[breaker, true]]), 4)).toEqual({
@@ -170,6 +176,14 @@ describe("glanceKeys, glancePoints and activeAlarms", () => {
       more: 3
     })
     expect(glancePoints(heatPump, new Map(), 4)).toEqual({ shown: heatPump, more: 0 })
+  })
+
+  it("puts the alarms that are on first only when there are more alarm points than room", () => {
+    const [a1, a2, a3] = [1, 2, 3].map((n) => point({ id: `a${n}`, brick: "Alarm" }))
+    if (a1 === undefined || a2 === undefined || a3 === undefined) throw new Error("three alarm points")
+    const alarms = [a1, a2, a3]
+    expect(glancePoints([...alarms, ...meter], readings([[a3, true]]), 2)).toEqual({ shown: [a3, a1], more: 7 })
+    expect(glancePoints([...alarms, ...meter], readings([[a2, true]]), 2)).toEqual({ shown: [a1, a2], more: 7 })
   })
 
   it("lists the alarms that are on", () => {

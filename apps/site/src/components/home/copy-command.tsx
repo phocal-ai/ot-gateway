@@ -26,6 +26,29 @@ export const useCopy = (text: string) => {
 }
 
 /**
+ * A copy button's icon and label: `idle`, then "Copied" for a moment. Both labels are laid out in the same cell,
+ * so the button keeps the width of the longer one and nothing beside it moves when the label changes.
+ */
+export const CopyLabel = ({ copied, idle }: { readonly copied: boolean; readonly idle: string }) => (
+  <span className="inline-grid">
+    {[false, true].map((state) => (
+      <span
+        aria-hidden={state === copied ? undefined : "true"}
+        className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 ${state === copied ? "" : "invisible"}`}
+        key={String(state)}
+      >
+        {state ? (
+          <Check aria-hidden="true" className="size-3.5 text-[var(--status-good)]" />
+        ) : (
+          <Copy aria-hidden="true" className="size-3.5" />
+        )}
+        {state ? "Copied" : idle}
+      </span>
+    ))}
+  </span>
+)
+
+/**
  * A prompt to paste into an AI agent, in one row: its start, cut off, so a reader sees what it is, with buttons
  * to show all of it and to copy it.
  */
@@ -54,15 +77,7 @@ export const CopyPrompt = ({ prompt }: { readonly prompt: string }) => {
         <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
       </button>
       <button className={iconButton} onClick={copy} type="button">
-        {copied ? (
-          <>
-            <Check aria-hidden="true" className="size-3.5 text-[var(--status-good)]" /> Copied
-          </>
-        ) : (
-          <>
-            <Copy aria-hidden="true" className="size-3.5" /> Copy prompt
-          </>
-        )}
+        <CopyLabel copied={copied} idle="Copy prompt" />
       </button>
     </div>
   )

@@ -178,6 +178,16 @@ export const DiscoveredObject = Schema.Struct({
   unit: Schema.optionalKey(Schema.String),
   /** Its present value, when it was read. */
   value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
+  /**
+   * How the point would go out, as discover drafts it: a state or a setpoint (an analog value) on change, a
+   * measurement once a minute (`aggregate` for an input, `sample` for a counter or an output), `intervalMs` with it.
+   */
+  publish: Schema.optionalKey(
+    Schema.Struct({
+      mode: Schema.Literals(["sample", "aggregate", "change"]),
+      intervalMs: Schema.optionalKey(Schema.Number)
+    })
+  ),
   /** The running config's device for this instance has a point for it already. */
   configured: Schema.Boolean
 })
@@ -193,6 +203,8 @@ export const DiscoveredObjects = Schema.Struct({
   id: Schema.String,
   /** How many objects the device lists; only the first `MAX_DISCOVERED_OBJECTS` are read. */
   listed: Schema.Number,
+  /** How often discover would read it, in milliseconds. */
+  pollIntervalMs: Schema.optionalKey(Schema.Number),
   objects: Schema.Array(DiscoveredObject),
   durationMs: Schema.Number
 })

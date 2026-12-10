@@ -504,7 +504,7 @@ export const historyReport = Effect.fn("historyReport")(function* (
         since: status.since,
         failures: failures.get(point.device) ?? [],
         ...(point.cov ? { cov: true } : {}),
-        ...(device === undefined ? {} : { readGapMs: readGapMs(device.pollIntervalMs) })
+        ...(device === undefined ? {} : { readGapMs: readGapMs(point.readIntervalMs ?? device.pollIntervalMs) })
       }
       return Effect.map(fetchSeries(target.url, point, range, buckets, boolean), (series) => ({
         point,

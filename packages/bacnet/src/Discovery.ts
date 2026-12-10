@@ -39,8 +39,12 @@ export const qudtUnits: ReadonlyMap<number, string> = new Map([
   [2, "unit:MilliA"],
   [3, "unit:A"],
   [5, "unit:V"],
+  [17, "unit:KiloJ"],
   [18, "unit:W-HR"],
   [19, "unit:KiloW-HR"],
+  [20, "unit:BTU_IT"],
+  [21, "unit:THERM_US"],
+  [22, "unit:TON_FG-HR"],
   [27, "unit:HZ"],
   [29, "unit:PERCENT_RH"],
   [47, "unit:W"],
@@ -55,9 +59,17 @@ export const qudtUnits: ReadonlyMap<number, string> = new Map([
   [71, "unit:HR"],
   [72, "unit:MIN"],
   [73, "unit:SEC"],
+  [79, "unit:FT3"],
+  [80, "unit:M3"],
+  [81, "unit:GAL_UK"],
+  [82, "unit:L"],
+  [83, "unit:GAL_US"],
   [96, "unit:PPM"],
   [98, "unit:PERCENT"],
-  [104, "unit:REV-PER-MIN"]
+  [104, "unit:REV-PER-MIN"],
+  [126, "unit:MegaJ"],
+  [146, "unit:MegaW-HR"],
+  [147, "unit:KiloBTU_IT"]
 ])
 
 /** QUDT to BACnetEngineeringUnits for simulated devices: `qudtUnits` turned around, so the two cannot drift. */

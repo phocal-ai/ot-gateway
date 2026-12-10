@@ -1,0 +1,23 @@
+{
+  "mqttUrl": "mqtt://localhost:1883",
+  "points": 6,
+  "publishIntervalMs": 900000,
+  "devices": [
+    {
+      "match": { "protocol": "bacnet-ip", "deviceInstance": 2001, "address": "127.0.0.1:47809" },
+      "points": [
+        { "objectType": "analog-input", "instance": 1 },
+        { "objectType": "analog-input", "instance": 2 },
+        { "objectType": "binary-input", "instance": 1 }
+      ]
+    },
+    {
+      "match": { "protocol": "modbus-tcp", "host": "127.0.0.1", "port": 5020, "unitId": 1 },
+      "points": [
+        { "table": "holding", "address": 100, "dataType": "float32" },
+        { "table": "input", "address": 0, "dataType": "uint32" },
+        { "table": "discrete", "address": 0 }
+      ]
+    }
+  ]
+}
