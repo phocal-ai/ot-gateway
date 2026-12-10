@@ -109,11 +109,11 @@ Work happens on `dev`: branch off it and open pull requests against it. `main` i
 
 External sources live under `repos/` as squashed git subtrees, so they are always available without extra clones. They are read-only: never edit them and never import from `repos/` in our code.
 
-| Ref            | Path                          | Pinned to                                                                                    |
-| -------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
-| Effect         | `repos/effect/`               | tag `effect@4.1.2` of `https://github.com/Effect-TS/effect.git`, the version in our lockfile |
-| Security audit | `repos/security-audit-skill/` | commit `c1c8a8c14710` of `https://github.com/cloudflare/security-audit-skill.git` (MIT)      |
-| Improve        | `repos/improve-skill/`        | commit `cac56e1ebd3c` of `https://github.com/shadcn/improve.git` (MIT)                       |
+| Ref            | Path                          | Pinned to                                                                                               |
+| -------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Effect         | `repos/effect/`               | the `effect@<version>` tag of `https://github.com/Effect-TS/effect.git` for the version in our lockfile |
+| Security audit | `repos/security-audit-skill/` | commit `c1c8a8c14710` of `https://github.com/cloudflare/security-audit-skill.git` (MIT)                 |
+| Improve        | `repos/improve-skill/`        | commit `cac56e1ebd3c` of `https://github.com/shadcn/improve.git` (MIT)                                  |
 
 Keep the subtree on the same version as the installed `effect` package. After bumping it in the lockfile:
 
