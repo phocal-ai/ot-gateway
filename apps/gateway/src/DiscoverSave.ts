@@ -26,13 +26,18 @@ export interface Merged {
 
 /**
  * Whether `existing` in the file is the device `picked` drafts more points of: the same id and the same device, by
- * protocol and its instance (BACnet) or host and unit id (Modbus). Two devices that only share an id are not.
+ * protocol and its instance (BACnet) or host, port and unit id (Modbus). Two devices that only share an id are not.
  */
 const sameDevice = (existing: Readonly<Record<string, unknown>>, picked: InitDevice) => {
   if (existing["id"] !== picked.id || existing["protocol"] !== picked.protocol) return false
   if (picked.protocol === "bacnet-ip") return existing["deviceInstance"] === picked.deviceInstance
   if (picked.protocol === "modbus-tcp") {
-    return existing["host"] === picked.host && (existing["unitId"] ?? 1) === (picked.unitId ?? 1)
+    // Two devices at one address on other ports are two devices (two simulators, a gateway's second port).
+    return (
+      existing["host"] === picked.host &&
+      (existing["port"] ?? 502) === (picked.port ?? 502) &&
+      (existing["unitId"] ?? 1) === (picked.unitId ?? 1)
+    )
   }
   return false
 }

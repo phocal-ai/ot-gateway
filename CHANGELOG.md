@@ -4,6 +4,17 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.26.0 (2026-12-11)
+
+- CLI: `discover modbus [range] --save all|<ids>` saves Modbus devices into the config, as `discover --save` does for BACnet (`--dry-run`, `--config`). The range is optional: without one it scans this machine's networks, at most 1024 addresses. `all` saves every unit whose registers a profile gives; a unit without one is left out (`leftOut` in `--json`) with the command that gives it one.
+- CLI: a Modbus unit that `discover modbus` finds is asked what it is with Read Device Identification (FC 43). A vendor and product code that a library profile names make it recognized, with its points drafted (`ot-gateway profiles list`). It is not asked with `--unit-ids` or behind a Modbus gateway, and nothing is written.
+- CLI: `discover modbus --profile <id|file.json>` gives every unit the library does not recognize a register map: a library model, or a site's own profile file, such as a controller whose registers an integrator chose. A site profile is never matched on its own. Profiles can set how each point publishes (`publish`).
+- CLI: `discover bacnet` is plain `discover` by name. New codes: `profile` (a profile that cannot be read or does not make a device) and `none-to-save`.
+- `simulate modbus`: the demo room identifies itself (FC 43) and is the library profile `ot-gateway-demo-room`; the marker registers of v0.25.1 are gone. A simulator from v0.25.x shows as a plain unit: move it to this release.
+- MCP server: `discover_save` takes `protocol: "modbus"` with `range`, `port` and `profile`.
+- For scripts and agents: `discover modbus --json` devices have `id` (what `--save` takes), `name`, `identity`, `profile` and `recognized` instead of `demoRoom`.
+- Profiles: two points of different tables (holding and input) at the same address no longer count as overlapping.
+
 ## v0.25.2 (2026-12-10)
 
 Fixes from a full run of every user story on v0.25.1, on a Mac and a Raspberry Pi.

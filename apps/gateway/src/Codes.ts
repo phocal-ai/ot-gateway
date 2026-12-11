@@ -685,6 +685,23 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway discover modbus <range> --port 502"
   },
   {
+    code: "profile",
+    area: "device",
+    reportedBy: ["discover modbus"],
+    meaning: "The profile --profile names is not in the library, or the file it names is not a valid profile.",
+    fix: "Name a library profile by its id, as profiles list shows them, or a site's own register map by its path ending in .json; profiles schema says what one holds.",
+    next: "ot-gateway profiles list"
+  },
+  {
+    code: "none-to-save",
+    area: "device",
+    reportedBy: ["discover modbus"],
+    meaning:
+      "discover modbus --save all found Modbus units, but none with a profile: none said it is a model of the library, and --profile named none, so nothing was saved.",
+    fix: "Give the units their register map with --profile, a library model by its id or a site's own map as a .json file; or write a points list from the datasheet with --points-list.",
+    next: "ot-gateway discover modbus <range> --profile <id or file.json> --save all"
+  },
+  {
     code: "points-list-exists",
     area: "device",
     reportedBy: ["discover modbus"],

@@ -100,13 +100,15 @@ The extended preset is for the hardware: SD card, CPU, thermal throttling, NTP s
 
 ## Device profiles
 
-A profile in [`profiles/`](profiles) describes one Modbus device model's registers, so points lists can name the model instead of copying its register map (docs/first-building.md, "Meters with a profile"). An AI agent can draft one from a register map; `ot-gateway profiles schema --json` gives the format and `profiles/eastron-sdm630.json` is a complete example. A pull request that adds or changes one:
+A profile in [`profiles/`](profiles) describes one Modbus device model's registers, so points lists can name the model instead of copying its register map and `discover modbus` can recognize the device (docs/first-building.md, "Meters with a profile"; [profiles/README.md](profiles/README.md)). The library holds product models only: a site's own register map, such as a BMS controller an integrator programmed, stays a site profile next to that site's config. An AI agent can draft one from a register map; `ot-gateway profiles schema --json` gives the format and `profiles/eastron-sdm630.json` is a complete example. A pull request that adds or changes one:
 
 1. **Names its source.** `source` gives the register map's title, revision and, where public, its URL. A profile from memory or from another project's code alone is not accepted; another project can serve as a cross-check, named in `notes`.
 2. **Checks every register against that source.** The reviewer does the same, point by point: address (0-based: 30001 is input register 0), table, type, word order, scale and unit. The tests check the shape, unique names and overlapping registers, not the numbers.
 3. **Says whether it was read from a device.** `verified: true` only when someone read the values from a real device and they made sense; the pull request says which device and firmware. Profiles from the register map alone are welcome with `verified: false`, and `profiles list` says so.
 4. **Starts small.** The values people use (energy, power, voltages, currents, temperatures, states), not all of a 300-register map; more can follow.
 5. **Writes nothing.** A profile has no `writable`; writes stay a decision in the config.
+6. **Identifies the model only from evidence.** `identification` (vendor name and product code) is what the device answers to Read Device Identification, FC 43: from the register map where it documents that answer, or read from a device (the pull request shows the answer). A model whose devices answer nothing, or answer the same for several register maps, gets none, and is named with `--profile` instead.
+7. **Says how points are sent.** `publish` per point as `discover` drafts it: `aggregate` for a measurement, `sample` for a counter, `change` for a state or a setpoint.
 
 The file name is the profile's `id`, `vendor-model` as a slug. A correction to a verified profile needs the same evidence as a new one.
 

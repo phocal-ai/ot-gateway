@@ -8,7 +8,15 @@ import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
 import { basename, join } from "node:path"
 import { devicesFromPointsList } from "../src/PointsList.ts"
-import { libraryPath, libraryProfiles, type Profile, profileProblems, resolveProfile } from "../src/Profile.ts"
+import {
+  describeProfile,
+  libraryPath,
+  libraryProfiles,
+  type Profile,
+  profileFor,
+  profileProblems,
+  resolveProfile
+} from "../src/Profile.ts"
 
 const meter: Profile = {
   format: "ot-gateway device profile",
@@ -66,6 +74,12 @@ describe("profileProblems", () => {
       '"voltage" and "Voltage" have the same id, voltage',
       '"voltage" overlaps "Voltage" at input 1'
     ])
+    // Each table is an address space of its own: holding 0 is not input 0.
+    const tables: Profile = {
+      ...meter,
+      points: [...meter.points, { name: "Setpoint", register: 0, table: "holding", type: "float32" }]
+    }
+    expect(profileProblems(tables)).toEqual([])
   })
 })
 
@@ -137,5 +151,54 @@ describe("resolveProfile", () => {
       expect(error.message).toContain(`did you mean ${library.id}?`)
       expect(basename(libraryPath)).toBe("profiles")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
+
+describe("recognizing a device by its profile", () => {
+  const demo = Effect.provide(resolveProfile("ot-gateway-demo-room", { relativeTo: "." }), NodeServices.layer)
+
+  it.effect("takes the library profile whose vendor and product a device names, letter case aside, and no other", () =>
+    Effect.gen(function* () {
+      const room = yield* demo
+      const library = [meter, room]
+      expect(profileFor(library, { vendorName: "ot-gateway", productCode: "demo-room" })?.id).toBe(room.id)
+      expect(profileFor(library, { vendorName: " OT-GATEWAY", productCode: "Demo-Room " })?.id).toBe(room.id)
+      expect(profileFor(library, { vendorName: "ot-gateway", productCode: "demo" })).toBeUndefined()
+      // A profile without identification, as a site's own map has none, is never recognized.
+      expect(profileFor(library, { vendorName: "Acme", productCode: "M1" })).toBeUndefined()
+      expect(describeProfile(room)).toContain("recognized by discover modbus as ot-gateway demo-room")
+    })
+  )
+
+  it.effect("gives each point the profile's publishing, unless the row sets its own", () =>
+    Effect.gen(function* () {
+      const room = yield* demo
+      const rooms = new Map([[room.id, room]])
+      const [device] = yield* devicesFromPointsList(
+        `device,point,host,profile\nRoom,*,10.0.0.1,${room.id}\n`,
+        [],
+        rooms
+      )
+      expect(device?.points.map((point) => [point.id, point.publish])).toEqual([
+        ["room-temperature", { mode: "aggregate", intervalMs: 60000 }],
+        ["temperature-setpoint", { mode: "change" }],
+        ["heating", { mode: "change" }],
+        ["heating-power", { mode: "aggregate", intervalMs: 60000 }],
+        ["heating-energy", { mode: "sample", intervalMs: 60000 }]
+      ])
+      const [own] = yield* devicesFromPointsList(
+        `device,point,host,profile,publish\nRoom,heating-power,10.0.0.1,${room.id},change\n`,
+        [],
+        rooms
+      )
+      expect(own?.points.map((point) => point.publish)).toEqual([{ mode: "change" }])
+      // A deadband or an interval alone is the row's own publishing too: none of the profile's modes is taken.
+      const [deadband] = yield* devicesFromPointsList(
+        `device,point,host,profile,deadband\nRoom,room-temperature,10.0.0.1,${room.id},0.5\n`,
+        [],
+        rooms
+      )
+      expect(deadband?.points.map((point) => [point.publish, point.deadband])).toEqual([[undefined, 0.5]])
+    })
   )
 })

@@ -16,6 +16,7 @@ import { Effect, Predicate, Result, Schema } from "effect"
 import { configIssues } from "./ConfigStore.ts"
 import { slugify } from "./Slug.ts"
 import type { Profile, ProfilePoint } from "./Profile.ts"
+import { DRAFT_PUBLISH_INTERVAL_MS } from "./PublishDefaults.ts"
 import { closestMatch } from "./Suggest.ts"
 
 /**
@@ -573,10 +574,20 @@ const profileValue = (point: ProfilePoint, column: string): string | undefined =
       return point.offset === undefined ? undefined : String(point.offset)
     case "unit":
       return point.unit
+    case "publish":
+      return point.publish
+    // Each minute's aggregate or reading, as discover drafts them; a change goes out when it comes.
+    case "publish_s":
+      return point.publish === "aggregate" || point.publish === "sample"
+        ? String(DRAFT_PUBLISH_INTERVAL_MS / 1000)
+        : undefined
     default:
       return undefined
   }
 }
+
+/** The columns that say how a point publishes: a row that sets one takes none of its profile's. */
+const publishColumns = new Set(["publish", "publish_s", "deadband"])
 
 /**
  * A row as the rows it stands for: itself, or with a profile the profile's points it picks (`*` for all), each
@@ -608,6 +619,7 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
       `profile ${profile.id} has no point "${wanted}"${meant === undefined ? "" : `; did you mean ${meant}?`} (* takes all: ${ids.join(", ")})`
     )
   }
+  const ownPublish = [...publishColumns].some((column) => row.get(column) !== undefined)
   return picked.map((point): Row => ({
     line: row.line,
     get: (column) =>
@@ -616,7 +628,11 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
         : // A name given on a row that stands for several points would name them all alike.
           column === "name" && picked.length > 1
           ? undefined
-          : (row.get(column) ?? profileValue(point, column))
+          : // A row that sets any of its own publishing takes none of the profile's: its deadband or publish_s with
+            // the profile's mode would mean something neither said.
+            publishColumns.has(column) && ownPublish
+            ? row.get(column)
+            : (row.get(column) ?? profileValue(point, column))
   }))
 })
 
