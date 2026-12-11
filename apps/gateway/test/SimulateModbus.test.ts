@@ -64,6 +64,7 @@ describe("modbusStartBanner", () => {
     expect(lines).toContain("This machine on its network:\n  192.168.1.20 (eth0)")
     expect(lines).toContain("npx ot-gateway discover modbus 192.168.1.20\n")
     expect(lines).toContain("npx ot-gateway probe 192.168.1.20 0 --table input ")
+    expect(lines).toContain("npx ot-gateway discover modbus 192.168.1.20 --save all")
     expect(lines).toContain("npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv")
   })
 
@@ -72,6 +73,8 @@ describe("modbusStartBanner", () => {
     expect(lines).toContain("npx ot-gateway discover modbus 192.168.1.20:1502 --unit-ids 7")
     expect(lines).toContain("npx ot-gateway probe 192.168.1.20:1502 0 --table input --unit-id 7")
     expect(lines).toContain("--points-list 192.168.1.20:1502 --unit-id 7 --output points.csv")
+    // A unit id named skips the marker, so discover would not save its points: the list is the way in.
+    expect(lines).not.toContain("--save")
   })
 
   it("on a loopback address says it is found from this machine only", () => {

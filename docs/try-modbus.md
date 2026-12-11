@@ -14,7 +14,7 @@ The same demo room as [Try BACnet with two machines](try-bacnet.md), over Modbus
 | input 2-3        | Heating power        | kW, float32, read-only. 2 while the heating runs, 0 otherwise                                         |
 | input 4-5        | Heating energy       | kWh, float32, read-only. A meter's counter of what the heating used, from 1250                        |
 
-Input registers 1000-1007 hold the marker `ot-gateway room ` (16 ASCII characters, two to a register, the first in the high byte) and input register 1008 the register map's version, 1. `discover modbus` reads that block once from a unit that answers when no `--unit-ids` are named and the address is no Modbus gateway, so it names this device the demo room and drafts its five points instead of a placeholder.
+Input registers 1000-1007 hold the marker `ot-gateway room ` (16 ASCII characters, two to a register, the first in the high byte) and input register 1008 the register map's version, 1. `discover modbus` reads that block once from a unit that answers when no `--unit-ids` are named and the address is no Modbus gateway, so it names this device the demo room and drafts (or, with `--save`, saves) its five points instead of a placeholder.
 
 The room behaves exactly as the BACnet one: the heating switches every few minutes around the setpoint, the setpoint moves on its own every 7 minutes, and a written setpoint switches the heating within a second. The device answers FC 01 to 04 (reads), 06 and 16 (writes), and prints every write it takes or refuses.
 
@@ -36,7 +36,7 @@ Or with Node 22.18 or later:
 npx ot-gateway simulate modbus --port 1502
 ```
 
-Port 502 needs root on Linux, so outside Docker take 1502 there (the device says so if 502 is not allowed), and add `:1502` to the address in every command below. It prints its registers, this machine's networks (wired first; a `169.254` address is named a direct cable) and the commands to find, read and import it. Stop it with Ctrl+C (`docker stop ot-gateway-simulate-modbus` from another terminal).
+Port 502 needs root on Linux, so outside Docker take 1502 there (the device says so if 502 is not allowed), and add `:1502` to the address in every command below. It prints its registers, this machine's networks (wired first; a `169.254` address is named a direct cable) and the commands to find, read and save it. Stop it with Ctrl+C (`docker stop ot-gateway-simulate-modbus` from another terminal).
 
 ## 2. Find it
 
@@ -50,7 +50,7 @@ mkdir demo-room && cd demo-room
 npx ot-gateway discover modbus 192.168.1.20
 ```
 
-with the address the device printed, or with Docker the address of the machine Docker runs on (`192.168.1.20:1502` on port 1502; a range such as `192.168.1.0/24` asks every address of the network, read-only and rate-limited). It lists the device with `unit 1` as `the demo room of simulate modbus: Demo room Modbus`, by the marker above, and `--points-list points.csv` on the same command writes its five points, the list of step 3. To see how a register reads, `probe` reads it once and shows every type and byte order:
+with the address the device printed, or with Docker the address of the machine Docker runs on (`192.168.1.20:1502` on port 1502; a range such as `192.168.1.0/24` asks every address of the network, read-only and rate-limited). It lists the device with `unit 1` as `the demo room of simulate modbus: Demo room Modbus`, by the marker above; `--save all` on the same command saves its five points into a config (step 3). To see how a register reads, `probe` reads it once and shows every type and byte order:
 
 ```bash
 npx ot-gateway probe 192.168.1.20 0 --table input
@@ -58,15 +58,50 @@ npx ot-gateway probe 192.168.1.20 0 --table input
 
 `float32 ABCD 19.6 <- likeliest` is the room temperature.
 
-## 3. A points list, a broker and a config
+## 3. A broker, a config and the device in it
 
-The device prints its points list for you, with the same point names, ids and units the BACnet room gets from `discover`, under the device `Demo room Modbus` (id `demo-room-modbus`, so it sits next to a BACnet room in one gateway), and the same publishing: the device read every 10 seconds, the temperature and the power sent as each minute's aggregate, the energy counter as its reading at the minute, the setpoint and the heating when they change. Nothing is writable:
+A broker on the laptop and a config with no devices yet, as for BACnet:
+
+```bash
+docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+```
+
+```bash
+npx ot-gateway init . --yes --site home --broker mqtt://localhost:1883 --devices none
+```
+
+Then find the device and save it into the config in one step, as `discover --save all` saves a BACnet device:
+
+```bash
+npx ot-gateway discover modbus 192.168.1.20 --save all
+```
+
+(`192.168.1.20:1502` on port 1502. Without an address it scans each network of this machine, the /24 of a larger one, which takes about 13 seconds at its 20 requests a second; `--dry-run` says what it would add and writes nothing.) It saves the device `Demo room Modbus` (id `demo-room-modbus`, so it sits next to a BACnet room in one gateway) with the same point names, ids and units the BACnet room gets from `discover`, and the same publishing: the device read every 10 seconds, the temperature and the power sent as each minute's aggregate, the energy counter as its reading at the minute, the setpoint and the heating when they change. Nothing is writable. `all` saves only units whose points are known, the demo room: any other Modbus device that answered is named with what to do, since its registers come from its datasheet.
+
+```bash
+npx ot-gateway points allow-commands demo-room-modbus/temperature-setpoint --min=15 --max=28
+npx ot-gateway read demo-room-modbus
+```
+
+```
+demo-room-modbus/room-temperature      19.71 °C
+demo-room-modbus/temperature-setpoint  21 °C
+demo-room-modbus/heating               on
+demo-room-modbus/heating-power         2 kW
+demo-room-modbus/heating-energy        1250.012 kWh
+
+5 points of 1 device read in 6 ms
+```
+
+### Or as a points list
+
+The same five points as a file, to keep, edit or import elsewhere. The device prints the command, and it starts no device:
 
 ```bash
 npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv
 ```
 
-(`192.168.1.20:1502` when the device runs on port 1502, `--unit-id` when it has another unit id; `--force` writes over a `points.csv` that is there. Without `--output` the list goes to stdout; a shell redirect works too, but not in Windows PowerShell, which writes a file `import` cannot read.) It does not start a device; it writes these rows:
+(`192.168.1.20:1502` when the device runs on port 1502, `--unit-id` when it has another unit id, which `discover` does not recognize as the demo room; `--force` writes over a `points.csv` that is there. Without `--output` the list goes to stdout; a shell redirect works too, but not in Windows PowerShell, which writes a file `import` cannot read.) It writes these rows:
 
 ```csv
 device,point,unit,interval_s,publish,publish_s,host,port,unit_id,register,table,type
@@ -77,27 +112,7 @@ Demo room Modbus,Heating power,kW,10,aggregate,60,192.168.1.20,502,1,2,input,flo
 Demo room Modbus,Heating energy,kWh,10,sample,60,192.168.1.20,502,1,4,input,float32
 ```
 
-A broker on the laptop and the config, as for BACnet:
-
-```bash
-docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
-```
-
-```bash
-npx ot-gateway init . --yes --site home --broker mqtt://localhost:1883 --points points.csv
-npx ot-gateway points allow-commands demo-room-modbus/temperature-setpoint --min=15 --max=28
-npx ot-gateway read demo-room-modbus
-```
-
-```
-demo-room-modbus/room-temperature      19.71 °C
-demo-room-modbus/temperature-setpoint  21 °C
-demo-room-modbus/heating               true
-demo-room-modbus/heating-power         2 kW
-demo-room-modbus/heating-energy        1250.012 kWh
-
-5 points of 1 device read in 6 ms
-```
+`npx ot-gateway import points.csv` adds them to a config, or `init . --points points.csv` starts one from them.
 
 ## 4. Run it and write the setpoint
 
@@ -115,14 +130,14 @@ The device prints `write: Temperature setpoint set to 24 °C (FC 16, holding 0-1
 
 ## Both rooms in one gateway
 
-To show BACnet/IP and Modbus TCP side by side, run both simulators on the device's machine, `simulate bacnet` (with `--network host` in Docker) and `simulate modbus`, which hold different ports (UDP 47808 and TCP 502). On the laptop, find the BACnet room as in [Try BACnet with two machines](try-bacnet.md), which saves it as `demo-room`, then add the Modbus one next to it:
+To show BACnet/IP and Modbus TCP side by side, run both simulators on the device's machine, `simulate bacnet` (with `--network host` in Docker) and `simulate modbus`, which hold different ports (UDP 47808 and TCP 502). On the laptop, save both rooms into one config, each protocol with the same command:
 
 ```bash
-npx ot-gateway simulate modbus --points-list 192.168.1.20 --output points.csv
-npx ot-gateway import points.csv
+npx ot-gateway discover bacnet --save all
+npx ot-gateway discover modbus 192.168.1.20 --save all
 ```
 
-`demo-room` and `demo-room-modbus` then publish the same five points side by side, `home/main/demo-room/…` from BACnet and `home/main/demo-room-modbus/…` from Modbus, so the same room can be compared over both protocols.
+(`discover bacnet` is plain `discover` by its protocol's name.) `demo-room` and `demo-room-modbus` then publish the same five points side by side, `home/main/demo-room/…` from BACnet and `home/main/demo-room-modbus/…` from Modbus, so the same room can be compared over both protocols.
 
 With Claude Code and the ot-gateway plugin, `/ot-gateway:setup-demo bacnet and modbus` does all of this on the laptop, and `/ot-gateway:setup-demo modbus` adds the Modbus room to a demo that already runs ([Set it up with any agent](agents.md)).
 

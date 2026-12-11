@@ -685,6 +685,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway discover modbus <range> --port 502"
   },
   {
+    code: "none-to-save",
+    area: "device",
+    reportedBy: ["discover modbus"],
+    meaning:
+      "discover modbus --save all found Modbus units, but none whose points are known (the demo room of simulate modbus), so nothing was saved.",
+    fix: "Another device needs its datasheet's registers: write its rows with --points-list and import them, or save its placeholder point by naming its id with --save.",
+    next: "ot-gateway discover modbus <range> --points-list modbus.csv"
+  },
+  {
     code: "points-list-exists",
     area: "device",
     reportedBy: ["discover modbus"],

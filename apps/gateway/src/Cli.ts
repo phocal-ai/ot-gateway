@@ -105,9 +105,11 @@ import {
   parseRange,
   parseUnitIds,
   scanJson,
+  scanCommand,
   scanModbus,
   scanToPointsList
 } from "./ModbusDiscover.ts"
+import { defaultModbusRange, draftOverview, modbusDrafts, selectModbusDrafts } from "./ModbusDiscoverSave.ts"
 import { clearCommands, diffConfigs, diffReport, diffTitle, formatDiff, sideOfConfig } from "./Diff.ts"
 import {
   describeNotCarried,
@@ -666,13 +668,115 @@ const scanProgress = (done: number, total: number) =>
 
 const modbusUsage = (message: string, hint: string) => new ModbusDiscoverError({ message, code: "usage", hint })
 
+/**
+ * `discover modbus --save <all|ids>`, as `discover --save` for BACnet: the scan's units drafted as devices, the ones
+ * the selection names merged into the config (ModbusDiscoverSave.ts says what `all` takes), and what was added. A dry
+ * run writes nothing. The config must be there: init writes it first, as for BACnet.
+ */
+const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
+  path: string,
+  selection: string,
+  report: Parameters<typeof foundUnits>[0],
+  options: { readonly dryRun: boolean; readonly json: boolean }
+) {
+  const fs = yield* FileSystem.FileSystem
+  const cli = yield* invocation
+  if (!(yield* fs.exists(path))) {
+    return yield* new ModbusDiscoverError({
+      code: "no-config",
+      message: `no ${path} to save into`,
+      hint: `write one first with ${cli} init . --site <site> --broker <url> --devices none, then discover modbus --save again`
+    })
+  }
+  const fileText = yield* fs.readFileString(path)
+  const config = yield* loadConfig(path)
+  // The drafts are rows this CLI writes itself: one the points list refuses is a bug, not the user's input.
+  const drafts = yield* modbusDrafts(report, config).pipe(Effect.orDie)
+  const selected = selectModbusDrafts(drafts, selection)
+  if (Result.isFailure(selected)) {
+    return yield* new ModbusDiscoverError({
+      code: "usage",
+      message: `${selected.failure}; ${path} is as it was`,
+      hint: "--save all, or the ids the scan lists"
+    })
+  }
+  const { picked, unchanged, leftOut } = selected.success
+  const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
+  const configFlag = path === DEFAULT_CONFIG ? "" : ` --config ${shellArgument(path)}`
+  // Units with a register but no known points: the command that saves one by its id, and how to name its registers.
+  const leftOutHint =
+    leftOut.length === 0
+      ? undefined
+      : `${leftOut.map((draft) => draft.device.id).join(", ")} answered with a placeholder point (register 0), so all left ${leftOut.length === 1 ? "it" : "them"} out: write its registers from the datasheet with ${scanCommand(report, " --points-list modbus.csv", cli)} and import it, or save the placeholder with --save ${leftOut[0]?.device.id ?? "<id>"}`
+  if (picked.length === 0 && unchanged.length === 0) {
+    return yield* new ModbusDiscoverError({
+      code: "none-to-save",
+      message: `no unit with known points answered; ${path} is as it was`,
+      hint:
+        leftOutHint ??
+        "the demo room of ot-gateway simulate modbus is saved with its points; another device needs its datasheet's registers"
+    })
+  }
+  const merged = yield* mergeDiscovered(
+    path,
+    fileText,
+    picked.map((draft) => draft.device)
+  )
+  const writes = !options.dryRun && picked.length > 0
+  if (writes) yield* writeMerged(path, fileText, merged)
+  const savedIds = new Set(picked.map((draft) => draft.device.id))
+  const next =
+    options.dryRun && picked.length > 0
+      ? [scanCommand(report, `${configFlag} --save ${shellArgument(selection)}`, cli)]
+      : [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
+  const result = {
+    ok: true,
+    dryRun: options.dryRun,
+    path,
+    range: report.range,
+    scanned: report.scanned,
+    saved: writes,
+    added: picked.length > 0 ? merged.added : [],
+    extended: picked.length > 0 ? merged.extended : [],
+    unchanged,
+    points: picked.reduce((total, draft) => total + draft.device.points.length, 0),
+    devices: [...picked, ...drafts.filter((draft) => draft.configured !== undefined)].map((draft) =>
+      draftOverview(draft, writes && savedIds.has(draft.device.id))
+    ),
+    leftOut: leftOut.map((draft) => draftOverview(draft, false)),
+    ...(leftOutHint === undefined ? {} : { warnings: [leftOutHint] }),
+    next
+  }
+  if (options.json) return yield* printJson(result)
+  return yield* Console.log(
+    [
+      ...(options.dryRun && picked.length > 0
+        ? [
+            `dry run, ${path} is as it was. It would add:`,
+            ...picked.map(
+              (draft) =>
+                `  ${draft.device.id}: ${draft.unit.demoRoom ?? "placeholder"}, ${plural(draft.device.points.length, "point")} at ${draft.unit.host}:${draft.unit.port} unit ${draft.unit.unitId}`
+            )
+          ]
+        : writes
+          ? savedLines(merged.config, merged.added, merged.extended, plainUi)
+          : []),
+      ...(unchanged.length === 0 ? [] : [`in ${path} already: ${unchanged.join(", ")}`]),
+      ...(leftOutHint === undefined ? [] : [`note: ${leftOutHint}`]),
+      ...next.map((command) => `next: ${command}`)
+    ].join("\n")
+  )
+})
+
 const discoverModbusCommand = Command.make(
   "modbus",
   {
     range: Argument.String("range").pipe(
       Argument.withDescription(
-        "The addresses to ask: 192.168.1.20, 192.168.1.20:5020, 192.168.1.0/24, 192.168.1.10-40, or several with commas"
-      )
+        "The addresses to ask: 192.168.1.20, 192.168.1.20:5020, 192.168.1.0/24, 192.168.1.10-40, or several with commas; without one, each network of this machine (its /24 when larger)"
+      ),
+      Argument.optional,
+      Argument.map(Option.getOrUndefined)
     ),
     port: Flag.Int("port").pipe(
       Flag.withDescription(`The TCP port to ask on, where the range does not give one (${MODBUS_PORT}, Modbus TCP's)`),
@@ -698,12 +802,37 @@ const discoverModbusCommand = Command.make(
       Flag.withDescription("Add to the --points-list file when it exists (rows it has are skipped)"),
       Flag.withDefault(false)
     ),
+    save: Flag.String("save").pipe(
+      Flag.withDescription(
+        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit whose points are known, the demo room of simulate modbus) or the ids the scan lists, comma-separated (a unit named by id is saved with its placeholder point)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    dryRun: dryRunFlag("With --save: say what would be saved, and write nothing"),
+    config: Flag.String("config").pipe(
+      Flag.withDescription(`With --save: the config to save into (default ${DEFAULT_CONFIG})`),
+      Flag.withDefault(DEFAULT_CONFIG)
+    ),
     json: jsonFlag
   },
-  ({ range, port, unitIds, rate, pointsList, append, json }) =>
+  ({ range: rangeArgument, port, unitIds, rate, pointsList, append, save, dryRun, config, json }) =>
     Effect.gen(function* () {
       if (append && pointsList === undefined) {
         return yield* modbusUsage("--append adds to the file --points-list names", "give both")
+      }
+      if (save !== undefined && pointsList !== undefined) {
+        return yield* modbusUsage("--save saves into the config and --points-list writes a list", "give one")
+      }
+      if (dryRun && save === undefined) {
+        return yield* modbusUsage("--dry-run goes with --save", "discover modbus alone writes nothing")
+      }
+      const range = rangeArgument ?? defaultModbusRange(lanInterfaces(networkInterfaces()))
+      if (range === undefined) {
+        return yield* modbusUsage(
+          "this machine is on no network to scan",
+          "give the addresses: discover modbus 192.168.1.0/24, or the device's own address"
+        )
       }
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         return yield* modbusUsage(`--port takes 1 to 65535, not ${port}`, `Modbus TCP is ${MODBUS_PORT}`)
@@ -746,13 +875,18 @@ const discoverModbusCommand = Command.make(
           : Effect.void
       }
       if (foundUnits(report).length === 0) return yield* nothingFound(report, { command })
+      if (save !== undefined) return yield* discoverModbusSave(config, save, report, { dryRun, json })
       yield* json ? printJson(scanJson(report, { command })) : printResult(formatScan(report, { command }))
-    }).pipe(jsonFailure(json, { range }))
+    }).pipe(jsonFailure(json, { range: rangeArgument ?? null }))
 ).pipe(
   Command.withDescription(
-    "Find Modbus TCP devices and their unit ids on a range of addresses, read-only (one register read per unit) and rate-limited, and draft their points list rows"
+    "Find Modbus TCP devices and their unit ids on a range of addresses (each network of this machine when none is given), read-only (one register read per unit) and rate-limited; draft their points list rows, or save them into the config with --save all|<ids> as discover --save does for BACnet"
   ),
   Command.withExamples([
+    {
+      command: "ot-gateway discover modbus --save all",
+      description: "Save the demo room found on this machine's networks into ot-gateway.json"
+    },
     { command: "ot-gateway discover modbus 192.168.1.0/24", description: "Every address of a /24 on port 502" },
     {
       command: "ot-gateway discover modbus 192.168.1.0/24 --points-list modbus.csv",
@@ -991,124 +1125,147 @@ const savedNext = Effect.fn("savedNext")(function* (argument: string, ui: Ui) {
   )
 })
 
-const discoverCommand = Command.make(
-  "discover",
-  {
-    config: configPath,
-    pointsList: Flag.String("points-list").pipe(
-      Flag.withDescription("Write the devices found as a points list (CSV) to this file, to trim and import"),
-      Flag.optional
+/** The flags of `discover`, which `discover bacnet` takes as they are. */
+const discoverFlags = {
+  config: configPath,
+  pointsList: Flag.String("points-list").pipe(
+    Flag.withDescription("Write the devices found as a points list (CSV) to this file, to trim and import"),
+    Flag.optional
+  ),
+  append: Flag.Boolean("append").pipe(
+    Flag.withDescription(
+      "Add to the --points-list file when it exists (its columns, separator and rows kept; rows it has are skipped)"
     ),
-    append: Flag.Boolean("append").pipe(
-      Flag.withDescription(
-        "Add to the --points-list file when it exists (its columns, separator and rows kept; rows it has are skipped)"
-      ),
-      Flag.withDefault(false)
+    Flag.withDefault(false)
+  ),
+  address: Flag.String("address").pipe(
+    Flag.withDescription(
+      "Ask only the device at this ip or ip:port, instead of a broadcast: one on another subnet or another port"
     ),
-    address: Flag.String("address").pipe(
-      Flag.withDescription(
-        "Ask only the device at this ip or ip:port, instead of a broadcast: one on another subnet or another port"
-      ),
-      Flag.optional
+    Flag.optional
+  ),
+  interface: Flag.String("interface").pipe(
+    Flag.withDescription(
+      "Ask only the network of this interface of this machine (eth0.20, en7), instead of every network it is on"
     ),
-    interface: Flag.String("interface").pipe(
-      Flag.withDescription(
-        "Ask only the network of this interface of this machine (eth0.20, en7), instead of every network it is on"
-      ),
-      Flag.optional,
-      Flag.map(Option.getOrUndefined)
+    Flag.optional,
+    Flag.map(Option.getOrUndefined)
+  ),
+  wait: Flag.Int("wait").pipe(
+    Flag.withDescription(
+      `Listen for BACnet devices at least this many seconds (default ${LISTEN_SECONDS}); longer while new ones still answer, at most 30`
     ),
-    wait: Flag.Int("wait").pipe(
-      Flag.withDescription(
-        `Listen for BACnet devices at least this many seconds (default ${LISTEN_SECONDS}); longer while new ones still answer, at most 30`
-      ),
-      Flag.optional,
-      Flag.map(Option.getOrUndefined)
+    Flag.optional,
+    Flag.map(Option.getOrUndefined)
+  ),
+  save: Flag.String("save").pipe(
+    Flag.withDescription(
+      "Without asking: save the BACnet devices found into the config, all of them (all) or the ones named by id or instance, comma-separated, as the overview (found) lists them"
     ),
-    save: Flag.String("save").pipe(
-      Flag.withDescription(
-        "Without asking: save the BACnet devices found into the config, all of them (all) or the ones named by id or instance, comma-separated, as the overview (found) lists them"
-      ),
-      Flag.optional,
-      Flag.map(Option.getOrUndefined)
-    ),
-    dryRun: dryRunFlag("With --save: say what would be saved, and write nothing"),
-    json: jsonFlag
-  },
-  // The draft is JSON already; --json makes a failure JSON too, and what --points-list wrote.
-  ({ config, pointsList, append, address, interface: iface, wait, save, dryRun, json }) =>
-    Effect.gen(function* () {
-      if (append && Option.isNone(pointsList)) {
-        return yield* new DiscoverError({ message: "--append adds to the file --points-list names; give both" })
-      }
-      if (iface !== undefined && Option.isSome(address)) {
-        return yield* new DiscoverError({
-          message: "--interface asks every device on one network and --address one device: give one of them, not both"
-        })
-      }
-      // Every network of this machine is asked, unless the config names a broadcast or --interface one network.
-      const lans = lanInterfaces(networkInterfaces())
-      if (iface !== undefined && !lans.some((lan) => lan.name === iface)) {
-        return yield* unknownInterface(iface, lans, yield* invocation)
-      }
-      if (wait !== undefined && (!Number.isInteger(wait) || wait < 1 || wait > 30)) {
-        return yield* new DiscoverError({ message: `--wait takes 1 to 30 seconds, not ${wait}` })
-      }
-      if (save !== undefined && Option.isSome(pointsList)) {
-        return yield* new DiscoverError({
-          message: "--save saves into the config and --points-list writes a list: give one"
-        })
-      }
-      if (dryRun && save === undefined) {
-        return yield* new DiscoverError({ message: "--dry-run goes with --save; discover alone writes nothing" })
-      }
-      if (save !== undefined) {
-        return yield* discoverSaveSelected(config, save, {
+    Flag.optional,
+    Flag.map(Option.getOrUndefined)
+  ),
+  dryRun: dryRunFlag("With --save: say what would be saved, and write nothing"),
+  json: jsonFlag
+}
+
+/** `discover` under `name`, its flags and handler typed together. */
+const makeDiscover = (name: string) =>
+  Command.make(
+    name,
+    discoverFlags,
+    ({ config, pointsList, append, address, interface: iface, wait, save, dryRun, json }) =>
+      Effect.gen(function* () {
+        if (append && Option.isNone(pointsList)) {
+          return yield* new DiscoverError({ message: "--append adds to the file --points-list names; give both" })
+        }
+        if (iface !== undefined && Option.isSome(address)) {
+          return yield* new DiscoverError({
+            message: "--interface asks every device on one network and --address one device: give one of them, not both"
+          })
+        }
+        // Every network of this machine is asked, unless the config names a broadcast or --interface one network.
+        const lans = lanInterfaces(networkInterfaces())
+        if (iface !== undefined && !lans.some((lan) => lan.name === iface)) {
+          return yield* unknownInterface(iface, lans, yield* invocation)
+        }
+        if (wait !== undefined && (!Number.isInteger(wait) || wait < 1 || wait > 30)) {
+          return yield* new DiscoverError({ message: `--wait takes 1 to 30 seconds, not ${wait}` })
+        }
+        if (save !== undefined && Option.isSome(pointsList)) {
+          return yield* new DiscoverError({
+            message: "--save saves into the config and --points-list writes a list: give one"
+          })
+        }
+        if (dryRun && save === undefined) {
+          return yield* new DiscoverError({ message: "--dry-run goes with --save; discover alone writes nothing" })
+        }
+        if (save !== undefined) {
+          return yield* discoverSaveSelected(config, save, {
+            address: Option.getOrUndefined(address),
+            interface: iface,
+            wait,
+            dryRun,
+            json,
+            lans
+          })
+        }
+        // A person at a terminal picks what to keep and saves it into the config; scripts and agents get the draft.
+        // Without a config there is nothing to save into: the draft, as before, and init named as the way to one.
+        const fs = yield* FileSystem.FileSystem
+        if (!json && Option.isNone(pointsList) && process.stdin.isTTY && process.stdout.isTTY) {
+          if (yield* fs.exists(config)) {
+            const ui = terminalUi()
+            yield* Console.error(ui.header("ot-gateway discover", yield* readVersion))
+            return yield* discoverAndSave(
+              config,
+              { address: Option.getOrUndefined(address), interface: iface, wait, lans },
+              ui
+            ).pipe(inColumn(ui))
+          }
+          yield* Console.error(
+            `no ${config} here, so the devices found are printed, not saved: ${yield* invocation} init sets up the broker and the site, then discover saves the devices you pick`
+          )
+        }
+        const found = yield* configForDiscovery(config)
+        const decoded = found.config
+        const options = {
           address: Option.getOrUndefined(address),
           interface: iface,
           wait,
-          dryRun,
-          json,
-          lans
-        })
-      }
-      // A person at a terminal picks what to keep and saves it into the config; scripts and agents get the draft.
-      // Without a config there is nothing to save into: the draft, as before, and init named as the way to one.
-      const fs = yield* FileSystem.FileSystem
-      if (!json && Option.isNone(pointsList) && process.stdin.isTTY && process.stdout.isTTY) {
-        if (yield* fs.exists(config)) {
-          const ui = terminalUi()
-          yield* Console.error(ui.header("ot-gateway discover", yield* readVersion))
-          return yield* discoverAndSave(
-            config,
-            { address: Option.getOrUndefined(address), interface: iface, wait, lans },
-            ui
-          ).pipe(inColumn(ui))
+          append,
+          lans,
+          configPath: found.noConfig ? undefined : config,
+          noConfig: found.noConfig,
+          command: yield* invocation
         }
-        yield* Console.error(
-          `no ${config} here, so the devices found are printed, not saved: ${yield* invocation} init sets up the broker and the site, then discover saves the devices you pick`
-        )
-      }
-      const found = yield* configForDiscovery(config)
-      const decoded = found.config
-      const options = {
-        address: Option.getOrUndefined(address),
-        interface: iface,
-        wait,
-        append,
-        lans,
-        configPath: found.noConfig ? undefined : config,
-        noConfig: found.noConfig,
-        command: yield* invocation
-      }
-      return Option.isSome(pointsList)
-        ? yield* Effect.flatMap(
-            discoverToPointsList(decoded, pointsList.value, undefined, options),
-            pointsListOutcome(json)
-          )
-        : yield* discover(decoded, undefined, options)
-    }).pipe(jsonFailure(json, { path: config }))
-).pipe(
+        return Option.isSome(pointsList)
+          ? yield* Effect.flatMap(
+              discoverToPointsList(decoded, pointsList.value, undefined, options),
+              pointsListOutcome(json)
+            )
+          : yield* discover(decoded, undefined, options)
+      }).pipe(jsonFailure(json, { path: config }))
+  )
+
+/**
+ * `discover bacnet`: plain `discover` by its protocol's name, so the two protocols read alike
+ * (`discover bacnet --save all`, `discover modbus --save all`). Plain `discover` stays, as scripts and the guide use it.
+ */
+const discoverBacnetCommand = makeDiscover("bacnet").pipe(
+  Command.withDescription(
+    "Find BACnet/IP devices: discover by its protocol's name, with the same flags (--save all|<ids>, --dry-run, --address, --interface, --points-list, --json)"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway discover bacnet --save all",
+      description: "Save every BACnet device that answers into ot-gateway.json"
+    },
+    { command: "ot-gateway discover bacnet --json", description: "Agents: the overview (found) to show first" }
+  ])
+)
+
+const discoverCommand = makeDiscover("discover").pipe(
   Command.withDescription(
     "Find devices. BACnet/IP asks every network of this machine (or the one --interface names; a config's own bacnet.broadcastAddress is kept). In a terminal: choose BACnet/IP or a Modbus TCP scan (or a points list), pick the points to read, see what changes and save them into the config, then read them once or start the gateway. Otherwise (--json, a pipe, no config yet): print the BACnet devices found, an overview of each (found, with the network each answered on) and their draft entries; nothing is written until --save all or --save <ids>"
   ),
@@ -1133,7 +1290,7 @@ const discoverCommand = Command.make(
     },
     { command: "ot-gateway discover --interface eth0.20", description: "Ask only the network of one interface" }
   ]),
-  Command.withSubcommands([discoverModbusCommand])
+  Command.withSubcommands([discoverBacnetCommand, discoverModbusCommand])
 )
 
 const demo = Command.make(

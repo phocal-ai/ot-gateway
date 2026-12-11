@@ -372,29 +372,47 @@ export const mcpTools: ReadonlyArray<McpTool> = [
   }),
   defineTool({
     name: "discover_save",
-    title: "Save discovered BACnet devices",
+    title: "Save discovered devices",
     description:
-      "Discover again and save the BACnet devices the user chose into the config (which init writes first): all, or ids or instances as discover's found lists them, comma-separated. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), points, devices and next",
+      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default) or Modbus TCP (protocol modbus). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, all saves the units whose points are known (the demo room of simulate modbus, with its five points); another unit is saved with its placeholder point only when named, and leftOut lists those. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
     input: {
-      save: text("all, or device ids or instances separated by commas: boiler,ahu-1 or 1001,1002"),
+      save: text("all, or device ids (or BACnet instances) separated by commas: boiler,ahu-1 or 1001,1002"),
+      protocol: Schema.optionalKey(
+        Schema.Literals(["bacnet", "modbus"]).annotate({ description: "bacnet (default) or modbus" })
+      ),
       config: configArgument,
-      address: flagText("Ask only the device at this ip or ip:port instead of a broadcast"),
-      interface: flagText("Ask only the network of this interface of this machine (eth0.20, en7)"),
-      wait: Schema.optionalKey(count("Listen for answers at least this many seconds (default 3)", 1, 30)),
+      address: flagText("BACnet: ask only the device at this ip or ip:port instead of a broadcast"),
+      interface: flagText("BACnet: ask only the network of this interface of this machine (eth0.20, en7)"),
+      wait: Schema.optionalKey(count("BACnet: listen for answers at least this many seconds (default 3)", 1, 30)),
+      range: optionalText(
+        "Modbus: the addresses to scan, as 192.168.1.20, 192.168.1.20:1502 or 192.168.1.0/24; default each network of this machine"
+      ),
+      port: Schema.optionalKey(count("Modbus: the TCP port where the range gives none (default 502)", 1, 65535)),
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({ description: "Only say what would be saved, write nothing (default true)" })
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    argv: ({ save, config, address, interface: iface, wait, dryRun }) => [
-      "discover",
-      config,
-      flag("save", save),
-      flag("address", address),
-      flag("interface", iface),
-      flag("wait", wait),
-      flag("dry-run", dryRun ?? true)
-    ]
+    argv: ({ save, protocol, config, address, interface: iface, wait, range, port, dryRun }) =>
+      protocol === "modbus"
+        ? [
+            "discover",
+            "modbus",
+            range,
+            flag("config", config),
+            flag("save", save),
+            flag("port", port),
+            flag("dry-run", dryRun ?? true)
+          ]
+        : [
+            "discover",
+            config,
+            flag("save", save),
+            flag("address", address),
+            flag("interface", iface),
+            flag("wait", wait),
+            flag("dry-run", dryRun ?? true)
+          ]
   }),
   defineTool({
     name: "import",

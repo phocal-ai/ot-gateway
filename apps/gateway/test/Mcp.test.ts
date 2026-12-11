@@ -73,6 +73,22 @@ describe("mcp tools", () => {
     )
     expect(argvOf("discover_save", { save: "all", dryRun: false })).toEqual(Exit.succeed(["discover", "--save=all"]))
     expect(Exit.isFailure(argvOf("discover_save", { save: "--points-list=x.csv" }))).toBe(true)
+    // Modbus: the same tool, the scan's range and the config by flag, a dry run unless told otherwise.
+    expect(argvOf("discover_save", { save: "all", protocol: "modbus" })).toEqual(
+      Exit.succeed(["discover", "modbus", "--save=all", "--dry-run"])
+    )
+    expect(
+      argvOf("discover_save", {
+        save: "demo-room-modbus",
+        protocol: "modbus",
+        range: "192.168.0.171:1502",
+        config: "site.json",
+        dryRun: false
+      })
+    ).toEqual(
+      Exit.succeed(["discover", "modbus", "192.168.0.171:1502", "--config=site.json", "--save=demo-room-modbus"])
+    )
+    expect(Exit.isFailure(argvOf("discover_save", { save: "all", protocol: "modbus", range: "--rate=200" }))).toBe(true)
     expect(toolNamed("otg").annotations.readOnlyHint).toBe(true)
     expect(toolNamed("discover_save").annotations.readOnlyHint).toBe(false)
     expect(argvOf("start", { timeout: 60 })).toEqual(Exit.succeed(["start", "--timeout=60"]))
