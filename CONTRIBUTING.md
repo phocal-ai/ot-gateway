@@ -58,6 +58,10 @@ FUZZ_SECONDS=60 FUZZ_FINDINGS=/tmp/findings pnpm --filter @ot-gateway/bacnet exe
 
 `FUZZ_SEED` replays a run's seed. The shared parts are in `tools/fuzz`.
 
+## TLA+ models
+
+`test/tla` holds TLA+ specifications of the parts where several actors, retries and restarts meet, starting with the outbox between "sent" and "marked sent". `test/tla/check.sh` model-checks each with TLC: the design must pass, and each planted bug must break the rule it names, so a model is known to catch what it claims to. CI runs them on every pull request. A change to behaviour a model describes updates the model (RULES.md R9.7). [test/tla/README.md](test/tla/README.md) says how to run them.
+
 ## Simulation
 
 `apps/gateway/test/Simulation.test.ts` runs the whole gateway (pipelines, outbox, MQTT client, Modbus and BACnet drivers) against the test broker and device simulators on an in-memory network (`MemoryNetwork` in `@ot-gateway/core`) under the test clock. A seeded schedule crashes and partitions the broker, the devices and the gateway's host, loses datagrams, restarts the gateway, fills the outbox's disk under it and steps its wall clock (as NTP does on a Pi, backwards too). At the end it checks that no accepted value was lost, values arrived in order (except values that skipped a full disk's outbox), duplicates stayed within the in-flight window, the outbox drained, no point went quiet while nothing on its path was failing, every device is ok, no socket leaked and warnings stayed within the log budget. `pnpm test` runs three seeds of six hours (about 30 seconds); a week per seed takes about four minutes:
