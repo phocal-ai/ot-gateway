@@ -247,3 +247,20 @@ describe("R9.6 platform-tests", () => {
     expect(rules(platformTests(repo))).toEqual(["R9.6 apps/gateway/src/Networks.ts:2", `R9.6 ${platformTestsFile}`])
   })
 })
+
+describe("R9.6 platform branches", () => {
+  it("sees win32, os.platform() and platform imported from node:os", async () => {
+    const { platformTests } = await import("../src/checks/PlatformTests.ts")
+    const repo = memoryRepo({
+      "apps/gateway/src/A.ts": 'if (options.platform === "win32") {}',
+      "apps/gateway/src/B.ts": 'import { arch, platform } from "node:os"',
+      "packages/core/src/C.ts": "const p = os.platform()",
+      "packages/core/src/D.ts": "const platform = config.platform"
+    })
+    expect(rules(platformTests(repo))).toEqual([
+      "R9.6 apps/gateway/src/A.ts:1",
+      "R9.6 apps/gateway/src/B.ts:1",
+      "R9.6 packages/core/src/C.ts:1"
+    ])
+  })
+})

@@ -1,6 +1,6 @@
 /**
- * R9.6: code with a platform branch is tested on each platform. A source file that reads `process.platform`,
- * names `"darwin"` or lists the machine's network interfaces is listed in `platform-tests.json` with the tests
+ * R9.6: code with a platform branch is tested on each platform. A source file that reads the platform
+ * (`process.platform`, `os.platform()`), names `"darwin"` or `"win32"`, or lists the machine's network interfaces is listed in `platform-tests.json` with the tests
  * that cover it, and CI's macos job runs those tests on macOS when a pull request changes them.
  */
 import { Schema } from "effect"
@@ -8,7 +8,8 @@ import { isCommentLine, isTestPath, isTypeScript, lines, type Repo, type Violati
 
 export const platformTestsFile = "tools/rules/platform-tests.json"
 
-const platformBranch = /\bprocess\.platform\b|"darwin"|\bnetworkInterfaces\s*\(/
+const platformBranch =
+  /\bprocess\.platform\b|\bos\.platform\s*\(|"(darwin|win32)"|\bnetworkInterfaces\b|import\s*\{[^}]*\bplatform\b[^}]*\}\s*from\s*"node:os"/
 
 const decodePlatformTests = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Schema.String, Schema.Array(Schema.String)) }))

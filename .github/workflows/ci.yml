@@ -5,6 +5,8 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    # labeled: the ci:macos label starts the macOS job (and the rest of CI) at once.
+    types: [opened, synchronize, reopened, labeled]
   # The Deps and Triage routines start CI on the branches they push: a pull request
   # opened with GITHUB_TOKEN starts no workflows on its own.
   workflow_dispatch:
@@ -56,12 +58,11 @@ jobs:
 
   # The same tests on the CPU a Raspberry Pi has (RULES.md R9.6): arm64 runners are free for public repositories.
   # No lint, typecheck or builds: those are the same on every CPU, and quality runs them.
+  # No remote cache: turbo's hash does not include the CPU, so a hit would replay quality's x64 pass here.
   test-arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
-      TURBO_TOKEN: ${{ github.event_name == 'push' && secrets.TURBO_TOKEN || '' }}
-      TURBO_TEAM: wimluks-projects
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
@@ -104,7 +105,6 @@ jobs:
                 | unique[]' "$list")
             fi
           fi
-          tests=$(printf '%s\n' $tests | sed 's#^apps/gateway/##')
           echo "tests=$(echo $tests)" >> "$GITHUB_OUTPUT"
           echo "macOS tests: ${tests:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@v6
@@ -119,9 +119,17 @@ jobs:
       - if: steps.need.outputs.tests != ''
         env:
           TESTS: ${{ steps.need.outputs.tests }}
+        # Each test runs in its own package, the one whose folder holds it.
         run: |
+          set -euo pipefail
           read -ra files <<< "$TESTS"
-          pnpm --filter @ot-gateway/gateway exec vitest run "${files[@]}"
+          for package in $(printf '%s\n' "${files[@]}" | cut -d/ -f1-2 | sort -u); do
+            relative=()
+            for file in "${files[@]}"; do
+              case "$file" in "$package"/*) relative+=("${file#"$package"/}") ;; esac
+            done
+            (cd "$package" && pnpm exec vitest run "${relative[@]}")
+          done
 
   # What ships, measured against the base (RULES.md R10.4, scripts/size.sh): the bundle's size and start time in the
   # run's summary, and a failure only over the ceilings in size-budget.json.
