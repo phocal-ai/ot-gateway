@@ -374,7 +374,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "discover_save",
     title: "Save discovered devices",
     description:
-      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default) or Modbus TCP (protocol modbus). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, all saves the units whose points are known (the demo room of simulate modbus, with its five points); another unit is saved with its placeholder point only when named, and leftOut lists those. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
+      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default) or Modbus TCP (protocol modbus). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units that need one, and a unit named by id without one is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
     input: {
       save: text("all, or device ids (or BACnet instances) separated by commas: boiler,ahu-1 or 1001,1002"),
       protocol: Schema.optionalKey(
@@ -388,13 +388,27 @@ export const mcpTools: ReadonlyArray<McpTool> = [
         "Modbus: the addresses to scan, as 192.168.1.20, 192.168.1.20:1502 or 192.168.1.0/24; default each network of this machine"
       ),
       port: Schema.optionalKey(count("Modbus: the TCP port where the range gives none (default 502)", 1, 65535)),
+      profile: optionalText(
+        "Modbus: the register map of every unit the library does not recognize, a library id (otg profiles list) or a .json path"
+      ),
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({ description: "Only say what would be saved, write nothing (default true)" })
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    argv: ({ save, protocol, config, address, interface: iface, wait, range, port, dryRun }) =>
-      protocol === "modbus"
+    argv: ({ save, protocol, config, address, interface: iface, wait, range, port, profile, dryRun }) => {
+      // An input of the other protocol would be dropped without a word, and the scan would ask somewhere else.
+      const other =
+        protocol === "modbus"
+          ? Object.entries({ address, interface: iface, wait })
+          : Object.entries({ range, port, profile })
+      const given = other.filter(([, value]) => value !== undefined).map(([key]) => key)
+      if (given.length > 0) {
+        return new InvalidToolArguments({
+          message: `${given.join(", ")} ${given.length === 1 ? "is" : "are"} for ${protocol === "modbus" ? "BACnet" : "Modbus (protocol modbus)"}, not ${protocol === "modbus" ? "Modbus" : "BACnet"}`
+        })
+      }
+      return protocol === "modbus"
         ? [
             "discover",
             "modbus",
@@ -402,6 +416,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
             flag("config", config),
             flag("save", save),
             flag("port", port),
+            flag("profile", profile),
             flag("dry-run", dryRun ?? true)
           ]
         : [
@@ -413,6 +428,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
             flag("wait", wait),
             flag("dry-run", dryRun ?? true)
           ]
+    }
   }),
   defineTool({
     name: "import",

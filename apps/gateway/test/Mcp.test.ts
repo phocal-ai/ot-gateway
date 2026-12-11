@@ -83,12 +83,25 @@ describe("mcp tools", () => {
         protocol: "modbus",
         range: "192.168.0.171:1502",
         config: "site.json",
+        profile: "./bms-controller.json",
         dryRun: false
       })
     ).toEqual(
-      Exit.succeed(["discover", "modbus", "192.168.0.171:1502", "--config=site.json", "--save=demo-room-modbus"])
+      Exit.succeed([
+        "discover",
+        "modbus",
+        "192.168.0.171:1502",
+        "--config=site.json",
+        "--save=demo-room-modbus",
+        "--profile=./bms-controller.json"
+      ])
     )
     expect(Exit.isFailure(argvOf("discover_save", { save: "all", protocol: "modbus", range: "--rate=200" }))).toBe(true)
+    // An input of the other protocol is refused, not dropped: the scan would ask somewhere else.
+    expect(Exit.isFailure(argvOf("discover_save", { save: "all", protocol: "modbus", address: "192.168.0.171" }))).toBe(
+      true
+    )
+    expect(Exit.isFailure(argvOf("discover_save", { save: "all", range: "192.168.0.0/24" }))).toBe(true)
     expect(toolNamed("otg").annotations.readOnlyHint).toBe(true)
     expect(toolNamed("discover_save").annotations.readOnlyHint).toBe(false)
     expect(argvOf("start", { timeout: 60 })).toEqual(Exit.succeed(["start", "--timeout=60"]))

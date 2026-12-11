@@ -1,0 +1,2 @@
+# Read Device Identification response (FC 43 / MEI 0x0E, §6.21): vendor, product code and revision as a stream.
+00 07 00 00 00 38 01 2b 0e 01 81 00 00 03 00 16 43 6f 6d 70 61 6e 79 20 69 64 65 6e 74 69 66 69 63 61 74 69 6f 6e 01 0f 50 72 6f 64 75 63 74 20 63 6f 64 65 20 58 58 02 05 56 32 2e 31 31

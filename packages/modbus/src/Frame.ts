@@ -16,7 +16,25 @@ export const FunctionCode = {
   ReadInputRegisters: 0x04,
   WriteSingleCoil: 0x05,
   WriteSingleRegister: 0x06,
-  WriteMultipleRegisters: 0x10
+  WriteMultipleRegisters: 0x10,
+  /** Encapsulated Interface Transport (spec §6.19), here only with MEI type 0x0E: Read Device Identification. */
+  EncapsulatedInterface: 0x2b
+} as const
+
+/** The MEI type of Read Device Identification (spec §6.21), carried by FC 43. */
+export const MEI_READ_DEVICE_ID = 0x0e
+
+/** Read Device ID codes (spec §6.21): 01 asks the basic objects as a stream, 04 one object by its id. */
+export const ReadDeviceIdCode = { Basic: 0x01, Regular: 0x02, Extended: 0x03, Specific: 0x04 } as const
+
+/** The basic and regular object ids (spec §6.21, table "Object Id"): ASCII strings. */
+export const DeviceIdObject = {
+  VendorName: 0x00,
+  ProductCode: 0x01,
+  MajorMinorRevision: 0x02,
+  VendorUrl: 0x03,
+  ProductName: 0x04,
+  ModelName: 0x05
 } as const
 export type RegisterReadCode = typeof FunctionCode.ReadHoldingRegisters | typeof FunctionCode.ReadInputRegisters
 export type BitReadCode = typeof FunctionCode.ReadCoils | typeof FunctionCode.ReadDiscreteInputs
@@ -356,6 +374,13 @@ export type DecodedRequest =
   | { readonly _tag: "Read"; readonly request: ReadRequest }
   | { readonly _tag: "Write"; readonly transactionId: number; readonly unitId: number; readonly request: WriteRequest }
   | {
+      readonly _tag: "DeviceId"
+      readonly transactionId: number
+      readonly unitId: number
+      readonly readDeviceIdCode: number
+      readonly objectId: number
+    }
+  | {
       readonly _tag: "Unsupported"
       readonly transactionId: number
       readonly unitId: number
@@ -422,6 +447,24 @@ export const decodeRequest = (frame: Uint8Array): Effect.Effect<DecodedRequest, 
           request: { functionCode, address: view.getUint16(8), values }
         } as const
       }
+      case FunctionCode.EncapsulatedInterface: {
+        // Another MEI type (CANopen, 0x0D) is a function this server does not have.
+        if (frame.length < 9 || view.getUint8(8) !== MEI_READ_DEVICE_ID) {
+          return { _tag: "Unsupported", transactionId, unitId, functionCode } as const
+        }
+        if (frame.length !== 11) {
+          return yield* new ModbusFrameError({
+            message: `device identification request must be 11 bytes, got ${frame.length}`
+          })
+        }
+        return {
+          _tag: "DeviceId",
+          transactionId,
+          unitId,
+          readDeviceIdCode: view.getUint8(9),
+          objectId: view.getUint8(10)
+        } as const
+      }
       default:
         return { _tag: "Unsupported", transactionId, unitId, functionCode } as const
     }
@@ -483,6 +526,87 @@ export const encodeExceptionResponse = (
   view.setUint8(7, (functionCode | 0x80) & 0xff)
   view.setUint8(8, exceptionCode)
   return buf
+}
+
+/**
+ * A Read Device Identification request (FC 43 / MEI 0x0E, spec §6.21): the basic objects (vendor name, product
+ * code, revision) as a stream from object 0. 11 bytes: MBAP, function code, MEI type, read device id code, object id.
+ */
+export const encodeDeviceIdRequest = (
+  transactionId: number,
+  unitId: number,
+  readDeviceIdCode: number = ReadDeviceIdCode.Basic,
+  objectId: number = DeviceIdObject.VendorName
+): Uint8Array =>
+  frameWith(
+    transactionId,
+    unitId,
+    FunctionCode.EncapsulatedInterface,
+    Uint8Array.of(MEI_READ_DEVICE_ID, readDeviceIdCode, objectId)
+  )
+
+/** What a device says it is: its identification objects by id, as ASCII strings. */
+export interface DeviceIdentification {
+  readonly conformityLevel: number
+  readonly objects: ReadonlyMap<number, string>
+}
+
+const latin1 = (bytes: Uint8Array) => String.fromCharCode(...bytes)
+
+/**
+ * Decode a Read Device Identification response (spec §6.21): MEI type, read device id code, conformity level, more
+ * follows, next object id, number of objects, then each object as id, length and value. Every length is checked
+ * against the bytes that are there before it is read; a device that says more follows gives what one frame holds.
+ */
+export const decodeDeviceIdResponse = (
+  frame: Uint8Array,
+  unitId: number
+): Effect.Effect<DeviceIdentification, ModbusFrameError | ModbusException> =>
+  Effect.gen(function* () {
+    yield* decodeHeader(frame, { unitId, functionCode: FunctionCode.EncapsulatedInterface })
+    const data = frame.subarray(8)
+    if (data.length < 6 || data[0] !== MEI_READ_DEVICE_ID) {
+      return yield* new ModbusFrameError({ message: "not a Read Device Identification response" })
+    }
+    const conformityLevel = data[2] ?? 0
+    const count = data[5] ?? 0
+    const objects = new Map<number, string>()
+    let at = 6
+    for (let index = 0; index < count; index++) {
+      const id = data[at]
+      const length = data[at + 1]
+      if (id === undefined || length === undefined || at + 2 + length > data.length) {
+        return yield* new ModbusFrameError({
+          message: `device identification object ${index + 1} of ${count} is cut short`
+        })
+      }
+      objects.set(id, latin1(data.subarray(at + 2, at + 2 + length)))
+      at += 2 + length
+    }
+    if (at !== data.length) {
+      return yield* new ModbusFrameError({ message: `${data.length - at} stray bytes after the device identification` })
+    }
+    return { conformityLevel, objects }
+  })
+
+/**
+ * The response to a Read Device Identification request: the objects of `objects` from the one asked for, as one
+ * stream (conformity level 0x81: basic objects, stream and individual access). Each value is cut to what one frame
+ * holds; ASCII only, as the spec has them.
+ */
+export const encodeDeviceIdResponse = (
+  transactionId: number,
+  unitId: number,
+  readDeviceIdCode: number,
+  objects: ReadonlyArray<readonly [number, string]>
+): Uint8Array => {
+  const body: Array<number> = [MEI_READ_DEVICE_ID, readDeviceIdCode, 0x81, 0x00, 0x00, objects.length]
+  for (const [id, value] of objects) {
+    // ASCII by code unit: one byte each, whatever else the text holds.
+    const bytes = Array.from({ length: Math.min(value.length, 64) }, (_, index) => value.charCodeAt(index) & 0x7f)
+    body.push(id, bytes.length, ...bytes)
+  }
+  return frameWith(transactionId, unitId, FunctionCode.EncapsulatedInterface, Uint8Array.from(body))
 }
 
 /** Registers occupied by a data type. */

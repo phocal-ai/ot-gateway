@@ -43,6 +43,7 @@
  * them: `ot-gateway path.json` runs, `--check path.json` checks and `--discover path.json` discovers.
  */
 import { covPointIds, type Device, type GatewayConfig, mqttPasswordWarning } from "@ot-gateway/core"
+import { endpointText } from "@ot-gateway/modbus"
 import {
   Config,
   Console,
@@ -707,14 +708,14 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   const leftOutHint =
     leftOut.length === 0
       ? undefined
-      : `${leftOut.map((draft) => draft.device.id).join(", ")} answered with a placeholder point (register 0), so all left ${leftOut.length === 1 ? "it" : "them"} out: write its registers from the datasheet with ${scanCommand(report, " --points-list modbus.csv", cli)} and import it, or save the placeholder with --save ${leftOut[0]?.device.id ?? "<id>"}`
+      : `${leftOut.map((draft) => `${draft.device.id} (${endpointText(draft.unit)} unit ${draft.unit.unitId})`).join(", ")} ${leftOut.length === 1 ? "needs" : "need"} a profile, so all left ${leftOut.length === 1 ? "it" : "them"} out: give ${leftOut.length === 1 ? "its" : "their"} register map with ${scanCommand(report, " --profile <id or file.json> --save all", cli)} (ot-gateway profiles list; a site's own map is a .json file), or write a points list from the datasheet with --points-list`
   if (picked.length === 0 && unchanged.length === 0) {
     return yield* new ModbusDiscoverError({
       code: "none-to-save",
-      message: `no unit with known points answered; ${path} is as it was`,
+      message: `no unit with a profile answered; ${path} is as it was`,
       hint:
         leftOutHint ??
-        "the demo room of ot-gateway simulate modbus is saved with its points; another device needs its datasheet's registers"
+        "a unit is saved with its profile's points: recognized by what it says it is, or named with --profile <id or file.json>"
     })
   }
   const merged = yield* mergeDiscovered(
@@ -724,7 +725,8 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   )
   const writes = !options.dryRun && picked.length > 0
   if (writes) yield* writeMerged(path, fileText, merged)
-  const savedIds = new Set(picked.map((draft) => draft.device.id))
+  // The merge gives a device whose id another device of the config has the next free one: report that one.
+  const savedAs = new Map(picked.map((draft, index) => [draft, merged.added[index] ?? draft.device.id]))
   const next =
     options.dryRun && picked.length > 0
       ? [scanCommand(report, `${configFlag} --save ${shellArgument(selection)}`, cli)]
@@ -740,9 +742,10 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
     extended: picked.length > 0 ? merged.extended : [],
     unchanged,
     points: picked.reduce((total, draft) => total + draft.device.points.length, 0),
-    devices: [...picked, ...drafts.filter((draft) => draft.configured !== undefined)].map((draft) =>
-      draftOverview(draft, writes && savedIds.has(draft.device.id))
-    ),
+    devices: [...picked, ...drafts.filter((draft) => draft.configured !== undefined)].map((draft) => {
+      const overview = draftOverview(draft, writes && savedAs.has(draft))
+      return { ...overview, id: savedAs.get(draft) ?? overview.id }
+    }),
     leftOut: leftOut.map((draft) => draftOverview(draft, false)),
     ...(leftOutHint === undefined ? {} : { warnings: [leftOutHint] }),
     next
@@ -755,7 +758,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
             `dry run, ${path} is as it was. It would add:`,
             ...picked.map(
               (draft) =>
-                `  ${draft.device.id}: ${draft.unit.demoRoom ?? "placeholder"}, ${plural(draft.device.points.length, "point")} at ${draft.unit.host}:${draft.unit.port} unit ${draft.unit.unitId}`
+                `  ${savedAs.get(draft) ?? draft.device.id}: ${draft.unit.name}${draft.unit.profile === undefined ? " (a placeholder point)" : ""}, ${plural(draft.device.points.length, "point")} at ${draft.unit.host}:${draft.unit.port} unit ${draft.unit.unitId}`
             )
           ]
         : writes
@@ -802,9 +805,16 @@ const discoverModbusCommand = Command.make(
       Flag.withDescription("Add to the --points-list file when it exists (rows it has are skipped)"),
       Flag.withDefault(false)
     ),
+    profile: Flag.String("profile").pipe(
+      Flag.withDescription(
+        "The register map of every unit found that the library does not recognize by what it says it is: a model's id from the library (ot-gateway profiles list) or a site's own profile file (./bms-controller.json)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
     save: Flag.String("save").pipe(
       Flag.withDescription(
-        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit whose points are known, the demo room of simulate modbus) or the ids the scan lists, comma-separated (a unit named by id is saved with its placeholder point)"
+        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit with a profile, recognized or given with --profile) or the ids the scan lists, comma-separated (a unit without a profile named by id is saved with its placeholder point)"
       ),
       Flag.optional,
       Flag.map(Option.getOrUndefined)
@@ -816,7 +826,19 @@ const discoverModbusCommand = Command.make(
     ),
     json: jsonFlag
   },
-  ({ range: rangeArgument, port, unitIds, rate, pointsList, append, save, dryRun, config, json }) =>
+  ({
+    range: rangeArgument,
+    port,
+    unitIds,
+    rate,
+    pointsList,
+    append,
+    profile: profileName,
+    save,
+    dryRun,
+    config,
+    json
+  }) =>
     Effect.gen(function* () {
       if (append && pointsList === undefined) {
         return yield* modbusUsage("--append adds to the file --points-list names", "give both")
@@ -826,6 +848,34 @@ const discoverModbusCommand = Command.make(
       }
       if (dryRun && save === undefined) {
         return yield* modbusUsage("--dry-run goes with --save", "discover modbus alone writes nothing")
+      }
+      // The library a unit's identification is matched against, and the map --profile names, before any address is asked.
+      const profiles = yield* libraryProfiles()
+      const profile =
+        profileName === undefined
+          ? undefined
+          : yield* resolveProfile(profileName, { relativeTo: process.cwd() }).pipe(
+              Effect.catchTag("ProfileError", (error) =>
+                Effect.fail(
+                  new ModbusDiscoverError({
+                    code: "profile",
+                    message: error.message,
+                    hint: "ot-gateway profiles list names the library's; a site's own is a .json path (ot-gateway profiles schema)"
+                  })
+                )
+              )
+            )
+      if (save !== undefined) {
+        // As for BACnet, the config is there before the scan: a scan that ends in "no config" is time lost.
+        const fs = yield* FileSystem.FileSystem
+        if (!(yield* fs.exists(config))) {
+          return yield* new ModbusDiscoverError({
+            code: "no-config",
+            message: `no ${config} to save into`,
+            hint: `write one first with ${yield* invocation} init . --site <site> --broker <url> --devices none, then discover modbus --save again`
+          })
+        }
+        yield* loadConfig(config)
       }
       const range = rangeArgument ?? defaultModbusRange(lanInterfaces(networkInterfaces()))
       if (range === undefined) {
@@ -855,7 +905,7 @@ const discoverModbusCommand = Command.make(
         `asking ${plural(targets.success.length, "address", "addresses")}, ${perAddress} each, at most ${rate} requests a second; read-only`
       )
       const report = yield* scanModbus(
-        { range, targets: targets.success, unitIds: asked, rate, askedPort: port },
+        { range, targets: targets.success, unitIds: asked, rate, askedPort: port, profiles, profile },
         { onDone: scanProgress }
       )
       const command = yield* invocation
@@ -912,6 +962,7 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
     readonly interface: string | undefined
     readonly wait: number | undefined
     readonly lans: ReadonlyArray<LanInterface>
+    readonly whoIs?: boolean
   },
   ui: Ui
 ) {
@@ -922,6 +973,7 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   const config = yield* loadConfig(path)
   const { devices: picked, ...found } = yield* discoverInteractively(config, () => suggestedModbusRange(options.lans), {
     address: options.address,
+    ...(options.whoIs === true ? { whoIs: true } : {}),
     wait: options.wait,
     lans: options.lans,
     interface: options.interface,
@@ -1216,10 +1268,13 @@ const makeDiscover = (name: string) =>
         if (!json && Option.isNone(pointsList) && process.stdin.isTTY && process.stdout.isTTY) {
           if (yield* fs.exists(config)) {
             const ui = terminalUi()
-            yield* Console.error(ui.header("ot-gateway discover", yield* readVersion))
+            yield* Console.error(
+              ui.header(`ot-gateway ${name === "bacnet" ? "discover bacnet" : "discover"}`, yield* readVersion)
+            )
             return yield* discoverAndSave(
               config,
-              { address: Option.getOrUndefined(address), interface: iface, wait, lans },
+              // discover bacnet names its protocol: it asks the network at once, as init's --devices discover does.
+              { address: Option.getOrUndefined(address), interface: iface, wait, lans, whoIs: name === "bacnet" },
               ui
             ).pipe(inColumn(ui))
           }

@@ -1,0 +1,2 @@
+# Read Device Identification request (FC 43 / MEI 0x0E, §6.21): the basic objects from object 0.
+00 07 00 00 00 05 01 2b 0e 01 00

@@ -210,12 +210,13 @@ describe("server side", () => {
 
   it.effect("reports unsupported function codes and encodes exceptions", () =>
     Effect.gen(function* () {
-      const frame = Uint8Array.from([0, 3, 0, 0, 0, 6, 1, 0x2b, 0x0e, 0x01, 0x00, 0x00])
+      // Read/Write Multiple Registers (FC 23, spec §6.17), which the simulator does not have.
+      const frame = Uint8Array.from([0, 3, 0, 0, 0, 6, 1, 0x17, 0x00, 0x01, 0x00, 0x01])
       expect(yield* decodeRequest(frame)).toEqual({
         _tag: "Unsupported",
         transactionId: 3,
         unitId: 1,
-        functionCode: 0x2b
+        functionCode: 0x17
       })
       const error = yield* Effect.flip(
         decodeReadResponse(encodeExceptionResponse(3, 1, 0x03, 0x02), { unitId: 1, functionCode: 3, quantity: 1 })

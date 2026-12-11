@@ -34,8 +34,10 @@ import type * as Socket from "effect/socket/Socket"
 import {
   appendChunks,
   decodeBitResponse,
+  decodeDeviceIdResponse,
   decodeReadResponse,
   decodeWriteResponse,
+  encodeDeviceIdRequest,
   encodeReadRequest,
   encodeWriteRequest,
   frameTransactionId,
@@ -43,7 +45,7 @@ import {
   ModbusFrameError,
   takeFrame
 } from "./Frame.ts"
-import type { BitReadCode, ModbusException, RegisterReadCode, WriteRequest } from "./Frame.ts"
+import type { BitReadCode, DeviceIdentification, ModbusException, RegisterReadCode, WriteRequest } from "./Frame.ts"
 
 /** No complete response arrived within the request timeout. */
 export class ModbusTimeout extends Schema.TaggedError<ModbusTimeout>()("ModbusTimeout", {
@@ -98,6 +100,11 @@ export interface ModbusClient {
    * and then dropped the connection would apply it twice.
    */
   readonly write: (request: WriteRequest) => Effect.Effect<void, ModbusClientError>
+  /**
+   * What the device says it is (FC 43 / MEI 0x0E, Read Device Identification, spec §6.21): its basic objects,
+   * vendor name, product code and revision. Read-only; many devices answer illegal function.
+   */
+  readonly readDeviceIdentification: () => Effect.Effect<DeviceIdentification, ModbusClientError>
 }
 
 /** One connection to an endpoint, shared by the units behind it. */
@@ -376,6 +383,13 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
         (id) => encodeWriteRequest(id, unitId, writeRequest),
         (frame) => decodeWriteResponse(frame, unitId, writeRequest),
         false
+      ),
+    readDeviceIdentification: () =>
+      request(
+        unitId,
+        1,
+        (id) => encodeDeviceIdRequest(id, unitId),
+        (frame) => decodeDeviceIdResponse(frame, unitId)
       )
   })
   return { unit } satisfies ModbusLink

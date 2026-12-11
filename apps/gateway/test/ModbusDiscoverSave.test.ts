@@ -1,7 +1,7 @@
 /**
- * `discover modbus --save`: the scan's units drafted as devices, `all` taking the units whose points are known (the
- * demo room), a placeholder only by its id, a unit the config reads already left alone, and the range a scan without
- * one asks.
+ * `discover modbus --save`: the scan's units drafted as devices, `all` taking the units with a profile (the demo room,
+ * recognized by its library profile), a placeholder only by its id, a unit the config reads already left alone, and
+ * the range a scan without one asks.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
@@ -13,6 +13,7 @@ import { runCli } from "../src/Cli.ts"
 import { mergeDevices } from "../src/DiscoverSave.ts"
 import { type ModbusScanRequest, parseRange, scanModbus } from "../src/ModbusDiscover.ts"
 import { defaultModbusRange, draftOverview, modbusDrafts, selectModbusDrafts } from "../src/ModbusDiscoverSave.ts"
+import { resolveProfile } from "../src/Profile.ts"
 import { makeModbusRoomBank } from "../src/SimulateModbus.ts"
 
 const serve = (network: MemoryNetwork, ip: string, units: SimulatedUnits, port = 502) =>
@@ -31,7 +32,10 @@ const holdingUnit = (value: number) => {
 /** The scan of `range` under the test clock, which it advances until the scan is done. */
 const scanned = (network: MemoryNetwork, range: string) =>
   Effect.gen(function* () {
-    const request: ModbusScanRequest = { range, targets: Result.getOrThrow(parseRange(range)), rate: 200 }
+    const profiles = [
+      yield* resolveProfile("ot-gateway-demo-room", { relativeTo: "." }).pipe(Effect.provide(NodeServices.layer))
+    ]
+    const request: ModbusScanRequest = { range, targets: Result.getOrThrow(parseRange(range)), rate: 200, profiles }
     const fiber = yield* scanModbus(request, { network: network.host("10.0.0.1"), connectTimeout: "1 second" }).pipe(
       Effect.forkChild
     )
@@ -113,6 +117,25 @@ describe("discover modbus --save", () => {
       expect(Result.getOrThrow(selectModbusDrafts(drafts, "living-room")).unchanged).toEqual(["living-room"])
       const [room] = drafts
       expect(room && draftOverview(room, false)).toMatchObject({ id: "living-room", inConfig: true, points: 5 })
+      // The same address on another port is another device: saved next to it, under the next free id.
+      const otherPort = yield* parseConfig(
+        configText([
+          {
+            id: "demo-room-modbus",
+            protocol: "modbus-tcp",
+            host: "10.0.0.20",
+            port: 1502,
+            points: [{ id: "t", name: "T", address: 0, table: "input", dataType: "float32" }]
+          }
+        ])
+      )
+      const again = Result.getOrThrow(selectModbusDrafts(yield* modbusDrafts(report, otherPort), "all"))
+      expect(again.picked.map((draft) => draft.device.id)).toEqual(["demo-room-modbus"])
+      const merged = mergeDevices(
+        JSON.parse(JSON.stringify({ devices: otherPort.devices })),
+        again.picked.map((draft) => draft.device)
+      )
+      expect(merged).toMatchObject({ added: ["demo-room-modbus-2"], extended: [] })
     }).pipe(Effect.scoped)
   )
 })
@@ -127,7 +150,16 @@ describe("the range a scan without one asks", () => {
         { address: "169.254.10.1", prefix: 16, kind: "link-local" },
         { address: "192.168.0.43", prefix: 24, kind: "lan" }
       ])
-    ).toBe("192.168.0.0/24,10.1.2.0/24,172.16.4.0/22")
+    ).toBe("192.168.0.0/24,10.1.2.0/24,172.16.4.0/24")
+    // Whole up to a /22 when the networks together fit in one scan.
+    expect(defaultModbusRange([{ address: "172.16.4.9", prefix: 22, kind: "lan" }])).toBe("172.16.4.0/22")
+    // Past one scan's 1,024 addresses even as /24s: the first networks only.
+    const many = Array.from({ length: 6 }, (_, index) => ({
+      address: `10.0.${index}.5`,
+      prefix: 24,
+      kind: "lan" as const
+    }))
+    expect(defaultModbusRange(many)).toBe("10.0.0.0/24,10.0.1.0/24,10.0.2.0/24,10.0.3.0/24")
     expect(defaultModbusRange([{ address: "169.254.10.1", prefix: 16, kind: "link-local" }])).toBeUndefined()
     // What it gives is a range the scan takes.
     expect(Result.getOrThrow(parseRange("192.168.0.0/24,172.16.4.0/23")).length).toBe(254 + 510)

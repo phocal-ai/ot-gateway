@@ -21,6 +21,7 @@ import {
   appendChunks,
   decodeRequest,
   encodeBitResponse,
+  encodeDeviceIdResponse,
   encodeExceptionResponse,
   encodeRegisterResponse,
   encodeValue,
@@ -28,9 +29,10 @@ import {
   ExceptionCode,
   FunctionCode,
   maxReadQuantity,
+  ReadDeviceIdCode,
   takeFrame
 } from "./Frame.ts"
-import type { ReadRequest, WriteRequest } from "./Frame.ts"
+import type { DecodedRequest, ReadRequest, WriteRequest } from "./Frame.ts"
 
 /** Simulated device memory, one map per Modbus table. */
 export interface RegisterBank {
@@ -38,6 +40,12 @@ export interface RegisterBank {
   readonly input: Map<number, number>
   readonly coil: Map<number, boolean>
   readonly discrete: Map<number, boolean>
+  /**
+   * What the device says it is to Read Device Identification (FC 43 / MEI 0x0E, spec §6.21): objects by id, the
+   * basic ones vendor name (0), product code (1) and revision (2). Without it the device answers illegal function,
+   * as many devices do.
+   */
+  readonly identification?: ReadonlyArray<readonly [number, string]>
 }
 
 export const makeRegisterBank = (): RegisterBank => ({
@@ -187,6 +195,83 @@ export const answerWrite = (
   return encodeWriteResponse(transactionId, unitId, request)
 }
 
+/**
+ * The answer to Read Device Identification: the objects from the one asked for as a stream (codes 01 to 03; an id the
+ * device does not have starts from the first, spec §6.21), or the one object asked for (code 04), which is illegal
+ * data address when the device does not have it.
+ */
+export const answerDeviceId = (
+  bank: RegisterBank,
+  request: {
+    readonly transactionId: number
+    readonly unitId: number
+    readonly readDeviceIdCode: number
+    readonly objectId: number
+  }
+): Uint8Array => {
+  const { transactionId, unitId, readDeviceIdCode, objectId } = request
+  const objects = bank.identification
+  const refuse = (code: number) =>
+    encodeExceptionResponse(transactionId, unitId, FunctionCode.EncapsulatedInterface, code)
+  if (objects === undefined) return refuse(ExceptionCode.IllegalFunction)
+  if (readDeviceIdCode === ReadDeviceIdCode.Specific) {
+    const one = objects.filter(([id]) => id === objectId)
+    return one.length === 0
+      ? refuse(ExceptionCode.IllegalDataAddress)
+      : encodeDeviceIdResponse(transactionId, unitId, readDeviceIdCode, one)
+  }
+  if (readDeviceIdCode < ReadDeviceIdCode.Basic || readDeviceIdCode > ReadDeviceIdCode.Extended) {
+    return refuse(ExceptionCode.IllegalDataValue)
+  }
+  const from = objects.some(([id]) => id === objectId) ? objectId : 0
+  return encodeDeviceIdResponse(
+    transactionId,
+    unitId,
+    readDeviceIdCode,
+    objects.filter(([id]) => id >= from)
+  )
+}
+
+/** The response to one request, from `bank`: the unit the request names, or none behind a gateway. */
+const answer = (decoded: DecodedRequest, bank: RegisterBank | undefined, control: SimulatorControl): Uint8Array => {
+  switch (decoded._tag) {
+    case "Unsupported":
+      return encodeExceptionResponse(
+        decoded.transactionId,
+        decoded.unitId,
+        decoded.functionCode,
+        ExceptionCode.IllegalFunction
+      )
+    case "Read":
+      return bank === undefined
+        ? encodeExceptionResponse(
+            decoded.request.transactionId,
+            decoded.request.unitId,
+            decoded.request.functionCode,
+            ExceptionCode.GatewayTargetFailedToRespond
+          )
+        : answerRead(bank, decoded.request)
+    case "Write":
+      return bank === undefined
+        ? encodeExceptionResponse(
+            decoded.transactionId,
+            decoded.unitId,
+            decoded.request.functionCode,
+            ExceptionCode.GatewayTargetFailedToRespond
+          )
+        : answerWrite(bank, control, decoded.transactionId, decoded.unitId, decoded.request)
+    case "DeviceId":
+      return bank === undefined
+        ? encodeExceptionResponse(
+            decoded.transactionId,
+            decoded.unitId,
+            FunctionCode.EncapsulatedInterface,
+            ExceptionCode.GatewayTargetFailedToRespond
+          )
+        : answerDeviceId(bank, decoded)
+  }
+}
+
 const serveConnection = (units: SimulatedUnits, control: SimulatorControl) =>
   Effect.fnUntraced(
     function* (socket: Socket.Socket) {
@@ -222,25 +307,7 @@ const serveConnection = (units: SimulatedUnits, control: SimulatorControl) =>
           const unitId = decoded._tag === "Read" ? decoded.request.unitId : decoded.unitId
           const bank = bankFor(units, unitId)
           if (!control.silent && !control.silentUnits.has(unitId)) {
-            yield* writer.write(
-              decoded._tag === "Unsupported"
-                ? encodeExceptionResponse(
-                    decoded.transactionId,
-                    decoded.unitId,
-                    decoded.functionCode,
-                    ExceptionCode.IllegalFunction
-                  )
-                : bank === undefined
-                  ? encodeExceptionResponse(
-                      decoded._tag === "Read" ? decoded.request.transactionId : decoded.transactionId,
-                      unitId,
-                      decoded.request.functionCode,
-                      ExceptionCode.GatewayTargetFailedToRespond
-                    )
-                  : decoded._tag === "Read"
-                    ? answerRead(bank, decoded.request)
-                    : answerWrite(bank, control, decoded.transactionId, decoded.unitId, decoded.request)
-            )
+            yield* writer.write(answer(decoded, bank, control))
           }
           split = takeFrame(buffer)
         }
