@@ -81,12 +81,14 @@ describe("the agent packages", () => {
     expect(skill.split("\n").length).toBeLessThan(30)
   })
 
-  it("the plugin's setup-demo skill takes BACnet, Modbus or both, and adds one to a running demo with the server's tools", () => {
+  it("the plugin's setup-demo skill takes both protocols, or the one named, and adds one to a running demo", () => {
     const skill = read("plugins/ot-gateway/skills/setup-demo/SKILL.md")
     const description = frontmatterOf(skill).get("description") ?? ""
-    for (const asked of ["/setup-demo modbus", "BACnet and Modbus", "add Modbus to the demo"]) {
+    for (const asked of ["/setup-demo bacnet", "/setup-demo modbus", "add Modbus to the demo"]) {
       expect(description).toContain(asked)
     }
+    // Plain /setup-demo is both; a protocol named is that one only.
+    expect(skill).toContain("both BACnet and Modbus when they name none")
     // Modbus: the real path (a profile recognized), the machine's own networks only, saved by discover_save as BACnet is,
     // and what it left out named.
     expect(skill).toContain("`ot-gateway-demo-room`")
