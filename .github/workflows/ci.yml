@@ -22,10 +22,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request, or a newer merge into dev, cancels the run before it: only the last commit's result
-# is read. A manual start has a group of its own and runs to the end.
+# A newer push to a pull request cancels the run before it: only the last commit's result is read. A merge into dev
+# and a manual start have a group of their own and run to the end (a merge's run checks only what that merge changed,
+# so a later one would not make up for it).
 concurrency:
-  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -50,10 +51,13 @@ jobs:
           set -euo pipefail
           list=tools/rules/platform-tests.json
           all_macos=$(jq -r '[.files[][]] | unique[]' "$list")
-          everything() { echo "code=true" >> "$GITHUB_OUTPUT"; echo "tla=true" >> "$GITHUB_OUTPUT"; macos=$all_macos; }
-          if [ "$EVENT" = workflow_dispatch ] || [ "$BASE_REF" = main ] \
-            || ! git fetch --quiet --depth=1 origin "$BASE" 2>/dev/null; then
-            everything
+          if [ "$EVENT" = workflow_dispatch ] || [ "$BASE_REF" = main ]; then
+            printf 'code=true\ntla=true\n' >> "$GITHUB_OUTPUT"
+            macos=$all_macos
+          elif ! git fetch --quiet --depth=1 origin "$BASE" 2>/dev/null; then
+            # No base to compare with (a new branch, a force push): a pull request runs everything, a push the models.
+            if [ "$EVENT" = pull_request ]; then code=true; macos=$all_macos; else code=false; macos=; fi
+            printf 'code=%s\ntla=true\n' "$code" >> "$GITHUB_OUTPUT"
           else
             changed=$(git diff --name-only "$BASE" HEAD)
             # Markdown alone changes neither the tests' CPU nor what ships; quality reads it. (Here-strings, not pipes: grep -q
@@ -79,7 +83,7 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     env:
-      # Turborepo remote cache on Vercel (team wimluks-projects), for pushes to dev and main only. A Vercel
+      # Turborepo remote cache on Vercel (team wimluks-projects), for pushes to dev only. A Vercel
       # token cannot be limited to the cache, and a pull request runs its own code, which could read it.
       # So pull requests, including the bots' (deps.yml, triage.yml), build without the remote cache.
       TURBO_TOKEN: ${{ github.event_name == 'push' && secrets.TURBO_TOKEN || '' }}
@@ -97,7 +101,7 @@ jobs:
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
       - run: apps/site/scripts/test-ignore-build.sh
-      # Through turbo, so on a push to dev or main the export comes from the remote cache when the page and the
+      # Through turbo, so on a push to dev the export comes from the remote cache when the page and the
       # packages it reads did not change. A pull request has no remote cache and builds it.
       - name: Build the status page
         run: pnpm exec turbo run build --filter=@ot-gateway/web
@@ -115,7 +119,6 @@ jobs:
   # No lint, typecheck or builds: those are the same on every CPU, and quality runs them.
   # No remote cache: turbo's hash does not include the CPU, so a hit would replay quality's x64 pass here.
   test-arm64:
-    needs: changes
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
