@@ -161,7 +161,8 @@ jobs:
           fi
           { echo "### What ships"; echo; scripts/size.sh report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The TLA+ models (RULES.md R9.7, test/tla): each design passes and each planted bug is caught. About two minutes.
+  # The TLA+ models (RULES.md R9.7, test/tla): each design passes and each planted bug is caught. Under a minute on a
+  # pull request; a push also runs the deep configs, a few minutes.
   # The runner has Java; TLC is pinned by version and checksum.
   tla:
     runs-on: ubuntu-latest
@@ -174,4 +175,7 @@ jobs:
           jar="$RUNNER_TEMP/tla2tools.jar"
           curl -fsSL -o "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar" | sha256sum -c -
-          TLA2TOOLS_JAR="$jar" test/tla/check.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          # A pull request skips the deep configs (minutes each); a push to dev or main runs them too.
+          TLA2TOOLS_JAR="$jar" test/tla/check.sh ${QUICK:+--quick} | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          QUICK: ${{ github.event_name == 'pull_request' && 'true' || '' }}

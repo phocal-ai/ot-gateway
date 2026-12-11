@@ -3,6 +3,7 @@
 # each planted bug (a *-mutation-*.cfg) breaks the rule it names (RULES.md R9.7). CI runs it on every pull request.
 #
 #   test/tla/check.sh                      # every model
+#   test/tla/check.sh --quick              # without the deep configs (minutes each): what a pull request runs
 #   test/tla/check.sh outbox-mutation-floor-skips   # only the configs named
 #
 # Needs Java 11 or newer and tla2tools.jar: TLA2TOOLS_JAR, or ~/.local/share/tla/tla2tools.jar. Get it with
@@ -16,20 +17,34 @@ java -version > /dev/null 2>&1 || { echo "no Java runtime (Java 11 or newer)" >&
 work=$(mktemp -d "${TMPDIR:-/tmp}/ot-gateway-tla.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-# <folder> <spec> <config> <verdict>: "-" when the config must pass, else the invariant that must be violated.
+# <folder> <spec> <config> <verdict>: "-" when the config must pass, "deadlock" when TLC must find one, else the
+# invariant that must be violated. A mutation's config checks only TypeOK and the rule it must break, so the verdict
+# does not depend on which of two broken rules a worker reports first. "deep" after the verdict marks a config that
+# --quick skips.
 verdicts='
 outbox Outbox outbox -
-outbox Outbox outbox-deep -
+outbox Outbox outbox-deep - deep
 outbox Outbox outbox-mutation-floor-skips NoSkip
 outbox Outbox outbox-mutation-forget-stale DeliveredNotResent
 outbox Outbox outbox-mutation-delete-on-send NoLoss
 outbox Outbox outbox-mutation-overflow-in-flight OverflowSparesInFlight
+outbox Outbox outbox-mutation-end-needs-all deadlock
 '
+
+quick=false
+if [ "${1:-}" = --quick ]; then
+  quick=true
+  shift
+fi
 
 status=0
 ran=0
-while read -r folder spec config expect; do
+while read -r folder spec config expect depth; do
   [ -n "$folder" ] || continue
+  if [ "$quick" = true ] && [ "${depth:-}" = deep ]; then
+    echo "skip $config (deep; runs on pushes to dev)"
+    continue
+  fi
   if [ "$#" -gt 0 ]; then
     case " $* " in *" $config "*) ;; *) continue ;; esac
   fi
@@ -46,6 +61,8 @@ while read -r folder spec config expect; do
     else
       echo "FAIL $config must pass:"; tail -40 "$log"; status=1
     fi
+  elif [ "$expect" = deadlock ] && grep -q "Error: Deadlock reached." "$log"; then
+    echo "ok   $config deadlocks (${took}s)"
   elif grep -q "Invariant $expect is violated" "$log"; then
     echo "ok   $config breaks $expect (${took}s)"
   else
