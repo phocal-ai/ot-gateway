@@ -53,3 +53,102 @@ jobs:
         run: pnpm --filter @ot-gateway/site build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+  # The same tests on the CPU a Raspberry Pi has (RULES.md R9.6): arm64 runners are free for public repositories.
+  # No lint, typecheck or builds: those are the same on every CPU, and quality runs them.
+  test-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      TURBO_TOKEN: ${{ github.event_name == 'push' && secrets.TURBO_TOKEN || '' }}
+      TURBO_TEAM: wimluks-projects
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec turbo run test
+
+  # Code with a platform branch, tested on macOS (RULES.md R9.6): only when a change touches a file listed in
+  # tools/rules/platform-tests.json or its tests, or carries the ci:macos label; macOS runners are few.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Which platform tests this change needs
+        id: need
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
+        run: |
+          set -euo pipefail
+          list=tools/rules/platform-tests.json
+          all=$(jq -r '[.files[][]] | unique[]' "$list")
+          if [ "$FORCE" = true ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            tests=$all
+          else
+            changed=$(git diff --name-only "$BASE" HEAD)
+            if printf '%s\n' "$changed" | grep -qxF "$list"; then
+              tests=$all
+            else
+              tests=$(jq -r --arg changed "$changed" '
+                ($changed | split("\n")) as $files
+                | [.files | to_entries[] | select((.key | IN($files[])) or any(.value[]; IN($files[]))) | .value[]]
+                | unique[]' "$list")
+            fi
+          fi
+          tests=$(printf '%s\n' $tests | sed 's#^apps/gateway/##')
+          echo "tests=$(echo $tests)" >> "$GITHUB_OUTPUT"
+          echo "macOS tests: ${tests:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v6
+        if: steps.need.outputs.tests != ''
+      - uses: actions/setup-node@v7
+        if: steps.need.outputs.tests != ''
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - if: steps.need.outputs.tests != ''
+        run: pnpm install --frozen-lockfile
+      - if: steps.need.outputs.tests != ''
+        env:
+          TESTS: ${{ steps.need.outputs.tests }}
+        run: |
+          read -ra files <<< "$TESTS"
+          pnpm --filter @ot-gateway/gateway exec vitest run "${files[@]}"
+
+  # What ships, measured against the base (RULES.md R10.4, scripts/size.sh): the bundle's size and start time in the
+  # run's summary, and a failure only over the ceilings in size-budget.json.
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Measure against the base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          scripts/size.sh measure > "$RUNNER_TEMP/head.json"
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+            (cd "$RUNNER_TEMP/base" && pnpm install --frozen-lockfile --ignore-scripts --filter "@ot-gateway/gateway..." > /dev/null)
+            scripts/size.sh measure "$RUNNER_TEMP/base" > "$RUNNER_TEMP/base.json"
+          else
+            cp "$RUNNER_TEMP/head.json" "$RUNNER_TEMP/base.json"
+          fi
+          { echo "### What ships"; echo; scripts/size.sh report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"; } | tee -a "$GITHUB_STEP_SUMMARY"

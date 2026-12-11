@@ -1,0 +1,5 @@
+{
+  "$comment": "Ceilings for what ships (scripts/size.sh, RULES.md R10.4). Raise one only in a pull request that says what the size buys. The bundle is about 3.9 MB and the arm64 image about 100 MB compressed (December 2026).",
+  "bundleBytes": 4500000,
+  "bundleGzipBytes": 1050000
+}

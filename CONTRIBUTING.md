@@ -32,7 +32,11 @@ You need Node.js 22.18 or newer (24 LTS recommended) and pnpm 10.
 - Urgent fixes for a release branch off `main`, merge back into `main`, then get merged into `dev` so the two don't drift.
 - Name working branches by intent, e.g. `feat/modbus-batching`, `fix/mqtt-reconnect`, `docs/topics`.
 
-CI runs `pnpm check` on every pull request into `dev` or `main` and on every push to them.
+CI runs `pnpm check` on every pull request into `dev` or `main` and on every push to them, with three more jobs beside it:
+
+- `test-arm64`: the tests again on arm64, the CPU of a Raspberry Pi.
+- `macos`: the tests of code with a platform branch (`tools/rules/platform-tests.json`, RULES.md R9.6) on macOS, only when a change touches one of those files or tests, or the pull request has the `ci:macos` label.
+- `size`: the bundle's size and start time against the base, in the run's summary (`scripts/size.sh`). It fails only over the ceilings in `size-budget.json`; the Image workflow checks the image sizes the same way (RULES.md R10.4). A pull request that grows them says what the size buys.
 
 ## Commit messages
 

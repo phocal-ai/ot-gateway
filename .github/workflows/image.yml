@@ -32,6 +32,7 @@ on:
       - ".claude/skills/setup/**"
       - "packaging/compose.yaml"
       - "packaging/ot-gateway"
+      - "size-budget.json"
       - ".github/workflows/image.yml"
   push:
     # GitHub does not apply path filters to tag pushes, so every v* tag still runs.
@@ -177,6 +178,27 @@ jobs:
           done
           docker exec arm64 grep -m 5 -E "demo-site/building-a/(energy-meter|heat-pump)/" /tmp/bench.log
           docker exec arm64 grep -q "demo-site/building-a/energy-meter/active-power" /tmp/bench.log
+
+      # What a Pi downloads and keeps (RULES.md R10.4): each image's size against size-budget.json's ceiling.
+      - name: Image size
+        run: |
+          set -euo pipefail
+          {
+            echo "| Image | Size | Ceiling |"
+            echo "| --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ceiling=$(jq -r '.imageBytes // empty' size-budget.json)
+          over=0
+          for image in ot-gateway:smoke ot-gateway:arm64; do
+            bytes=$(docker image inspect -f '{{.Size}}' "$image")
+            echo "| $image | $((bytes / 1048576)) MiB | ${ceiling:+$((ceiling / 1048576)) MiB} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "$image: $bytes bytes"
+            if [ -n "$ceiling" ] && [ "$bytes" -gt "$ceiling" ]; then
+              echo "::error::$image is $bytes bytes, over the ceiling of $ceiling in size-budget.json"
+              over=1
+            fi
+          done
+          exit "$over"
 
       - name: arm64 container logs
         if: failure()

@@ -17,6 +17,9 @@ disable-model-invocation: true
 - **CI** (`ci.yml`) runs `pnpm check`, the routine and health script tests, and the status page build. Reproduce it locally before changing code.
 - **A test that passes locally but fails in CI** may be a stale Turborepo cache: a test that reads a file outside its package needs that file in the package's `turbo.json` inputs (as `packages/core` does for `docs/configuration.md`). Fix the inputs, not the test.
 - **`pnpm rules`** (`tools/rules`, part of `pnpm check`) fails with a rule ID from `RULES.md`. Fix the code the rule names. Never change a check, its list or a baseline to pass, except `pnpm rules --write` after real sleeps were removed from tests (R0.2, R9.3).
+- **`test-arm64`** fails where `quality` passes: a test that depends on the CPU's speed or byte order. Fix the test or the code, as for any test.
+- **`macos`** runs the tests in `tools/rules/platform-tests.json` on macOS. A failure is a real platform difference: fix the code's platform branch, not the test.
+- **`size`** fails only over a ceiling in `size-budget.json`. Make the change smaller; raising a ceiling is the author's decision, so leave that to them.
 - **`ConfigDocs.test.ts`** fails when the config schema and `docs/configuration.md` drift. Update the docs to match the schema.
 - **`ReleasePins.test.ts`** fails when a release tag pin differs between files. Pins move only in a release; on a feature branch, merge `dev` again rather than editing pins.
 - **Interop** (`interop.yml`) runs against Mosquitto, EMQX, the BACnet Stack server and pymodbus in Docker. A failure there after unit tests pass is usually a real spec misread: fix the codec and add a test from the failing exchange. Re-run once only if the log shows a Docker pull or startup timeout.

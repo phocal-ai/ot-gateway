@@ -231,3 +231,19 @@ describe("review findings", () => {
     expect(workspaceImports(repo)).toEqual([])
   })
 })
+
+describe("R9.6 platform-tests", () => {
+  it("asks for a platform branch's tests, and refuses a listed file that is gone", async () => {
+    const { platformTests, platformTestsFile } = await import("../src/checks/PlatformTests.ts")
+    const repo = memoryRepo({
+      [platformTestsFile]: JSON.stringify({
+        files: { "apps/gateway/src/Folder.ts": ["apps/gateway/test/Folder.test.ts", "apps/gateway/test/Gone.test.ts"] }
+      }),
+      "apps/gateway/src/Folder.ts": 'if (platform === "darwin") {}',
+      "apps/gateway/test/Folder.test.ts": "",
+      "apps/gateway/src/Networks.ts": "// process.platform in a comment\nconst all = networkInterfaces()",
+      "packages/core/src/A.ts": "const a = 1"
+    })
+    expect(rules(platformTests(repo))).toEqual(["R9.6 apps/gateway/src/Networks.ts:2", `R9.6 ${platformTestsFile}`])
+  })
+})
