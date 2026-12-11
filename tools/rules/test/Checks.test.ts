@@ -231,3 +231,36 @@ describe("review findings", () => {
     expect(workspaceImports(repo)).toEqual([])
   })
 })
+
+describe("R9.6 platform-tests", () => {
+  it("asks for a platform branch's tests, and refuses a listed file that is gone", async () => {
+    const { platformTests, platformTestsFile } = await import("../src/checks/PlatformTests.ts")
+    const repo = memoryRepo({
+      [platformTestsFile]: JSON.stringify({
+        files: { "apps/gateway/src/Folder.ts": ["apps/gateway/test/Folder.test.ts", "apps/gateway/test/Gone.test.ts"] }
+      }),
+      "apps/gateway/src/Folder.ts": 'if (platform === "darwin") {}',
+      "apps/gateway/test/Folder.test.ts": "",
+      "apps/gateway/src/Networks.ts": "// process.platform in a comment\nconst all = networkInterfaces()",
+      "packages/core/src/A.ts": "const a = 1"
+    })
+    expect(rules(platformTests(repo))).toEqual(["R9.6 apps/gateway/src/Networks.ts:2", `R9.6 ${platformTestsFile}`])
+  })
+})
+
+describe("R9.6 platform branches", () => {
+  it("sees win32, os.platform() and platform imported from node:os", async () => {
+    const { platformTests } = await import("../src/checks/PlatformTests.ts")
+    const repo = memoryRepo({
+      "apps/gateway/src/A.ts": 'if (options.platform === "win32") {}',
+      "apps/gateway/src/B.ts": 'import { arch, platform } from "node:os"',
+      "packages/core/src/C.ts": "const p = os.platform()",
+      "packages/core/src/D.ts": "const platform = config.platform"
+    })
+    expect(rules(platformTests(repo))).toEqual([
+      "R9.6 apps/gateway/src/A.ts:1",
+      "R9.6 apps/gateway/src/B.ts:1",
+      "R9.6 packages/core/src/C.ts:1"
+    ])
+  })
+})

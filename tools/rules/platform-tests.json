@@ -1,0 +1,19 @@
+{
+  "$comment": "Code that behaves differently by platform (process.platform, \"darwin\", the machine's network interfaces) and the tests that cover it (RULES.md R9.6). CI's macos job runs these tests on macOS when a pull request changes one of these files or tests; the platform-tests check keeps the list complete.",
+  "files": {
+    "apps/gateway/src/Background.ts": ["apps/gateway/test/Background.test.ts"],
+    "apps/gateway/src/Cli.ts": ["apps/gateway/test/Cli.test.ts"],
+    "apps/gateway/src/Demo.ts": ["apps/gateway/test/DemoPorts.test.ts"],
+    "apps/gateway/src/Deploy.ts": ["apps/gateway/test/Deploy.test.ts"],
+    "apps/gateway/src/Doctor.ts": ["apps/gateway/test/Doctor.test.ts"],
+    "apps/gateway/src/Folder.ts": ["apps/gateway/test/Folder.test.ts"],
+    "apps/gateway/src/Init.ts": ["apps/gateway/test/Init.test.ts"],
+    "apps/gateway/src/NetworkDoctor.ts": ["apps/gateway/test/Doctor.test.ts"],
+    "apps/gateway/src/Networks.ts": ["apps/gateway/test/Networks.test.ts"],
+    "apps/gateway/src/PageDiscovery.ts": ["apps/gateway/test/PageDiscovery.test.ts"],
+    "apps/gateway/src/Report.ts": ["apps/gateway/test/Report.test.ts"],
+    "apps/gateway/src/Simulate.ts": ["apps/gateway/test/Simulate.test.ts"],
+    "apps/gateway/src/SimulateModbus.ts": ["apps/gateway/test/SimulateModbus.test.ts"],
+    "apps/gateway/src/Support.ts": ["apps/gateway/test/Support.test.ts"]
+  }
+}

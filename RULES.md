@@ -71,9 +71,11 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 - **R9.3** A test waits on a signal or the TestClock, never on a real sleep. The number of real sleeps in tests only goes down: `tools/rules/test-sleeps.json` holds it, and `pnpm rules --write` lowers it. A sleep a test must have raises its file's count by hand, with the reason in the pull request. (`test-sleeps`)
 - **R9.4** Never skip, delete or loosen a test to make a change pass. A flaky test is a bug.
 - **R9.5** A test that reads a file outside its package lists that file in the package's `turbo.json` inputs.
+- **R9.6** Code with a platform branch is tested on each platform. A file that reads `process.platform`, names `"darwin"` or lists the machine's network interfaces is listed with its tests in `tools/rules/platform-tests.json`, and CI runs them on macOS when a pull request changes them. Every pull request runs the tests on Linux x64 and arm64. (`platform-tests`)
 
 ## 10. Changes
 
 - **R10.1** Pull requests go to `dev`. `main` moves only for a release or a hotfix.
 - **R10.2** One pull request does one thing, as small as it can be.
 - **R10.3** A behaviour or config change updates `README.md` or `docs/`, and the setup guide (`.claude/skills/setup/SKILL.md`) when a command or config changes.
+- **R10.4** What ships stays small: a Pi downloads the image and starts the bundle. A change that grows them says in its pull request what the size buys, and stays under the ceilings in `size-budget.json` (CI's size job and the Image workflow).
