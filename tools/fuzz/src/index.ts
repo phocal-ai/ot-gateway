@@ -74,19 +74,29 @@ export interface Target {
 export const replayCorpus = (target: Pick<Target, "check">, corpus: ReadonlyArray<CorpusEntry>) =>
   corpus.flatMap(({ bytes, name }) => target.check(bytes).map((problem) => `${name}: ${problem}`))
 
+/** A whole number of seconds or none, so `FUZZ_SECONDS=20m` fails loudly instead of fuzzing for no time. */
+export const parseSeconds = (text: string | undefined): number => {
+  if (text === undefined || text === "") return 0
+  if (!/^\d+(\.\d+)?$/.test(text)) throw new Error(`FUZZ_SECONDS is a number of seconds, not ${JSON.stringify(text)}`)
+  return Number(text)
+}
+
 /** The nightly settings, from the environment: zero seconds means no nightly run. */
 export const nightly = {
-  seconds: Number(process.env["FUZZ_SECONDS"] ?? 0),
+  seconds: parseSeconds(process.env["FUZZ_SECONDS"]),
   seed: process.env["FUZZ_SEED"] === undefined ? Date.now() & 0x7fffffff : Number(process.env["FUZZ_SEED"]),
   findings: process.env["FUZZ_FINDINGS"]
 }
 
+/** Enough to fix a bug: one decoder bug can break thousands of distinct inputs in a night. */
+export const maxFindings = 20
+
 export interface FuzzReport {
   readonly seed: number
   readonly inputs: number
-  /** One line per broken input: its hex and what broke, at most 20. */
+  /** One line per broken input: its hex and what broke, at most `maxFindings`. */
   readonly problems: ReadonlyArray<string>
-  /** The finding files written, if `FUZZ_FINDINGS` is set. */
+  /** The finding files written, if `FUZZ_FINDINGS` is set: at most `maxFindings`. */
   readonly written: ReadonlyArray<string>
 }
 
@@ -127,7 +137,8 @@ export const fuzzFor = (
       const hash = createHash("sha256").update(input).digest("hex").slice(0, 16)
       if (seen.has(hash)) continue
       seen.add(hash)
-      if (problems.length < 20) problems.push(`${toHex(input)}: ${found.join("; ")}`)
+      if (problems.length >= maxFindings) continue
+      problems.push(`${toHex(input)}: ${found.join("; ")}`)
       if (options.findings !== undefined) {
         mkdirSync(options.findings, { recursive: true })
         const file = join(options.findings, `${options.label}-${hash}.hex`)

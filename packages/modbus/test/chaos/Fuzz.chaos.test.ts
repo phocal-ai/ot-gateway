@@ -34,12 +34,21 @@ const valid = encodeRegisterResponse(
   [1, 2, 3]
 )
 
-/** One frame through the framing and every decoder, with small and large quantities: a defect or a throw is a problem. */
+/**
+ * One frame through the framing and every decoder: a defect or a throw is a problem. Besides fixed expectations,
+ * each response decoder also gets the request this frame answers (its unit, function code and byte count), so a
+ * valid frame reaches the register and bit decoding behind the header checks.
+ */
 const check = (frame: Uint8Array): ReadonlyArray<string> => {
   const problems: Array<string> = []
   try {
     takeFrame(frame)
+    const unitId = frame[6] ?? 1
+    const functionCode = (frame[7] ?? 3) & 0x7f
+    const byteCount = frame[8] ?? 0
     const decoders: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+      decodeReadResponse(frame, { unitId, functionCode, quantity: Math.max(1, byteCount >> 1) }),
+      decodeBitResponse(frame, { unitId, functionCode, quantity: Math.max(1, byteCount * 8) }),
       decodeReadResponse(frame, { unitId: 1, functionCode: 3, quantity: 3 }),
       decodeReadResponse(frame, { unitId: 1, functionCode: 4, quantity: 125 }),
       decodeBitResponse(frame, { unitId: 1, functionCode: 1, quantity: 8 }),

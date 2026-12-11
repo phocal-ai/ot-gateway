@@ -230,8 +230,16 @@ const target: Target = {
   check: (input) => {
     const problems: Array<string> = []
     decodeAll(input, problems)
+    // A corpus file is a whole packet: its body is what the client hands a decoder.
+    try {
+      const split = takePacket(input)
+      if (split._tag === "Packet") decodeAll(split.body, problems)
+    } catch (error) {
+      problems.push(`takePacket(${hex(input)}): threw ${String(error)}`)
+    }
     takeAll(input, problems)
     readFrames(rng(1), input, Number.POSITIVE_INFINITY, problems)
+    readFrames(rng(2), input, 64, problems)
     return problems
   },
   seeds: [...packets, ...bodies],

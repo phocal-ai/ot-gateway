@@ -3,7 +3,16 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { fuzzFor, parseHex, readCorpus, replayCorpus, rng, type Target } from "../src/index.ts"
+import {
+  fuzzFor,
+  maxFindings,
+  parseHex,
+  parseSeconds,
+  readCorpus,
+  replayCorpus,
+  rng,
+  type Target
+} from "../src/index.ts"
 
 /** A decoder with a planted bug: it breaks on any input that starts with 0xff. */
 const planted: Target = {
@@ -33,6 +42,7 @@ describe("fuzz", () => {
     const findings = mkdtempSync(join(tmpdir(), "findings-"))
     const report = fuzzFor(planted, [], { seconds: 0.2, seed: 7, findings, label: "planted" })
     expect(report.problems.length).toBeGreaterThan(0)
+    expect(report.problems.length).toBeLessThanOrEqual(maxFindings)
     const files = readdirSync(findings)
     expect(files.length).toBe(report.written.length)
     const [first] = files
@@ -42,5 +52,13 @@ describe("fuzz", () => {
     const a = rng(7)
     const b = rng(7)
     expect([a(), a(), a()]).toEqual([b(), b(), b()])
+  })
+})
+
+describe("settings", () => {
+  it("reads FUZZ_SECONDS strictly", () => {
+    expect(parseSeconds(undefined)).toBe(0)
+    expect(parseSeconds("1200")).toBe(1200)
+    expect(() => parseSeconds("20m")).toThrow("FUZZ_SECONDS")
   })
 })
