@@ -192,6 +192,13 @@ describe("recognizing a device by its profile", () => {
         rooms
       )
       expect(own?.points.map((point) => point.publish)).toEqual([{ mode: "change" }])
+      // A deadband or an interval alone is the row's own publishing too: none of the profile's modes is taken.
+      const [deadband] = yield* devicesFromPointsList(
+        `device,point,host,profile,deadband\nRoom,room-temperature,10.0.0.1,${room.id},0.5\n`,
+        [],
+        rooms
+      )
+      expect(deadband?.points.map((point) => [point.publish, point.deadband])).toEqual([[undefined, 0.5]])
     })
   )
 })

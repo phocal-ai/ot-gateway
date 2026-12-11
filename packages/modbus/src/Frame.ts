@@ -560,13 +560,19 @@ const latin1 = (bytes: Uint8Array) => String.fromCharCode(...bytes)
  */
 export const decodeDeviceIdResponse = (
   frame: Uint8Array,
-  unitId: number
+  unitId: number,
+  readDeviceIdCode: number = ReadDeviceIdCode.Basic
 ): Effect.Effect<DeviceIdentification, ModbusFrameError | ModbusException> =>
   Effect.gen(function* () {
     yield* decodeHeader(frame, { unitId, functionCode: FunctionCode.EncapsulatedInterface })
     const data = frame.subarray(8)
     if (data.length < 6 || data[0] !== MEI_READ_DEVICE_ID) {
       return yield* new ModbusFrameError({ message: "not a Read Device Identification response" })
+    }
+    if (data[1] !== readDeviceIdCode) {
+      return yield* new ModbusFrameError({
+        message: `a Read Device Identification answer for code ${data[1]}, not the ${readDeviceIdCode} asked`
+      })
     }
     const conformityLevel = data[2] ?? 0
     const count = data[5] ?? 0
@@ -602,8 +608,11 @@ export const encodeDeviceIdResponse = (
 ): Uint8Array => {
   const body: Array<number> = [MEI_READ_DEVICE_ID, readDeviceIdCode, 0x81, 0x00, 0x00, objects.length]
   for (const [id, value] of objects) {
-    // ASCII by code unit: one byte each, whatever else the text holds.
-    const bytes = Array.from({ length: Math.min(value.length, 64) }, (_, index) => value.charCodeAt(index) & 0x7f)
+    // ASCII by code unit: one byte each, ? for any other character rather than bits of it.
+    const bytes = Array.from({ length: Math.min(value.length, 64) }, (_, index) => {
+      const code = value.charCodeAt(index)
+      return code < 0x80 ? code : 0x3f
+    })
     body.push(id, bytes.length, ...bytes)
   }
   return frameWith(transactionId, unitId, FunctionCode.EncapsulatedInterface, Uint8Array.from(body))

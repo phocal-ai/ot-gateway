@@ -75,7 +75,15 @@ describe("Read Device Identification", () => {
     const request = { transactionId: 1, unitId: 1, readDeviceIdCode: ReadDeviceIdCode.Basic, objectId: 0 }
     expect([...Effect.runSync(decodeDeviceIdResponse(answerDeviceId(bank, request), 1)).objects]).toEqual(example)
     const one = answerDeviceId(bank, { ...request, readDeviceIdCode: ReadDeviceIdCode.Specific, objectId: 1 })
-    expect([...Effect.runSync(decodeDeviceIdResponse(one, 1)).objects]).toEqual([example[1]])
+    expect([...Effect.runSync(decodeDeviceIdResponse(one, 1, ReadDeviceIdCode.Specific)).objects]).toEqual([example[1]])
+    // An answer for another code than the one asked is no answer to it.
+    expect(Exit.isFailure(Effect.runSyncExit(decodeDeviceIdResponse(one, 1)))).toBe(true)
+    // A basic stream gives the basic objects only (0x00 to 0x02), whatever else the device holds.
+    const more = { ...bank, identification: [...example, [DeviceIdObject.ProductName, "Room"] as const] }
+    expect([...Effect.runSync(decodeDeviceIdResponse(answerDeviceId(more, request), 1)).objects]).toEqual(example)
+    // A character that is not ASCII goes out as ?, never as other bits of it.
+    const accented = encodeDeviceIdResponse(1, 1, ReadDeviceIdCode.Basic, [[DeviceIdObject.VendorName, "Égal"]])
+    expect(Effect.runSync(decodeDeviceIdResponse(accented, 1)).objects.get(0)).toBe("?gal")
     const missing = answerDeviceId(bank, { ...request, readDeviceIdCode: ReadDeviceIdCode.Specific, objectId: 5 })
     expect([...missing.subarray(7)]).toEqual([
       FunctionCode.EncapsulatedInterface | 0x80,

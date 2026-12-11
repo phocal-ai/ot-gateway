@@ -27,6 +27,7 @@ import { runCli } from "../src/Cli.ts"
 import {
   foundUnits,
   formatScan,
+  scanNext,
   type ModbusScanRequest,
   modbusDraftPointsList,
   nothingFound,
@@ -558,6 +559,12 @@ describe("units recognized by a profile", () => {
       expect(controller?.profile).toMatchObject({ recognized: false, profile: { id: "bms-controller" } })
       expect(controller?.name).toBe("BMS controller")
       expect(formatScan(report)).toContain("--profile: Site BMS controller (bms-controller), 2 points drafted")
+      // The command to run next keeps --profile, so it saves what the scan showed.
+      const withName = yield* scanned(
+        network,
+        request("10.0.0.41", { profiles: yield* library, profile: siteProfile, profileName: "./bms.json" })
+      )
+      expect(scanNext(withName)).toBe("ot-gateway discover modbus 10.0.0.41 --rate 200 --profile ./bms.json --save all")
       const [, device] = yield* devicesFromPointsList(modbusDraftPointsList(foundUnits(report)))
       expect(device).toMatchObject({ id: "bms-controller", host: "10.0.0.41" })
       expect(device?.points).toEqual([

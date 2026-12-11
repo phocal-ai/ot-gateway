@@ -586,6 +586,9 @@ const profileValue = (point: ProfilePoint, column: string): string | undefined =
   }
 }
 
+/** The columns that say how a point publishes: a row that sets one takes none of its profile's. */
+const publishColumns = new Set(["publish", "publish_s", "deadband"])
+
 /**
  * A row as the rows it stands for: itself, or with a profile the profile's points it picks (`*` for all), each
  * taking the row's columns first (host, interval, publish, a byte order the meter was set to) and the profile's
@@ -616,6 +619,7 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
       `profile ${profile.id} has no point "${wanted}"${meant === undefined ? "" : `; did you mean ${meant}?`} (* takes all: ${ids.join(", ")})`
     )
   }
+  const ownPublish = [...publishColumns].some((column) => row.get(column) !== undefined)
   return picked.map((point): Row => ({
     line: row.line,
     get: (column) =>
@@ -624,9 +628,9 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
         : // A name given on a row that stands for several points would name them all alike.
           column === "name" && picked.length > 1
           ? undefined
-          : // A row that sets its own publishing takes none of the profile's: its publish_s with the profile's mode
-            // would mean something neither said.
-            column === "publish_s" && row.get("publish") !== undefined
+          : // A row that sets any of its own publishing takes none of the profile's: its deadband or publish_s with
+            // the profile's mode would mean something neither said.
+            publishColumns.has(column) && ownPublish
             ? row.get(column)
             : (row.get(column) ?? profileValue(point, column))
   }))

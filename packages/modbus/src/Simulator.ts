@@ -223,12 +223,15 @@ export const answerDeviceId = (
   if (readDeviceIdCode < ReadDeviceIdCode.Basic || readDeviceIdCode > ReadDeviceIdCode.Extended) {
     return refuse(ExceptionCode.IllegalDataValue)
   }
-  const from = objects.some(([id]) => id === objectId) ? objectId : 0
+  // §6.21: a stream gives its category's objects only, basic 0x00 to 0x02, regular to 0x7F, extended the rest.
+  const last =
+    readDeviceIdCode === ReadDeviceIdCode.Basic ? 0x02 : readDeviceIdCode === ReadDeviceIdCode.Regular ? 0x7f : 0xff
+  const from = objects.some(([id]) => id === objectId && id <= last) ? objectId : 0
   return encodeDeviceIdResponse(
     transactionId,
     unitId,
     readDeviceIdCode,
-    objects.filter(([id]) => id >= from)
+    objects.filter(([id]) => id >= from && id <= last)
   )
 }
 

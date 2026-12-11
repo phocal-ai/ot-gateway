@@ -200,6 +200,8 @@ export interface ModbusScanRequest {
   readonly profiles?: ReadonlyArray<Profile> | undefined
   /** `--profile`: the register map of every unit found that the library does not recognize. */
   readonly profile?: Profile | undefined
+  /** `--profile` as given (a library id or a file's path), to repeat in a command to run next. */
+  readonly profileName?: string | undefined
 }
 
 export interface ModbusScanOptions {
@@ -278,6 +280,8 @@ export interface ModbusScanReport {
   readonly hosts: ReadonlyArray<ScannedHost>
   /** Addresses whose port took the connection and answered something that is not Modbus TCP. */
   readonly notModbus: ReadonlyArray<NotModbus>
+  /** `--profile` as given, to repeat in a command to run next. */
+  readonly profileName?: string | undefined
 }
 
 type UnitAnswer =
@@ -287,7 +291,7 @@ type UnitAnswer =
   | { readonly _tag: "Closed" }
   | { readonly _tag: "NotModbus"; readonly message: string }
 
-/** An address as the scan finds it, before the demo rooms are named. */
+/** An address as the scan finds it, before its units are named and given profiles. */
 type FoundHost = Omit<ScannedHost, "units"> & { readonly units: ReadonlyArray<ScannedUnit> }
 
 type HostOutcome =
@@ -516,16 +520,17 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
   const withProfiles = outcomes.flatMap((outcome) =>
     outcome._tag === "Host" ? outcome.host.units.map((unit) => ({ unit, profile: profiled(unit) })) : []
   )
+  // Counted by the name a unit gets, so two profiles with the same model text never share a name.
   // A model found once is named by its model, as simulate modbus --points-list names the demo room; one found
   // several times, each by its address and unit id.
   const models = new Map<string, number>()
   for (const { profile } of withProfiles) {
-    if (profile !== undefined) models.set(profile.profile.id, (models.get(profile.profile.id) ?? 0) + 1)
+    if (profile !== undefined) models.set(modelKey(profile.profile), (models.get(modelKey(profile.profile)) ?? 0) + 1)
   }
   const named = (unit: ScannedUnit): FoundUnit => {
     const profile = profiled(unit)
     if (profile === undefined) return { ...unit, name: deviceName(unit) }
-    const many = (models.get(profile.profile.id) ?? 0) > 1
+    const many = (models.get(modelKey(profile.profile)) ?? 0) > 1
     const name = many ? `${profile.profile.model} ${deviceWhere(unit)} unit ${unit.unitId}` : profile.profile.model
     return { ...unit, profile, name }
   }
@@ -541,13 +546,17 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
     rate,
     scanned: request.targets.length,
     hosts,
-    notModbus: outcomes.flatMap((outcome) => (outcome._tag === "NotModbus" ? [outcome.notModbus] : []))
+    notModbus: outcomes.flatMap((outcome) => (outcome._tag === "NotModbus" ? [outcome.notModbus] : [])),
+    ...(request.profileName === undefined ? {} : { profileName: request.profileName })
   }
   return report
 })
 
 /** Every unit found, address by address. */
 export const foundUnits = (report: ModbusScanReport) => report.hosts.flatMap((host) => host.units)
+
+/** What a found unit is named by: its profile's model, so two profiles with the same model text count as one. */
+const modelKey = (profile: Profile) => profile.model.trim().toLowerCase()
 
 /** Where a unit is, as its device name says it: its address, with the port when it is not 502. */
 const deviceWhere = (unit: Pick<FoundUnit, "host" | "port">) =>
@@ -643,7 +652,7 @@ const unitRecords = (unit: FoundUnit): ReadonlyArray<Readonly<Record<string, str
 export const modbusDraftColumnsOf = (units: ReadonlyArray<FoundUnit>): ReadonlyArray<string> =>
   units.some((unit) => unit.profile !== undefined) ? profiledColumns : modbusDraftColumns
 
-/** The draft's rows, in `columns`: one per unit found, five for a demo room. */
+/** The draft's rows, in `columns`: one per unit found, its profile's points for a unit with one. */
 export const modbusDraftRows = (
   units: ReadonlyArray<FoundUnit>,
   columns: ReadonlyArray<string> = modbusDraftColumnsOf(units)
@@ -692,9 +701,9 @@ export const unitIdsText = (ids: ReadonlyArray<number>) => {
   return parts.join(",")
 }
 
-/** The command that scans again with what was asked (range, port, unit ids, rate), plus `extra`. */
+/** The command that scans again with what was asked (range, port, unit ids, rate, profile), plus `extra`. */
 export const scanCommand = (
-  report: Pick<ModbusScanReport, "range" | "askedPort" | "unitIds" | "rate">,
+  report: Pick<ModbusScanReport, "range" | "askedPort" | "unitIds" | "rate" | "profileName">,
   extra: string,
   cli = "ot-gateway"
 ) =>
@@ -703,6 +712,7 @@ export const scanCommand = (
     report.askedPort === MODBUS_PORT ? "" : ` --port ${report.askedPort}`,
     report.unitIds === "auto" ? "" : ` --unit-ids ${unitIdsText(report.unitIds)}`,
     report.rate === DEFAULT_RATE ? "" : ` --rate ${report.rate}`,
+    report.profileName === undefined ? "" : ` --profile ${shellArgument(report.profileName)}`,
     extra
   ].join("")
 
@@ -782,6 +792,7 @@ export const formatScan = (report: ModbusScanReport, options: Pick<PointsListOpt
 /** What `discover modbus --json` prints: the scan, each unit with its draft row, and what to run next. */
 export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptions, "command"> = {}) => {
   const next = scanNext(report, options)
+  const ids = draftIds(foundUnits(report))
   return {
     ok: true as const,
     range: report.range,
@@ -789,9 +800,9 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
     unitIds: report.unitIds,
     rate: report.rate,
     scanned: report.scanned,
-    devices: foundUnits(report).map((unit, index, units) => ({
+    devices: foundUnits(report).map((unit, index) => ({
       // What --save <ids> takes for this unit.
-      id: draftIds(units)[index] ?? null,
+      id: ids[index] ?? null,
       endpoint: endpointText(unit),
       host: unit.host,
       port: unit.port,
@@ -804,7 +815,7 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
       profile: unit.profile?.profile.id ?? null,
       recognized: unit.profile?.recognized ?? false,
       // Every row of the unit's draft, keyed by column, as the import tool's rows take them. row is the one row of a
-      // placeholder, and null for a demo room, so a reader of row alone cannot import a room as one point.
+      // placeholder, and null for a unit with a profile, so a reader of row alone cannot import it as one point.
       rows: unitRecords(unit),
       row: unit.profile === undefined ? (unitRecords(unit)[0] ?? null) : null
     })),
@@ -820,8 +831,6 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
     })),
     notModbus: report.notModbus.map((each) => ({ endpoint: endpointText(each), message: each.message })),
     next: next ?? null,
-    // Without a shell (the MCP server) there is no file to write: a demo room's rows go to import as they are. Any
-    // other unit's row is a placeholder to fill in from its datasheet, never to import as it is.
     // Without a shell (the MCP server) there is no file to write: discover_save saves a unit with a profile. Any
     // other unit's row is a placeholder to fill in from its datasheet, never to import as it is.
     ...(foundUnits(report).some((unit) => unit.profile !== undefined)

@@ -691,8 +691,18 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   }
   const fileText = yield* fs.readFileString(path)
   const config = yield* loadConfig(path)
-  // The drafts are rows this CLI writes itself: one the points list refuses is a bug, not the user's input.
-  const drafts = yield* modbusDrafts(report, config).pipe(Effect.orDie)
+  // The drafts are rows from a profile, which may be a site's own file: a row the points list refuses names it.
+  const drafts = yield* modbusDrafts(report, config).pipe(
+    Effect.catchTag("PointsListError", (error) =>
+      Effect.fail(
+        new ModbusDiscoverError({
+          code: "profile",
+          message: `a profile's points do not make a device: ${error.message}; ${path} is as it was`,
+          hint: "check the profile with ot-gateway profiles show <id or file.json> (ot-gateway profiles schema)"
+        })
+      )
+    )
+  )
   const selected = selectModbusDrafts(drafts, selection)
   if (Result.isFailure(selected)) {
     return yield* new ModbusDiscoverError({
@@ -708,7 +718,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   const leftOutHint =
     leftOut.length === 0
       ? undefined
-      : `${leftOut.map((draft) => `${draft.device.id} (${endpointText(draft.unit)} unit ${draft.unit.unitId})`).join(", ")} ${leftOut.length === 1 ? "needs" : "need"} a profile, so all left ${leftOut.length === 1 ? "it" : "them"} out: give ${leftOut.length === 1 ? "its" : "their"} register map with ${scanCommand(report, " --profile <id or file.json> --save all", cli)} (ot-gateway profiles list; a site's own map is a .json file), or write a points list from the datasheet with --points-list`
+      : `${leftOut.map((draft) => `${draft.device.id} (${endpointText(draft.unit)} unit ${draft.unit.unitId})`).join(", ")} ${leftOut.length === 1 ? "needs" : "need"} a profile, so all left ${leftOut.length === 1 ? "it" : "them"} out: give ${leftOut.length === 1 ? "its" : "their"} register map with ${scanCommand({ ...report, profileName: undefined }, `${configFlag} --profile <id or file.json> --save all`, cli)} (ot-gateway profiles list; a site's own map is a .json file), or write a points list from the datasheet with --points-list`
   if (picked.length === 0 && unchanged.length === 0) {
     return yield* new ModbusDiscoverError({
       code: "none-to-save",
@@ -905,7 +915,7 @@ const discoverModbusCommand = Command.make(
         `asking ${plural(targets.success.length, "address", "addresses")}, ${perAddress} each, at most ${rate} requests a second; read-only`
       )
       const report = yield* scanModbus(
-        { range, targets: targets.success, unitIds: asked, rate, askedPort: port, profiles, profile },
+        { range, targets: targets.success, unitIds: asked, rate, askedPort: port, profiles, profile, profileName },
         { onDone: scanProgress }
       )
       const command = yield* invocation
