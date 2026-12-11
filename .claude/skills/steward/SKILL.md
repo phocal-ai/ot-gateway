@@ -17,6 +17,7 @@ disable-model-invocation: true
 - **CI** (`ci.yml`) runs `pnpm check`, the routine and health script tests, and the status page build. Reproduce it locally before changing code.
 - **A test that passes locally but fails in CI** may be a stale Turborepo cache: a test that reads a file outside its package needs that file in the package's `turbo.json` inputs (as `packages/core` does for `docs/configuration.md`). Fix the inputs, not the test.
 - **`pnpm rules`** (`tools/rules`, part of `pnpm check`) fails with a rule ID from `RULES.md`. Fix the code the rule names. Never change a check, its list or a baseline to pass, except `pnpm rules --write` after real sleeps were removed from tests (R0.2, R9.3).
+- **CI passed** is the one required check: it fails when a job before it failed or was cancelled. Fix that job; a skipped job is fine (nothing to check).
 - **`test-arm64`** fails where `quality` passes: a test that depends on the CPU's speed or byte order. Fix the test or the code, as for any test.
 - **`macos`** runs the tests in `tools/rules/platform-tests.json` on macOS. A failure is a real platform difference: fix the code's platform branch, not the test.
 - **`size`** fails only over a ceiling in `size-budget.json`. Make the change smaller; raising a ceiling is the author's decision, so leave that to them.

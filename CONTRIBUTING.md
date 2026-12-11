@@ -33,11 +33,19 @@ You need Node.js 22.18 or newer (24 LTS recommended) and pnpm 10.
 - Urgent fixes for a release branch off `main`, merge back into `main`, then get merged into `dev` so the two don't drift.
 - Name working branches by intent, e.g. `feat/modbus-batching`, `fix/mqtt-reconnect`, `docs/topics`.
 
-CI runs `pnpm check` on every pull request into `dev` or `main` and on every push to them, with three more jobs beside it:
+Branch protection on `dev` and `main` requires one check, **CI passed**, the last job of `ci.yml`: it passes when every other job passed or had nothing to check and was skipped. A new job goes into its `needs`, never into branch protection. What runs depends on where a change goes, so a pull request into `dev` waits only for what it can break:
 
-- `test-arm64`: the tests again on arm64, the CPU of a Raspberry Pi.
-- `macos`: the tests of code with a platform branch (`tools/rules/platform-tests.json`, RULES.md R9.6) on macOS, only when a change touches one of those files or tests, or the pull request has the `ci:macos` label.
+| Job          | Pull request into `dev`                                                                                                              | Merge into `dev` (push)          | Pull request into `main`, manual start |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | -------------------------------------- |
+| `quality`    | always: `pnpm check`, the script tests, the status page and docs site                                                                | always (fills the remote cache)  | always                                 |
+| `test-arm64` | always: the tests on a Raspberry Pi's CPU                                                                                            | no                               | always                                 |
+| `macos`      | the platform tests it touches (`tools/rules/platform-tests.json`, RULES.md R9.6), all with the `ci:macos` label (from the next push) | no                               | all of them                            |
+| `size`       | when it changes more than Markdown                                                                                                   | no                               | always                                 |
+| `tla`        | when it changes `test/tla`, quick                                                                                                    | when it changed `test/tla`, deep | deep                                   |
+
 - `size`: the bundle's size and start time against the base, in the run's summary (`scripts/size.sh`). It fails only over the ceilings in `size-budget.json`; the Image workflow checks the image sizes the same way (RULES.md R10.4). A pull request that grows them says what the size buys.
+- A pull request into `dev` need not be up to date with `dev` to merge: parallel branches do not wait on each other's reruns, and the run on the merge catches the rare clash (Triage picks up a failure there). A push to `main` runs no CI: the pull request into `main` checked that merge, and the release workflows take over.
+- Pushes to a working branch run nothing until its pull request opens; a newer push cancels the run before it.
 
 ## Commit messages
 
@@ -61,7 +69,7 @@ FUZZ_SECONDS=60 FUZZ_FINDINGS=/tmp/findings pnpm --filter @ot-gateway/bacnet exe
 
 ## TLA+ models
 
-`test/tla` holds TLA+ specifications of the parts where several actors, retries and restarts meet, starting with the outbox between "sent" and "marked sent". `test/tla/check.sh` model-checks each with TLC: the design must pass, and each planted bug must break the rule it names, so a model is known to catch what it claims to. CI runs them on every pull request. A change to behaviour a model describes updates the model (RULES.md R9.7). [test/tla/README.md](test/tla/README.md) says how to run them.
+`test/tla` holds TLA+ specifications of the parts where several actors, retries and restarts meet, starting with the outbox between "sent" and "marked sent". `test/tla/check.sh` model-checks each with TLC: the design must pass, and each planted bug must break the rule it names, so a model is known to catch what it claims to. CI runs them on every change to a model. A change to behaviour a model describes updates the model (RULES.md R9.7). [test/tla/README.md](test/tla/README.md) says how to run them.
 
 ## Simulation
 

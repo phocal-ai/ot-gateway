@@ -1,30 +1,89 @@
 name: CI
 
+# What runs where (the table in CONTRIBUTING.md). Branch protection on dev and main requires one check, "CI passed", the
+# last job here: it fails when any job failed or was cancelled and passes when the rest passed or were skipped, so a
+# job that has nothing to check this time skips without holding a pull request.
+#
+# - A pull request into dev runs quality and test-arm64 always (RULES.md R9.6) and the rest only when the change can
+#   affect them: size when it changes more than Markdown, macos for the platform tests it touches, tla (quick) when it changes a model.
+# - A pull request from dev into main, the release, and a manual start run everything: all macOS tests, the deep models.
+# - A push to dev, a merged pull request, runs quality again on the merge (and fills the remote cache), plus the deep
+#   models when they changed. The rest already ran on the pull request. A push to main runs nothing here: the pull
+#   request into main checked that very merge, and the release workflows take it from there.
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
     branches: [main, dev]
-    # labeled: the ci:macos label starts the macOS job (and the rest of CI) at once.
-    types: [opened, synchronize, reopened, labeled]
   # The Deps and Triage routines start CI on the branches they push: a pull request
-  # opened with GITHUB_TOKEN starts no workflows on its own.
+  # opened with GITHUB_TOKEN starts no workflows on its own. A manual start runs every job.
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a pull request cancels the run before it: only the last commit's result is read. Every other
-# run (a push to dev or main, a manual start) is in a group of its own and runs to the end.
+# A newer push to a pull request cancels the run before it: only the last commit's result is read. A merge into dev
+# and a manual start have a group of their own and run to the end (a merge's run checks only what that merge changed,
+# so a later one would not make up for it).
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  # Which jobs this change needs. A shallow fetch of the base is enough: the diff compares two trees.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.need.outputs.code }}
+      tla: ${{ steps.need.outputs.tla }}
+      macos: ${{ steps.need.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: What changed
+        id: need
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
+        run: |
+          set -euo pipefail
+          list=tools/rules/platform-tests.json
+          all_macos=$(jq -r '[.files[][]] | unique[]' "$list")
+          if [ "$EVENT" = workflow_dispatch ] || [ "$BASE_REF" = main ]; then
+            printf 'code=true\ntla=true\n' >> "$GITHUB_OUTPUT"
+            macos=$all_macos
+          elif ! git fetch --quiet --depth=1 origin "$BASE" 2>/dev/null; then
+            # No base to compare with (a new branch, a force push): a pull request runs everything, a push the models.
+            if [ "$EVENT" = pull_request ]; then code=true; macos=$all_macos; else code=false; macos=; fi
+            printf 'code=%s\ntla=true\n' "$code" >> "$GITHUB_OUTPUT"
+          else
+            changed=$(git diff --name-only "$BASE" HEAD)
+            # Markdown alone changes neither the tests' CPU nor what ships; quality reads it. (Here-strings, not pipes: grep -q
+            # closing a pipe early fails it under pipefail.)
+            if grep -qv '\.md$' <<< "$changed" && [ "$EVENT" = pull_request ]; then code=true; else code=false; fi
+            echo "code=$code" >> "$GITHUB_OUTPUT"
+            if grep -qE '^(test/tla/|\.github/workflows/ci\.yml$)' <<< "$changed"; then tla=true; else tla=false; fi
+            echo "tla=$tla" >> "$GITHUB_OUTPUT"
+            if [ "$EVENT" != pull_request ]; then
+              macos=
+            elif [ "$LABELED" = true ] || grep -qxE "$list|\.github/workflows/ci\.yml" <<< "$changed"; then
+              macos=$all_macos
+            else
+              macos=$(jq -r --arg changed "$changed" '
+                ($changed | split("\n")) as $files
+                | [.files | to_entries[] | select((.key | IN($files[])) or any(.value[]; IN($files[]))) | .value[]]
+                | unique[]' "$list")
+            fi
+          fi
+          echo "macos=$(echo $macos)" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
   quality:
     runs-on: ubuntu-latest
     env:
-      # Turborepo remote cache on Vercel (team wimluks-projects), for pushes to dev and main only. A Vercel
+      # Turborepo remote cache on Vercel (team wimluks-projects), for pushes to dev only. A Vercel
       # token cannot be limited to the cache, and a pull request runs its own code, which could read it.
       # So pull requests, including the bots' (deps.yml, triage.yml), build without the remote cache.
       TURBO_TOKEN: ${{ github.event_name == 'push' && secrets.TURBO_TOKEN || '' }}
@@ -42,7 +101,7 @@ jobs:
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
       - run: apps/site/scripts/test-ignore-build.sh
-      # Through turbo, so on a push to dev or main the export comes from the remote cache when the page and the
+      # Through turbo, so on a push to dev the export comes from the remote cache when the page and the
       # packages it reads did not change. A pull request has no remote cache and builds it.
       - name: Build the status page
         run: pnpm exec turbo run build --filter=@ot-gateway/web
@@ -60,6 +119,7 @@ jobs:
   # No lint, typecheck or builds: those are the same on every CPU, and quality runs them.
   # No remote cache: turbo's hash does not include the CPU, so a hit would replay quality's x64 pass here.
   test-arm64:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -74,54 +134,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec turbo run test
 
-  # Code with a platform branch, tested on macOS (RULES.md R9.6): only when a change touches a file listed in
-  # tools/rules/platform-tests.json or its tests, or carries the ci:macos label; macOS runners are few.
+  # Code with a platform branch, tested on macOS (RULES.md R9.6): only the tests mapped in
+  # tools/rules/platform-tests.json to the files a change touches (changes decides, on Linux, so a change that needs
+  # none starts no macOS runner), all of them with the ci:macos label (from the next push), on a manual start and on a
+  # pull request into main. macOS runners are few.
   macos:
+    needs: changes
+    if: needs.changes.outputs.macos != ''
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Which platform tests this change needs
-        id: need
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          FORCE: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
-        run: |
-          set -euo pipefail
-          list=tools/rules/platform-tests.json
-          all=$(jq -r '[.files[][]] | unique[]' "$list")
-          if [ "$FORCE" = true ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            tests=$all
-          else
-            changed=$(git diff --name-only "$BASE" HEAD)
-            if printf '%s\n' "$changed" | grep -qxF "$list"; then
-              tests=$all
-            else
-              tests=$(jq -r --arg changed "$changed" '
-                ($changed | split("\n")) as $files
-                | [.files | to_entries[] | select((.key | IN($files[])) or any(.value[]; IN($files[]))) | .value[]]
-                | unique[]' "$list")
-            fi
-          fi
-          echo "tests=$(echo $tests)" >> "$GITHUB_OUTPUT"
-          echo "macOS tests: ${tests:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@v6
-        if: steps.need.outputs.tests != ''
       - uses: actions/setup-node@v7
-        if: steps.need.outputs.tests != ''
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - if: steps.need.outputs.tests != ''
-        run: pnpm install --frozen-lockfile
-      - if: steps.need.outputs.tests != ''
-        env:
-          TESTS: ${{ steps.need.outputs.tests }}
+      - run: pnpm install --frozen-lockfile
+      - env:
+          TESTS: ${{ needs.changes.outputs.macos }}
         # Each test runs in its own package, the one whose folder holds it.
         run: |
           set -euo pipefail
+          echo "macOS tests: $TESTS" >> "$GITHUB_STEP_SUMMARY"
           read -ra files <<< "$TESTS"
           for package in $(printf '%s\n' "${files[@]}" | cut -d/ -f1-2 | sort -u); do
             relative=()
@@ -134,6 +169,8 @@ jobs:
   # What ships, measured against the base (RULES.md R10.4, scripts/size.sh): the bundle's size and start time in the
   # run's summary, and a failure only over the ceilings in size-budget.json.
   size:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -161,10 +198,13 @@ jobs:
           fi
           { echo "### What ships"; echo; scripts/size.sh report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The TLA+ models (RULES.md R9.7, test/tla): each design passes and each planted bug is caught. Under a minute on a
-  # pull request; a push also runs the deep configs, a few minutes.
+  # The TLA+ models (RULES.md R9.7, test/tla): each design passes and each planted bug is caught. They read no code,
+  # so they run when a model changes: under a minute on a pull request into dev; the deep configs too (a few minutes)
+  # on the merge into dev, on a pull request into main and on a manual start.
   # The runner has Java; TLC is pinned by version and checksum.
   tla:
+    needs: changes
+    if: needs.changes.outputs.tla == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -175,7 +215,22 @@ jobs:
           jar="$RUNNER_TEMP/tla2tools.jar"
           curl -fsSL -o "$jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
           echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar" | sha256sum -c -
-          # A pull request skips the deep configs (minutes each); a push to dev or main runs them too.
+          # A pull request into dev skips the deep configs (minutes each).
           TLA2TOOLS_JAR="$jar" test/tla/check.sh ${QUICK:+--quick} | tee -a "$GITHUB_STEP_SUMMARY"
         env:
-          QUICK: ${{ github.event_name == 'pull_request' && 'true' || '' }}
+          QUICK: ${{ github.event.pull_request.base.ref == 'dev' && 'true' || '' }}
+
+  # The one check branch protection requires on dev and main. A skipped job is fine (it had nothing to check); a failed
+  # or cancelled one is not. Add every new job to needs.
+  gate:
+    name: CI passed
+    needs: [changes, quality, test-arm64, macos, size, tla]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
