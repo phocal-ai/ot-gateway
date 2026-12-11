@@ -27,6 +27,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  # The release dry run (CONTRIBUTING.md, "Branches"): every night, dev's head packaged and installed as a user
+  # would, on both Node versions, whatever changed. It publishes nothing: the publish job runs only for release
+  # tags. A failure goes to Triage like any failed run on dev.
+  schedule:
+    - cron: "17 1 * * *"
 
 # Read-only by default: only the publish job, which runs for release tags on main alone, gets an OIDC token.
 permissions:

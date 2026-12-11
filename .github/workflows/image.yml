@@ -40,6 +40,12 @@ on:
     tags: ["v*"]
     paths: *image-paths
   workflow_dispatch:
+  # The release dry run (CONTRIBUTING.md, "Branches"): every night, dev's head built and smoke-tested on both
+  # architectures as a release would be, whatever changed, so a break from outside (the base image, a dependency
+  # resolved anew) shows up the next morning instead of on release day. It publishes nothing: the publish and
+  # preview jobs run only for pushes. A failure goes to Triage like any failed run on dev.
+  schedule:
+    - cron: "17 1 * * *"
 
 # Read-only by default: only the publish job (release tags on main) and the preview job (pushes to dev) may write
 # packages.
