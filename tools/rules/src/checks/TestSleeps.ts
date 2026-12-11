@@ -14,7 +14,8 @@ import { isCommentLine, isExcluded, isTestPath, isTypeScript, lines, type Repo, 
 
 export const baselineFile = "tools/rules/test-sleeps.json"
 
-const sleepCall = /(?<![.\w])setTimeout\s*\(/g
+/** `setTimeout(`, also through `globalThis` or `timers`, and anything imported from `node:timers/promises`. */
+const sleepCall = /(?:\bglobalThis\.|\btimers\.|(?<![.\w]))setTimeout\s*\(|"node:timers\/promises"/g
 
 export const countSleeps = (repo: Repo): Record<string, number> => {
   const counts: Record<string, number> = {}
@@ -43,23 +44,22 @@ export const readBaseline = (repo: Repo): Record<string, number> => {
   return text === undefined ? {} : { ...decodeBaseline(text).files }
 }
 
+/** The files with more sleeps than the baseline allows them. */
+const grown = (counts: Readonly<Record<string, number>>, baseline: Readonly<Record<string, number>>) =>
+  Object.entries(counts).filter(([file, count]) => count > (baseline[file] ?? 0))
+
 export const testSleeps = (repo: Repo): ReadonlyArray<Violation> => {
   const counts = countSleeps(repo)
   const baseline = readBaseline(repo)
-  const violations: Array<Violation> = []
-  if (total(counts) > total(baseline)) {
-    for (const [file, count] of Object.entries(counts)) {
-      const before = baseline[file] ?? 0
-      if (count > before) {
-        violations.push({
-          rule: "R9.3",
-          file,
-          message: `${count} real sleeps (setTimeout) in this test, ${before} in the baseline: wait on a signal or the TestClock`
-        })
-      }
-    }
-    return violations
+  const more = grown(counts, baseline)
+  if (more.length > 0) {
+    return more.map(([file, count]) => ({
+      rule: "R9.3",
+      file,
+      message: `${count} real sleeps (setTimeout) in this test, ${baseline[file] ?? 0} in the baseline: wait on a signal or the TestClock`
+    }))
   }
+  const violations: Array<Violation> = []
   const files = new Set([...Object.keys(counts), ...Object.keys(baseline)])
   for (const file of files) {
     if ((counts[file] ?? 0) !== (baseline[file] ?? 0)) {
@@ -73,10 +73,13 @@ export const testSleeps = (repo: Repo): ReadonlyArray<Violation> => {
   return violations
 }
 
-/** The new baseline, or undefined when the sleeps grew, which a write must not hide. The first write sets it. */
+/**
+ * The new baseline, or undefined when a file sleeps more than before, which a write must not hide: that count is
+ * raised by hand, with the reason in the pull request. The first write sets it.
+ */
 export const nextBaseline = (repo: Repo): string | undefined => {
   const counts = countSleeps(repo)
-  if (repo.read(baselineFile) !== undefined && total(counts) > total(readBaseline(repo))) return undefined
+  if (repo.read(baselineFile) !== undefined && grown(counts, readBaseline(repo)).length > 0) return undefined
   const sorted = Object.fromEntries(Object.entries(counts).toSorted(([a], [b]) => a.localeCompare(b)))
   return `${JSON.stringify({ total: total(counts), files: sorted }, null, 2)}\n`
 }

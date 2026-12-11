@@ -175,3 +175,59 @@ describe("R9.3 test-sleeps", () => {
     expect(JSON.parse(nextBaseline(repo) ?? "{}")).toEqual({ total: 1, files: { "apps/gateway/test/A.test.ts": 1 } })
   })
 })
+
+describe("review findings", () => {
+  it("R3.1 sees timers through globalThis and node:timers, and a bare Date()", () => {
+    const repo = memoryRepo({
+      "packages/core/src/A.ts": [
+        "globalThis.setTimeout(f, 5)",
+        "const s = Date()",
+        'import { setTimeout as sleep } from "node:timers/promises"',
+        "const d = new Date(ts)"
+      ].join("\n")
+    })
+    expect(rules(wallClock(repo))).toEqual([
+      "R3.1 packages/core/src/A.ts:1",
+      "R3.1 packages/core/src/A.ts:2",
+      "R3.1 packages/core/src/A.ts:3"
+    ])
+  })
+
+  it("R9.3 refuses a new sleep in one file even when another file lost more", () => {
+    const repo = memoryRepo({
+      [baselineFile]: JSON.stringify({ total: 3, files: { "apps/gateway/test/A.test.ts": 3 } }),
+      "apps/gateway/test/A.test.ts": "setTimeout(r, 1)\n",
+      "apps/gateway/test/B.test.ts": "globalThis.setTimeout(r, 1)\n"
+    })
+    expect(rules(testSleeps(repo))).toEqual(["R9.3 apps/gateway/test/B.test.ts"])
+    expect(nextBaseline(repo)).toBeUndefined()
+  })
+
+  it("R8.2 skips URLs, git remotes and commit trailers", () => {
+    const repo = memoryRepo({
+      "docs/a.md": [
+        "https://site.example.com/home/install",
+        "git clone git@github.com:org/repo.git",
+        "mqtt://user:secret@broker.lan.io:1883",
+        "Co-Authored-By: Claude <noreply@anthropic.com>",
+        "someone@anthropic.com"
+      ].join("\n")
+    })
+    expect(rules(publicSurface(repo))).toEqual(["R8.2 docs/a.md:5"])
+  })
+
+  it("R2.2 reads conditional exports", () => {
+    const repo = memoryRepo({
+      "packages/core/package.json": JSON.stringify({
+        name: "@ot-gateway/core",
+        exports: { ".": { types: "./src/index.ts", default: "./src/index.ts" } }
+      }),
+      "packages/api/package.json": JSON.stringify({
+        name: "@ot-gateway/api",
+        dependencies: { "@ot-gateway/core": "workspace:*" }
+      }),
+      "packages/api/src/A.ts": 'import { x } from "@ot-gateway/core"'
+    })
+    expect(workspaceImports(repo)).toEqual([])
+  })
+})

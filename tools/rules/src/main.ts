@@ -8,7 +8,7 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { checks } from "./index.ts"
-import { diskRepo } from "./Repo.ts"
+import { diskRepo, type Violation } from "./Repo.ts"
 import { hashTerm } from "./checks/PublicSurface.ts"
 import { baselineFile, nextBaseline } from "./checks/TestSleeps.ts"
 
@@ -39,7 +39,15 @@ if (args.includes("--write")) {
 
 let failed = 0
 for (const [name, check] of checks) {
-  const violations = check(repo)
+  let violations: ReadonlyArray<Violation>
+  try {
+    violations = check(repo)
+  } catch (error) {
+    // A file the check cannot read, such as a package.json it cannot decode: the check failed, not passed.
+    console.error(`${name} could not run: ${error instanceof Error ? error.message : String(error)}`)
+    failed += 1
+    continue
+  }
   for (const violation of violations) {
     const where = violation.line === undefined ? violation.file : `${violation.file}:${violation.line}`
     console.error(`${violation.rule} ${where}: ${violation.message} (${name})`)

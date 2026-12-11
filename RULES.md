@@ -61,7 +61,7 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 
 ## 8. Public surface
 
-- **R8.1** Public text names no controller or router brand, employer or customer: the README, docs, the site, the status page, log messages, commit messages and pull requests. The checked terms are SHA-256 hashes in `tools/rules/public-terms.json`, so the list names nobody either. Add one with `pnpm rules hash "<term>"`. (`public-surface`)
+- **R8.1** Public text names no controller or router brand, employer or customer: the README, docs, the site, the status page and log messages (checked), and commit messages and pull requests (for review). The checked terms are SHA-256 hashes in `tools/rules/public-terms.json`, so the list names nobody either. Add one with `pnpm rules hash "<term>"`. (`public-surface`)
 - **R8.2** No personal home folder or personal email outside test fixtures. Use `/Users/example` and `example.com`. (`public-surface`)
 
 ## 9. Tests

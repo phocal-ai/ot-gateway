@@ -43,9 +43,10 @@ export const diskRepo = (root: string): Repo => {
       if (!known.has(path)) return undefined
       try {
         return readFileSync(join(root, path), "utf8")
-      } catch {
-        // Listed by git but deleted in the working tree: nothing to check.
-        return undefined
+      } catch (error) {
+        // Listed by git but deleted in the working tree: nothing to check. Anything else stops the run.
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+        throw error
       }
     }
   }
@@ -101,7 +102,8 @@ export const decodeManifest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       name: Schema.optionalKey(Schema.String),
-      exports: Schema.optionalKey(Schema.Union([Schema.String, StringRecord])),
+      // `{ ".": "./src/index.ts" }`, or conditions per entry: only the entries' names are read.
+      exports: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)])),
       dependencies: Schema.optionalKey(StringRecord),
       devDependencies: Schema.optionalKey(StringRecord)
     })

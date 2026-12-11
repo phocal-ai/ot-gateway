@@ -9,9 +9,12 @@ import { isCommentLine, isTestPath, isTypeScript, lines, type Repo, type Violati
 const forbidden: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bDate\.now\s*\(/, "Date.now()"],
   [/\bnew Date\s*\(\s*\)/, "new Date()"],
+  [/(?<!new\s+)(?<![.\w])Date\s*\(\s*\)/, "Date()"],
   [/\bperformance\.now\s*\(/, "performance.now()"],
-  [/(?<![.\w])setTimeout\s*\(/, "setTimeout"],
-  [/(?<![.\w])setInterval\s*\(/, "setInterval"]
+  // A method of the same name on an object (`socket.setTimeout`) is not a timer; the global one is.
+  [/(?:\bglobalThis\.|\btimers\.|(?<![.\w]))setTimeout\s*\(/, "setTimeout"],
+  [/(?:\bglobalThis\.|\btimers\.|(?<![.\w]))setInterval\s*\(/, "setInterval"],
+  [/"node:timers(?:\/promises)?"/, "node:timers"]
 ]
 
 export const inScope = (path: string): boolean =>

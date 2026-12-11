@@ -44,8 +44,10 @@ const anonymousEmail = (domain: string): boolean =>
   /(^|\.)(example|test|invalid|localhost)$/.test(domain) ||
   /(^|\.)example[a-z0-9-]*\./.test(domain) ||
   /^example\.(com|org|net)$/.test(domain) ||
-  domain === "users.noreply.github.com" ||
-  domain === "anthropic.com"
+  domain === "users.noreply.github.com"
+
+/** Addresses that are not a person's: commit trailers and the SSH form of a git remote. */
+const anonymousAddress = new Set(["noreply@anthropic.com", "git@github.com"])
 
 const decodeTerms = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ sha256: Schema.Array(Schema.String) }))
@@ -79,7 +81,8 @@ export const publicSurface = (repo: Repo): ReadonlyArray<Violation> => {
         }
       }
       if (fixture) continue
-      for (const match of content.matchAll(/(?:\/Users|\/home)\/([A-Za-z0-9._-]+)/g)) {
+      // An absolute path, not a route in a URL (`site.example/home/x`) or a relative import (`./home/x.tsx`).
+      for (const match of content.matchAll(/(?<![\w.-])(?:\/Users|\/home)\/([A-Za-z0-9._-]+)/g)) {
         const name = match[1] ?? ""
         // `/home/<folder>` in a URL path of the site (a route, not a person) is fine.
         if (anonymousHomes.has(name.toLowerCase()) || /\.(tsx?|mdx?)$/.test(name) || /^\$|^<|^\{/.test(name)) continue
@@ -90,9 +93,11 @@ export const publicSurface = (repo: Repo): ReadonlyArray<Violation> => {
           message: `a personal home folder (${match[0]}): use /Users/example or /home/example`
         })
       }
-      for (const match of content.matchAll(/[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g)) {
+      // Not the user part of a URL (`mqtt://user:pass@host`), which names a login, not a person.
+      for (const match of content.matchAll(/(?<![\w.%+:/-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g)) {
         const domain = (match[1] ?? "").toLowerCase()
-        if (anonymousEmail(domain) || !/\.[a-z]{2,}$/.test(domain)) continue
+        if (anonymousEmail(domain) || anonymousAddress.has(match[0].toLowerCase()) || !/\.[a-z]{2,}$/.test(domain))
+          continue
         violations.push({
           rule: "R8.2",
           file,
