@@ -10,11 +10,12 @@ An Effect-native OT gateway for buildings and industrial sites: Modbus TCP and B
 
 ```bash
 pnpm install
-pnpm check            # format:check, then turbo: lint, and typecheck + test in every package, side by side
+pnpm check            # format:check, then turbo: lint, the rule checks, and typecheck + test in every package, side by side
 pnpm format           # oxfmt --write .
 pnpm lint             # oxlint, type-aware (lint:fix to autofix)
 pnpm typecheck
 pnpm test
+pnpm rules            # the checks behind RULES.md (tools/rules); --write lowers the test-sleep baseline, hash "<term>" adds a public term
 pnpm demo             # the gateway, a test broker and simulated devices in one process (status page on :8080)
 pnpm gateway          # build the status page (cached), then run apps/gateway with examples/gateway.json (with pnpm bench)
 pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml out (the CLI: apps/gateway/src/Cli.ts)
@@ -84,6 +85,7 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 - `apps/gateway`: the runnable gateway
 - `apps/web`: the status page, Next.js and shadcn/ui as a static export (`pnpm --filter @ot-gateway/web build`) that the gateway serves; no Next server at runtime
 - `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md`, the README and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
+- `tools/rules`: the checks behind `RULES.md`, never shipped
 - `examples/`: sample configs
 - `packaging/`: `compose.yaml` (the recommended install), the systemd unit and `install.sh`; the container image is the root `Dockerfile`
 - `docs/`: vision, the configuration reference (`configuration.md`, kept in step with the schema by `packages/core/test/ConfigDocs.test.ts`), operations and troubleshooting
@@ -94,17 +96,16 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 
 Work happens on `dev`: branch off it and open pull requests against it. `main` is for releases only and is updated by merging `dev` (see CONTRIBUTING.md). Never commit straight to `main`.
 
-## Non-negotiable rules
+## Rules
 
-1. **Effect-native.** Use Effect 4 (`effect` and `@effect/*`) for everything it offers: sockets (`effect/socket`), SQL (`@effect/sql-sqlite-node`), Schema, Schedule, CLI, HTTP, observability. Do not add non-Effect runtime dependencies. If one seems unavoidable, ask first and wrap it in a Layer.
-2. **No third-party protocol libraries.** Modbus, BACnet/IP and MQTT are implemented here. Structure each one as pure encode/decode codecs plus one scoped transport.
-3. **Typed errors.** Expected failures are `Schema.TaggedError` classes, handled with `catchTag` or `catchTags`. Never throw for expected failures, and never swallow errors silently.
-4. **Resources in Scope.** Sockets and files are acquired with `Effect.acquireRelease` or scoped layers.
-5. **Config through Schema.** Every config field is defined in `packages/core/src/Config.ts` or `Point.ts`, with defaults set by `withDecodingDefaultKey`. IDs are slugs, so they are always valid topic segments.
-6. **Topics:** `site/building/device/point`, metadata on the retained `.../$meta` topic, health on `site/building/$gateway/<id>/health`.
-7. **Writes are guarded.** Only points with `writable: true`, only through the command guard, always logged. The status page's config editor writes only through the edit guard (`apps/gateway/src/EditGuard.ts`: same origin, the `X-OT-Gateway` header, loopback or `OT_GATEWAY_EDIT_TOKEN`) and never sees a secret.
-8. **Every driver has a simulator**, and tests run without hardware.
-9. **Observable by default.** New behaviour that can fail or stall gets a metric in `packages/core/src/Telemetry.ts` (with a `unit` attribute when it is not a count) or a span, and the dashboard script is updated. Telemetry config is the standard `OTEL_*` env vars only.
+[RULES.md](RULES.md) holds every rule with an ID, and wins over this file. Cite the IDs in plans, reviews and pull requests. The ones a script can check are checked by `tools/rules` (`pnpm rules`, part of `pnpm check`): runtime dependencies, imports from `repos/`, codec purity, workspace boundaries, wall-clock time in packages, brands and personal data in public text, and real sleeps in tests. When a rule check fails, fix the code, never the check (R0.2). The ones that matter most day to day:
+
+- Effect-native, no non-Effect runtime dependency, no third-party protocol library (R1.1 to R1.3).
+- Expected failures are `Schema.TaggedError`, resources live in a Scope (R1.4, R1.5).
+- Config through Schema in `Config.ts` or `Point.ts`, topics as `site/building/device/point` (R6.3, R6.5).
+- Writes only through the command guard, config edits only through the edit guard (`apps/gateway/src/EditGuard.ts`: same origin, the `X-OT-Gateway` header, loopback or `OT_GATEWAY_EDIT_TOKEN`) (R6.1, R6.2).
+- Every driver has a simulator, tests need no hardware and never sleep on a real timer (R9.1, R9.3).
+- New behaviour that can fail or stall is observable (R7.1).
 
 ## Reference repos
 

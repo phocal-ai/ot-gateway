@@ -1,6 +1,6 @@
 # Review instructions
 
-OT Gateway runs unattended for months on a Raspberry Pi next to building and plant equipment. Review against that, not against a laptop. The full rules are in `CLAUDE.md`, `.claude/rules/effect.md` and `.claude/rules/edge.md`; this file says what matters most in a review and how loud to be.
+OT Gateway runs unattended for months on a Raspberry Pi next to building and plant equipment. Review against that, not against a laptop. The full rules are in `CLAUDE.md`, `.claude/rules/effect.md` and `.claude/rules/edge.md`; this file says what matters most in a review and how loud to be. Every rule has an ID in `RULES.md`: cite it in a finding, such as "R3.1: wall time for a timeout". What `pnpm rules` checks needs no comment, since CI fails on it.
 
 ## What Important means here
 

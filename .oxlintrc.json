@@ -73,7 +73,7 @@
   },
   "overrides": [
     {
-      "files": ["**/test/**", "apps/**", "scripts/**", "observability/**"],
+      "files": ["**/test/**", "apps/**", "scripts/**", "tools/**", "observability/**"],
       "rules": {
         "eslint/no-console": "off"
       }
