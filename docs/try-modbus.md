@@ -139,7 +139,7 @@ npx ot-gateway discover modbus 192.168.1.20 --save all
 
 (`discover bacnet` is plain `discover` by its protocol's name.) `demo-room` and `demo-room-modbus` then publish the same five points side by side, `home/main/demo-room/…` from BACnet and `home/main/demo-room-modbus/…` from Modbus, so the same room can be compared over both protocols.
 
-With Claude Code and the ot-gateway plugin, `/ot-gateway:setup-demo bacnet and modbus` does all of this on the laptop, and `/ot-gateway:setup-demo modbus` adds the Modbus room to a demo that already runs ([Set it up with any agent](agents.md)).
+With Claude Code and the ot-gateway plugin, `/ot-gateway:setup-demo` does all of this on the laptop, both rooms at once, and `/ot-gateway:setup-demo modbus` adds the Modbus room to a BACnet demo that already runs ([Set it up with any agent](agents.md)).
 
 ## When it does not work
 
