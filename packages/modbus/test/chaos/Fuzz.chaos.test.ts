@@ -3,6 +3,7 @@
  * untrusted, so a decoder may fail with a typed error but never throw or die.
  */
 import { describe, expect, it } from "@effect/vitest"
+import { fuzzFor, nightly, readCorpus, replayCorpus, type Target } from "@ot-gateway/fuzz"
 import type { ModbusPoint } from "@ot-gateway/core"
 import { Cause, Effect, Exit } from "effect"
 import {
@@ -32,6 +33,82 @@ const valid = encodeRegisterResponse(
   { transactionId: 7, unitId: 1, functionCode: 3, address: 0, quantity: 3 },
   [1, 2, 3]
 )
+
+/**
+ * One frame through the framing and every decoder: a defect or a throw is a problem. Besides fixed expectations,
+ * each response decoder also gets the request this frame answers (its unit, function code and byte count), so a
+ * valid frame reaches the register and bit decoding behind the header checks.
+ */
+const check = (frame: Uint8Array): ReadonlyArray<string> => {
+  const problems: Array<string> = []
+  try {
+    takeFrame(frame)
+    const unitId = frame[6] ?? 1
+    const functionCode = (frame[7] ?? 3) & 0x7f
+    const byteCount = frame[8] ?? 0
+    const decoders: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+      decodeReadResponse(frame, { unitId, functionCode, quantity: Math.max(1, byteCount >> 1) }),
+      decodeBitResponse(frame, { unitId, functionCode, quantity: Math.max(1, byteCount * 8) }),
+      decodeReadResponse(frame, { unitId: 1, functionCode: 3, quantity: 3 }),
+      decodeReadResponse(frame, { unitId: 1, functionCode: 4, quantity: 125 }),
+      decodeBitResponse(frame, { unitId: 1, functionCode: 1, quantity: 8 }),
+      decodeBitResponse(frame, { unitId: 1, functionCode: 2, quantity: 2000 }),
+      decodeRequest(frame)
+    ]
+    for (const decoder of decoders) {
+      const exit = Effect.runSyncExit(decoder)
+      if (Exit.isFailure(exit) && Cause.hasDies(exit.cause)) problems.push(Cause.pretty(exit.cause))
+    }
+  } catch (error) {
+    problems.push(`threw ${String(error)}`)
+  }
+  return problems
+}
+
+/** Byte-level edits for the nightly run: set, flip, cut, insert, and a wrong MBAP length (bytes 4 and 5). */
+const mutateBytes = (random: () => number, input: Uint8Array): Uint8Array => {
+  const bytes = [...input]
+  const at = Math.floor(random() * (bytes.length + 1))
+  switch (Math.floor(random() * 5)) {
+    case 0:
+      bytes[at] = Math.floor(random() * 256)
+      break
+    case 1:
+      bytes[at] = (bytes[at] ?? 0) ^ (1 << Math.floor(random() * 8))
+      break
+    case 2:
+      bytes.length = at
+      break
+    case 3:
+      bytes.splice(at, 0, ...Array.from({ length: 1 + Math.floor(random() * 8) }, () => Math.floor(random() * 256)))
+      break
+    default:
+      bytes[4] = Math.floor(random() * 256)
+      bytes[5] = Math.floor(random() * 256)
+  }
+  return Uint8Array.from(bytes)
+}
+
+const target: Target = { check, seeds: [valid], mutate: mutateBytes, maxRandomLength: 300 }
+const corpus = readCorpus(new URL("../corpus/", import.meta.url))
+
+describe("chaos: corpus and nightly fuzz", () => {
+  it("replays the corpus: spec examples and every input that once broke a decoder", () => {
+    expect(corpus.length).toBeGreaterThan(0)
+    expect(replayCorpus(target, corpus)).toEqual([])
+  })
+
+  // The nightly run (.github/workflows/fuzz.yml): FUZZ_SECONDS of mutations with a fresh seed.
+  it.skipIf(nightly.seconds <= 0)(
+    "survives the nightly run",
+    () => {
+      const report = fuzzFor(target, corpus, { ...nightly, label: "modbus" })
+      console.log(`modbus: ${report.inputs} inputs, seed ${report.seed}`)
+      expect(report.problems).toEqual([])
+    },
+    (nightly.seconds + 60) * 1000
+  )
+})
 
 describe("chaos: codec fuzz", () => {
   it("no decoder throws or dies on random and mutated frames", () => {

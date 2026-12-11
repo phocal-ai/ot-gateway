@@ -1,0 +1,2 @@
+# An MBAP header that declares no unit id or PDU (length 0): a broken peer.
+00 07 00 00 00 00

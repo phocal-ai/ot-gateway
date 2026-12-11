@@ -42,6 +42,18 @@ Use short, imperative subjects, such as `modbus: group adjacent registers into o
 
 The unit tests and the simulation talk to our own test broker and device simulators, so a spec misread the same way on both sides would pass them. `scripts/interop.sh` runs `apps/gateway/test/interop` against implementations that are not ours: Mosquitto 2 and EMQX 5 (the client, and the whole gateway with commands), the BACnet Stack demo server (discovery, ReadPropertyMultiple, WriteProperty with priority, change of value) and a pymodbus server (every table and type, writes). It needs Docker and Python 3; `scripts/interop.sh mqtt` runs one peer. The `Interop` workflow runs it on pull requests that touch the code.
 
+## Fuzzing
+
+Bytes from devices and the broker are untrusted, so every decoder returns a result and never throws (RULES.md R4.2). Each protocol package fuzzes its decoders in `test/chaos/Fuzz*.test.ts` with fixed seeds, and replays its corpus, `test/corpus/*.hex`: spec examples, captured traffic and every input that once broke a decoder. Both run in `pnpm test`, so every pull request replays the corpus. A corpus file is hex, and `#` starts a comment that says where the bytes came from.
+
+The `Fuzz` workflow mutates the seeds and the corpus for 20 minutes per protocol every night, with a fresh seed, and for 2 minutes on a pull request that changes the fuzzing setup. When an input breaks a decoder, the run fails, prints the inputs in its summary and keeps them as an artifact, and Triage picks it up. Fix the decoder and check the input into `test/corpus`. To run it locally:
+
+```bash
+FUZZ_SECONDS=60 FUZZ_FINDINGS=/tmp/findings pnpm --filter @ot-gateway/bacnet exec vitest run test/chaos/Fuzz
+```
+
+`FUZZ_SEED` replays a run's seed. The shared parts are in `tools/fuzz`.
+
 ## Simulation
 
 `apps/gateway/test/Simulation.test.ts` runs the whole gateway (pipelines, outbox, MQTT client, Modbus and BACnet drivers) against the test broker and device simulators on an in-memory network (`MemoryNetwork` in `@ot-gateway/core`) under the test clock. A seeded schedule crashes and partitions the broker, the devices and the gateway's host, loses datagrams, restarts the gateway, fills the outbox's disk under it and steps its wall clock (as NTP does on a Pi, backwards too). At the end it checks that no accepted value was lost, values arrived in order (except values that skipped a full disk's outbox), duplicates stayed within the in-flight window, the outbox drained, no point went quiet while nothing on its path was failing, every device is ok, no socket leaked and warnings stayed within the log budget. `pnpm test` runs three seeds of six hours (about 30 seconds); a week per seed takes about four minutes:
@@ -89,11 +101,11 @@ Real devices deviate from specs. If you hit one, open an issue with the device m
 
 Three scheduled agents keep the repository maintained. Each runs Claude Code in GitHub Actions on the `CLAUDE_CODE_OAUTH_TOKEN` secret, skips with a warning without it, and writes only in public, so none of them handles security-audit findings. Only Deps merges, and only into `dev` when every check is green; none touches `main` or releases.
 
-| Routine | Workflow and prompt                       | When                                                                   | What it may write                                                                                                                                  |
-| ------- | ----------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Health  | `health.yml`, `.github/prompts/health.md` | Daily                                                                  | Issues labelled `health`, through `.github/scripts/health-gh.sh`                                                                                   |
-| Deps    | `deps.yml`, `.github/prompts/deps.md`     | Mondays, and by hand                                                   | One pull request against `dev` at a time (`deps/weekly-<date>`): dependency updates within their ranges, Effect and `repos/effect` bumped together |
-| Triage  | `triage.yml`, `.github/prompts/triage.md` | After CI, Soak, Interop or Image fails on `dev`; by hand with a run ID | A fix as a pull request against `dev` (`fix/ci-triage-<run>`), or one issue labelled `ci-failure` per failing job and test                         |
+| Routine | Workflow and prompt                       | When                                                                         | What it may write                                                                                                                                  |
+| ------- | ----------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health  | `health.yml`, `.github/prompts/health.md` | Daily                                                                        | Issues labelled `health`, through `.github/scripts/health-gh.sh`                                                                                   |
+| Deps    | `deps.yml`, `.github/prompts/deps.md`     | Mondays, and by hand                                                         | One pull request against `dev` at a time (`deps/weekly-<date>`): dependency updates within their ranges, Effect and `repos/effect` bumped together |
+| Triage  | `triage.yml`, `.github/prompts/triage.md` | After CI, Soak, Interop, Image or Fuzz fails on `dev`; by hand with a run ID | A fix as a pull request against `dev` (`fix/ci-triage-<run>`), or one issue labelled `ci-failure` per failing job and test                         |
 
 Every routine's prompt ends with the same two sections (`.github/scripts/routine-prompt.sh`):
 

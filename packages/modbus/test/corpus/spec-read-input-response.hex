@@ -1,0 +1,2 @@
+# Read Input Registers response, one register 0x000a (§6.4).
+00 03 00 00 00 05 11 04 02 00 0a

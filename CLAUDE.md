@@ -86,6 +86,7 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 - `apps/web`: the status page, Next.js and shadcn/ui as a static export (`pnpm --filter @ot-gateway/web build`) that the gateway serves; no Next server at runtime
 - `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md`, the README and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
 - `tools/rules`: the checks behind `RULES.md`, never shipped
+- `tools/fuzz`: the codec fuzzers' shared parts: the corpus replay (`packages/*/test/corpus`, every test run) and the nightly run (`FUZZ_SECONDS`, `.github/workflows/fuzz.yml`)
 - `examples/`: sample configs
 - `packaging/`: `compose.yaml` (the recommended install), the systemd unit and `install.sh`; the container image is the root `Dockerfile`
 - `docs/`: vision, the configuration reference (`configuration.md`, kept in step with the schema by `packages/core/test/ConfigDocs.test.ts`), operations and troubleshooting
