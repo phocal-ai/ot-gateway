@@ -8,7 +8,7 @@
     "prepare": "effect-tsgo patch",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "check": "pnpm format:check && turbo run //#lint typecheck test",
+    "check": "pnpm format:check && turbo run //#lint //#rules typecheck test",
     "demo": "turbo run build --filter=@ot-gateway/web --output-logs=errors-only && node --max-semi-space-size=4 apps/gateway/src/main.ts demo",
     "ot-gateway": "node --max-semi-space-size=4 apps/gateway/src/main.ts",
     "gateway": "turbo run build --filter=@ot-gateway/web --output-logs=errors-only && pnpm --filter @ot-gateway/gateway start",
@@ -16,7 +16,8 @@
     "lint": "oxlint --type-aware --disable-nested-config --deny-warnings",
     "lint:fix": "oxlint --type-aware --disable-nested-config --fix",
     "format": "oxfmt --write .",
-    "format:check": "oxfmt --check ."
+    "format:check": "oxfmt --check .",
+    "rules": "node tools/rules/src/main.ts"
   },
   "devDependencies": {
     "@effect/tsgo": "~0.63.0",

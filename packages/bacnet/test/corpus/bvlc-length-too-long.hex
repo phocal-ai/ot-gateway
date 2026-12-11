@@ -1,0 +1,2 @@
+# A BVLC header that declares more bytes than the datagram has (Annex J.2).
+81 0a ff ff 01 00 10 08

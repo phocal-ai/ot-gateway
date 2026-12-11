@@ -1,0 +1,2 @@
+# ReadPropertyMultiple request body: analog-input 5, present-value and status-flags (§15.7).
+0c 00 00 00 05 1e 09 55 09 6f 1f

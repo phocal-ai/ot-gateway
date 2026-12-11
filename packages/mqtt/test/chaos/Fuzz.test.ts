@@ -3,6 +3,7 @@
  * must return a Result and the framing a known frame tag, never throw.
  */
 import { describe, expect, it } from "@effect/vitest"
+import { fuzzFor, nightly, readCorpus, replayCorpus, type Target } from "@ot-gateway/fuzz"
 import { Result } from "effect"
 import {
   decodeConnack,
@@ -224,6 +225,29 @@ const readFrames = (random: () => number, buffer: Uint8Array, maximumPacketSize:
   }
 }
 
+/** One input through every decoder, the framing and a frame reader, as the corpus and the nightly run see it. */
+const target: Target = {
+  check: (input) => {
+    const problems: Array<string> = []
+    decodeAll(input, problems)
+    // A corpus file is a whole packet: its body is what the client hands a decoder.
+    try {
+      const split = takePacket(input)
+      if (split._tag === "Packet") decodeAll(split.body, problems)
+    } catch (error) {
+      problems.push(`takePacket(${hex(input)}): threw ${String(error)}`)
+    }
+    takeAll(input, problems)
+    readFrames(rng(1), input, Number.POSITIVE_INFINITY, problems)
+    readFrames(rng(2), input, 64, problems)
+    return problems
+  },
+  seeds: [...packets, ...bodies],
+  mutate,
+  maxRandomLength: 300
+}
+const corpus = readCorpus(new URL("../corpus/", import.meta.url))
+
 // Fixed, seeded work: well under a second on a laptop, but up to several seconds on a CI runner that runs every
 // package's tests at once, which crossed the default 5 s. The limit is for a hang, not for a busy runner.
 describe("chaos: MQTT codec fuzzing", { timeout: 30_000 }, () => {
@@ -281,6 +305,22 @@ describe("chaos: MQTT codec fuzzing", { timeout: 30_000 }, () => {
     }
     expect(problems).toEqual([])
   })
+
+  it("replays the corpus: spec examples and every input that once broke a decoder", () => {
+    expect(corpus.length).toBeGreaterThan(0)
+    expect(replayCorpus(target, corpus)).toEqual([])
+  })
+
+  // The nightly run (.github/workflows/fuzz.yml): FUZZ_SECONDS of mutations with a fresh seed.
+  it.skipIf(nightly.seconds <= 0)(
+    "survives the nightly run",
+    () => {
+      const report = fuzzFor(target, corpus, { ...nightly, label: "mqtt" })
+      console.log(`mqtt: ${report.inputs} inputs, seed ${report.seed}`)
+      expect(report.problems).toEqual([])
+    },
+    (nightly.seconds + 60) * 1000
+  )
 
   it("reports a remaining length of five continuation bytes as invalid", () => {
     // §1.5.5: a Variable Byte Integer is at most four bytes.

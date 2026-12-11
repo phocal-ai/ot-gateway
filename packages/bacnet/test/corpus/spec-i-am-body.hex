@@ -1,0 +1,2 @@
+# I-Am service body: device 111, max APDU 480, no segmentation, vendor 99 (§16.10.3).
+c4 02 00 00 6f 22 01 e0 91 03 21 63

@@ -176,6 +176,10 @@ importers:
       effect:
         specifier: 4.1.7
         version: 4.1.7
+    devDependencies:
+      '@ot-gateway/fuzz':
+        specifier: workspace:*
+        version: link:../../tools/fuzz
 
   packages/buffer:
     dependencies:
@@ -232,6 +236,10 @@ importers:
       effect:
         specifier: 4.1.7
         version: 4.1.7
+    devDependencies:
+      '@ot-gateway/fuzz':
+        specifier: workspace:*
+        version: link:../../tools/fuzz
 
   packages/mqtt:
     dependencies:
@@ -244,12 +252,24 @@ importers:
       effect:
         specifier: 4.1.7
         version: 4.1.7
+    devDependencies:
+      '@ot-gateway/fuzz':
+        specifier: workspace:*
+        version: link:../../tools/fuzz
 
   packages/simulator:
     dependencies:
       '@ot-gateway/core':
         specifier: workspace:*
         version: link:../core
+      effect:
+        specifier: 4.1.7
+        version: 4.1.7
+
+  tools/fuzz: {}
+
+  tools/rules:
+    dependencies:
       effect:
         specifier: 4.1.7
         version: 4.1.7

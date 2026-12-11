@@ -5,7 +5,7 @@
  * request/response properties passed through between MQTT 5 clients). Each
  * client is answered in the version it connected with; `speaksMqtt5: false`
  * makes it a 3.1.1-only broker, which refuses MQTT 5 as one would. It exists so the client is tested over real
- * TCP (CLAUDE.md rule 8) and `pnpm gateway` has somewhere to publish;
+ * TCP (RULES.md R9.1) and `pnpm gateway` has somewhere to publish;
  * `publishToSubscribers` lets a test send a command.
  *
  * A client that goes away without DISCONNECT has its last will published, as

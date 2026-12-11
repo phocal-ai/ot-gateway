@@ -1,0 +1,2 @@
+# A remaining length of five continuation bytes: invalid, a Variable Byte Integer is at most four (§1.5.5).
+30 80 80 80 80 01 00

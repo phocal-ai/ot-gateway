@@ -30,7 +30,7 @@ The stack runs on a Claude subscription with a weekly usage limit, so every run 
 
 Use these as reconnaissance input, not as a limit on coverage:
 
-- **Field writes:** MQTT commands → the command guard → Modbus and BACnet writes (`packages/core`, `apps/gateway/src/Commands.ts`). CLAUDE.md rule 7 says writes are guarded: only `writable: true` points, only within `limits`, always logged.
+- **Field writes:** MQTT commands → the command guard → Modbus and BACnet writes (`packages/core`, `apps/gateway/src/Commands.ts`). RULES.md R6.1 says writes are guarded: only `writable: true` points, only within `limits`, always logged.
 - **Untrusted bytes:** the Modbus, BACnet/IP and MQTT 5 codecs and transports (`packages/modbus`, `packages/bacnet`, `packages/mqtt`). `.claude/rules/edge.md`, "Peers that misbehave", lists what devices and LANs really send.
 - **Local surfaces:** the HTTP API and status page (`packages/api`, `apps/gateway/src/Status.ts`, `apps/web`), bound to 127.0.0.1 by default; the SQLite outbox (`packages/buffer`); config and env handling (`packages/core/src/Config.ts`, `apps/gateway/src/main.ts`).
 - **Deployment and supply chain:** `Dockerfile`, `packaging/` (compose, systemd unit, `install.sh`), `.github/workflows/` (including `health.yml`, where an agent reads Grafana and GitHub and writes public issues; see the workflow's `AI-AND-LLM.md`).

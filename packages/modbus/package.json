@@ -15,5 +15,8 @@
     "@effect/platform-node": "4.1.7",
     "@ot-gateway/core": "workspace:*",
     "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "@ot-gateway/fuzz": "workspace:*"
   }
 }

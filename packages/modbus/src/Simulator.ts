@@ -1,6 +1,6 @@
 /**
  * A Modbus TCP server over an in-memory register bank, so the client and
- * driver are tested over real TCP without hardware (CLAUDE.md rule 8), and
+ * driver are tested over real TCP without hardware (RULES.md R9.1), and
  * `pnpm gateway` can poll a simulated device.
  *
  * Serves FC 01–04. Unmapped addresses answer "illegal data address" and other

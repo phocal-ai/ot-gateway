@@ -1,0 +1,15 @@
+{
+  "name": "@ot-gateway/rules",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The checks behind RULES.md: each one enforces a rule by its ID, in CI and in pnpm check. Never shipped.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "4.1.7"
+  }
+}

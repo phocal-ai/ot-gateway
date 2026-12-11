@@ -42,7 +42,7 @@ name: Triage
 
 on:
   workflow_run:
-    workflows: [CI, Soak, Interop, Image]
+    workflows: [CI, Soak, Interop, Image, Package, Fuzz]
     types: [completed]
   workflow_dispatch:
     inputs:

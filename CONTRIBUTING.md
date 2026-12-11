@@ -29,10 +29,23 @@ You need Node.js 22.18 or newer (24 LTS recommended) and pnpm 10.
 - Pushing the tag also publishes the `ot-gateway` npm package (`.github/workflows/package.yml`, `scripts/build-package.sh`), the CLI and the gateway bundled into one file, with npm trusted publishing and provenance. A prerelease tag goes to the `next` dist-tag, so `npx ot-gateway` keeps the last release.
 - A release also moves the default tag in `packaging/compose.yaml` (`OT_GATEWAY_TAG`) and in `packaging/ot-gateway` (`release=`), the tag in the commands of `docs/operations.md` and `docs/raspberry-pi-testing.md`, and the Claude Code plugin's version (`plugins/ot-gateway/.claude-plugin/plugin.json`) and the exact npm release its MCP server runs (`npx -y ot-gateway@X.Y.Z mcp` in `plugins/ot-gateway/.mcp.json`) to the new tag: `scripts/release-pins.sh vX.Y.Z` moves them all. The plugin pins a version because npx runs an older `ot-gateway` it has cached when given none, and the new version is what makes `claude plugin update` fetch the plugin again. A prerelease tag leaves the plugin on the last release. The marketplace reads `dev`, so between the pin pull request and the published npm package the plugin names a release npm does not have yet, and its server does not start: merge `dev` into `main` right after it, and the server starts again once the package is published (npx fetches it on the next start). `apps/gateway/test/ReleasePins.test.ts` fails when one of them still names another tag than `compose.yaml`, or when the script misses one, and `scripts/build-package.sh` refuses to build a release whose `compose.yaml` pins another tag.
 - The first release under a new image name (v0.6.0, `ghcr.io/phocal-ai/ot-gateway`) creates a new, private package: make it public in the package's settings (the organization must allow public packages for that moment), then check `docker pull` without logging in.
+- Every night, the release dry run builds `dev`'s head the way a release would, whatever changed that day: the Image workflow builds and smoke-tests both architectures, and the Package workflow packs the npm package and runs it installed on both Node versions. Neither publishes anything. A break from outside, such as a new base image or a dependency resolved anew, shows up the next morning instead of on release day, and Triage picks up a failure like any failed run on `dev`. Before you open a release's pin pull request, check that last night's Image and Package runs on `dev` passed, or start both by hand on `dev`.
 - Urgent fixes for a release branch off `main`, merge back into `main`, then get merged into `dev` so the two don't drift.
 - Name working branches by intent, e.g. `feat/modbus-batching`, `fix/mqtt-reconnect`, `docs/topics`.
 
-CI runs `pnpm check` on every pull request into `dev` or `main` and on every push to them.
+Branch protection on `dev` and `main` requires one check, **CI passed**, the last job of `ci.yml`: it passes when every other job passed or had nothing to check and was skipped. A new job goes into its `needs`, never into branch protection. What runs depends on where a change goes, so a pull request into `dev` waits only for what it can break:
+
+| Job          | Pull request into `dev`                                                                                                              | Merge into `dev` (push)          | Pull request into `main`, manual start |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | -------------------------------------- |
+| `quality`    | always: `pnpm check`, the script tests, the status page and docs site                                                                | always (fills the remote cache)  | always                                 |
+| `test-arm64` | always: the tests on a Raspberry Pi's CPU                                                                                            | no                               | always                                 |
+| `macos`      | the platform tests it touches (`tools/rules/platform-tests.json`, RULES.md R9.6), all with the `ci:macos` label (from the next push) | no                               | all of them                            |
+| `size`       | when it changes more than Markdown                                                                                                   | no                               | always                                 |
+| `tla`        | when it changes `test/tla`, quick                                                                                                    | when it changed `test/tla`, deep | deep                                   |
+
+- `size`: the bundle's size and start time against the base, in the run's summary (`scripts/size.sh`). It fails only over the ceilings in `size-budget.json`; the Image workflow checks the image sizes the same way (RULES.md R10.4). A pull request that grows them says what the size buys.
+- A pull request into `dev` need not be up to date with `dev` to merge: parallel branches do not wait on each other's reruns, and the run on the merge catches the rare clash (Triage picks up a failure there). A push to `main` runs no CI: the pull request into `main` checked that merge, and the release workflows take over.
+- Pushes to a working branch run nothing until its pull request opens; a newer push cancels the run before it.
 
 ## Commit messages
 
@@ -41,6 +54,22 @@ Use short, imperative subjects, such as `modbus: group adjacent registers into o
 ## Interop
 
 The unit tests and the simulation talk to our own test broker and device simulators, so a spec misread the same way on both sides would pass them. `scripts/interop.sh` runs `apps/gateway/test/interop` against implementations that are not ours: Mosquitto 2 and EMQX 5 (the client, and the whole gateway with commands), the BACnet Stack demo server (discovery, ReadPropertyMultiple, WriteProperty with priority, change of value) and a pymodbus server (every table and type, writes). It needs Docker and Python 3; `scripts/interop.sh mqtt` runs one peer. The `Interop` workflow runs it on pull requests that touch the code.
+
+## Fuzzing
+
+Bytes from devices and the broker are untrusted, so every decoder returns a result and never throws (RULES.md R4.2). Each protocol package fuzzes its decoders in `test/chaos/Fuzz*.test.ts` with fixed seeds, and replays its corpus, `test/corpus/*.hex`: spec examples, captured traffic and every input that once broke a decoder. Both run in `pnpm test`, so every pull request replays the corpus. A corpus file is hex, and `#` starts a comment that says where the bytes came from.
+
+The `Fuzz` workflow mutates the seeds and the corpus for 20 minutes per protocol every night, with a fresh seed, and for 2 minutes on a pull request that changes the fuzzing setup. When an input breaks a decoder, the run fails, prints the inputs in its summary and keeps them as an artifact, and Triage picks it up. Fix the decoder and check the input into `test/corpus`. To run it locally:
+
+```bash
+FUZZ_SECONDS=60 FUZZ_FINDINGS=/tmp/findings pnpm --filter @ot-gateway/bacnet exec vitest run test/chaos/Fuzz
+```
+
+`FUZZ_SEED` replays a run's seed. The shared parts are in `tools/fuzz`.
+
+## TLA+ models
+
+`test/tla` holds TLA+ specifications of the parts where several actors, retries and restarts meet, starting with the outbox between "sent" and "marked sent". `test/tla/check.sh` model-checks each with TLC: the design must pass, and each planted bug must break the rule it names, so a model is known to catch what it claims to. CI runs them on every change to a model. A change to behaviour a model describes updates the model (RULES.md R9.7). [test/tla/README.md](test/tla/README.md) says how to run them.
 
 ## Simulation
 
@@ -89,11 +118,11 @@ Real devices deviate from specs. If you hit one, open an issue with the device m
 
 Three scheduled agents keep the repository maintained. Each runs Claude Code in GitHub Actions on the `CLAUDE_CODE_OAUTH_TOKEN` secret, skips with a warning without it, and writes only in public, so none of them handles security-audit findings. Only Deps merges, and only into `dev` when every check is green; none touches `main` or releases.
 
-| Routine | Workflow and prompt                       | When                                                                   | What it may write                                                                                                                                  |
-| ------- | ----------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Health  | `health.yml`, `.github/prompts/health.md` | Daily                                                                  | Issues labelled `health`, through `.github/scripts/health-gh.sh`                                                                                   |
-| Deps    | `deps.yml`, `.github/prompts/deps.md`     | Mondays, and by hand                                                   | One pull request against `dev` at a time (`deps/weekly-<date>`): dependency updates within their ranges, Effect and `repos/effect` bumped together |
-| Triage  | `triage.yml`, `.github/prompts/triage.md` | After CI, Soak, Interop or Image fails on `dev`; by hand with a run ID | A fix as a pull request against `dev` (`fix/ci-triage-<run>`), or one issue labelled `ci-failure` per failing job and test                         |
+| Routine | Workflow and prompt                       | When                                                                                  | What it may write                                                                                                                                  |
+| ------- | ----------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health  | `health.yml`, `.github/prompts/health.md` | Daily                                                                                 | Issues labelled `health`, through `.github/scripts/health-gh.sh`                                                                                   |
+| Deps    | `deps.yml`, `.github/prompts/deps.md`     | Mondays, and by hand                                                                  | One pull request against `dev` at a time (`deps/weekly-<date>`): dependency updates within their ranges, Effect and `repos/effect` bumped together |
+| Triage  | `triage.yml`, `.github/prompts/triage.md` | After CI, Soak, Interop, Image, Package or Fuzz fails on `dev`; by hand with a run ID | A fix as a pull request against `dev` (`fix/ci-triage-<run>`), or one issue labelled `ci-failure` per failing job and test                         |
 
 Every routine's prompt ends with the same two sections (`.github/scripts/routine-prompt.sh`):
 
