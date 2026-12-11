@@ -12,9 +12,10 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
 measure() {
-  local checkout=${1:-$repo} work
+  local checkout=${1:-$repo}
+  # Global, not local: the EXIT trap runs after the function has returned.
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
+  trap 'rm -rf "${work:-}"' EXIT
   "$checkout/scripts/bundle.sh" "$work/main.mjs"
   local bytes gzipped
   bytes=$(wc -c < "$work/main.mjs" | tr -d ' ')

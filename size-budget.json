@@ -1,5 +1,6 @@
 {
-  "$comment": "Ceilings for what ships (scripts/size.sh, RULES.md R10.4). Raise one only in a pull request that says what the size buys. Sizes in bytes. The bundle is about 3.9 MB (December 2026). imageBytes, the uncompressed size docker image inspect reports, is set from the Image workflow's first measured run.",
+  "$comment": "Ceilings for what ships (scripts/size.sh, RULES.md R10.4). Raise one only in a pull request that says what the size buys. Sizes in bytes. The bundle is about 3.9 MB (December 2026). Both images are about 100 MB as docker image inspect reports them (imageBytes).",
   "bundleBytes": 4500000,
-  "bundleGzipBytes": 1050000
+  "bundleGzipBytes": 1050000,
+  "imageBytes": 120000000
 }
