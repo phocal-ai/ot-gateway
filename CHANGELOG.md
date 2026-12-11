@@ -4,6 +4,10 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.26.1 (2026-12-11)
+
+- Claude Code plugin: `/ot-gateway:setup-demo` sets up both protocols when none is named: every BACnet device and every Modbus device with a profile (the demo room of `simulate modbus` among them), scanning this machine's own networks for Modbus. `/ot-gateway:setup-demo bacnet` or `/ot-gateway:setup-demo modbus` takes only that one, and run again on a running demo it adds the one the demo lacks. When one of the two finds nothing, the demo goes on with the other.
+
 ## v0.26.0 (2026-12-11)
 
 - CLI: `discover modbus [range] --save all|<ids>` saves Modbus devices into the config, as `discover --save` does for BACnet (`--dry-run`, `--config`). The range is optional: without one it scans this machine's networks, at most 1024 addresses. `all` saves every unit whose registers a profile gives; a unit without one is left out (`leftOut` in `--json`) with the command that gives it one.
