@@ -40,7 +40,7 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 
 ## 5. Values and storage
 
-- **R5.1** A value is never published wrong (scale, byte order, unit, topic), late without saying so, or lost. Interruption between "sent" and "marked sent" neither resends a batch nor loses a row.
+- **R5.1** A value is never published wrong (scale, byte order, unit, topic), late without saying so, or lost. Interruption between "sent" and "marked sent" neither resends a batch nor loses a row (`test/tla/outbox`).
 - **R5.2** Every SQLite call can fail with disk full, busy or corrupt. Disk full loses no values while the broker is up, busy never blocks the event loop, and a corrupt file never crash-loops the gateway.
 - **R5.3** Nothing blocks a rollback: no config field an older release rejects, no buffer or history migration without a way back.
 - **R5.4** One device cannot take down the others, and one message the broker keeps refusing cannot block the queue.
@@ -72,6 +72,7 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 - **R9.4** Never skip, delete or loosen a test to make a change pass. A flaky test is a bug.
 - **R9.5** A test that reads a file outside its package lists that file in the package's `turbo.json` inputs.
 - **R9.6** Code with a platform branch is tested on each platform. A file that reads `process.platform`, names `"darwin"` or lists the machine's network interfaces is listed with its tests in `tools/rules/platform-tests.json`, and CI runs them on macOS when a pull request changes them. Every pull request runs the tests on Linux x64 and arm64. (`platform-tests`)
+- **R9.7** A change to behaviour a TLA+ model in `test/tla` describes updates the model. A new state machine with two actors, retries or crash recovery lands with a model and a planted bug the checker must catch. (`test/tla/check.sh`, CI's `tla` job)
 
 ## 10. Changes
 
