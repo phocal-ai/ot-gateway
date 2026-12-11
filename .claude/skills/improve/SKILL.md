@@ -19,12 +19,12 @@ Give these to every subagent so they do not re-discover them:
 
 - Read `CLAUDE.md`, `docs/VISION.md`, `.claude/rules/effect.md` and `.claude/rules/edge.md` (the Raspberry Pi checklist). The verification gate is `pnpm check`; one package is `pnpm --filter <pkg> test`.
 - Skip `repos/` (read-only reference subtrees), `node_modules/`, `apps/site/content/` (generated from `docs/`) and build output.
-- **Decided, not findings:** the non-negotiable rules in CLAUDE.md. In-house Modbus, BACnet/IP and MQTT stacks instead of libraries; Effect 4 for everything, no non-Effect runtime dependencies; no ESLint or Prettier (oxlint, oxfmt); no build step (Node type stripping) with an esbuild bundle for what ships; soak and simulation runs nightly, not on PRs; public copy names no brands or customers.
-- **Risk hints:** untrusted bytes from devices and the LAN in the codecs and transports; guarded writes to field devices (rule 7); unattended runs on small hardware (memory, SD-card storage, clock jumps); telemetry on the Grafana Cloud free plan, so a plan that adds metrics, dashboards or CI estimates its cost (see "Free-plan budget" in `observability/README.md`).
+- **Decided, not findings:** the rules in RULES.md. In-house Modbus, BACnet/IP and MQTT stacks instead of libraries; Effect 4 for everything, no non-Effect runtime dependencies; no ESLint or Prettier (oxlint, oxfmt); no build step (Node type stripping) with an esbuild bundle for what ships; soak and simulation runs nightly, not on PRs; public copy names no brands or customers.
+- **Risk hints:** untrusted bytes from devices and the LAN in the codecs and transports; guarded writes to field devices (R6.1); unattended runs on small hardware (memory, SD-card storage, clock jumps); telemetry on the Grafana Cloud free plan, so a plan that adds metrics, dashboards or CI estimates its cost (see "Free-plan budget" in `observability/README.md`).
 
 ## Execute
 
-- The executor is a cheaper model (`model: "sonnet"`) in an isolated worktree branched off `dev`. Its plan must follow CLAUDE.md, including tests for new behaviour, docs for changed behaviour, and a metric or span for new failure modes (rule 9).
+- The executor is a cheaper model (`model: "sonnet"`) in an isolated worktree branched off `dev`. Its plan must follow CLAUDE.md, including tests for new behaviour, docs for changed behaviour, and a metric or span for new failure modes (R7.1).
 - The review re-runs `pnpm check` in the worktree. Never merge, push or open a PR; the user decides, and `main` is for releases only.
 
 ## Budget

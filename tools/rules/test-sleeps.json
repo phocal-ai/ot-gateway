@@ -1,0 +1,16 @@
+{
+  "total": 16,
+  "files": {
+    "apps/gateway/test/Background.test.ts": 1,
+    "apps/gateway/test/ConfigEditor.test.ts": 2,
+    "apps/gateway/test/Deploy.test.ts": 1,
+    "apps/gateway/test/Discover.test.ts": 3,
+    "apps/gateway/test/OtherGateways.test.ts": 1,
+    "apps/gateway/test/PreviousRun.test.ts": 1,
+    "apps/gateway/test/StaleMeta.test.ts": 1,
+    "apps/gateway/test/Status.test.ts": 1,
+    "apps/gateway/test/support/VirtualTime.ts": 1,
+    "apps/gateway/test/VirtualTime.test.ts": 1,
+    "packages/modbus/test/chaos/Tcp.chaos.test.ts": 3
+  }
+}
