@@ -11,6 +11,8 @@ import {
   answerRead,
   appendChunks,
   decodeRequest,
+  DeviceIdObject,
+  encodeDeviceIdResponse,
   encodeRegisterResponse,
   FunctionCode,
   makeRegisterBank,
@@ -25,6 +27,7 @@ import { runCli } from "../src/Cli.ts"
 import {
   foundUnits,
   formatScan,
+  scanNext,
   type ModbusScanRequest,
   modbusDraftPointsList,
   nothingFound,
@@ -36,12 +39,8 @@ import {
   scanToPointsList,
   unitIdsText
 } from "../src/ModbusDiscover.ts"
-import {
-  DEMO_ROOM_MARKER_ADDRESS,
-  demoRoomMarkerRegisters,
-  isDemoRoomMarker,
-  modbusRoomPointsList
-} from "../src/ModbusDemoRoom.ts"
+import { modbusRoomPointsList } from "../src/ModbusDemoRoom.ts"
+import { type Profile, resolveProfile } from "../src/Profile.ts"
 import { makeModbusRoomBank } from "../src/SimulateModbus.ts"
 import { suggestedModbusRange } from "../src/Init.ts"
 import { devicesFromPointsList } from "../src/PointsList.ts"
@@ -164,8 +163,16 @@ describe("scanModbus", () => {
       const { network, controls } = yield* site
       const report = yield* scanned(network, request("10.0.0.10-13"))
       expect(foundUnits(report)).toEqual([
-        { host: "10.0.0.10", port: 502, unitId: 1, table: "holding", value: 42 },
-        { host: "10.0.0.12", port: 502, unitId: 1, exceptionCode: 2, table: "input", value: 9 }
+        { host: "10.0.0.10", port: 502, unitId: 1, table: "holding", value: 42, name: "Modbus 10.0.0.10 unit 1" },
+        {
+          host: "10.0.0.12",
+          port: 502,
+          unitId: 1,
+          exceptionCode: 2,
+          table: "input",
+          value: 9,
+          name: "Modbus 10.0.0.12 unit 1"
+        }
       ])
       const gateway = report.hosts.find((host) => host.host === "10.0.0.11")
       expect(gateway).toMatchObject({ gateway: true, units: [] })
@@ -282,7 +289,9 @@ describe("scanModbus", () => {
         )
         .pipe(Effect.forkScoped)
       const report = yield* scanned(network, request("10.0.0.20-22"))
-      expect(foundUnits(report)).toEqual([{ host: "10.0.0.20", port: 502, unitId: 255, table: "holding", value: 1 }])
+      expect(foundUnits(report)).toEqual([
+        { host: "10.0.0.20", port: 502, unitId: 255, table: "holding", value: 1, name: "Modbus 10.0.0.20 unit 255" }
+      ])
       expect(report.hosts.find((host) => host.host === "10.0.0.21")).toMatchObject({ units: [], silent: [1, 255, 0] })
       expect(report.notModbus.map((each) => each.host)).toEqual(["10.0.0.22"])
       expect(formatScan(report)).toContain("not as Modbus TCP")
@@ -370,20 +379,13 @@ describe("init's Modbus scan", () => {
   })
 })
 
-/** A unit with holding register 0 and `registers` in the demo room's marker block. */
-const markedUnit = (registers: ReadonlyArray<number>) => {
-  const bank = holdingUnit(3)
-  registers.forEach((value, index) => bank.input.set(DEMO_ROOM_MARKER_ADDRESS + index, value))
-  return bank
-}
-
 /**
- * A device that answers holding register 0 on every unit id, and the marker block as `marker` says: registers, or
- * no answer. It counts the input register reads it gets.
+ * A device that answers holding register 0 on every unit id, and Read Device Identification as `identity` says: an
+ * answer with these objects, or none. It counts the identification requests it gets.
  */
-const rawDevice = (network: MemoryNetwork, ip: string, marker: ReadonlyArray<number> | "silent") =>
+const rawDevice = (network: MemoryNetwork, ip: string, identity: ReadonlyArray<readonly [number, string]> | "silent") =>
   Effect.gen(function* () {
-    const asked = { input: 0 }
+    const asked = { identification: 0 }
     const server = yield* network.listen(ip, 502)
     yield* server
       .run((socket) =>
@@ -397,13 +399,14 @@ const rawDevice = (network: MemoryNetwork, ip: string, marker: ReadonlyArray<num
             while (split._tag === "Frame") {
               buffer = split.rest
               const decoded = yield* decodeRequest(split.frame)
-              if (decoded._tag === "Read") {
-                const read = decoded.request
-                if (read.functionCode === FunctionCode.ReadHoldingRegisters) {
-                  yield* writer.write(encodeRegisterResponse(read, [7]))
-                } else if (read.functionCode === FunctionCode.ReadInputRegisters) {
-                  asked.input++
-                  if (marker !== "silent") yield* writer.write(encodeRegisterResponse(read, marker))
+              if (decoded._tag === "Read" && decoded.request.functionCode === FunctionCode.ReadHoldingRegisters) {
+                yield* writer.write(encodeRegisterResponse(decoded.request, [7]))
+              } else if (decoded._tag === "DeviceId") {
+                asked.identification++
+                if (identity !== "silent") {
+                  yield* writer.write(
+                    encodeDeviceIdResponse(decoded.transactionId, decoded.unitId, decoded.readDeviceIdCode, identity)
+                  )
                 }
               }
               split = takeFrame(buffer)
@@ -415,21 +418,48 @@ const rawDevice = (network: MemoryNetwork, ip: string, marker: ReadonlyArray<num
     return asked
   })
 
-describe("the demo room", () => {
-  it("is known by its marker and map version, of exactly the block's length", () => {
-    const marker = demoRoomMarkerRegisters()
-    expect(marker).toHaveLength(9)
-    // "ot" in the first register, high byte first.
-    expect(marker[0]).toBe(0x6f74)
-    expect(isDemoRoomMarker(marker)).toBe(true)
-    expect(isDemoRoomMarker(marker.slice(0, 8))).toBe(false)
-    expect(isDemoRoomMarker([...marker, 0])).toBe(false)
-    expect(isDemoRoomMarker([...marker.slice(0, 8), 2])).toBe(false)
-    expect(isDemoRoomMarker([])).toBe(false)
-  })
+/** A unit with holding register 0 that says it is `vendor` `product`. */
+const identifiedUnit = (vendor: string, product: string) => ({
+  ...holdingUnit(3),
+  identification: [
+    [DeviceIdObject.VendorName, vendor],
+    [DeviceIdObject.ProductCode, product]
+  ] as const
+})
 
+/** A library of one: the demo room's profile, as profiles/ holds it. */
+const library = resolveProfile("ot-gateway-demo-room", { relativeTo: "." }).pipe(
+  Effect.map((profile) => [profile]),
+  Effect.provide(NodeServices.layer)
+)
+
+/** A site's own register map, as an integrator's table gives it: no identification, never recognized. */
+const siteProfile: Profile = {
+  format: "ot-gateway device profile",
+  version: 1,
+  id: "bms-controller",
+  vendor: "Site",
+  model: "BMS controller",
+  protocol: "modbus-tcp",
+  source: { document: "Integrator's register table" },
+  verified: false,
+  points: [
+    {
+      name: "Supply temperature",
+      register: 10,
+      table: "holding",
+      type: "int16",
+      scale: 0.1,
+      unit: "°C",
+      publish: "aggregate"
+    },
+    { name: "Pump running", register: 3, table: "coil", type: "bool", publish: "change" }
+  ]
+}
+
+describe("units recognized by a profile", () => {
   it.effect(
-    "is named as simulate modbus --points-list names it when it is the only one, and drafted with its points",
+    "recognizes the demo room by what it says it is, and drafts its profile's points as simulate modbus lists them",
     () =>
       Effect.gen(function* () {
         const network = makeMemoryNetwork()
@@ -437,65 +467,128 @@ describe("the demo room", () => {
           yield* serve(network, "10.0.0.20", makeModbusRoomBank()),
           yield* serve(network, "10.0.0.21", holdingUnit(42))
         ]
-        const report = yield* scanned(network, request("10.0.0.20-21"))
-        expect(foundUnits(report).map((unit) => unit.demoRoom)).toEqual(["Demo room Modbus", undefined])
+        const report = yield* scanned(network, request("10.0.0.20-21", { profiles: yield* library }))
+        const [room, other] = foundUnits(report)
+        expect(room?.identity).toEqual({ vendorName: "ot-gateway", productCode: "demo-room", revision: "1" })
+        expect(room?.profile).toMatchObject({ recognized: true, profile: { id: "ot-gateway-demo-room" } })
+        expect(room?.name).toBe("Demo room Modbus")
+        expect(other?.profile).toBeUndefined()
         expect(controls.flatMap((control) => control.writes)).toEqual([])
         const text = formatScan(report)
-        expect(text).toContain("unit 1    the demo room of simulate modbus: Demo room Modbus, 5 points drafted")
-        expect(text).toContain("--points-list writes the demo room's points as they are")
-        expect(text).toContain("--points-list writes each other unit as a row with a placeholder point")
+        expect(text).toContain(
+          "unit 1    recognized as ot-gateway Demo room Modbus (ot-gateway-demo-room), 5 points drafted"
+        )
+        expect(text).toContain("--save all saves the unit with a profile into the config")
+        expect(text).toContain("The others need a register map: --profile <id>")
+        expect(text).toContain("next: ot-gateway discover modbus 10.0.0.20-21 --rate 200 --save all")
         const devices = yield* devicesFromPointsList(modbusDraftPointsList(foundUnits(report)))
         expect(devices.map((device) => [device.id, device.points.length])).toEqual([
           ["demo-room-modbus", 5],
           ["modbus-10-0-0-21-unit-1", 1]
         ])
-        // The same device simulate modbus --points-list gives.
+        // The same device, points and publishing as simulate modbus --points-list gives.
         const [listed] = yield* devicesFromPointsList(modbusRoomPointsList("10.0.0.20", 502, 1))
         expect(devices[0]).toEqual(listed)
-        // The JSON's rows are what the import tool takes; row is null, so a reader of row alone imports no one-point room.
-        const [room, other] = scanJson(report).devices
-        expect(room?.demoRoom).toBe("Demo room Modbus")
-        expect(room?.row).toBeNull()
-        expect(room?.rows).toHaveLength(5)
-        expect(other?.row).toEqual(other?.rows[0])
-        const fromRows = yield* devicesFromPointsList(JSON.stringify(room?.rows))
-        expect(fromRows).toEqual([listed])
+        // The JSON names the profile; row is null, so a reader of row alone takes no one-point room.
+        const [first, second] = scanJson(report).devices
+        expect(first).toMatchObject({
+          id: "demo-room-modbus",
+          profile: "ot-gateway-demo-room",
+          recognized: true,
+          name: "Demo room Modbus"
+        })
+        expect(first?.row).toBeNull()
+        expect(first?.rows).toHaveLength(5)
+        expect(second).toMatchObject({ id: "modbus-10-0-0-21-unit-1", profile: null, identity: null })
+        expect(scanJson(report).nextTool).toContain("discover_save with protocol modbus")
       }).pipe(Effect.scoped)
   )
 
-  it.effect("names every room by its address and unit id when it finds several, whatever the order", () =>
+  it.effect(
+    "names every device of one model by its address and unit id when it finds several, whatever the order",
+    () =>
+      Effect.gen(function* () {
+        const network = makeMemoryNetwork()
+        yield* serve(network, "10.0.0.20", makeModbusRoomBank())
+        yield* serve(network, "10.0.0.20", makeModbusRoomBank(), 1502)
+        yield* serve(network, "10.0.0.22", makeModbusRoomBank())
+        const profiles = yield* library
+        const names = (range: string) =>
+          scanned(network, request(range, { profiles })).pipe(
+            Effect.map((report) => foundUnits(report).map((unit) => unit.name))
+          )
+        const expected = [
+          "Demo room Modbus 10.0.0.20 unit 1",
+          "Demo room Modbus 10.0.0.20:1502 unit 1",
+          "Demo room Modbus 10.0.0.22 unit 1"
+        ]
+        expect(yield* names("10.0.0.20,10.0.0.20:1502,10.0.0.22")).toEqual(expected)
+        expect(yield* names("10.0.0.22,10.0.0.20:1502,10.0.0.20")).toEqual(expected.toReversed())
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "recognizes only an exact vendor and product, letter case aside, and keeps what an unknown model says",
+    () =>
+      Effect.gen(function* () {
+        const network = makeMemoryNetwork()
+        yield* serve(network, "10.0.0.30", identifiedUnit("OT-Gateway ", "DEMO-ROOM"))
+        yield* serve(network, "10.0.0.31", identifiedUnit("ot-gateway", "demo-room-2"))
+        yield* serve(network, "10.0.0.32", holdingUnit(1))
+        const report = yield* scanned(network, request("10.0.0.30-32", { profiles: yield* library }))
+        expect(foundUnits(report).map((unit) => [unit.host, unit.profile?.profile.id])).toEqual([
+          ["10.0.0.30", "ot-gateway-demo-room"],
+          ["10.0.0.31", undefined],
+          ["10.0.0.32", undefined]
+        ])
+        expect(formatScan(report)).toContain("says it is ot-gateway demo-room-2, which no library profile names")
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives --profile to every unit the library does not recognize, and drafts a site's map as it is", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
-      yield* serve(network, "10.0.0.20", makeModbusRoomBank())
-      yield* serve(network, "10.0.0.20", makeModbusRoomBank(), 1502)
-      yield* serve(network, "10.0.0.22", makeModbusRoomBank())
-      const names = (range: string) =>
-        scanned(network, request(range)).pipe(Effect.map((report) => foundUnits(report).map((unit) => unit.demoRoom)))
-      const expected = [
-        "Demo room Modbus 10.0.0.20 unit 1",
-        "Demo room Modbus 10.0.0.20:1502 unit 1",
-        "Demo room Modbus 10.0.0.22 unit 1"
-      ]
-      expect(yield* names("10.0.0.20,10.0.0.20:1502,10.0.0.22")).toEqual(expected)
-      expect(yield* names("10.0.0.22,10.0.0.20:1502,10.0.0.20")).toEqual(expected.toReversed())
-      const report = yield* scanned(network, request("10.0.0.20,10.0.0.20:1502,10.0.0.22"))
-      const devices = yield* devicesFromPointsList(modbusDraftPointsList(foundUnits(report)))
-      expect(devices.map((device) => device.id)).toEqual([
-        "demo-room-modbus-10-0-0-20-unit-1",
-        "demo-room-modbus-10-0-0-20-1502-unit-1",
-        "demo-room-modbus-10-0-0-22-unit-1"
+      yield* serve(network, "10.0.0.40", makeModbusRoomBank())
+      yield* serve(network, "10.0.0.41", holdingUnit(5))
+      const report = yield* scanned(
+        network,
+        request("10.0.0.40-41", { profiles: yield* library, profile: siteProfile })
+      )
+      const [room, controller] = foundUnits(report)
+      expect(room?.profile).toMatchObject({ recognized: true, profile: { id: "ot-gateway-demo-room" } })
+      expect(controller?.profile).toMatchObject({ recognized: false, profile: { id: "bms-controller" } })
+      expect(controller?.name).toBe("BMS controller")
+      expect(formatScan(report)).toContain("--profile: Site BMS controller (bms-controller), 2 points drafted")
+      // The command to run next keeps --profile, so it saves what the scan showed.
+      const withName = yield* scanned(
+        network,
+        request("10.0.0.41", { profiles: yield* library, profile: siteProfile, profileName: "./bms.json" })
+      )
+      expect(scanNext(withName)).toBe("ot-gateway discover modbus 10.0.0.41 --rate 200 --profile ./bms.json --save all")
+      const [, device] = yield* devicesFromPointsList(modbusDraftPointsList(foundUnits(report)))
+      expect(device).toMatchObject({ id: "bms-controller", host: "10.0.0.41" })
+      expect(device?.points).toEqual([
+        expect.objectContaining({
+          id: "supply-temperature",
+          address: 10,
+          table: "holding",
+          dataType: "int16",
+          scaling: { factor: 0.1 }
+        }),
+        expect.objectContaining({ id: "pump-running", address: 3, table: "coil", dataType: "bool" })
       ])
+      expect(JSON.stringify(device?.points)).not.toContain('writable":true')
     }).pipe(Effect.scoped)
   )
 
   it.effect("is never asked for behind a gateway or with unit ids named: all 30 meters still found", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
-      // Every unit answers its holding register and never the marker, as meters on a serial bus would not.
+      // Every unit answers its holding register and never the identification, as meters on a serial bus may not.
       const asked = yield* rawDevice(network, "10.0.0.70", "silent")
       const report = yield* scanned(network, request("10.0.0.70", { unitIds: Result.getOrThrow(parseUnitIds("1-30")) }))
       expect(foundUnits(report).map((unit) => unit.unitId)).toEqual(Array.from({ length: 30 }, (_, index) => index + 1))
-      expect(asked.input).toBe(0)
+      expect(asked.identification).toBe(0)
       expect(report.hosts[0]?.timedOut).toBe(false)
       // A Modbus gateway that answers unit 1 with 0B is not asked either.
       const gateway = makeSimulatorControl()
@@ -507,7 +600,7 @@ describe("the demo room", () => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("keeps a unit found when the address runs out of time during the marker read", () =>
+  it.effect("keeps a unit found when the address runs out of time during the identification", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
       const asked = yield* rawDevice(network, "10.0.0.80", "silent")
@@ -518,42 +611,32 @@ describe("the demo room", () => {
       }).pipe(Effect.forkChild)
       yield* TestClock.adjust("2 seconds")
       const report = yield* Fiber.join(fiber)
-      expect(asked.input).toBe(1)
+      expect(asked.identification).toBe(1)
       expect(report.hosts[0]).toMatchObject({ timedOut: true })
-      expect(foundUnits(report)).toEqual([{ host: "10.0.0.80", port: 502, unitId: 1, table: "holding", value: 7 }])
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("is not a unit that refuses the block, answers it with other values, or of another map version", () =>
-    Effect.gen(function* () {
-      const network = makeMemoryNetwork()
-      yield* serve(network, "10.0.0.30", holdingUnit(1))
-      yield* serve(network, "10.0.0.31", markedUnit(Array.from({ length: 9 }, () => 0x4141)))
-      yield* serve(network, "10.0.0.32", markedUnit([...demoRoomMarkerRegisters().slice(0, 8), 2]))
-      const report = yield* scanned(network, request("10.0.0.30-32"))
-      expect(foundUnits(report).map((unit) => [unit.host, unit.demoRoom])).toEqual([
-        ["10.0.0.30", undefined],
-        ["10.0.0.31", undefined],
-        ["10.0.0.32", undefined]
+      expect(foundUnits(report)).toEqual([
+        { host: "10.0.0.80", port: 502, unitId: 1, table: "holding", value: 7, name: "Modbus 10.0.0.80 unit 1" }
       ])
-      expect(formatScan(report)).not.toContain("demo room")
     }).pipe(Effect.scoped)
   )
 
-  it.effect("is not a unit that answers the block short, too long or not at all, and the scan goes on", () =>
+  it.effect("says nothing of a unit that answers the identification without a vendor or product, and goes on", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
-      const marker = demoRoomMarkerRegisters()
-      yield* rawDevice(network, "10.0.0.40", marker.slice(0, 4))
-      yield* rawDevice(network, "10.0.0.41", [...marker, ...marker])
+      yield* rawDevice(network, "10.0.0.40", [[DeviceIdObject.VendorName, "Acme"]])
+      yield* rawDevice(network, "10.0.0.41", [
+        [DeviceIdObject.VendorName, " "],
+        [DeviceIdObject.ProductCode, "X"]
+      ])
       yield* rawDevice(network, "10.0.0.42", "silent")
       yield* serve(network, "10.0.0.43", makeModbusRoomBank())
-      const report = yield* scanned(network, request("10.0.0.40-43"))
-      expect(foundUnits(report).map((unit) => [unit.host, unit.value, unit.demoRoom])).toEqual([
-        ["10.0.0.40", 7, undefined],
-        ["10.0.0.41", 7, undefined],
-        ["10.0.0.42", 7, undefined],
-        ["10.0.0.43", 16808, "Demo room Modbus"]
+      const report = yield* scanned(network, request("10.0.0.40-43", { profiles: yield* library }))
+      expect(
+        foundUnits(report).map((unit) => [unit.host, unit.identity?.productCode, unit.profile?.profile.id])
+      ).toEqual([
+        ["10.0.0.40", undefined, undefined],
+        ["10.0.0.41", undefined, undefined],
+        ["10.0.0.42", undefined, undefined],
+        ["10.0.0.43", "demo-room", "ot-gateway-demo-room"]
       ])
       expect(report.hosts.map((host) => host.timedOut)).toEqual([false, false, false, false])
     }).pipe(Effect.scoped)

@@ -8,6 +8,7 @@ import type { ModbusPoint } from "@ot-gateway/core"
 import { Cause, Effect, Exit } from "effect"
 import {
   decodeBitResponse,
+  decodeDeviceIdResponse,
   decodeReadResponse,
   decodeRequest,
   encodeRegisterResponse,
@@ -53,6 +54,7 @@ const check = (frame: Uint8Array): ReadonlyArray<string> => {
       decodeReadResponse(frame, { unitId: 1, functionCode: 4, quantity: 125 }),
       decodeBitResponse(frame, { unitId: 1, functionCode: 1, quantity: 8 }),
       decodeBitResponse(frame, { unitId: 1, functionCode: 2, quantity: 2000 }),
+      decodeDeviceIdResponse(frame, unitId),
       decodeRequest(frame)
     ]
     for (const decoder of decoders) {

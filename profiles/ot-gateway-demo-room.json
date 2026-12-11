@@ -1,0 +1,44 @@
+{
+  "format": "ot-gateway device profile",
+  "version": 1,
+  "id": "ot-gateway-demo-room",
+  "vendor": "ot-gateway",
+  "model": "Demo room Modbus",
+  "protocol": "modbus-tcp",
+  "identification": { "vendorName": "ot-gateway", "productCode": "demo-room" },
+  "source": {
+    "document": "Try Modbus with two machines (docs/try-modbus.md), the register map of ot-gateway simulate modbus",
+    "revision": "map version 1",
+    "url": "https://ot-gateway.vercel.app/docs/try-modbus"
+  },
+  "verified": true,
+  "notes": "The simulated room of ot-gateway simulate modbus (unit 1, TCP 502 or 1502): the same five points as the BACnet room of simulate bacnet. Every float32 is high word first. The setpoint takes writes from 5 to 35 °C once a config allows commands on it.",
+  "points": [
+    {
+      "name": "Room temperature",
+      "register": 0,
+      "table": "input",
+      "type": "float32",
+      "unit": "°C",
+      "publish": "aggregate"
+    },
+    {
+      "name": "Temperature setpoint",
+      "register": 0,
+      "table": "holding",
+      "type": "float32",
+      "unit": "°C",
+      "publish": "change"
+    },
+    { "name": "Heating", "register": 0, "table": "discrete", "type": "bool", "publish": "change" },
+    {
+      "name": "Heating power",
+      "register": 2,
+      "table": "input",
+      "type": "float32",
+      "unit": "kW",
+      "publish": "aggregate"
+    },
+    { "name": "Heating energy", "register": 4, "table": "input", "type": "float32", "unit": "kWh", "publish": "sample" }
+  ]
+}

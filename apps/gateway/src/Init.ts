@@ -43,6 +43,7 @@ import {
   scanModbus
 } from "./ModbusDiscover.ts"
 import { devicesFromPointsList, type PointsListDevice, PointsListIssue } from "./PointsList.ts"
+import { libraryProfiles } from "./Profile.ts"
 import { plural } from "./Words.ts"
 
 /**
@@ -440,8 +441,10 @@ const devicesFromModbusScan = Effect.fn("devicesFromModbusScan")(function* (sugg
   const ui = yield* CurrentUi
   let asked = 0
   const total = targets.success.length
+  // The library's profiles: a unit that says it is one of their models is drafted with its points.
+  const profiles = yield* libraryProfiles().pipe(Effect.orElseSucceed(() => []))
   const report = yield* scanModbus(
-    { range, targets: targets.success },
+    { range, targets: targets.success, profiles },
     { onDone: (done) => Effect.sync(() => (asked = done)) }
   ).pipe(
     spinning(
@@ -456,7 +459,7 @@ const devicesFromModbusScan = Effect.fn("devicesFromModbusScan")(function* (sugg
   yield* Console.error(foundUnits(report).length > 0 ? ui.done(heading.replace(/:$/, "")) : heading)
   if (details !== "") yield* Console.error(details)
   const units = foundUnits(report)
-  const readable = units.filter((unit) => unit.table !== undefined)
+  const readable = units.filter((unit) => unit.table !== undefined || unit.profile !== undefined)
   if (readable.length < units.length) {
     yield* Console.error(
       `  ${plural(units.length - readable.length, "unit")} left out, register 0 refused on both tables: draft them with ot-gateway discover modbus ${shellArgument(range)} --points-list modbus.csv and fill in their registers from the datasheet`
@@ -466,9 +469,9 @@ const devicesFromModbusScan = Effect.fn("devicesFromModbusScan")(function* (sugg
   const devices = yield* devicesFromPointsList(modbusDraftPointsList(readable)).pipe(
     Effect.catchTag("PointsListError", (error) => Console.error(`  ${error.message}`).pipe(Effect.as([])))
   )
-  if (readable.some((unit) => unit.demoRoom === undefined) && devices.length > 0) {
+  if (readable.some((unit) => unit.profile === undefined) && devices.length > 0) {
     yield* Console.error(
-      `${readable.some((unit) => unit.demoRoom !== undefined) ? "the demo room with its points, the others " : ""}each with one placeholder point (register 0): set the real registers from the datasheet on the status page later`
+      `${readable.some((unit) => unit.profile !== undefined) ? "the ones with a profile with their points, the others " : ""}each with one placeholder point (register 0): set the real registers from the datasheet on the status page later`
     )
   }
   return devices

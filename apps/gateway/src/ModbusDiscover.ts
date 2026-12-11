@@ -7,10 +7,11 @@
  * function or address, one input register (FC 04, register 0). Any answer, a refusal included (spec §7), shows a
  * Modbus device; exceptions 0A and 0B are a Modbus gateway saying that no device answers behind it on that unit id.
  * Without `--unit-ids`, a unit that answered on an address that is no Modbus gateway (no exception 0A or 0B) is
- * asked one more time, for input registers 1000-1008 (FC 04): the marker of the demo room `simulate modbus` runs
- * (ModbusDemoRoom.ts). The unit is kept whatever that read gets, and it is the last request to the address; a
- * refusal, a timeout or other values only mean it is not the demo room. Behind a gateway, or with unit ids named,
- * it is never sent: a serial bus would spend a timeout on each unit. Nothing is ever written.
+ * asked one more thing: what it is, with Read Device Identification (FC 43 / MEI 0x0E, spec §6.21). A vendor name
+ * and product code that a library profile names (Profile.ts, `profileFor`) make it a device whose points are known,
+ * as the demo room of `simulate modbus` is. The unit is kept whatever that request gets, and it is the last one to
+ * the address; a refusal or a timeout only means it says nothing. Behind a gateway, or with unit ids named, it is
+ * never sent: a serial bus would spend a timeout on each unit. Nothing is ever written.
  *
  * Rate-limited: every request (and the connection it opens) waits for a slot, at most `rate` a second across the
  * whole scan, with a pause between the requests to one address, so a scan does not flood a building network or a
@@ -18,13 +19,14 @@
  *
  * Each unit found becomes a row of a draft points list: the device named by its address and unit id, and one
  * placeholder point, the register it answered with, to replace with the datasheet's registers (`probe` helps).
- * The demo room becomes its five real rows instead, as `simulate modbus --points-list` writes them.
+ * A unit with a profile, recognized or named with `--profile`, becomes the profile's points instead.
  */
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import type { Network } from "@ot-gateway/core"
 import {
   endpointText,
   ExceptionCode,
+  DeviceIdObject,
   FunctionCode,
   makeModbusLink,
   type ModbusClient,
@@ -35,17 +37,12 @@ import * as Socket from "effect/socket/Socket"
 import { toCsv } from "./Csv.ts"
 import { pointsListNext, type PointsListOptions, type PointsListWritten, writeAtomically } from "./Discover.ts"
 import { isEde } from "./Ede.ts"
-import {
-  DEMO_ROOM_MARKER_ADDRESS,
-  DEMO_ROOM_MARKER_QUANTITY,
-  demoRoomName,
-  isDemoRoomMarker,
-  MODBUS_ROOM_COLUMNS,
-  modbusRoomRows
-} from "./ModbusDemoRoom.ts"
 import { shellArgument } from "./Output.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
 import { parseEndpoint } from "./Probe.ts"
+import { type Profile, profileFor } from "./Profile.ts"
+import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS } from "./PublishDefaults.ts"
+import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
 
 /** Why a Modbus scan did not run or found nothing: `code` for scripts, `hint` for what to do next. */
@@ -199,6 +196,12 @@ export interface ModbusScanRequest {
   readonly rate?: number | undefined
   /** The port asked where the range gives none (`--port`), to repeat in a command to run next. */
   readonly askedPort?: number | undefined
+  /** The library a unit's identification is matched against (`libraryProfiles`); none recognizes nothing. */
+  readonly profiles?: ReadonlyArray<Profile> | undefined
+  /** `--profile`: the register map of every unit found that the library does not recognize. */
+  readonly profile?: Profile | undefined
+  /** `--profile` as given (a library id or a file's path), to repeat in a command to run next. */
+  readonly profileName?: string | undefined
 }
 
 export interface ModbusScanOptions {
@@ -224,12 +227,23 @@ export interface FoundUnit {
   readonly value?: number
   /** The exception the device answered the holding register read with, when it refused it (spec §7). */
   readonly exceptionCode?: number
-  /** It answered the demo room's marker: its device name in the draft (`demoRoomName`). */
-  readonly demoRoom?: string
+  /** What it said it is to Read Device Identification, when it answered that. */
+  readonly identity?: DeviceIdentity
+  /** The register map its points come from: recognized by its identity, or named with `--profile`. */
+  readonly profile?: { readonly profile: Profile; readonly recognized: boolean }
+  /** Its device name in the draft: the profile's model, by address and unit id when the model is found twice. */
+  readonly name: string
 }
 
-/** A unit as the scan finds it, before the demo rooms among the units are named. */
-type ScannedUnit = Omit<FoundUnit, "demoRoom"> & { readonly recognized?: boolean }
+/** A device's own words for what it is (spec §6.21, basic objects). */
+export interface DeviceIdentity {
+  readonly vendorName: string
+  readonly productCode: string
+  readonly revision?: string
+}
+
+/** A unit as the scan finds it, before its profile and its name are known. */
+type ScannedUnit = Omit<FoundUnit, "profile" | "name">
 
 /** An address whose port answered: the units found, and whether it is a Modbus gateway (exceptions 0A, 0B). */
 export interface ScannedHost {
@@ -266,6 +280,8 @@ export interface ModbusScanReport {
   readonly hosts: ReadonlyArray<ScannedHost>
   /** Addresses whose port took the connection and answered something that is not Modbus TCP. */
   readonly notModbus: ReadonlyArray<NotModbus>
+  /** `--profile` as given, to repeat in a command to run next. */
+  readonly profileName?: string | undefined
 }
 
 type UnitAnswer =
@@ -275,7 +291,7 @@ type UnitAnswer =
   | { readonly _tag: "Closed" }
   | { readonly _tag: "NotModbus"; readonly message: string }
 
-/** An address as the scan finds it, before the demo rooms are named. */
+/** An address as the scan finds it, before its units are named and given profiles. */
 type FoundHost = Omit<ScannedHost, "units"> & { readonly units: ReadonlyArray<ScannedUnit> }
 
 type HostOutcome =
@@ -326,16 +342,21 @@ const askUnit = (client: ModbusClient, target: ScanTarget, unitId: number, slot:
   }) satisfies Effect.Effect<UnitAnswer>
 
 /**
- * Whether a unit that answered is the demo room: one read of its marker block. Any failure, a timeout included,
- * means it is not; the scan goes on as before.
+ * What a unit that answered says it is: one Read Device Identification request. Any failure, an exception or a
+ * timeout, and an answer without a vendor name and product code, mean it says nothing; the scan goes on as before.
  */
-const isDemoRoom = (client: ModbusClient, slot: Effect.Effect<void>) =>
+const identify = (client: ModbusClient, slot: Effect.Effect<void>) =>
   Effect.gen(function* () {
     yield* slot
-    const marker = yield* Effect.result(
-      client.readRegisters(FunctionCode.ReadInputRegisters, DEMO_ROOM_MARKER_ADDRESS, DEMO_ROOM_MARKER_QUANTITY)
-    )
-    return Result.isSuccess(marker) && isDemoRoomMarker(marker.success)
+    const answer = yield* Effect.result(client.readDeviceIdentification())
+    if (Result.isFailure(answer)) return undefined
+    const vendorName = answer.success.objects.get(DeviceIdObject.VendorName)?.trim()
+    const productCode = answer.success.objects.get(DeviceIdObject.ProductCode)?.trim()
+    if (vendorName === undefined || productCode === undefined || vendorName === "" || productCode === "")
+      return undefined
+    const revision = answer.success.objects.get(DeviceIdObject.MajorMinorRevision)?.trim()
+    const identity: DeviceIdentity = { vendorName, productCode, ...(revision ? { revision } : {}) }
+    return identity
   })
 
 /** The unit ids to ask next: the named ones in turn, or 1 then 255 and 0 until one answers. */
@@ -420,11 +441,12 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
     if (answer._tag === "Silent") progress.silent.push(unitId)
     if (answer._tag === "NoTarget") progress.gateway = true
     if (answer._tag === "Found") {
-      // Kept before the marker is asked, so an address that runs out of time during that read still has it.
+      // Kept before it is asked what it is, so an address that runs out of time during that request still has it.
       const index = progress.units.push(answer.unit) - 1
       // Only where it costs nothing found or still to ask: the scan's last request to a device that is no gateway.
-      if (auto && !progress.gateway && (yield* isDemoRoom(client, slot))) {
-        progress.units[index] = { ...answer.unit, recognized: true }
+      if (auto && !progress.gateway) {
+        const identity = yield* identify(client, slot)
+        if (identity !== undefined) progress.units[index] = { ...answer.unit, identity }
       }
       if (auto) break
     }
@@ -436,8 +458,8 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
 
 /**
  * The longest one address may take: each request's slot is the scan's to give, so only the connection and the
- * answers count, two requests per unit id at most, with the gap between them, and the demo room's marker once when
- * no unit ids were named.
+ * answers count, two requests per unit id at most, with the gap between them, and the identification once when no
+ * unit ids were named.
  */
 const hostDeadline = (request: ModbusScanRequest, options: ModbusScanOptions) => {
   const asks = unitOrder(request.unitIds).length * 2 + (request.unitIds === undefined ? 1 : 0)
@@ -487,28 +509,33 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
     },
     { concurrency: CONCURRENCY }
   )
-  // One demo room is named as simulate modbus --points-list names it; several, each by its address and unit id.
-  const rooms = outcomes.reduce(
-    (count, outcome) =>
-      count + (outcome._tag === "Host" ? outcome.host.units.filter((unit) => unit.recognized === true).length : 0),
-    0
+  // Each unit's register map: the library's for what it says it is, otherwise --profile's.
+  const profiled = (unit: ScannedUnit): FoundUnit["profile"] => {
+    const recognized = unit.identity === undefined ? undefined : profileFor(request.profiles ?? [], unit.identity)
+    if (recognized !== undefined) return { profile: recognized, recognized: true }
+    return request.profile === undefined || (unit.table === undefined && unit.exceptionCode === undefined)
+      ? undefined
+      : { profile: request.profile, recognized: false }
+  }
+  const withProfiles = outcomes.flatMap((outcome) =>
+    outcome._tag === "Host" ? outcome.host.units.map((unit) => ({ unit, profile: profiled(unit) })) : []
   )
+  // Counted by the name a unit gets, so two profiles with the same model text never share a name.
+  // A model found once is named by its model, as simulate modbus --points-list names the demo room; one found
+  // several times, each by its address and unit id.
+  const models = new Map<string, number>()
+  for (const { profile } of withProfiles) {
+    if (profile !== undefined) models.set(modelKey(profile.profile), (models.get(modelKey(profile.profile)) ?? 0) + 1)
+  }
+  const named = (unit: ScannedUnit): FoundUnit => {
+    const profile = profiled(unit)
+    if (profile === undefined) return { ...unit, name: deviceName(unit) }
+    const many = (models.get(modelKey(profile.profile)) ?? 0) > 1
+    const name = many ? `${profile.profile.model} ${deviceWhere(unit)} unit ${unit.unitId}` : profile.profile.model
+    return { ...unit, profile, name }
+  }
   const hosts: ReadonlyArray<ScannedHost> = outcomes.flatMap((outcome) =>
-    outcome._tag === "Host"
-      ? [
-          {
-            ...outcome.host,
-            units: outcome.host.units.map(({ recognized, ...unit }): FoundUnit =>
-              recognized === true
-                ? {
-                    ...unit,
-                    demoRoom: demoRoomName(rooms > 1 ? `${deviceWhere(unit)} unit ${unit.unitId}` : undefined)
-                  }
-                : unit
-            )
-          }
-        ]
-      : []
+    outcome._tag === "Host" ? [{ ...outcome.host, units: outcome.host.units.map(named) }] : []
   )
   const ports = new Set(request.targets.map((target) => target.port))
   const report: ModbusScanReport = {
@@ -519,7 +546,8 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
     rate,
     scanned: request.targets.length,
     hosts,
-    notModbus: outcomes.flatMap((outcome) => (outcome._tag === "NotModbus" ? [outcome.notModbus] : []))
+    notModbus: outcomes.flatMap((outcome) => (outcome._tag === "NotModbus" ? [outcome.notModbus] : [])),
+    ...(request.profileName === undefined ? {} : { profileName: request.profileName })
   }
   return report
 })
@@ -527,12 +555,16 @@ export const scanModbus = Effect.fn("scanModbus")(function* (
 /** Every unit found, address by address. */
 export const foundUnits = (report: ModbusScanReport) => report.hosts.flatMap((host) => host.units)
 
+/** What a found unit is named by: its profile's model, so two profiles with the same model text count as one. */
+const modelKey = (profile: Profile) => profile.model.trim().toLowerCase()
+
 /** Where a unit is, as its device name says it: its address, with the port when it is not 502. */
 const deviceWhere = (unit: Pick<FoundUnit, "host" | "port">) =>
   unit.port === MODBUS_PORT ? unit.host : endpointText(unit)
 
 /** A unit's device name in the draft: its address, with the port when it is not 502, and its unit id. */
-export const deviceName = (unit: FoundUnit) => `Modbus ${deviceWhere(unit)} unit ${unit.unitId}`
+export const deviceName = (unit: Pick<FoundUnit, "host" | "port" | "unitId">) =>
+  `Modbus ${deviceWhere(unit)} unit ${unit.unitId}`
 
 /** The placeholder point's name: the register it answered with, or a point still to name. */
 const pointName = (unit: FoundUnit) =>
@@ -542,14 +574,69 @@ const pointName = (unit: FoundUnit) =>
 export const modbusDraftColumns = ["device", "point", "host", "port", "unit_id", "register", "table", "type"] as const
 
 /**
- * A unit's rows by column: the demo room's five points, or one placeholder point; a unit that refused both reads has
- * no register yet, to fill in from its datasheet.
+ * The id each unit's device gets in a draft and in `--save <ids>`: its name as a slug, `-2`, `-3`… for a name found
+ * twice (two placeholders of one address on other ports), in the order the scan lists the units.
+ */
+export const draftIds = (units: ReadonlyArray<FoundUnit>): ReadonlyArray<string> => {
+  const taken = new Set<string>()
+  return units.map((unit) => {
+    const wanted = slugify(unit.name)
+    let id = wanted
+    for (let n = 2; taken.has(id); n++) id = `${wanted}-${n}`
+    taken.add(id)
+    return id
+  })
+}
+
+/** The columns of a unit with a profile: every column a profile point fills, and how often to read it. */
+export const profiledColumns = [
+  "device",
+  "point",
+  "unit",
+  "interval_s",
+  "publish",
+  "publish_s",
+  "host",
+  "port",
+  "unit_id",
+  "register",
+  "table",
+  "type",
+  "byte_order",
+  "scale",
+  "offset"
+] as const
+
+/** A profile's points as rows of the unit at `unit`, read every 10 s as discover drafts a device. */
+const profileRecords = (unit: FoundUnit, profile: Profile): ReadonlyArray<Readonly<Record<string, string>>> =>
+  profile.points.map((point) => ({
+    device: unit.name,
+    point: point.name,
+    unit: point.unit ?? "",
+    interval_s: String(DRAFT_POLL_INTERVAL_MS / 1000),
+    publish: point.publish ?? "",
+    publish_s:
+      point.publish === "aggregate" || point.publish === "sample" ? String(DRAFT_PUBLISH_INTERVAL_MS / 1000) : "",
+    host: unit.host,
+    port: String(unit.port),
+    unit_id: String(unit.unitId),
+    register: String(point.register),
+    table: point.table,
+    type: point.type,
+    byte_order: point.byteOrder ?? "",
+    scale: point.scale === undefined ? "" : String(point.scale),
+    offset: point.offset === undefined ? "" : String(point.offset)
+  }))
+
+/**
+ * A unit's rows by column: its profile's points, or one placeholder point; a unit that refused both reads has no
+ * register yet, to fill in from its datasheet.
  */
 const unitRecords = (unit: FoundUnit): ReadonlyArray<Readonly<Record<string, string>>> =>
-  unit.demoRoom === undefined
+  unit.profile === undefined
     ? [
         {
-          device: deviceName(unit),
+          device: unit.name,
           point: pointName(unit),
           host: unit.host,
           port: String(unit.port),
@@ -559,15 +646,13 @@ const unitRecords = (unit: FoundUnit): ReadonlyArray<Readonly<Record<string, str
           type: unit.table === undefined ? "" : "uint16"
         }
       ]
-    : modbusRoomRows(unit.demoRoom, unit.host, unit.port, unit.unitId).map((row) =>
-        Object.fromEntries(MODBUS_ROOM_COLUMNS.map((column, index) => [column, row[index] ?? ""]))
-      )
+    : profileRecords(unit, unit.profile.profile)
 
-/** The columns of the draft of `units`: the demo room's add its units and publishing. */
+/** The columns of the draft of `units`: a unit with a profile adds its units, publishing and number format. */
 export const modbusDraftColumnsOf = (units: ReadonlyArray<FoundUnit>): ReadonlyArray<string> =>
-  units.some((unit) => unit.demoRoom !== undefined) ? MODBUS_ROOM_COLUMNS : modbusDraftColumns
+  units.some((unit) => unit.profile !== undefined) ? profiledColumns : modbusDraftColumns
 
-/** The draft's rows, in `columns`: one per unit found, five for a demo room. */
+/** The draft's rows, in `columns`: one per unit found, its profile's points for a unit with one. */
 export const modbusDraftRows = (
   units: ReadonlyArray<FoundUnit>,
   columns: ReadonlyArray<string> = modbusDraftColumnsOf(units)
@@ -581,9 +666,18 @@ export const modbusDraftPointsList = (units: ReadonlyArray<FoundUnit>) => {
 
 /** How a unit answered, in a few words. */
 const answerText = (unit: FoundUnit) => {
-  if (unit.demoRoom !== undefined) {
-    return `the demo room of simulate modbus: ${unit.demoRoom}, ${plural(unitRecords(unit).length, "point")} drafted`
+  if (unit.profile !== undefined) {
+    const { profile, recognized } = unit.profile
+    return `${recognized ? "recognized as" : "--profile:"} ${profile.vendor} ${profile.model} (${profile.id}), ${plural(profile.points.length, "point")} drafted`
   }
+  if (unit.identity !== undefined) {
+    return `says it is ${unit.identity.vendorName} ${unit.identity.productCode}, which no library profile names; ${registerText(unit)}`
+  }
+  return registerText(unit)
+}
+
+/** What a unit answered register 0 with. */
+const registerText = (unit: FoundUnit) => {
   const refused = unit.exceptionCode === undefined ? "" : `holding register 0 refused (exception ${unit.exceptionCode})`
   if (unit.table === "holding") return `holding register 0 = ${unit.value}`
   if (unit.table === "input") return `${refused}, input register 0 = ${unit.value}`
@@ -607,9 +701,9 @@ export const unitIdsText = (ids: ReadonlyArray<number>) => {
   return parts.join(",")
 }
 
-/** The command that scans again with what was asked (range, port, unit ids, rate), plus `extra`. */
+/** The command that scans again with what was asked (range, port, unit ids, rate, profile), plus `extra`. */
 export const scanCommand = (
-  report: Pick<ModbusScanReport, "range" | "askedPort" | "unitIds" | "rate">,
+  report: Pick<ModbusScanReport, "range" | "askedPort" | "unitIds" | "rate" | "profileName">,
   extra: string,
   cli = "ot-gateway"
 ) =>
@@ -618,6 +712,7 @@ export const scanCommand = (
     report.askedPort === MODBUS_PORT ? "" : ` --port ${report.askedPort}`,
     report.unitIds === "auto" ? "" : ` --unit-ids ${unitIdsText(report.unitIds)}`,
     report.rate === DEFAULT_RATE ? "" : ` --rate ${report.rate}`,
+    report.profileName === undefined ? "" : ` --profile ${shellArgument(report.profileName)}`,
     extra
   ].join("")
 
@@ -645,9 +740,14 @@ const hostHint = (host: ScannedHost, report: ModbusScanReport) => {
     : `takes connections but no unit id of ${asked} answered in time: is it a Modbus device on this port?`
 }
 
-/** What to run after a scan without `--points-list`: write the list, or ask a gateway's unit ids. */
+/**
+ * What to run after a scan without `--points-list`: save the units whose registers a profile gives, as discover
+ * --save does for BACnet, write the others' list, or ask a gateway's unit ids.
+ */
 export const scanNext = (report: ModbusScanReport, options: Pick<PointsListOptions, "command"> = {}) => {
-  if (foundUnits(report).length > 0) return scanCommand(report, " --points-list modbus.csv", options.command)
+  const units = foundUnits(report)
+  if (units.some((unit) => unit.profile !== undefined)) return scanCommand(report, " --save all", options.command)
+  if (units.length > 0) return scanCommand(report, " --points-list modbus.csv", options.command)
   const answering = report.hosts.find((host) => host.gateway) ?? report.hosts.find((host) => !host.dropped)
   return report.unitIds === "auto" && answering !== undefined
     ? scanCommand(report, " --unit-ids 1-247", options.command)
@@ -672,17 +772,17 @@ export const formatScan = (report: ModbusScanReport, options: Pick<PointsListOpt
     lines.push(`  ${endpointText(each).padEnd(21)} answers, but not as Modbus TCP: ${each.message}`)
   }
   const next = scanNext(report, options)
-  const rooms = units.filter((unit) => unit.demoRoom !== undefined).length
-  if (rooms > 0) {
+  const known = units.filter((unit) => unit.profile !== undefined).length
+  if (known > 0) {
     lines.push(
       "",
-      `--points-list writes ${rooms === 1 ? "the demo room's" : "each demo room's"} points as they are, read-only, ready to import.`
+      `--save all saves ${known === 1 ? "the unit" : `the ${known} units`} with a profile into the config with ${known === 1 ? "its" : "their"} points, read-only, as discover --save does for BACnet; --points-list writes them as a list instead.`
     )
   }
-  if (units.length > rooms) {
+  if (units.length > known) {
     lines.push(
-      ...(rooms > 0 ? [] : [""]),
-      `--points-list writes each ${rooms > 0 ? "other " : ""}unit as a row with a placeholder point (register 0 as uint16), to replace with the datasheet's registers; ot-gateway probe <host> <register> shows how one reads.`
+      ...(known > 0 ? [] : [""]),
+      `${known > 0 ? "The others need" : "Each needs"} a register map: --profile <id> names a model of the library (ot-gateway profiles list), --profile <file.json> a site's own; without one, --points-list writes each as a row with a placeholder point (register 0 as uint16) to fill in from the datasheet, and ot-gateway probe <host> <register> shows how one reads.`
     )
   }
   if (next !== undefined) lines.push(`next: ${next}`)
@@ -692,6 +792,7 @@ export const formatScan = (report: ModbusScanReport, options: Pick<PointsListOpt
 /** What `discover modbus --json` prints: the scan, each unit with its draft row, and what to run next. */
 export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptions, "command"> = {}) => {
   const next = scanNext(report, options)
+  const ids = draftIds(foundUnits(report))
   return {
     ok: true as const,
     range: report.range,
@@ -699,7 +800,9 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
     unitIds: report.unitIds,
     rate: report.rate,
     scanned: report.scanned,
-    devices: foundUnits(report).map((unit) => ({
+    devices: foundUnits(report).map((unit, index) => ({
+      // What --save <ids> takes for this unit.
+      id: ids[index] ?? null,
       endpoint: endpointText(unit),
       host: unit.host,
       port: unit.port,
@@ -707,11 +810,14 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
       table: unit.table ?? null,
       value: unit.value ?? null,
       exceptionCode: unit.exceptionCode ?? null,
-      demoRoom: unit.demoRoom ?? null,
+      name: unit.name,
+      identity: unit.identity ?? null,
+      profile: unit.profile?.profile.id ?? null,
+      recognized: unit.profile?.recognized ?? false,
       // Every row of the unit's draft, keyed by column, as the import tool's rows take them. row is the one row of a
-      // placeholder, and null for a demo room, so a reader of row alone cannot import a room as one point.
+      // placeholder, and null for a unit with a profile, so a reader of row alone cannot import it as one point.
       rows: unitRecords(unit),
-      row: unit.demoRoom === undefined ? (unitRecords(unit)[0] ?? null) : null
+      row: unit.profile === undefined ? (unitRecords(unit)[0] ?? null) : null
     })),
     hosts: report.hosts.map((host) => ({
       endpoint: endpointText(host),
@@ -725,12 +831,12 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
     })),
     notModbus: report.notModbus.map((each) => ({ endpoint: endpointText(each), message: each.message })),
     next: next ?? null,
-    // Without a shell (the MCP server) there is no file to write: a demo room's rows go to import as they are. Any
+    // Without a shell (the MCP server) there is no file to write: discover_save saves a unit with a profile. Any
     // other unit's row is a placeholder to fill in from its datasheet, never to import as it is.
-    ...(foundUnits(report).some((unit) => unit.demoRoom !== undefined)
+    ...(foundUnits(report).some((unit) => unit.profile !== undefined)
       ? {
           nextTool:
-            "import with the rows of a device that has a demoRoom (rows, dryRun false) adds that room to the config without a points list file; any other device's row is a placeholder for its datasheet's registers"
+            "discover_save with protocol modbus and save all saves every device with a profile into the config, as for BACnet; any other device's row is a placeholder for its datasheet's registers, or give it a profile"
         }
       : {})
   }
@@ -790,7 +896,7 @@ export const scanToPointsList = Effect.fn("scanToPointsList")(function* (
   const rows = modbusDraftRows(units, columns)
   const next = pointsListNext(path, options)
   const unnamed = units.filter((unit) => unit.table === undefined).length
-  const placeholders = units.filter((unit) => unit.demoRoom === undefined).length
+  const placeholders = units.filter((unit) => unit.profile === undefined).length
   const fill =
     unnamed > 0
       ? `fill in the register, table and type of the ${plural(unnamed, "row")} without one, from the datasheet`

@@ -31,7 +31,12 @@ export const ProfilePoint = Schema.Struct({
   scale: Schema.optionalKey(Schema.Finite),
   offset: Schema.optionalKey(Schema.Finite),
   unit: Schema.optionalKey(Text),
-  description: Schema.optionalKey(Text)
+  description: Schema.optionalKey(Text),
+  /**
+   * How the point is best sent, as `discover` drafts a BACnet point's: a measurement as each minute's aggregate, a
+   * counter as its reading at the minute (sample), a state or a setpoint when it changes. Left out: the gateway's default.
+   */
+  publish: Schema.optionalKey(Schema.Literals(["aggregate", "sample", "change"]))
 })
 export type ProfilePoint = typeof ProfilePoint.Type
 
@@ -43,6 +48,13 @@ export const Profile = Schema.Struct({
   vendor: Text,
   model: Text,
   protocol: Schema.Literal("modbus-tcp"),
+  /**
+   * What the device answers to Read Device Identification (FC 43 / MEI 0x0E, spec §6.21), its vendor name and
+   * product code, so `discover modbus` recognizes it and saves it with these points. Only for a model whose
+   * registers are the same on every device; a site's own register map (a controller an integrator programmed) has
+   * none and is named with --profile.
+   */
+  identification: Schema.optionalKey(Schema.Struct({ vendorName: Text, productCode: Text })),
   /** The register map it was written from: title and revision, and where to get it. */
   source: Schema.Struct({ document: Text, revision: Schema.optionalKey(Text), url: Schema.optionalKey(Text) }),
   /** True only once its values were read from a real device and made sense. */
@@ -66,7 +78,8 @@ export const profileProblems = (profile: Profile): ReadonlyArray<string> => {
     const width = bits ? 1 : registerWidth(point.type)
     if (!bits && point.register + width - 1 > 65535) problems.push(`"${point.name}" runs past register 65535`)
     for (let register = point.register; register < point.register + width; register++) {
-      const key = `${bits ? point.table : "registers"}:${register}`
+      // Each table is an address space of its own (spec §4.3): holding 0 and input 0 are two registers.
+      const key = `${point.table}:${register}`
       const other = taken.get(key)
       if (other !== undefined) problems.push(`"${point.name}" overlaps "${other}" at ${point.table} ${register}`)
       taken.set(key, point.name)
@@ -89,11 +102,14 @@ export const describeProfileFormat = () =>
     '  protocol          "modbus-tcp"',
     "  source            { document, revision, url }: the register map it was written from",
     "  verified          true only once its values were read from a real device and made sense",
+    "  identification    { vendorName, productCode } as the device answers Read Device Identification (FC 43):",
+    "                    discover modbus recognizes it by them; none for a site's own register map",
     "  notes             how the device is reached and set up (a TCP gateway in front, the word order it uses)",
     "  points            [{ name, register (0-based), table (holding | input | coil | discrete), type,",
-    "                      byteOrder, scale, offset, unit, description }]",
+    "                      byteOrder, scale, offset, unit, description, publish (aggregate | sample | change) }]",
     "",
-    "A draft next to a points list is named by its path (profile: ./my-meter.json). Nothing in a profile is writable.",
+    "A draft next to a points list is named by its path (profile: ./my-meter.json), as is a site's own register map",
+    "(discover modbus --profile ./bms-controller.json). Nothing in a profile is writable.",
     "ot-gateway profiles schema --json prints the JSON Schema; profiles show eastron-sdm630 a complete one."
   ].join("\n")
 
@@ -102,6 +118,11 @@ export const describeProfile = (profile: Profile) => {
   const width = Math.max(...profile.points.map((point) => slugify(point.name).length)) + 2
   return [
     `${profile.id}: ${profile.vendor} ${profile.model}`,
+    ...(profile.identification === undefined
+      ? []
+      : [
+          `  recognized by discover modbus as ${profile.identification.vendorName} ${profile.identification.productCode}`
+        ]),
     `  from ${profile.source.document}${profile.source.revision === undefined ? "" : ` ${profile.source.revision}`}${profile.verified ? ", checked on a device" : ", not yet checked on a device"}`,
     ...(profile.notes === undefined ? [] : [`  ${profile.notes}`]),
     "",
@@ -166,3 +187,22 @@ export const resolveProfile = Effect.fn("resolveProfile")(function* (
     message: `no profile "${name}"${meant === undefined ? "" : `; did you mean ${meant}?`} (ot-gateway profiles list shows them, a path ending in .json reads a draft)`
   })
 })
+
+/** Two names alike, letter case and outer spaces aside. */
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/**
+ * The library profile a device's identification names: vendor name and product code alike, letter case and outer
+ * spaces aside. Only an exact match: a device that names another product gets none, never the nearest.
+ */
+export const profileFor = (
+  profiles: ReadonlyArray<Profile>,
+  identity: { readonly vendorName: string; readonly productCode: string }
+): Profile | undefined => {
+  return profiles.find(
+    (profile) =>
+      profile.identification !== undefined &&
+      sameName(profile.identification.vendorName, identity.vendorName) &&
+      sameName(profile.identification.productCode, identity.productCode)
+  )
+}

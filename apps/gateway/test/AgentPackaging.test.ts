@@ -87,22 +87,26 @@ describe("the agent packages", () => {
     for (const asked of ["/setup-demo modbus", "BACnet and Modbus", "add Modbus to the demo"]) {
       expect(description).toContain(asked)
     }
-    // Modbus: the machine's own networks only, the demo room by its marker, its rows into the import tool.
-    expect(skill).toContain("otg doctor network --json")
-    expect(skill).toContain("otg discover modbus <address/prefix> --json")
-    expect(skill).toContain("`demoRoom`")
-    expect(skill).toContain("`rows`")
+    // Modbus: the real path (a profile recognized), the machine's own networks only, saved by discover_save as BACnet is,
+    // and what it left out named.
+    expect(skill).toContain("`ot-gateway-demo-room`")
+    expect(skill).toContain("`protocol` `modbus`, `save` `all`")
+    expect(skill).toContain("`leftOut`")
+    expect(skill).toContain("`none-to-save`")
     const tools = mcpTools.map((tool) => tool.name)
-    for (const tool of ["import", "discover_save", "stop"]) {
+    for (const tool of ["discover_save", "stop"]) {
       expect(skill).toContain(`\`${tool}\``)
       expect(tools).toContain(tool)
     }
     // The record says which protocols the demo has, so adding one later leaves the others alone.
     expect(skill).toContain('"protocols"')
     expect(skill).toContain("ot-gateway-run.json")
-    expect(read(".claude/skills/setup/SKILL.md")).toContain("`demoRoom`")
+    // The guide: a Modbus device's points come from a profile, recognized or named, a site's own map never in the library.
+    expect(read(".claude/skills/setup/SKILL.md")).toContain("`leftOut`")
+    expect(read(".claude/skills/setup/SKILL.md")).toContain("--profile ./<name>.json")
+    expect(read(".claude/skills/setup/SKILL.md")).toContain("--save all")
     // The simulator's port without root, a pid only once it is the gateway, nothing stopped with nothing to add.
-    expect(skill).toContain("`--port 1502`")
+    expect(skill).toContain("`port` 1502")
     expect(skill).toContain("`ps` shows that process is `ot-gateway run` (never `pkill -f`")
     expect(skill).toContain("from 0.25.0, is BACnet")
     expect(skill).toContain("Nothing left")

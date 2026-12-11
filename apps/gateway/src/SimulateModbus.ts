@@ -11,8 +11,8 @@
  * - discrete input 0: Heating
  * - input registers 2-3: Heating power, kW
  * - input registers 4-5: Heating energy, kWh, a counter
- * - input registers 1000-1008: the marker `ot-gateway room ` in ASCII and the map's version, 1, so `discover modbus`
- *   recognizes the demo room and drafts these points (ModbusDemoRoom.ts)
+ * - Read Device Identification (FC 43 / MEI 0x0E): vendor `ot-gateway`, product code `demo-room`, which the library
+ *   profile `ot-gateway-demo-room` names, so `discover modbus` recognizes it as it would a real meter (ModbusDemoRoom.ts)
  *
  * A write that would leave the setpoint not a number, infinite or outside its range is refused with exception 03,
  * illegal data value, as a device refuses a value out of range (Modbus Application Protocol §7), and the old value
@@ -22,6 +22,7 @@ import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import { describeSocketServerError } from "@ot-gateway/core"
 import {
   decodeValue,
+  DeviceIdObject,
   ExceptionCode,
   FunctionCode,
   makeRegisterBank,
@@ -36,13 +37,7 @@ import type * as SocketServer from "effect/socket/SocketServer"
 import { isIP } from "node:net"
 import { hostname, networkInterfaces } from "node:os"
 import { MODBUS_PORT } from "./ModbusDiscover.ts"
-import {
-  DEMO_ROOM_MARKER,
-  DEMO_ROOM_MARKER_ADDRESS,
-  DEMO_ROOM_MARKER_QUANTITY,
-  demoRoomMarkerRegisters,
-  MODBUS_ROOM
-} from "./ModbusDemoRoom.ts"
+import { DEMO_ROOM_IDENTITY, DEMO_ROOM_PROFILE, MODBUS_ROOM } from "./ModbusDemoRoom.ts"
 import { lanInterfaces } from "./Networks.ts"
 import { shellArgument } from "./Output.ts"
 import { parseEndpoint } from "./Probe.ts"
@@ -73,12 +68,18 @@ export const SETPOINT_MAX = 35
 
 export { MODBUS_ROOM, MODBUS_ROOM_DEVICE, modbusRoomPointsList } from "./ModbusDemoRoom.ts"
 
-/** The room's register bank, at `START`, with the marker that identifies it. */
+/** The room's register bank, at `START`, with what it says it is to Read Device Identification. */
 export const makeModbusRoomBank = (): RegisterBank => {
-  const bank = makeRegisterBank()
+  const bank: RegisterBank = {
+    ...makeRegisterBank(),
+    identification: [
+      [DeviceIdObject.VendorName, DEMO_ROOM_IDENTITY.vendorName],
+      [DeviceIdObject.ProductCode, DEMO_ROOM_IDENTITY.productCode],
+      [DeviceIdObject.MajorMinorRevision, DEMO_ROOM_IDENTITY.revision]
+    ]
+  }
   showModbusRoom(bank, START, START_ENERGY_KWH)
   setPointValue(bank, MODBUS_ROOM.setpoint, START_SETPOINT)
-  demoRoomMarkerRegisters().forEach((value, index) => bank.input.set(DEMO_ROOM_MARKER_ADDRESS + index, value))
   return bank
 }
 
@@ -238,7 +239,7 @@ export const modbusStartBanner = (options: SimulateModbusOptions, place: BannerP
     `  discrete 0    Heating                on while the room is below the setpoint, switches every few minutes`,
     `  input 2-3     Heating power          kW, float32, ${HEATING_POWER_KW} while the heating runs`,
     `  input 4-5     Heating energy         kWh, float32, a meter's counter`,
-    `  input ${DEMO_ROOM_MARKER_ADDRESS}-${DEMO_ROOM_MARKER_ADDRESS + DEMO_ROOM_MARKER_QUANTITY - 1} "${DEMO_ROOM_MARKER.trim()}" in ASCII and the map's version: discover modbus names it the demo room`,
+    `  It identifies itself (FC 43) as ${DEMO_ROOM_IDENTITY.vendorName} ${DEMO_ROOM_IDENTITY.productCode}: discover modbus recognizes it by the library profile ${DEMO_ROOM_PROFILE}, as it would a meter of a known model`,
     ...(containerNetwork
       ? [
           "It runs in a container with a network of its own: another machine reaches its published port (docker run -p 502:502) at the address of the machine Docker runs on, not the container's."
@@ -251,7 +252,12 @@ export const modbusStartBanner = (options: SimulateModbusOptions, place: BannerP
       : "Find and read it from another machine on this network:",
     `  npx ot-gateway discover modbus ${at}${options.unitId === 1 ? "" : ` --unit-ids ${options.unitId}`}`,
     `  npx ot-gateway probe ${at} 0 --table input${unitFlag}     (the room temperature)`,
-    `Its points list, to import into a gateway's config (Modbus has no names on the wire):`,
+    // discover asks only unit 1 what it is (a unit id named is not asked), so another unit id names its profile.
+    `Into a gateway's config, as discover saves a BACnet device (in a folder ot-gateway init wrote):`,
+    options.unitId === 1
+      ? `  npx ot-gateway discover modbus ${at} --save all`
+      : `  npx ot-gateway discover modbus ${at} --unit-ids ${options.unitId} --profile ${DEMO_ROOM_PROFILE} --save all`,
+    `Or its points list, to import (Modbus has no names on the wire):`,
     `  npx ot-gateway simulate modbus --points-list ${at}${unitFlag} --output points.csv`,
     `Writes are printed here. Stop with Ctrl+C.`
   ]

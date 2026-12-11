@@ -1,12 +1,7 @@
 /**
  * The Modbus demo room of `simulate modbus` (SimulateModbus.ts) as data: its points, the points list rows that
- * import it, and the marker it identifies itself by, so `discover modbus` (ModbusDiscover.ts) can name it and draft
- * its real rows instead of a placeholder. Pure; no I/O.
- *
- * The marker: input registers 1000-1007 hold `DEMO_ROOM_MARKER`, 16 ASCII characters, two to a register with the
- * first in the high byte, and input register 1008 the register map's version, `DEMO_ROOM_MAP_VERSION`. A unit that
- * answers that block with anything else is not the demo room, or a version of it whose rows this release does not
- * know.
+ * import it, and what it says it is to Read Device Identification, which the library profile of the room names, so
+ * `discover modbus` (ModbusDiscover.ts) recognizes it as it would a real meter. Pure; no I/O.
  */
 import type { ModbusPoint } from "@ot-gateway/core"
 import { toCsv } from "./Csv.ts"
@@ -35,40 +30,15 @@ export const MODBUS_ROOM = {
  */
 export const MODBUS_ROOM_DEVICE = "Demo room Modbus"
 
-/** The first input register of the marker, well away from the points. */
-export const DEMO_ROOM_MARKER_ADDRESS = 1000
-
-/** What the marker spells: 16 ASCII characters, in 8 registers. */
-export const DEMO_ROOM_MARKER = "ot-gateway room "
-
-/** The register map's version, in the register after the marker; another version is not recognized. */
-export const DEMO_ROOM_MAP_VERSION = 1
-
-/** Registers one read of the marker block asks for: the marker and the version. */
-export const DEMO_ROOM_MARKER_QUANTITY = DEMO_ROOM_MARKER.length / 2 + 1
-
-/** The block's registers, as the device holds them from `DEMO_ROOM_MARKER_ADDRESS` on. */
-export const demoRoomMarkerRegisters = (): ReadonlyArray<number> => [
-  ...Array.from(
-    { length: DEMO_ROOM_MARKER.length / 2 },
-    (_, index) => DEMO_ROOM_MARKER.charCodeAt(index * 2) * 256 + DEMO_ROOM_MARKER.charCodeAt(index * 2 + 1)
-  ),
-  DEMO_ROOM_MAP_VERSION
-]
-
-/** Whether registers read from the marker block are the demo room's, of the map version this release knows. */
-export const isDemoRoomMarker = (registers: ReadonlyArray<number>): boolean => {
-  const expected = demoRoomMarkerRegisters()
-  return registers.length === expected.length && registers.every((value, index) => value === expected[index])
-}
-
 /**
- * A demo room's name in a draft: `MODBUS_ROOM_DEVICE` when it is the only one found, as `simulate modbus
- * --points-list` names it; with others, every one by `where` (its address and unit id), so ids never collide and do
- * not depend on the order the rooms were found in.
+ * What the room answers to Read Device Identification (FC 43 / MEI 0x0E): its vendor name and product code, which
+ * the library profile `ot-gateway-demo-room` names (profiles/ot-gateway-demo-room.json), so `discover modbus`
+ * recognizes it the way it recognizes any device whose model has a profile, and its revision, the register map's.
  */
-export const demoRoomName = (where: string | undefined) =>
-  where === undefined ? MODBUS_ROOM_DEVICE : `${MODBUS_ROOM_DEVICE} ${where}`
+export const DEMO_ROOM_IDENTITY = { vendorName: "ot-gateway", productCode: "demo-room", revision: "1" } as const
+
+/** The library profile of the room. */
+export const DEMO_ROOM_PROFILE = "ot-gateway-demo-room"
 
 /** The points list columns of the room's rows, in the schema's order. */
 export const MODBUS_ROOM_COLUMNS = [
