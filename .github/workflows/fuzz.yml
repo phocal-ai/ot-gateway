@@ -1,0 +1,88 @@
+name: Fuzz
+
+# The codec fuzzers' long run (RULES.md R4.2; tools/fuzz). Every test run replays the checked-in corpus
+# (packages/*/test/corpus) and a few seconds of fixed-seed mutations, so CI covers both on every pull request.
+# This workflow mutates the seeds and the corpus for FUZZ_SECONDS per protocol with a fresh seed:
+#
+# - every night, 20 minutes per protocol, on dev. A failure keeps the inputs that broke a decoder as an
+#   artifact of corpus files and writes them to the run's summary, and Triage picks the failed run up like a
+#   failed Soak. Fix the decoder, then check the inputs into the package's test/corpus, so every later pull
+#   request replays them.
+# - on a pull request that changes the fuzzing setup, 2 minutes per protocol, so a change that breaks the
+#   nightly run fails before it merges.
+# - by hand, for any duration.
+#
+# Public repo, so the minutes are free. Nothing here exports telemetry.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - .github/workflows/fuzz.yml
+      - tools/fuzz/**
+      - packages/*/test/chaos/Fuzz*
+      - packages/*/test/corpus/**
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "How long to fuzz each protocol, in seconds"
+        default: "1200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        protocol: [bacnet, modbus, mqtt]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fuzz
+        env:
+          FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '120' || inputs.seconds || '1200' }}
+          FUZZ_FINDINGS: ${{ runner.temp }}/findings
+          PROTOCOL: ${{ matrix.protocol }}
+        run: |
+          export FUZZ_SEED=$(( (GITHUB_RUN_ID + GITHUB_RUN_ATTEMPT) % 2147483647 ))
+          echo "$PROTOCOL: $FUZZ_SECONDS s, seed $FUZZ_SEED (FUZZ_SEED=$FUZZ_SEED replays it)" | tee -a "$GITHUB_STEP_SUMMARY"
+          pnpm --filter "@ot-gateway/$PROTOCOL" exec vitest run test/chaos/Fuzz
+      - name: Findings
+        if: failure()
+        env:
+          FINDINGS: ${{ runner.temp }}/findings
+        run: |
+          [ -d "$FINDINGS" ] || exit 0
+          {
+            echo "### Inputs that broke a decoder"
+            echo
+            echo "Each is a corpus file: fix the decoder, then add it to the package's \`test/corpus\`."
+            echo
+            for file in "$FINDINGS"/*.hex; do
+              echo "\`$(basename "$file")\`"
+              echo '```'
+              head -c 4000 "$file"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-findings-${{ matrix.protocol }}
+          path: ${{ runner.temp }}/findings
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,2 @@
+# Write Multiple Registers request: 0x000a 0x0102 from register 1 (§6.12).
+00 06 00 00 00 0b 11 10 00 01 00 02 04 00 0a 01 02

@@ -1,0 +1,2 @@
+# The largest remaining length, 268435455 bytes, with no body: to bound before allocating (§1.5.5, RULES.md R4.1).
+30 ff ff ff 7f

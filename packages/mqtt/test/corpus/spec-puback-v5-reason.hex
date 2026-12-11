@@ -1,0 +1,2 @@
+# PUBACK v5, packet id 7, reason 0x97 quota exceeded (MQTT 5.0 §3.4.2.1).
+40 03 00 07 97

@@ -1,0 +1,2 @@
+# Write Single Register request and echo: 0x0003 to register 1 (§6.6).
+00 05 00 00 00 06 11 06 00 01 00 03

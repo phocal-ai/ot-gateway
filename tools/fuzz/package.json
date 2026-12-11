@@ -1,0 +1,15 @@
+{
+  "name": "@ot-gateway/fuzz",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The codec fuzzers' shared parts: a seeded generator, the checked-in corpus, its replay on every test run and the long nightly run. Test-only, never shipped.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  }
+}

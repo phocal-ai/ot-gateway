@@ -1,0 +1,2 @@
+# CONNACK v5 with Receive Maximum 20 and Maximum QoS 1 (MQTT 5.0 §3.2.2.3).
+20 08 00 00 05 21 00 14 24 01

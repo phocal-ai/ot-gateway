@@ -3,6 +3,8 @@
  * and stay fast on hostile input.
  */
 import { describe, expect, it } from "@effect/vitest"
+import { fuzzFor, nightly, readCorpus, replayCorpus, type Target } from "@ot-gateway/fuzz"
+import { Result } from "effect"
 import {
   decodeApdu,
   decodeCovNotification,
@@ -158,6 +160,25 @@ const mutate = (random: () => number, input: Uint8Array): Uint8Array => {
   return Uint8Array.from(bytes)
 }
 
+/** One input through every decoder: each must return a Result and never throw. */
+const target: Target = {
+  check: (input) => {
+    const problems: Array<string> = []
+    for (const [name, decode] of decoders) {
+      try {
+        if (!Result.isResult(decode(input))) problems.push(`${name}: not a Result`)
+      } catch (error) {
+        problems.push(`${name}: threw ${String(error)}`)
+      }
+    }
+    return problems
+  },
+  seeds: [...frames, ...bodies],
+  mutate,
+  maxRandomLength: 64
+}
+const corpus = readCorpus(new URL("../corpus/", import.meta.url))
+
 /** The tag of the error an encoder refuses with, or "encoded". */
 const refused = (encode: () => unknown) => {
   const result = tryEncode(encode)
@@ -200,6 +221,22 @@ describe("chaos: codec fuzzing", { timeout: 30_000 }, () => {
     // One decode is microseconds; the bound catches runaway work, with room for a GC pause on a loaded runner.
     expect({ slowest: slowest < 1000, slowestWhat }).toMatchObject({ slowest: true })
   }, 60_000)
+
+  it("replays the corpus: spec examples and every input that once broke a decoder", () => {
+    expect(corpus.length).toBeGreaterThan(0)
+    expect(replayCorpus(target, corpus)).toEqual([])
+  })
+
+  // The nightly run (.github/workflows/fuzz.yml): FUZZ_SECONDS of mutations with a fresh seed.
+  it.skipIf(nightly.seconds <= 0)(
+    "survives the nightly run",
+    () => {
+      const report = fuzzFor(target, corpus, { ...nightly, label: "bacnet" })
+      console.log(`bacnet: ${report.inputs} inputs, seed ${report.seed}`)
+      expect(report.problems).toEqual([])
+    },
+    (nightly.seconds + 60) * 1000
+  )
 
   it("handles worst-case datagrams quickly: 64 KB of nesting, bits, strings", () => {
     const timings: Record<string, number> = {}

@@ -1,0 +1,2 @@
+# ReadProperty request body: analog-input 5, present-value (§15.5).
+0c 00 00 00 05 19 55

@@ -1,0 +1,2 @@
+# Exception response to Read Holding Registers: illegal data address (§7).
+00 04 00 00 00 03 11 83 02

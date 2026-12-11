@@ -1,0 +1,2 @@
+# Confirmed-Request APDU carrying ReadProperty (§20.1.2).
+00 02 01 0c 0c 00 00 00 05 19 55

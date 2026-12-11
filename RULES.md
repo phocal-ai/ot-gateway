@@ -33,7 +33,7 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 ## 4. Bytes from outside
 
 - **R4.1** Every length read off the wire is bounded before it is allocated, and bytes accumulate linearly.
-- **R4.2** Every decoder of outside bytes returns a result and never throws on any input. Its package's `test/chaos` fuzz test covers it.
+- **R4.2** Every decoder of outside bytes returns a result and never throws on any input. Its package's `test/chaos` fuzz test covers it, and an input that once broke it is kept in the package's `test/corpus`, which every test run replays (`tools/fuzz`).
 - **R4.3** A codec cites the spec section it implements and is tested against spec examples or captured traffic.
 - **R4.4** Answers and notifications are accepted only from the address a request went to, and forwarded traffic only from a configured BBMD.
 - **R4.5** A non-finite reading is a read failure, never a published value or a deadband reference.

@@ -21,6 +21,7 @@ The checkout is the commit that failed. `.routine/` holds what the workflow coll
    - A simulation failure prints its seed: `.github/scripts/routine-run.sh SIM_SEEDS=<seed> SIM_HOURS=<hours> pnpm --filter @ot-gateway/gateway sim`.
    - A failing test: `.github/scripts/routine-run.sh pnpm --filter @ot-gateway/<pkg> exec vitest run <file> -t '<test name>'`. Run it a few times if it looks timing-dependent.
    - A soak failure: read the artifacts; a short run is `.github/scripts/routine-run.sh SOAK_SPEED=60 scripts/soak.sh 5m` (no disk faults here).
+   - A fuzz failure (the `Fuzz` workflow) names its seed and, in the artifacts, each input that broke a decoder as a `.hex` corpus file. Copy the inputs into the package's `test/corpus/` and replay them: `.github/scripts/routine-run.sh pnpm --filter @ot-gateway/<pkg> exec vitest run test/chaos/Fuzz -t corpus`. A fix to the decoder keeps those files, so every later pull request replays them.
    - Interop and image failures usually need Docker or a registry, which you do not have; diagnose them from the log.
 3. Decide:
    - **A fix:** a flaky test with a clear cause, or a small bug with a clear cause. Make the smallest change that fixes the cause, not the symptom, with a test that would have caught it where that is possible (CLAUDE.md, "Before you finish a change"). A flake is fixed by removing the race or the timing assumption, never by retries, longer timeouts alone or skipping the test. Then `.github/scripts/routine-run.sh pnpm check` must pass. The result is `OUTCOME: fix`.
