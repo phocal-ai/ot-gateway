@@ -55,7 +55,8 @@
 
  Not modeled: a failed write of compose.yaml (the rename is atomic; a failed write in the rollback reports
  rollback-failed with the command to fix it), `compose up` itself failing (the same as a release that brings no
- values), a lock whose heartbeat stopped for another reason than a dead holder (a clock jump), the release lookup,
+ values), a lock whose heartbeat stopped for another reason than a dead holder (beats that cannot be written on a
+ full disk, logged as errors, or a clock that jumps where no boot id lets the monotonic clock decide), the release lookup,
  `--check`, and `OT_GATEWAY_TAG` (refused before anything changes).
 
  Bug plants one defect; each must break its rule (check.sh):

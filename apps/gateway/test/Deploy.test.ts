@@ -297,9 +297,9 @@ describe("lockAge", () => {
     beatAt: 50_000,
     startedAt: 0
   }
-  it("uses the monotonic clock under the same boot, and none across boots", () => {
+  it("uses the monotonic clock under the same boot, and the wall clock across boots or kernels", () => {
     expect(lockAge(record, { boot: "a", monotonic: 4_000, wall: 0 })).toBe(3_000)
-    expect(lockAge(record, { boot: "b", monotonic: 4_000, wall: 50_000 })).toBeUndefined()
+    expect(lockAge(record, { boot: "b", monotonic: 4_000, wall: 52_000 })).toBe(2_000)
   })
   it("uses the wall clock where either side has no boot id", () => {
     expect(lockAge({ ...record, boot: "" }, { boot: "a", monotonic: 0, wall: 53_000 })).toBe(3_000)
@@ -687,6 +687,13 @@ describe("upgrade", () => {
         Effect.flip
       )
       expect(refused).toMatchObject({ code: "upgrade-running" })
+      // A lock still being written (no hard links here) counts as live too.
+      writeFileSync(lockPath(directory), "")
+      const creating = yield* upgrade(directory, upgradeOptions(directory)).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(creating).toMatchObject({ code: "upgrade-running" })
       expect(docker.calls).toEqual([])
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
       expect(existsSync(lockPath(directory))).toBe(true)
