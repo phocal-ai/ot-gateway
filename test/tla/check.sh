@@ -29,6 +29,7 @@ outbox Outbox outbox-mutation-forget-stale DeliveredNotResent
 outbox Outbox outbox-mutation-delete-on-send NoLoss
 outbox Outbox outbox-mutation-overflow-in-flight OverflowSparesInFlight
 outbox Outbox outbox-mutation-end-needs-all deadlock
+invoke-id InvokeId invoke-id -
 '
 
 quick=false
