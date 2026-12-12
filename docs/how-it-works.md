@@ -69,3 +69,4 @@ Reading is all a gateway does unless you say otherwise. A point accepts commands
 - [Try it](../README.md#quick-start) in one minute, with no devices.
 - [Your first building](first-building.md): from your list of points to values on your broker.
 - [Set it up with any agent](agents.md): let an AI agent do it with the `ot-gateway` MCP server.
+- [How it is verified](verification.md): why it keeps running unattended, from model-checked designs to soaks on a Pi.

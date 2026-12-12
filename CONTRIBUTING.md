@@ -69,7 +69,7 @@ FUZZ_SECONDS=60 FUZZ_FINDINGS=/tmp/findings pnpm --filter @ot-gateway/bacnet exe
 
 ## TLA+ models
 
-`test/tla` holds TLA+ specifications of the parts where several actors, retries and restarts meet, starting with the outbox between "sent" and "marked sent". `test/tla/check.sh` model-checks each with TLC: the design must pass, and each planted bug must break the rule it names, so a model is known to catch what it claims to. CI runs them on every change to a model. A change to behaviour a model describes updates the model (RULES.md R9.7). [test/tla/README.md](test/tla/README.md) says how to run them.
+`test/tla` holds TLA+ specifications of the parts where several actors, retries and restarts meet, starting with the outbox between "sent" and "marked sent". `test/tla/check.sh` model-checks each with TLC: the design must pass, and each planted bug must break the rule it names, so a model is known to catch what it claims to. CI runs them on every change to a model. A change to behaviour a model describes updates the model (RULES.md R9.7). The code each model describes sits between `// tla:<model> begin` and `end` comments, and `test/tla/models.json` keeps a hash of it, so `pnpm rules` fails when that code changes until someone has read the model again: update it, or say in the pull request why it still holds, then `pnpm rules --write` (R9.8; `/tla drift` in Claude Code). [docs/verification.md](docs/verification.md) lists the models and their rules, and how they divide the work with the simulation, chaos tests and soak; [test/tla/README.md](test/tla/README.md) says how to run them.
 
 ## Simulation
 

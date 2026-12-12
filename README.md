@@ -391,7 +391,7 @@ What each release changed is in [CHANGELOG.md](CHANGELOG.md). After v1.0: a Bric
 
 ## Contributing
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [CLAUDE.md](CLAUDE.md) if you work with an AI coding assistant.
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [CLAUDE.md](CLAUDE.md) if you work with an AI coding assistant. [docs/verification.md](docs/verification.md) says how the gateway is checked: TLA+ models of the design, a simulation of the whole gateway under faults, chaos tests and soaks.
 
 ## License
 

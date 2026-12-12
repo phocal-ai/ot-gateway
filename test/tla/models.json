@@ -1,0 +1,49 @@
+{
+  "$comment": "Each TLA+ model, the code it describes and its rules (RULES.md R9.7, R9.8). The code sits between // tla:<model> begin and end comments; sourcesHash is a SHA-256 over those lines, which pnpm rules checks and pnpm rules --write rewrites once the model has been read again. docs/verification.md's tables are made from this file.",
+  "models": [
+    {
+      "name": "outbox",
+      "folder": "test/tla/outbox",
+      "spec": "Outbox.tla",
+      "guarantee": "Every QoS 1 value the gateway accepted reaches the broker or is dropped and counted, through broker outages, lost answers, failed deletes, overflow, unreadable rows and restarts.",
+      "sources": [
+        {
+          "file": "packages/buffer/src/BufferedPublisher.ts",
+          "sourcesHash": "c9e980205fa9d995621a1eab847437a3938f497e274f51391783b533fc5f01ca"
+        },
+        {
+          "file": "packages/buffer/src/Outbox.ts",
+          "sourcesHash": "5a778998949922201d279cb1eda288d34fe09f2327070689511c427cbb20039b"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "NoLoss",
+          "rule": "Every QoS 1 value appended is in the outbox, at the broker, or dropped and counted.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "packages/buffer/test/BufferedPublisher.test.ts"]
+        },
+        {
+          "name": "NoSkip",
+          "rule": "A QoS 1 row below the drainer's floor, which it never reads again, is at the broker or dropped and counted.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "packages/buffer/test/chaos/buffer.chaos.test.ts"]
+        },
+        {
+          "name": "DeliveredNotResent",
+          "rule": "A row the broker answered is not sent again while the drainer keeps its memory, also when its delete failed.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "packages/buffer/test/chaos/buffer.chaos.test.ts"]
+        },
+        {
+          "name": "OverflowSparesInFlight",
+          "rule": "Overflow past maxRows never drops a row of the batch being delivered.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: the overflow test drops rows while no batch is out."
+        },
+        {
+          "name": "NoDeadlock",
+          "rule": "The drainer always has a next step until every row has left the outbox.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "scripts/soak.sh"]
+        }
+      ]
+    }
+  ]
+}
