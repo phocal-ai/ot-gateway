@@ -533,7 +533,13 @@ const makeCovSubscriptions = (deps: {
 
   /** The readings a notification carries, or why it does not count. */
   /** `now` is monotonic, for the subscription's bookkeeping; `timestamp` is wall time, for the readings. */
-  const readingsOf = (notification: CovNotification, from: DeviceAddress, now: number, timestamp: number) => {
+  const readingsOf = (
+    notification: CovNotification,
+    from: DeviceAddress,
+    now: number,
+    timestamp: number,
+    receivedAt: bigint
+  ) => {
     const location = deps.location()
     if (location === undefined || !sameAddress(from, location)) return "from another address"
     const initiating = notification.initiatingDevice
@@ -554,7 +560,7 @@ const makeCovSubscriptions = (deps: {
         entry.heardAt = undefined
         return `unusable value (${value.failure})`
       }
-      readings.push({ pointId: point.point.id, value: value.success, timestamp })
+      readings.push({ pointId: point.point.id, value: value.success, timestamp, receivedAt })
     }
     entry.heardAt = now
     return readings
@@ -565,9 +571,15 @@ const makeCovSubscriptions = (deps: {
     (output) =>
       Effect.gen(function* () {
         const processId = yield* client.newProcessId
-        const arrived = yield* Queue.sliding<{ notification: CovNotification; from: DeviceAddress }>(BACKLOG)
+        const arrived = yield* Queue.sliding<{
+          notification: CovNotification
+          from: DeviceAddress
+          receivedAt: bigint
+        }>(BACKLOG)
+        // Stamped as it arrives: it may wait here and for the pipeline, which orders it against polls by this.
+        const clock = yield* Clock.Clock
         yield* client.onCovNotification(processId, (notification, from) => {
-          Queue.offerUnsafe(arrived, { notification, from })
+          Queue.offerUnsafe(arrived, { notification, from, receivedAt: clock.monotonicTimeNanosUnsafe() })
         })
         yield* Effect.addFinalizer(() => stop(processId))
         // A notification about another device is most likely a wrong `deviceInstance` in the config: said once.
@@ -579,8 +591,14 @@ const makeCovSubscriptions = (deps: {
         )
         return yield* Effect.forever(
           Effect.gen(function* () {
-            const { notification, from } = yield* Queue.take(arrived)
-            const outcome = readingsOf(notification, from, yield* monotonicMillis, yield* Clock.currentTimeMillis)
+            const { notification, from, receivedAt } = yield* Queue.take(arrived)
+            const outcome = readingsOf(
+              notification,
+              from,
+              yield* monotonicMillis,
+              yield* Clock.currentTimeMillis,
+              receivedAt
+            )
             if (outcome === OTHER_DEVICE && !warnedAboutDevice) {
               warnedAboutDevice = true
               return yield* Effect.logWarning(

@@ -19,6 +19,12 @@ export interface Reading {
   readonly value: PointValue
   /** Milliseconds since the epoch. */
   readonly timestamp: number
+  /**
+   * For a value the device pushed: when it reached the gateway, on the monotonic clock (`Clock.monotonicTimeNanos`).
+   * It may wait before the pipeline handles it, so the pipeline orders it against polled values by this, not by
+   * when it is handled. Without it, when it is handled.
+   */
+  readonly receivedAt?: bigint
 }
 
 export interface Driver {

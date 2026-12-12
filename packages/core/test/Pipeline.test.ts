@@ -509,6 +509,55 @@ describe("runDevice with pushed values", () => {
     })
   )
 
+  it.effect("keeps a polled value when a push handled during its cycle had arrived before the cycle began", () =>
+    Effect.gen(function* () {
+      const { messages, layer } = yield* makeMemoryPublisher
+      const pushes = yield* Queue.unbounded<Reading>()
+      // Each read takes 500 ms. The push arrived at 900 ms but waited (in the driver's queue, or for the permit)
+      // until 1200 ms, while the second cycle, begun at 1000 ms, was reading 30.0: the polled value is the newer one.
+      const slow = scriptedDriver([200, 300], "late-push")
+      const driver: Driver = {
+        ...slow,
+        readAll: Effect.andThen(Effect.sleep("500 millis"), slow.readAll),
+        changes: Stream.fromQueue(pushes)
+      }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1200 millis")
+      yield* Queue.offer(pushes, { pointId: point.id, value: 250, timestamp: 900, receivedAt: 900_000_000n })
+      yield* TestClock.adjust("400 millis")
+      yield* Fiber.interrupt(fiber)
+
+      expect(messages.slice(1).map((m) => JSON.parse(m.payload).value)).toEqual([20, 25, 30])
+    })
+  )
+
+  it.effect("drops a push handled after a poll whose cycle began after the push arrived", () =>
+    Effect.gen(function* () {
+      const { messages, layer } = yield* makeMemoryPublisher
+      const pushes = yield* Queue.unbounded<Reading>()
+      // The push arrived at 900 ms and is handled only at 1600 ms, after the cycle begun at 1000 ms published 30.0.
+      const slow = scriptedDriver([200, 300], "stale-push")
+      const driver: Driver = {
+        ...slow,
+        readAll: Effect.andThen(Effect.sleep("500 millis"), slow.readAll),
+        changes: Stream.fromQueue(pushes)
+      }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1600 millis")
+      yield* Queue.offer(pushes, { pointId: point.id, value: 250, timestamp: 900, receivedAt: 900_000_000n })
+      yield* TestClock.adjust("200 millis")
+      yield* Fiber.interrupt(fiber)
+
+      expect(messages.slice(1).map((m) => JSON.parse(m.payload).value)).toEqual([20, 30])
+    })
+  )
+
   it.effect("orders readings by when they were handled, not by their timestamps, which can step back", () =>
     Effect.gen(function* () {
       const { messages, layer } = yield* makeMemoryPublisher

@@ -316,14 +316,18 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     )
   )
 
-  // tla:cov begin (Deliver and CycleEnd: a polled value is dropped when a push was handled after polledSince)
+  // tla:cov begin (Handle and CycleEnd: pushed and polled values ordered by when each was known)
   /**
-   * When each point's last pushed value was handled, on the monotonic clock.
-   * A polled value from a cycle that started before then is older than what
-   * is out already, and is dropped. The readings' own timestamps are wall
-   * time, which can step back, so they are never compared.
+   * When each point's newest pushed value reached the gateway (`receivedAt`, or when it was handled), on the
+   * monotonic clock. A polled value from a cycle that started before then is older than what is out already, and is
+   * dropped. The readings' own timestamps are wall time, which can step back, so they are never compared.
    */
   const pushedAt = new Map<string, bigint>()
+  /**
+   * When each point's last polled value was read from: the start of its cycle (polledSince). A pushed value that
+   * reached the gateway before then, but was handled only after the poll, is older than it, and is dropped.
+   */
+  const polledAt = new Map<string, bigint>()
   // tla:cov end
 
   /**
@@ -357,9 +361,15 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const decideReading = Effect.fnUntraced(function* (reading: Reading, polledSince?: bigint) {
     const point = points.get(reading.pointId)
     if (point === undefined) return nothing
-    // tla:cov begin (Deliver sets pushedDuring, CycleEnd drops the polled value)
-    if (polledSince === undefined) pushedAt.set(point.id, yield* Clock.monotonicTimeNanos)
-    else if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
+    // tla:cov begin (Handle drops a push older than a poll and marks the cycle's poll older; CycleEnd drops it)
+    if (polledSince === undefined) {
+      const arrived = reading.receivedAt ?? (yield* Clock.monotonicTimeNanos)
+      if ((polledAt.get(point.id) ?? -1n) > arrived) return nothing
+      if (arrived > (pushedAt.get(point.id) ?? -1n)) pushedAt.set(point.id, arrived)
+    } else {
+      if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
+      polledAt.set(point.id, polledSince)
+    }
     // tla:cov end
     const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
     // NaN or ±Infinity (a float register holding NaN, or scaling that overflows) is not a reading:

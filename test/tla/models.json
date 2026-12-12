@@ -173,11 +173,11 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Driver.ts",
-          "sourcesHash": "6066293c4d1ba3f0254d03e51872a42dfbdc925f3e620875833c815189864596"
+          "sourcesHash": "f4b7c578516d8b251cd88fc19b84304d1c125f8538df00c734ebc67d1b1d15ec"
         },
         {
           "file": "packages/core/src/Pipeline.ts",
-          "sourcesHash": "b246faba6507e9509bdd75c98287860e511f11ee7df6b94aea532cde5cd1e308"
+          "sourcesHash": "c2430141be46b6c85c5daf26ed9cddc11f251812b85b4b646f3c33db3a61aea5"
         }
       ],
       "invariants": [
@@ -203,8 +203,13 @@
         },
         {
           "name": "NewestWins",
-          "rule": "A polled value is never published after a pushed value newer than it.",
+          "rule": "A value known to be older is never published after a newer one: a polled value after a push that arrived after its cycle began, or a push after a poll whose cycle began after the push arrived.",
           "checkedInCode": ["packages/core/test/Pipeline.test.ts"]
+        },
+        {
+          "name": "PolledKept",
+          "rule": "A polled value is dropped only for a push that arrived after its cycle began, not for one that only waited to be handled.",
+          "checkedInCode": ["packages/core/test/Pipeline.test.ts", "packages/bacnet/test/Cov.test.ts"]
         },
         {
           "name": "StopClears",

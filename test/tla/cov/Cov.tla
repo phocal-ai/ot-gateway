@@ -17,8 +17,11 @@
    same point was handled after polledSince. A cycle that times out marks the device lost: the next cycle reads
    every object, no round starts meanwhile, and the cycle that reaches it again calls resync. Any other failure (a
    socket error, a busy device, every point refused) fails the cycle and changes nothing else;
- - the notification stream takes notifications: one from the address the device is found at, for this device,
-   counts (heardAt) and is published as it is; any other is ignored;
+ - the notification stream takes notifications, stamped as they arrive (receivedAt): one from the address the device
+   is found at, for this device, counts (heardAt); any other is ignored. One that counts waits (in the driver's
+   queue, the stream's buffer, or for the pipeline's permit) until the pipeline handles it: published, unless a poll
+   begun after it arrived was published meanwhile (polledAt), and marking a cycle in progress that began before it
+   arrived, whose polled value is then dropped (pushedAt);
  - the device: its subscription table, each entry with the lifetime left, a present value per object that changes
    (each change notifies, as does each subscription it accepts), and its faults: it goes away and comes back,
    restarts (an empty table), or moves to another address (its table stays: an entry names the subscriber).
@@ -27,9 +30,10 @@
  finalizer, is interrupted first, then stop forgets every subscription and cancels them (each cancel may be lost).
 
  Time is in ticks of a quarter lifetime (75 s at the default 300 s), so every timer is a small count of ticks that
- goes down at each tick. Assumptions: a request, a polling cycle and a notification's flight each end within a
- tick (Tick waits for them; a notification still in flight at a tick is lost), and a restart drops what the device
- had in flight.
+ goes down at each tick. Assumptions: a request, a polling cycle, a notification's flight and its wait to be handled
+ each end within a tick (Tick waits for them; a notification still in flight at a tick is lost), and a restart
+ drops what the device had in flight. MaxQueued bounds how many wait to be handled at once (a notification that
+ would exceed it stays on the way), to keep the state space small.
 
  The rules (invariants). WouldSkip(o) is what toPoll decides: the device is not lost and the object counts as live.
 
@@ -40,11 +44,10 @@
  - RefusedIsPolled: an object the device refused is never skipped.
  - MovedNotLive: an object subscribed at a new address does not count as live until a notification arrives after
    that subscription.
- - NewestWins: a polled value is never published after a pushed value newer than it. A notification is handled
-   when it is delivered here; in the code it may wait in the driver's queue or for the pipeline's permit, and is
-   then stamped (pushedAt) when it is handled. One that arrived before a cycle's polledSince but is handled after it
-   makes the cycle drop its own, newer value: the point shows the older pushed value until the next notification,
-   as after a lost one. That costs freshness, never order, so the model leaves it out.
+ - NewestWins: a value known to be older is never published after a newer one: a polled value after a push that
+   arrived after its cycle began, or a pushed value after a poll whose cycle began after the push arrived.
+ - PolledKept: a polled value is dropped only for a push that arrived after its cycle began, so a push that only
+   waited to be handled does not leave the point at its older value.
  - StopClears: after stop nothing is subscribed on the gateway side, so every point is polled.
  - BacksOff: an object is not asked again before its wait (renewal, retry or refusal) ends, unless the device was
    found at another address since it was last asked where it is found.
@@ -64,6 +67,8 @@
  - "refused-keeps-sub"     a refusal leaves subscribedAt set                                   RefusedIsPolled
  - "accept-keeps-heard"    a subscription accepted at a new address keeps heardAt              MovedNotLive
  - "no-pushed-check"       the pipeline publishes a polled value whatever was pushed meanwhile NewestWins
+ - "no-push-drop"          a push older than a published poll is published all the same       NewestWins
+ - "stamp-on-handle"       pushes are ordered by when they are handled, not when they arrived  PolledKept
  - "stop-before-interrupt" stop runs while an attempt is still out, and its answer lands after StopClears
  - "silent-keeps-sub"      an attempt at a new address that got no answer keeps subscribedAt   BacksOff
 *)
@@ -79,6 +84,7 @@ CONSTANTS
     RetryMax,
     RefusedRetry,  \* wait after a refusal (refusedRetryMs)
     MaxVal,        \* the device's values are 0..MaxVal, each change one up
+    MaxQueued,     \* notifications waiting to be handled at once; one more stays on the way meanwhile
     Bug            \* "none", or the defect to plant
 
 ASSUME Renew < Lifetime /\ RetryBase <= RetryMax /\ None \notin Addrs
@@ -94,6 +100,7 @@ SilentCap == 2
 NoAttempt == [kind |-> "none", at |-> None, moved |-> FALSE]
 Attempts == [kind : {"accepted", "refused", "silent"}, at : Addrs, moved : BOOLEAN] \cup {NoAttempt}
 Notifications == [obj : Objects, val : 0..MaxVal, from : Addrs]
+Queued == [obj : Objects, val : 0..MaxVal, after : BOOLEAN, older : BOOLEAN]
 
 VARIABLES
     \* The gateway's state per object (CovObject), and the stream's end.
@@ -113,7 +120,9 @@ VARIABLES
     polled,     \* the objects this cycle reads
     probe,      \* this cycle reads only to ask the device: its value is not a reading
     readVal,    \* the values the cycle read
-    pushedDuring, \* a pushed value for the object was handled after the cycle's polledSince (pushedAt >= polledSince)
+    pushedDuring, \* a pushed value that arrived after the cycle's polledSince was handled (pushedAt >= polledSince)
+    queued,     \* notifications that arrived and wait to be handled: value, whether they arrived after the cycle in
+                \* progress began, whether a poll begun after they arrived was published since (they are older)
     \* The device.
     devUp,      \* it answers
     devAddr,    \* where it is
@@ -122,6 +131,9 @@ VARIABLES
     inFlight,   \* notifications on the way
     \* History, for the rules.
     pubPush,    \* per object, the newest value published from a push
+    pubPoll,    \* per object, the newest value published from a poll
+    afterHandled, \* per object, a push that arrived after the cycle in progress began was handled
+    droppedNewer, \* a polled value was dropped though no push that arrived after its cycle began was handled
     regressed,  \* a polled value was published after a newer pushed one
     blindAge,   \* per object, ticks since the device stopped holding a subscription it notifies from
     blindSeen,  \* per object, the gateway found the device again since then
@@ -131,9 +143,9 @@ VARIABLES
 
 gw == <<subAt, heard, wait, silent, refused, pending, stopped>>
 rnd == <<roundAt, roundLeft>>
-poll == <<location, lost, phase, polled, probe, readVal, pushedDuring>>
+poll == <<location, lost, phase, polled, probe, readVal, pushedDuring, queued>>
 dev == <<devUp, devAddr, devTable, devVal, inFlight>>
-ghost == <<pubPush, regressed, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
+ghost == <<pubPush, pubPoll, afterHandled, droppedNewer, regressed, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
 vars == <<gw, rnd, poll, dev, ghost>>
 
 \* The object is pushing (live): subscribed where the device is found, and heard from within the lifetime.
@@ -167,12 +179,16 @@ TypeOK ==
     /\ probe \in BOOLEAN
     /\ readVal \in [Objects -> 0..MaxVal]
     /\ pushedDuring \in [Objects -> BOOLEAN]
+    /\ queued \subseteq Queued
     /\ devUp \in BOOLEAN
     /\ devAddr \in Addrs
     /\ devTable \in [Objects -> 0..Lifetime]
     /\ devVal \in [Objects -> 0..MaxVal]
     /\ inFlight \subseteq Notifications
     /\ pubPush \in [Objects -> 0..MaxVal]
+    /\ pubPoll \in [Objects -> 0..MaxVal]
+    /\ afterHandled \in [Objects -> BOOLEAN]
+    /\ droppedNewer \in BOOLEAN
     /\ regressed \in BOOLEAN
     /\ blindAge \in [Objects -> 0..Lifetime]
     /\ blindSeen \in [Objects -> BOOLEAN]
@@ -197,12 +213,16 @@ Init ==
     /\ probe = FALSE
     /\ readVal = [o \in Objects |-> 0]
     /\ pushedDuring = [o \in Objects |-> FALSE]
+    /\ queued = {}
     /\ devUp = TRUE
     /\ devAddr \in Addrs
     /\ devTable = [o \in Objects |-> 0]
     /\ devVal = [o \in Objects |-> 0]
     /\ inFlight = {}
     /\ pubPush = [o \in Objects |-> 0]
+    /\ pubPoll = [o \in Objects |-> 0]
+    /\ afterHandled = [o \in Objects |-> FALSE]
+    /\ droppedNewer = FALSE
     /\ regressed = FALSE
     /\ blindAge = [o \in Objects |-> 0]
     /\ blindSeen = [o \in Objects |-> FALSE]
@@ -261,7 +281,7 @@ AttemptSend(o) ==
                 /\ movedSinceAttempt' = IF roundAt = location THEN [movedSinceAttempt EXCEPT ![o] = FALSE]
                                         ELSE movedSinceAttempt
     /\ UNCHANGED <<subAt, heard, wait, silent, refused, stopped, roundAt, poll, devUp, devAddr, devVal,
-                   pubPush, regressed, heardSinceSub>>
+                   pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub>>
 
 \* The gateway takes the outcome and schedules the next attempt by it.
 AttemptAnswer(o) ==
@@ -290,22 +310,43 @@ AttemptAnswer(o) ==
                 /\ wait' = [wait EXCEPT ![o] = Min(RetryMax, RetryBase * 2 ^ (s - 1))]
                 /\ UNCHANGED <<heard, refused, heardSinceSub>>
     /\ pending' = [pending EXCEPT ![o] = NoAttempt]
-    /\ UNCHANGED <<stopped, rnd, poll, dev, pubPush, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
+    /\ UNCHANGED <<stopped, rnd, poll, dev, pubPush, pubPoll, afterHandled, droppedNewer, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
 
 ---------------------------------------------------------------------------------------------------------------
 \* The notification stream (readingsOf) and the pipeline's push side (decideReading without polledSince).
 
+\* A notification arrives and is stamped (receivedAt). One that counts is heard now and waits to be handled: in the
+\* driver's queue, the stream's buffer, or for the pipeline's permit.
 Deliver(n) ==
     /\ n \in inFlight
     /\ inFlight' = inFlight \ {n}
     /\ IF stopped \/ location = None \/ n.from # location
-       THEN UNCHANGED <<heard, pushedDuring, pubPush, heardSinceSub>>
+       THEN UNCHANGED <<heard, heardSinceSub, queued>>
        ELSE /\ heard' = [heard EXCEPT ![n.obj] = 0]
             /\ heardSinceSub' = [heardSinceSub EXCEPT ![n.obj] = TRUE]
-            /\ pubPush' = [pubPush EXCEPT ![n.obj] = Max(@, n.val)]
-            /\ pushedDuring' = IF phase # "idle" THEN [pushedDuring EXCEPT ![n.obj] = TRUE] ELSE pushedDuring
+            /\ Cardinality(queued) < MaxQueued
+            /\ queued' = queued \cup {[obj |-> n.obj, val |-> n.val, after |-> phase # "idle", older |-> FALSE]}
     /\ UNCHANGED <<subAt, wait, silent, refused, pending, stopped, rnd, location, lost, phase, polled, probe, readVal,
-                   devUp, devAddr, devTable, devVal, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
+                   pushedDuring, devUp, devAddr, devTable, devVal, pubPush, pubPoll, afterHandled, droppedNewer,
+                   regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
+
+\* The pipeline handles a pushed value: dropped when a poll begun after it arrived was published since (polledAt), else
+\* published, and a cycle in progress drops its polled value if the push arrived after the cycle began (pushedAt).
+\* Planted: "stamp-on-handle" orders by when it is handled, as before receivedAt; "no-push-drop" never drops it.
+Handle(q) ==
+    /\ q \in queued
+    /\ queued' = queued \ {q}
+    /\ LET drop == q.older /\ Bug \notin {"stamp-on-handle", "no-push-drop"}
+           marks == phase # "idle" /\ (q.after \/ Bug = "stamp-on-handle")
+       IN IF drop
+          THEN UNCHANGED <<pushedDuring, pubPush, afterHandled, regressed>>
+          ELSE /\ pubPush' = [pubPush EXCEPT ![q.obj] = Max(@, q.val)]
+               /\ pushedDuring' = IF marks THEN [pushedDuring EXCEPT ![q.obj] = TRUE] ELSE pushedDuring
+               /\ afterHandled' = IF phase # "idle" /\ q.after THEN [afterHandled EXCEPT ![q.obj] = TRUE]
+                                  ELSE afterHandled
+               /\ regressed' = (regressed \/ (q.older /\ q.val < pubPoll[q.obj]))
+    /\ UNCHANGED <<gw, rnd, location, lost, phase, polled, probe, readVal, dev, pubPoll, droppedNewer,
+                   blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 Lose(n) ==
     /\ n \in inFlight
@@ -322,7 +363,11 @@ CycleStart ==
           /\ probe' = (toRead = {})
     /\ phase' = "started"
     /\ pushedDuring' = [o \in Objects |-> FALSE]
-    /\ UNCHANGED <<rnd, gw, location, lost, readVal, dev, ghost>>
+    /\ afterHandled' = [o \in Objects |-> FALSE]
+    \* polledSince: everything waiting arrived before it.
+    /\ queued' = {[q EXCEPT !.after = FALSE] : q \in queued}
+    /\ UNCHANGED <<rnd, gw, location, lost, readVal, dev, pubPush, pubPoll, droppedNewer, regressed, blindAge, blindSeen,
+                   heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* Where the cycle sends its reads: where the device is found, or where it is now when Who-Is finds it (after it
 \* was lost, or before it was ever found) or the check of a fixed address finds it behind another route.
@@ -360,22 +405,27 @@ CycleRead ==
     /\ polled' = IF phase' = "idle" THEN {} ELSE polled
     /\ probe' = (phase' # "idle" /\ probe)
     /\ pushedDuring' = IF phase' = "idle" THEN [o \in Objects |-> FALSE] ELSE pushedDuring
-    /\ UNCHANGED <<rnd, subAt, refused, pending, stopped, dev,
-                   pubPush, regressed, blindAge, heardSinceSub, earlyRetry>>
+    /\ UNCHANGED <<rnd, subAt, refused, pending, stopped, dev, queued,
+                   pubPush, pubPoll, afterHandled, droppedNewer, regressed, blindAge, heardSinceSub, earlyRetry>>
 
 \* The pipeline decides each polled value: dropped when a pushed value for the point was handled after polledSince.
 \* A probe's value is not a reading.
 CycleEnd ==
     /\ phase = "read"
-    /\ LET published == {o \in polled : ~probe /\ (Bug = "no-pushed-check" \/ ~pushedDuring[o])}
-       IN regressed' = (regressed \/ \E o \in published : readVal[o] < pubPush[o])
+    /\ LET read == IF probe THEN {} ELSE polled
+           published == {o \in read : Bug = "no-pushed-check" \/ ~pushedDuring[o]}
+       IN /\ regressed' = (regressed \/ \E o \in published : readVal[o] < pubPush[o])
+          /\ droppedNewer' = (droppedNewer \/ \E o \in read \ published : ~afterHandled[o])
+          /\ pubPoll' = [o \in Objects |-> IF o \in published THEN Max(pubPoll[o], readVal[o]) ELSE pubPoll[o]]
+          \* What waits from before this cycle began is older than the value just published.
+          /\ queued' = {[q EXCEPT !.older = q.older \/ (q.obj \in published /\ ~q.after)] : q \in queued}
     /\ phase' = "idle"
     /\ polled' = {}
     /\ probe' = FALSE
     /\ readVal' = [o \in Objects |-> 0]
     /\ pushedDuring' = [o \in Objects |-> FALSE]
     /\ UNCHANGED <<rnd, gw, location, lost, dev,
-                   pubPush, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
+                   pubPush, afterHandled, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 ---------------------------------------------------------------------------------------------------------------
 \* stop: the stream's scope closes. The maintain fiber is interrupted first (its attempt out is dropped), then every
@@ -395,8 +445,10 @@ Stop ==
           LET table2 == [o \in Objects |-> IF o \in cancelled THEN 0 ELSE devTable[o]]
           IN /\ devTable' = table2
              /\ BlindStep(devUp, table2)
-    /\ UNCHANGED <<refused, poll, devUp, devAddr, devVal, inFlight,
-                   pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+    \* The stream ends: what waits is not handled.
+    /\ queued' = {}
+    /\ UNCHANGED <<refused, location, lost, phase, polled, probe, readVal, pushedDuring, devUp, devAddr, devVal, inFlight,
+                   pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 ---------------------------------------------------------------------------------------------------------------
 \* The device.
@@ -415,7 +467,7 @@ DevDown ==
     /\ devUp' = FALSE
     /\ BlindStep(FALSE, devTable)
     /\ UNCHANGED <<rnd, gw, poll, devAddr, devTable, devVal, inFlight,
-                   pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+                   pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* It comes back, at its address or another.
 DevUp ==
@@ -423,7 +475,7 @@ DevUp ==
     /\ devUp' = TRUE
     /\ devAddr' \in Addrs
     /\ BlindStep(TRUE, devTable)
-    /\ UNCHANGED <<rnd, gw, poll, devTable, devVal, inFlight, pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+    /\ UNCHANGED <<rnd, gw, poll, devTable, devVal, inFlight, pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* It restarts, quickly enough that no cycle need notice, or while away: its table is empty.
 DevRestart ==
@@ -431,7 +483,7 @@ DevRestart ==
     /\ devTable' = [o \in Objects |-> 0]
     /\ inFlight' = {}
     /\ BlindStep(devUp, [o \in Objects |-> 0])
-    /\ UNCHANGED <<rnd, gw, poll, devUp, devAddr, devVal, pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+    /\ UNCHANGED <<rnd, gw, poll, devUp, devAddr, devVal, pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* It moves while it answers; its table stays.
 DevMove ==
@@ -445,6 +497,7 @@ DevMove ==
 Tick ==
     /\ phase = "idle"
     /\ roundAt = None
+    /\ queued = {}
     /\ \A o \in Objects : pending[o] = NoAttempt
     /\ LET table2 == [o \in Objects |-> IF devTable[o] > 0 THEN devTable[o] - 1 ELSE 0]
        IN /\ devTable' = table2
@@ -456,13 +509,14 @@ Tick ==
     /\ wait' = [o \in Objects |-> IF wait[o] > 0 THEN wait[o] - 1 ELSE 0]
     /\ inFlight' = {}
     /\ UNCHANGED <<rnd, subAt, silent, refused, pending, stopped, poll, devUp, devAddr, devVal,
-                   pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+                   pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 Next ==
     \/ Tick
     \/ RoundStart \/ RoundEnd
     \/ \E o \in Objects : AttemptSend(o) \/ AttemptAnswer(o) \/ DevChange(o)
     \/ \E n \in inFlight : Deliver(n) \/ Lose(n)
+    \/ \E q \in queued : Handle(q)
     \/ CycleStart \/ CycleRead \/ CycleEnd
     \/ Stop
     \/ DevDown \/ DevUp \/ DevRestart \/ DevMove
@@ -482,6 +536,8 @@ RefusedIsPolled == \A o \in Objects : refused[o] => ~WouldSkip(o)
 MovedNotLive == \A o \in Objects : Live(o) => heardSinceSub[o]
 
 NewestWins == ~regressed
+
+PolledKept == ~droppedNewer
 
 StopClears == stopped => \A o \in Objects : subAt[o] = None
 
