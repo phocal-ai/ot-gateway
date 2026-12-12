@@ -167,6 +167,59 @@
           "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
         }
       ]
+    },
+    {
+      "name": "cov",
+      "folder": "test/tla/cov",
+      "spec": "Cov.tla",
+      "guarantee": "A BACnet value is always either pushed by a live subscription or polled, through lost notifications and answers, refusals, a device that restarts, moves or goes away, and stop.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Driver.ts",
+          "sourcesHash": "6066293c4d1ba3f0254d03e51872a42dfbdc925f3e620875833c815189864596"
+        },
+        {
+          "file": "packages/core/src/Pipeline.ts",
+          "sourcesHash": "b246faba6507e9509bdd75c98287860e511f11ee7df6b94aea532cde5cd1e308"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "PolledOrPushed",
+          "rule": "Every polling cycle reads at least one object, also when every point is pushed, so a device that stops answering is noticed within a cycle.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "BlindBounded",
+          "rule": "A point the cycle skips while the device holds no subscription for it has been so for less than a lifetime, and never since the gateway found the device again after losing it.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/ClockJump.test.ts"]
+        },
+        {
+          "name": "RefusedIsPolled",
+          "rule": "An object the device refused a subscription for is polled, never skipped.",
+          "checkedInCode": ["packages/bacnet/test/Driver.test.ts"]
+        },
+        {
+          "name": "MovedNotLive",
+          "rule": "An object subscribed again at a new address does not count as pushed until a notification arrives after that subscription.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "NewestWins",
+          "rule": "A polled value is never published after a pushed value newer than it.",
+          "checkedInCode": ["packages/core/test/Pipeline.test.ts"]
+        },
+        {
+          "name": "StopClears",
+          "rule": "Once the subscriptions stop, nothing is subscribed on the gateway side, so every point is polled again.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "BacksOff",
+          "rule": "An object is not asked again before its renewal, retry or refusal wait ends, unless the device was found at another address since.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/CovStorm.test.ts"]
+        }
+      ]
     }
   ]
 }
