@@ -6,14 +6,17 @@
 
  Four actors act on their own:
 
- - the maintain fiber subscribes, renews and retries each object that is due (SubscribeCOV, unconfirmed). An attempt
-   is sent, then answered: accepted, refused, or silent (no answer, a busy abort, or an answer lost on the way back,
-   in which case the device holds the subscription all the same);
+ - the maintain fiber subscribes, renews and retries each object that is due (SubscribeCOV, unconfirmed), in rounds.
+   A round reads where the device is found, whether it is reachable, and which objects are due once, at its start,
+   and asks them there, several at a time, even when a cycle finds the device elsewhere or loses it meanwhile. An
+   attempt is sent, then answered: accepted, refused, or silent (no answer, a busy abort, or an answer lost on the
+   way back, in which case the device holds the subscription all the same);
  - the polling cycle starts (the pipeline takes polledSince, toPoll leaves out the objects that count as live),
    finds the device (at its address, by Who-Is after it was lost, or behind another route when a fixed address is
    checked again), reads, and hands its values to the pipeline, which drops a polled value when a pushed one for the
-   same point was handled after polledSince. A cycle that cannot reach the device marks it lost: the next cycle
-   reads every object, no object is subscribed meanwhile, and the cycle that reaches it again calls resync;
+   same point was handled after polledSince. A cycle that times out marks the device lost: the next cycle reads
+   every object, no round starts meanwhile, and the cycle that reaches it again calls resync. Any other failure (a
+   socket error, a busy device, every point refused) fails the cycle and changes nothing else;
  - the notification stream takes notifications: one from the address the device is found at, for this device,
    counts (heardAt) and is published as it is; any other is ignored;
  - the device: its subscription table, each entry with the lifetime left, a present value per object that changes
@@ -37,15 +40,19 @@
  - RefusedIsPolled: an object the device refused is never skipped.
  - MovedNotLive: an object subscribed at a new address does not count as live until a notification arrives after
    that subscription.
- - NewestWins: a polled value is never published after a pushed value newer than it.
+ - NewestWins: a polled value is never published after a pushed value newer than it. A notification is handled
+   when it is delivered here; in the code it may wait in the driver's queue or for the pipeline's permit, and is
+   then stamped (pushedAt) when it is handled. One that arrived before a cycle's polledSince but is handled after it
+   makes the cycle drop its own, newer value: the point shows the older pushed value until the next notification,
+   as after a lost one. That costs freshness, never order, so the model leaves it out.
  - StopClears: after stop nothing is subscribed on the gateway side, so every point is polled.
  - BacksOff: an object is not asked again before its wait (renewal, retry or refusal) ends, unless the device was
-   found at another address since.
+   found at another address since it was last asked where it is found.
 
  A deadlock is a check on the model (the clock always moves on), not a rule.
 
- Not modeled: the order of a round and its end after several silent attempts in a row (any order is explored, and
- only throughput depends on it), how many attempts run side by side, the busy backoff (a failed cycle or a silent
+ Not modeled: the order of a round and when it ends early after several silent attempts in a row (any order and
+ any early end are explored, and only throughput depends on them), how many attempts run side by side, the busy backoff (a failed cycle or a silent
  attempt), an unusable value in a notification (the object is then polled, as when nothing was heard), publish
  failures (the outbox model), and wall-clock time (every timer here is monotonic, as in the code).
 
@@ -97,6 +104,8 @@ VARIABLES
     refused,    \* the device refuses the object
     pending,    \* the attempt out for the object: what will be answered, where it went, whether it moved
     stopped,    \* stop ran
+    roundAt,    \* the address the maintain round in progress subscribes at (taken once, at its start), or None
+    roundLeft,  \* the objects due at the round's start that it has not asked yet
     \* The polling cycle and the pipeline.
     location,   \* where the device is found, or None
     lost,       \* the last cycle could not reach the device (lostCycles > 0)
@@ -117,14 +126,15 @@ VARIABLES
     blindAge,   \* per object, ticks since the device stopped holding a subscription it notifies from
     blindSeen,  \* per object, the gateway found the device again since then
     heardSinceSub, \* per object, a notification counted since the subscription was made at its address
-    movedSinceAttempt, \* per object, the device was found at another address since the last attempt
+    movedSinceAttempt, \* per object, the device was found at another address since it was last asked where it is found
     earlyRetry  \* an object was asked before its wait ended, the device not having moved
 
 gw == <<subAt, heard, wait, silent, refused, pending, stopped>>
+rnd == <<roundAt, roundLeft>>
 poll == <<location, lost, phase, polled, probe, readVal, pushedDuring>>
 dev == <<devUp, devAddr, devTable, devVal, inFlight>>
 ghost == <<pubPush, regressed, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
-vars == <<gw, poll, dev, ghost>>
+vars == <<gw, rnd, poll, dev, ghost>>
 
 \* The object is pushing (live): subscribed where the device is found, and heard from within the lifetime.
 Live(o) == location # None /\ subAt[o] = location /\ (Bug = "live-without-heard" \/ heard[o] < Lifetime)
@@ -148,6 +158,8 @@ TypeOK ==
     /\ refused \in [Objects -> BOOLEAN]
     /\ pending \in [Objects -> Attempts]
     /\ stopped \in BOOLEAN
+    /\ roundAt \in Addrs \cup {None}
+    /\ roundLeft \subseteq Objects
     /\ location \in Addrs \cup {None}
     /\ lost \in BOOLEAN
     /\ phase \in {"idle", "started", "read"}
@@ -176,6 +188,8 @@ Init ==
     /\ refused = [o \in Objects |-> FALSE]
     /\ pending = [o \in Objects |-> NoAttempt]
     /\ stopped = FALSE
+    /\ roundAt = None
+    /\ roundLeft = {}
     /\ location = None
     /\ lost = FALSE
     /\ phase = "idle"
@@ -202,30 +216,51 @@ Init ==
 \* Due: its wait is over, or it is subscribed at an address the device has left.
 Due(o) == wait[o] = 0 \/ (subAt[o] # None /\ subAt[o] # location)
 
-\* Send SubscribeCOV for a due object, only while the device is found and not lost. What the device does happens
-\* now; the gateway learns the outcome in AttemptAnswer.
-AttemptSend(o) ==
+\* A round starts while the device is found and not lost. It reads where the device is, and which objects are due,
+\* once: a cycle that finds the device elsewhere or loses it meanwhile does not change what the round does.
+RoundStart ==
     /\ ~stopped
+    /\ roundAt = None
     /\ location # None
     /\ ~lost
+    /\ \E o \in Objects : Due(o)
+    /\ roundAt' = location
+    /\ roundLeft' = {o \in Objects : Due(o)}
+    /\ UNCHANGED <<gw, poll, dev, ghost>>
+
+\* A round ends when no attempt of it is out: every due object asked, or early, after several got no answer.
+RoundEnd ==
+    /\ roundAt # None
+    /\ \A o \in Objects : pending[o] = NoAttempt
+    /\ roundAt' = None
+    /\ roundLeft' = {}
+    /\ UNCHANGED <<gw, poll, dev, ghost>>
+
+\* Send SubscribeCOV for an object of the round, at the round's address. What the device does happens now; the
+\* gateway learns the outcome in AttemptAnswer.
+AttemptSend(o) ==
+    /\ ~stopped
+    /\ roundAt # None
+    /\ o \in roundLeft
     /\ pending[o] = NoAttempt
-    /\ Due(o)
-    /\ LET moved == subAt[o] # None /\ subAt[o] # location
-           reaches == devUp /\ devAddr = location
+    /\ roundLeft' = roundLeft \ {o}
+    /\ LET moved == subAt[o] # None /\ subAt[o] # roundAt
+           reaches == devUp /\ devAddr = roundAt
        IN \E kind \in (IF reaches THEN {"accepted", "refused", "silent"} ELSE {"silent"}) :
           \* An accepted subscription is in the table; one whose answer was lost may be.
           \E took \in (IF reaches /\ kind = "accepted" THEN {TRUE}
                        ELSE IF reaches /\ kind = "silent" THEN BOOLEAN ELSE {FALSE}) :
              LET table2 == IF took THEN [devTable EXCEPT ![o] = Lifetime] ELSE devTable
-             IN /\ pending' = [pending EXCEPT ![o] = [kind |-> kind, at |-> location, moved |-> moved]]
+             IN /\ pending' = [pending EXCEPT ![o] = [kind |-> kind, at |-> roundAt, moved |-> moved]]
                 /\ devTable' = table2
                 \* The device notifies the current value of a subscription it accepts.
                 /\ inFlight' = IF took THEN inFlight \cup {[obj |-> o, val |-> devVal[o], from |-> devAddr]}
                                ELSE inFlight
                 /\ BlindStep(devUp, table2)
                 /\ earlyRetry' = (earlyRetry \/ (wait[o] > 0 /\ ~movedSinceAttempt[o]))
-                /\ movedSinceAttempt' = [movedSinceAttempt EXCEPT ![o] = FALSE]
-    /\ UNCHANGED <<subAt, heard, wait, silent, refused, stopped, poll, devUp, devAddr, devVal,
+                /\ movedSinceAttempt' = IF roundAt = location THEN [movedSinceAttempt EXCEPT ![o] = FALSE]
+                                        ELSE movedSinceAttempt
+    /\ UNCHANGED <<subAt, heard, wait, silent, refused, stopped, roundAt, poll, devUp, devAddr, devVal,
                    pubPush, regressed, heardSinceSub>>
 
 \* The gateway takes the outcome and schedules the next attempt by it.
@@ -255,7 +290,7 @@ AttemptAnswer(o) ==
                 /\ wait' = [wait EXCEPT ![o] = Min(RetryMax, RetryBase * 2 ^ (s - 1))]
                 /\ UNCHANGED <<heard, refused, heardSinceSub>>
     /\ pending' = [pending EXCEPT ![o] = NoAttempt]
-    /\ UNCHANGED <<stopped, poll, dev, pubPush, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
+    /\ UNCHANGED <<stopped, rnd, poll, dev, pubPush, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
 
 ---------------------------------------------------------------------------------------------------------------
 \* The notification stream (readingsOf) and the pipeline's push side (decideReading without polledSince).
@@ -269,13 +304,13 @@ Deliver(n) ==
             /\ heardSinceSub' = [heardSinceSub EXCEPT ![n.obj] = TRUE]
             /\ pubPush' = [pubPush EXCEPT ![n.obj] = Max(@, n.val)]
             /\ pushedDuring' = IF phase # "idle" THEN [pushedDuring EXCEPT ![n.obj] = TRUE] ELSE pushedDuring
-    /\ UNCHANGED <<subAt, wait, silent, refused, pending, stopped, location, lost, phase, polled, probe, readVal,
+    /\ UNCHANGED <<subAt, wait, silent, refused, pending, stopped, rnd, location, lost, phase, polled, probe, readVal,
                    devUp, devAddr, devTable, devVal, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
 
 Lose(n) ==
     /\ n \in inFlight
     /\ inFlight' = inFlight \ {n}
-    /\ UNCHANGED <<gw, poll, devUp, devAddr, devTable, devVal, ghost>>
+    /\ UNCHANGED <<gw, rnd, poll, devUp, devAddr, devTable, devVal, ghost>>
 
 ---------------------------------------------------------------------------------------------------------------
 \* The polling cycle (pollCycle, toPoll, readDue, locate) and the pipeline's poll side.
@@ -287,7 +322,7 @@ CycleStart ==
           /\ probe' = (toRead = {})
     /\ phase' = "started"
     /\ pushedDuring' = [o \in Objects |-> FALSE]
-    /\ UNCHANGED <<gw, location, lost, readVal, dev, ghost>>
+    /\ UNCHANGED <<rnd, gw, location, lost, readVal, dev, ghost>>
 
 \* Where the cycle sends its reads: where the device is found, or where it is now when Who-Is finds it (after it
 \* was lost, or before it was ever found) or the check of a fixed address finds it behind another route.
@@ -317,11 +352,15 @@ CycleRead ==
           /\ location' \in {location} \cup {target \in Targets : devUp /\ devAddr = target}
           /\ movedSinceAttempt' = IF location' # location THEN [o \in Objects |-> TRUE] ELSE movedSinceAttempt
           /\ UNCHANGED <<readVal, heard, wait, silent, blindSeen>>
+       \* A failure that is not a timeout (a socket error, a busy device, every point refused): the cycle fails, the
+       \* device is not marked lost and nothing is resynced.
+       \/ /\ phase' = "idle"
+          /\ UNCHANGED <<lost, location, readVal, movedSinceAttempt, heard, wait, silent, blindSeen>>
     \* What the cycle held is forgotten when it ends (here, or in CycleEnd), so that idle states do not differ by it.
     /\ polled' = IF phase' = "idle" THEN {} ELSE polled
     /\ probe' = (phase' # "idle" /\ probe)
     /\ pushedDuring' = IF phase' = "idle" THEN [o \in Objects |-> FALSE] ELSE pushedDuring
-    /\ UNCHANGED <<subAt, refused, pending, stopped, dev,
+    /\ UNCHANGED <<rnd, subAt, refused, pending, stopped, dev,
                    pubPush, regressed, blindAge, heardSinceSub, earlyRetry>>
 
 \* The pipeline decides each polled value: dropped when a pushed value for the point was handled after polledSince.
@@ -335,7 +374,7 @@ CycleEnd ==
     /\ probe' = FALSE
     /\ readVal' = [o \in Objects |-> 0]
     /\ pushedDuring' = [o \in Objects |-> FALSE]
-    /\ UNCHANGED <<gw, location, lost, dev,
+    /\ UNCHANGED <<rnd, gw, location, lost, dev,
                    pubPush, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 ---------------------------------------------------------------------------------------------------------------
@@ -350,6 +389,8 @@ Stop ==
     /\ wait' = [o \in Objects |-> 0]
     /\ silent' = [o \in Objects |-> 0]
     /\ pending' = IF Bug = "stop-before-interrupt" THEN pending ELSE [o \in Objects |-> NoAttempt]
+    /\ roundAt' = None
+    /\ roundLeft' = {}
     /\ \E cancelled \in SUBSET {o \in Objects : subAt[o] # None /\ devUp /\ subAt[o] = devAddr} :
           LET table2 == [o \in Objects |-> IF o \in cancelled THEN 0 ELSE devTable[o]]
           IN /\ devTable' = table2
@@ -367,13 +408,13 @@ DevChange(o) ==
     /\ devVal' = [devVal EXCEPT ![o] = @ + 1]
     /\ inFlight' = IF devTable[o] > 0 THEN inFlight \cup {[obj |-> o, val |-> devVal[o] + 1, from |-> devAddr]}
                    ELSE inFlight
-    /\ UNCHANGED <<gw, poll, devUp, devAddr, devTable, ghost>>
+    /\ UNCHANGED <<rnd, gw, poll, devUp, devAddr, devTable, ghost>>
 
 DevDown ==
     /\ devUp
     /\ devUp' = FALSE
     /\ BlindStep(FALSE, devTable)
-    /\ UNCHANGED <<gw, poll, devAddr, devTable, devVal, inFlight,
+    /\ UNCHANGED <<rnd, gw, poll, devAddr, devTable, devVal, inFlight,
                    pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* It comes back, at its address or another.
@@ -382,7 +423,7 @@ DevUp ==
     /\ devUp' = TRUE
     /\ devAddr' \in Addrs
     /\ BlindStep(TRUE, devTable)
-    /\ UNCHANGED <<gw, poll, devTable, devVal, inFlight, pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+    /\ UNCHANGED <<rnd, gw, poll, devTable, devVal, inFlight, pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* It restarts, quickly enough that no cycle need notice, or while away: its table is empty.
 DevRestart ==
@@ -390,19 +431,20 @@ DevRestart ==
     /\ devTable' = [o \in Objects |-> 0]
     /\ inFlight' = {}
     /\ BlindStep(devUp, [o \in Objects |-> 0])
-    /\ UNCHANGED <<gw, poll, devUp, devAddr, devVal, pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
+    /\ UNCHANGED <<rnd, gw, poll, devUp, devAddr, devVal, pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* It moves while it answers; its table stays.
 DevMove ==
     /\ devUp
     /\ devAddr' \in Addrs \ {devAddr}
-    /\ UNCHANGED <<gw, poll, devUp, devTable, devVal, inFlight, ghost>>
+    /\ UNCHANGED <<rnd, gw, poll, devUp, devTable, devVal, inFlight, ghost>>
 
 ---------------------------------------------------------------------------------------------------------------
 \* Time: a quarter lifetime passes. Requests and cycles end within it, notifications still in flight are lost.
 
 Tick ==
     /\ phase = "idle"
+    /\ roundAt = None
     /\ \A o \in Objects : pending[o] = NoAttempt
     /\ LET table2 == [o \in Objects |-> IF devTable[o] > 0 THEN devTable[o] - 1 ELSE 0]
        IN /\ devTable' = table2
@@ -413,11 +455,12 @@ Tick ==
     /\ heard' = [o \in Objects |-> Min(heard[o] + 1, NoHear)]
     /\ wait' = [o \in Objects |-> IF wait[o] > 0 THEN wait[o] - 1 ELSE 0]
     /\ inFlight' = {}
-    /\ UNCHANGED <<subAt, silent, refused, pending, stopped, poll, devUp, devAddr, devVal,
+    /\ UNCHANGED <<rnd, subAt, silent, refused, pending, stopped, poll, devUp, devAddr, devVal,
                    pubPush, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 Next ==
     \/ Tick
+    \/ RoundStart \/ RoundEnd
     \/ \E o \in Objects : AttemptSend(o) \/ AttemptAnswer(o) \/ DevChange(o)
     \/ \E n \in inFlight : Deliver(n) \/ Lose(n)
     \/ CycleStart \/ CycleRead \/ CycleEnd

@@ -1375,8 +1375,10 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       // tla:cov end
       yield* countPointFailures("not_read", notReadPoints)
       yield* regrow(shrunk || busy !== undefined)
+      // tla:cov begin (CycleEnd: a probe's value is not a reading)
       // The probe answered, so the device is alive; its value came, and comes, by COV.
       return probes ? [] : readings
+      // tla:cov end
     }).pipe(
       Effect.catchTags({
         // tla:cov begin (CycleRead: a cycle that cannot reach the device marks it lost)

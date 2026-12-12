@@ -551,6 +551,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       // uplink costs one round trip per batch instead of one per point. After the first broker failure no new publish
       // starts (`send`), and the failure is reported once, after all of them. A cycle that read a point twice is
       // handled one reading at a time, so a point's values never overtake each other or race its deadband.
+      // tla:cov begin (CycleEnd: the cycle's values are decided under the permit, against polledSince)
       const failedPublish = yield* handling.withPermit(
         Effect.gen(function* () {
           unavailable = undefined
@@ -564,6 +565,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
           const outgoing: Array<Outgoing> = []
           for (const reading of readings) {
             const decided = yield* decideReading(reading, polledSince)
+            // tla:cov end
             if (decided !== undefined) outgoing.push(decided)
           }
           yield* Effect.forEach(outgoing, publishOutgoing, { concurrency: PUBLISH_CONCURRENCY, discard: true })
@@ -679,7 +681,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       : Stream.runForEach(driver.changes, (reading) =>
           Metric.update(counters.pushed, 1).pipe(
             // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
+            // tla:cov begin (Deliver: a pushed value is handled under the same permit, without polledSince)
             Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
+            // tla:cov end
             // The value is lost; the next change, renewal notification or poll brings the point's value again.
             Effect.catchTags({
               PublishError: (error) =>

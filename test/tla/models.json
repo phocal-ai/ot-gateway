@@ -164,11 +164,11 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Driver.ts",
-          "sourcesHash": "03cf082d8b1bc301e4619144bcf4ca49ff58526d9e1600ebba53ae93f4f19c8e"
+          "sourcesHash": "6066293c4d1ba3f0254d03e51872a42dfbdc925f3e620875833c815189864596"
         },
         {
           "file": "packages/core/src/Pipeline.ts",
-          "sourcesHash": "5e8319c3c960830046d076a9ebefab2da3d9089d5d1dc569d0b427c43492ac95"
+          "sourcesHash": "b246faba6507e9509bdd75c98287860e511f11ee7df6b94aea532cde5cd1e308"
         }
       ],
       "invariants": [
@@ -180,11 +180,7 @@
         {
           "name": "BlindBounded",
           "rule": "A point the cycle skips while the device holds no subscription for it has been so for less than a lifetime, and never since the gateway found the device again after losing it.",
-          "checkedInCode": [
-            "packages/bacnet/test/Cov.test.ts",
-            "packages/bacnet/test/chaos/ClockJump.test.ts",
-            "apps/gateway/test/sim/Invariants.ts"
-          ]
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/ClockJump.test.ts"]
         },
         {
           "name": "RefusedIsPolled",
@@ -199,7 +195,7 @@
         {
           "name": "NewestWins",
           "rule": "A polled value is never published after a pushed value newer than it.",
-          "checkedInCode": ["packages/core/test/Pipeline.test.ts", "apps/gateway/test/sim/Invariants.ts"]
+          "checkedInCode": ["packages/core/test/Pipeline.test.ts"]
         },
         {
           "name": "StopClears",
