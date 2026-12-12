@@ -444,10 +444,11 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
   socket: DatagramSocket.DatagramSocket,
   options: BacnetClientOptions
 ) {
+  // tla:invoke-id begin (test/tla/invoke-id/InvokeId.tla's constants: T, Attempts, D, Q (L < Q is assumed) and N permits for N IDs)
   const requestTimeout = options.requestTimeout ?? "3 seconds"
   const retries = options.retries ?? 2
   const timeoutText = waitText(Duration.toMillis(Duration.fromInputUnsafe(requestTimeout)))
-  // An invoke ID whose request was given up on is not reused for a while, so
+  // An invoke ID whose answer can still come is not reused for a while, so
   // a late answer to it cannot be taken for the answer to a new request.
   const quarantineMillis = Math.max(10_000, 2 * Duration.toMillis(requestTimeout))
   // How long a whole request may take, every attempt included; waiting for an invoke ID counts against it.
@@ -469,6 +470,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
   let idFreed = Deferred.makeUnsafe<void>()
   // Requests are waiting for an ID: logged when it starts and when it ends.
   let idShortage = false
+  // tla:invoke-id end
 
   const clientScope = yield* Effect.scope
   const writer = yield* socket.writer
@@ -540,6 +542,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         // The gateway serves no objects of its own, never sends segments and
         // asks for unconfirmed notifications only, so it answers no requests.
         return Effect.void
+      // tla:invoke-id begin (InvokeId.tla: Deliver, the match on ID, address and network)
       case "SimpleAck":
       case "ComplexAck":
       case "Error":
@@ -553,6 +556,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         }
         return Deferred.succeed(waiting.answer, apdu)
       }
+      // tla:invoke-id end
     }
   }
 
@@ -582,6 +586,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     Effect.forkIn(clientScope)
   )
 
+  // tla:invoke-id begin (InvokeId.tla: Candidates, the IDs Acquire may take)
   /**
    * A free invoke ID out of quarantine, or undefined when every ID is pending or quarantined. A quarantined ID is
    * never taken early: the late answer it waits out would be taken for the answer to the new request.
@@ -607,6 +612,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     }
     return earliest
   }
+  // tla:invoke-id end
 
   /** Write one datagram. Writes wait while the socket is being reopened, so this gives up after the request timeout. */
   const send = (payload: Uint8Array, address: NetAddress.InetAddress) =>
@@ -635,13 +641,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       )
     )
 
-  /**
-   * Run `use` holding a permit of each of `semaphores`. Waiting for them
-   * counts against the request's deadline, so a gateway with too many
-   * requests in flight fails requests as timeouts instead of stalling them.
-   * `use` is handed the request's deadline (monotonic milliseconds), so its
-   * attempts end by it however late the permits came.
-   */
+  // tla:invoke-id begin (InvokeId.tla: Start and GiveUp, the deadline counted from the start)
   const noFreeInvokeId = () =>
     Effect.fail(
       new BacnetTimeout({
@@ -649,6 +649,13 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       })
     )
 
+  /**
+   * Run `use` holding a permit of each of `semaphores`. Waiting for them
+   * counts against the request's deadline, so a gateway with too many
+   * requests in flight fails requests as timeouts instead of stalling them.
+   * `use` is handed the request's deadline (monotonic milliseconds), so its
+   * attempts end by it however late the permits came.
+   */
   const withPermits = <A, E>(
     semaphores: ReadonlyArray<Semaphore.Semaphore>,
     use: (deadlineAt: number) => Effect.Effect<A, E>
@@ -668,7 +675,9 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         return yield* use(deadlineAt)
       })
     )
+  // tla:invoke-id end
 
+  // tla:invoke-id begin (InvokeId.tla: Acquire, Send, Timeout, Answered, Interrupt and Release)
   /**
    * Send one confirmed request, resending it after each timeout, and return
    * the answer. Each attempt waits the request timeout or what is left until
@@ -803,12 +812,24 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
     return attempt.pipe(
       Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
+      // The abort is a courtesy to the device: it gets what is left of the deadline, so the request still ends by it.
       Effect.tap((apdu) =>
-        apdu._tag === "ComplexAck" && apdu.segment !== undefined ? abortSegmented(target, invokeId) : Effect.void
+        apdu._tag === "ComplexAck" && apdu.segment !== undefined
+          ? Effect.flatMap(monotonicMillis, (now) =>
+              abortSegmented(target, invokeId).pipe(
+                Effect.timeoutOrElse({
+                  duration: Duration.millis(Math.max(0, deadlineAt - now)),
+                  orElse: () => Effect.void
+                })
+              )
+            )
+          : Effect.void
       )
     )
   }
+  // tla:invoke-id end
 
+  // tla:invoke-id begin (InvokeId.tla: a request takes a permit, then an ID, within one deadline)
   /**
    * Encode, send and decode one confirmed request. A body the encoder refuses
    * fails before anything is sent, and is not counted as a request.
@@ -840,6 +861,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           })
         )
     )
+  // tla:invoke-id end
 
   const sendWhoIs = (
     whoIs: WhoIs,

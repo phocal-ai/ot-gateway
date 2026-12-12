@@ -51,6 +51,18 @@ config-save ConfigSave config-save-mutation-no-temp FileIsWhole
 config-save ConfigSave config-save-mutation-no-permit OneApplyAtATime
 config-save ConfigSave config-save-mutation-no-rollback PreviousRunsAgain
 config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
+invoke-id InvokeId invoke-id -
+invoke-id InvokeId invoke-id-stray - deep
+invoke-id InvokeId invoke-id-gap-late-answer NoMisdelivery
+invoke-id InvokeId invoke-id-gap-duplicates NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-no-quarantine NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-rest-unanswered NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-early-reuse NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-id-only NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-fresh-id NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-answer-twice OneAnswer
+invoke-id InvokeId invoke-id-mutation-deadline-at-permit EndsByDeadline
+invoke-id InvokeId invoke-id-mutation-keep-pending IdsReturned
 '
 
 quick=false
