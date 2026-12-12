@@ -51,7 +51,8 @@ config-save ConfigSave config-save-mutation-no-temp FileIsWhole
 config-save ConfigSave config-save-mutation-no-permit OneApplyAtATime
 config-save ConfigSave config-save-mutation-no-rollback PreviousRunsAgain
 cov Cov cov -
-cov Cov cov-moves - deep
+cov Cov cov-moves -
+cov Cov cov-moves-deep - deep
 cov Cov cov-deep - deep
 cov Cov cov-mutation-no-probe PolledOrPushed
 cov Cov cov-mutation-live-without-heard BlindBounded

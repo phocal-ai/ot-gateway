@@ -366,10 +366,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       const arrived = reading.receivedAt ?? (yield* Clock.monotonicTimeNanos)
       if ((polledAt.get(point.id) ?? -1n) > arrived) return nothing
       if (arrived > (pushedAt.get(point.id) ?? -1n)) pushedAt.set(point.id, arrived)
-    } else {
-      if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
-      polledAt.set(point.id, polledSince)
-    }
+    } else if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
     // tla:cov end
     const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
     // NaN or ±Infinity (a float register holding NaN, or scaling that overflows) is not a reading:
@@ -381,6 +378,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       if (window !== undefined) windows.set(point.id, interruptWindow(window, yield* monotonicMillis))
       return nothing
     }
+    // tla:cov begin (CycleEnd: a polled value counts once it is a value, so a push older than it is dropped)
+    if (polledSince !== undefined) polledAt.set(point.id, polledSince)
+    // tla:cov end
     if (nonFinitePoints.delete(point.id)) {
       yield* Effect.logInfo("point delivers numbers again").pipe(Effect.annotateLogs({ point: point.id }))
     }
@@ -691,7 +691,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       : Stream.runForEach(driver.changes, (reading) =>
           Metric.update(counters.pushed, 1).pipe(
             // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
-            // tla:cov begin (Deliver: a pushed value is handled under the same permit, without polledSince)
+            // tla:cov begin (Handle: a pushed value is handled under the same permit, without polledSince)
             Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
             // tla:cov end
             // The value is lost; the next change, renewal notification or poll brings the point's value again.

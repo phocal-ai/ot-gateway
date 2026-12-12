@@ -558,6 +558,31 @@ describe("runDevice with pushed values", () => {
     })
   )
 
+  it.effect("publishes a push that waited past a poll which read no number", () =>
+    Effect.gen(function* () {
+      const { messages, layer } = yield* makeMemoryPublisher
+      const pushes = yield* Queue.unbounded<Reading>()
+      // The second cycle, begun at 1000 ms, reads NaN: nothing is published, so the push that arrived at 900 ms and
+      // is handled at 1600 ms is still the newest value.
+      const slow = scriptedDriver([200, Number.NaN], "nan-poll")
+      const driver: Driver = {
+        ...slow,
+        readAll: Effect.andThen(Effect.sleep("500 millis"), slow.readAll),
+        changes: Stream.fromQueue(pushes)
+      }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1600 millis")
+      yield* Queue.offer(pushes, { pointId: point.id, value: 250, timestamp: 900, receivedAt: 900_000_000n })
+      yield* TestClock.adjust("200 millis")
+      yield* Fiber.interrupt(fiber)
+
+      expect(messages.slice(1).map((m) => JSON.parse(m.payload).value)).toEqual([20, 25])
+    })
+  )
+
   it.effect("orders readings by when they were handled, not by their timestamps, which can step back", () =>
     Effect.gen(function* () {
       const { messages, layer } = yield* makeMemoryPublisher
