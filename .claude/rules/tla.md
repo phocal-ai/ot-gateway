@@ -1,6 +1,7 @@
 ---
 description: Code that a TLA+ model in test/tla describes, between tla anchors
 paths:
+  - "apps/gateway/src/Deploy.ts"
   - "packages/buffer/src/BufferedPublisher.ts"
   - "packages/buffer/src/Outbox.ts"
 ---

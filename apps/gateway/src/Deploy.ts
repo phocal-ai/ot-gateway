@@ -733,6 +733,7 @@ const compareTags = (left: string, right: string) => {
   return left < right ? -1 : 1
 }
 
+// tla:upgrade begin (Write, RbWrite, IntWrite: a write of compose.yaml is whole or absent)
 /** Writes `text` to `path` through a new file renamed over it, so a cut-off write leaves the old file whole. */
 const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: string) {
   const fs = yield* FileSystem.FileSystem
@@ -744,6 +745,7 @@ const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: stri
   yield* fs.chmod(temporary, mode)
   yield* fs.rename(temporary, target).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
 })
+// tla:upgrade end
 
 /** The tag Compose would run instead of compose.yaml's: `OT_GATEWAY_TAG` in the environment or the folder's .env. */
 const overridingTag = Effect.fn("overridingTag")(function* (paths: DeployPaths, envTag: string | undefined) {
@@ -883,6 +885,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
   const docker = yield* Docker
   const fetchSnapshot = options.fetchSnapshot ?? liveSnapshot
 
+  // tla:upgrade begin (Pull, Check, Write, Arm, Up, Values, RbWrite, RbUp, RbValues, CtrlC, IntWrite, IntUp)
   // What flows now: the new release has to bring back at least these, and only these when devices are down today.
   const before = yield* Effect.result(fetchSnapshot(statusUrlOf(config.status)))
   const required =
@@ -1002,6 +1005,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
     values,
     next: `${options.cli} status`
   } satisfies UpgradeReport
+  // tla:upgrade end
 })
 
 /** The last lines of a report for a person: the command to run next. */

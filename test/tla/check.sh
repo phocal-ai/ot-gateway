@@ -19,8 +19,9 @@ trap 'rm -rf "$work"' EXIT
 
 # <folder> <spec> <config> <verdict>: "-" when the config must pass, "deadlock" when TLC must find one, else the
 # invariant that must be violated. A mutation's config checks only TypeOK and the rule it must break, so the verdict
-# does not depend on which of two broken rules a worker reports first. "deep" after the verdict marks a config that
-# --quick skips.
+# does not depend on which of two broken rules a worker reports first. A known gap (a *-gap-*.cfg) is a fault the
+# design does not handle yet: it must break its rule until the design changes, and then its verdict changes with it.
+# "deep" after the verdict marks a config that --quick skips.
 verdicts='
 outbox Outbox outbox -
 outbox Outbox outbox-deep - deep
@@ -29,6 +30,16 @@ outbox Outbox outbox-mutation-forget-stale DeliveredNotResent
 outbox Outbox outbox-mutation-delete-on-send NoLoss
 outbox Outbox outbox-mutation-overflow-in-flight OverflowSparesInFlight
 outbox Outbox outbox-mutation-end-needs-all deadlock
+upgrade Upgrade upgrade -
+upgrade Upgrade upgrade-mutation-restart-first RollbackFileFirst
+upgrade Upgrade upgrade-mutation-no-on-interrupt NoUncheckedRelease
+upgrade Upgrade upgrade-mutation-interrupt-no-restart FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-no-values-wait EndsOldOrNew
+upgrade Upgrade upgrade-mutation-write-before-check NothingChangedBeforeChecks
+upgrade Upgrade upgrade-gap-ctrl-c-after-write FileNamesWhatRuns
+upgrade Upgrade upgrade-gap-kill-after-write FileNamesWhatRuns
+upgrade Upgrade upgrade-gap-kill-after-start NoUncheckedRelease
+upgrade Upgrade upgrade-gap-two-upgrades EndsOldOrNew
 '
 
 quick=false
