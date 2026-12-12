@@ -329,6 +329,7 @@ export const observe = (
   if (snapshot.site !== expected.site || snapshot.building !== expected.building || snapshot.id !== expected.id) {
     return { _tag: "Other", found: gatewayName(snapshot) }
   }
+  // tla:upgrade begin (Values, RbValues: only the release waited for passes)
   // The whole tag, so a release candidate still answering is not taken for the release.
   if (
     options.version !== undefined &&
@@ -336,6 +337,7 @@ export const observe = (
   ) {
     return { _tag: "OldRelease", version: snapshot.version }
   }
+  // tla:upgrade end
   const all = snapshot.devices.flatMap((device) => device.points.map((point) => pointKey(device.id, point.id)))
   // A point the config no longer has is not waited for.
   const required = options.required === undefined ? all : all.filter((key) => options.required?.has(key) === true)
@@ -523,6 +525,7 @@ const readCompose = Effect.fn("readCompose")(function* (paths: DeployPaths, opti
 const logsCommand = (paths: DeployPaths, options: DeployOptions) =>
   composeCommand(paths, options.cwd, "logs --tail 50 gateway")
 
+// tla:upgrade begin (Up, RbUp, IntUp: compose up starts what compose.yaml names)
 /** `docker compose up -d`, the container recreated when `recreate`. */
 const composeUp = Effect.fn("composeUp")(function* (paths: DeployPaths, options: DeployOptions, recreate: boolean) {
   const docker = yield* Docker
@@ -533,6 +536,7 @@ const composeUp = Effect.fn("composeUp")(function* (paths: DeployPaths, options:
     return yield* dockerFailure(result, "compose-failed", "docker compose up failed", logsCommand(paths, options))
   }
 })
+// tla:upgrade end
 
 /** The wait for values, when the config has a status page; `null` (and a warning) when it has none. */
 const valuesFor = Effect.fn("valuesFor")(function* (
@@ -800,6 +804,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
       next: newer ? installed.update : null
     } satisfies UpgradeCheckReport
   }
+  // tla:upgrade begin (Read, Pull, Check, Write, Arm, Up, Values, RbLogs, RbWrite, RbUp, RbValues, CtrlC, IntWrite, IntUp)
   const text = yield* readCompose(paths, options)
   const current = composeTag(text)
   const image = composeImage(text)
@@ -885,7 +890,6 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
   const docker = yield* Docker
   const fetchSnapshot = options.fetchSnapshot ?? liveSnapshot
 
-  // tla:upgrade begin (Pull, Check, Write, Arm, Up, Values, RbWrite, RbUp, RbValues, CtrlC, IntWrite, IntUp)
   // What flows now: the new release has to bring back at least these, and only these when devices are down today.
   const before = yield* Effect.result(fetchSnapshot(statusUrlOf(config.status)))
   const required =

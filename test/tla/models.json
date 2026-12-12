@@ -49,11 +49,11 @@
       "name": "upgrade",
       "folder": "test/tla/upgrade",
       "spec": "Upgrade.tla",
-      "guarantee": "An upgrade changes nothing before the new release passed its checks, ends on the new release with values or the old one back in compose.yaml, and puts compose.yaml back before it restarts, through a bad new release, an old one that does not come back and Ctrl-C; a killed CLI and two upgrades at once are known gaps.",
+      "guarantee": "An upgrade changes nothing before the new release passed its checks, ends on the new release with values or the old one back in compose.yaml, and puts compose.yaml back before it restarts, through a bad new release, an old one that does not come back and Ctrl-C; a killed CLI, a failed log fetch before the rollback and two upgrades at once are known gaps.",
       "sources": [
         {
           "file": "apps/gateway/src/Deploy.ts",
-          "sourcesHash": "7d5db31c706f23f52f8860419367f5ebcb2d15853bf279a203d1d7efa7da8bf8"
+          "sourcesHash": "a52f6aa390548993c76333087cc4b6a28a911846ac95cc2118530c5655d88fa4"
         }
       ],
       "invariants": [
@@ -70,7 +70,7 @@
         },
         {
           "name": "EndsOldOrNew",
-          "rule": "An upgrade that reports success leaves its release in compose.yaml and running with values; one that rolled back leaves the old release there with values; one rejected or stopped wrote nothing but the old tag.",
+          "rule": "An upgrade that reports success leaves its release in compose.yaml and running with values; one that rolled back leaves the old release there with values; one rejected or stopped wrote nothing but the old tag (Ctrl-C not tested yet).",
           "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         },
         {

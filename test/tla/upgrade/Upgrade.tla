@@ -5,7 +5,8 @@
  The CLI reads compose.yaml's tag (the old release), pulls the new image, runs the new release's own `check` on the
  folder, writes the new tag into compose.yaml (`replaceFile`: a new file renamed over the old one, so a write is
  whole or absent), runs `docker compose up -d` and waits for the new release's values. When they do not come, it
- rolls back: compose.yaml back first, then `compose up`, then the old release's values. A Ctrl-C after the write
+ rolls back: the failed release's last log lines (`docker compose logs`), compose.yaml back, then `compose up`, then
+ the old release's values. A Ctrl-C after the write
  (`onInterrupt`) writes compose.yaml back and runs `compose up` without waiting.
 
  What the model abstracts:
@@ -20,8 +21,10 @@
  - `required` (the points that had a value before) is folded into `flows`.
 
  Faults: a bad new release, the old one not coming back, a failed pull or check, Ctrl-C at any step, and, in the
- known-gap configs, the CLI killed at any step (Kill), Ctrl-C in the one step between the write and the start of
- `onInterrupt`'s scope (CtrlCWindow), and a second `upgrade` of the same folder at the same time (two CLIs).
+ known-gap configs, the CLI killed at any step (Kill), Ctrl-C from the rename of the write until `onInterrupt`'s
+ scope starts (CtrlCWindow: the fiber stops, the rename it started still lands), the log fetch at the start of the
+ rollback failing (LogsFail: a Docker that hangs times out there too), and a second `upgrade` of the same folder at
+ the same time (two CLIs).
 
  The rules (invariants):
 
@@ -30,7 +33,8 @@
    check passed.
  - EndsOldOrNew: once the upgrades have ended, one that reported success left its release in compose.yaml and
    running with values; one that rolled back left the old release there, running with values; one that was
-   rejected or stopped left the old tag in compose.yaml. A rollback that failed claims nothing but says so.
+   rejected or stopped wrote nothing but the old tag into compose.yaml. A rollback that failed, or an upgrade that
+   failed with another error, claims nothing but says so.
  - RollbackFileFirst: a rollback, or the Ctrl-C handler, starts the container only once compose.yaml names the old
    release again, so a reboot halfway does not bring the failed release back.
  - NoUncheckedRelease: when no upgrade is running, what runs is the release that ran before or one whose values an
@@ -39,14 +43,15 @@
  The design passes all of them with one CLI that is never killed (upgrade.cfg). The known gaps, each a config that
  must break a rule until the design changes (check.sh):
 
- - upgrade-gap-ctrl-c-after-write   Ctrl-C after replaceFile, before onInterrupt's scope   FileNamesWhatRuns
- - upgrade-gap-kill-after-write     the CLI killed between the write and compose up       FileNamesWhatRuns
- - upgrade-gap-kill-after-start     the CLI killed before the values came                 NoUncheckedRelease
- - upgrade-gap-two-upgrades         a second upgrade of the folder at the same time        EndsOldOrNew
+ - upgrade-gap-ctrl-c-after-write   Ctrl-C during the rename or before onInterrupt's scope   FileNamesWhatRuns
+ - upgrade-gap-kill-after-write     the CLI killed between the write and compose up          FileNamesWhatRuns
+ - upgrade-gap-kill-after-start     the CLI killed before the values came                    NoUncheckedRelease
+ - upgrade-gap-logs-fail            docker compose logs fails, so the rollback never starts  NoUncheckedRelease
+ - upgrade-gap-two-upgrades         a second upgrade of the folder at the same time           EndsOldOrNew
 
  Not modeled: a failed write of compose.yaml (the rename is atomic; a failed write in the rollback reports
  rollback-failed with the command to fix it), `compose up` itself failing (the same as a release that brings no
- values), the release lookup, `--check`, and `OT_GATEWAY_TAG` (refused before anything changes).
+ values; Docker's own state after a failed `up` is not modeled), the release lookup, `--check`, and `OT_GATEWAY_TAG` (refused before anything changes).
 
  Bug plants one defect; each must break its rule (check.sh):
 
@@ -64,7 +69,8 @@ CONSTANTS
     Old,          \* the release compose.yaml names and that runs at the start
     None,         \* no release (a model value)
     Kill,         \* the CLI may be killed (SIGKILL, power cut) at any step
-    CtrlCWindow,  \* Ctrl-C may land between replaceFile and onInterrupt's scope
+    CtrlCWindow,  \* Ctrl-C may land during the rename or between it and onInterrupt's scope
+    LogsFail,     \* docker compose logs at the start of the rollback may fail (DeployFailed)
     Bug           \* "none", or the defect to plant
 
 VARIABLES
@@ -83,13 +89,13 @@ VARIABLES
 
 vars == <<file, running, flows, target, pc, old, checked, outcome, verified, changedEarly, restartFile, wrote>>
 
-Steps == {"read", "pull", "check", "write", "arm", "up", "values", "rb_write", "rb_up", "rb_values", "int_write",
+Steps == {"read", "pull", "check", "write", "arm", "up", "values", "rb_logs", "rb_write", "rb_up", "rb_values", "int_write",
           "int_up", "done", "killed"}
-Outcomes == {"none", "nothing", "rejected", "upgraded", "rolled-back", "rollback-failed", "interrupted"}
+Outcomes == {"none", "nothing", "rejected", "upgraded", "rolled-back", "rollback-failed", "interrupted", "failed"}
 Ended == {"done", "killed"}
 
 \* Inside onInterrupt's scope: from compose up to the end of the rollback.
-Guarded == {"up", "values", "rb_write", "rb_up", "rb_values"}
+Guarded == {"up", "values", "rb_logs", "rb_write", "rb_up", "rb_values"}
 NoCliRunning == \A c \in CLIs : pc[c] \in Ended
 
 \* The order of the steps, and where a planted bug changes it.
@@ -165,10 +171,18 @@ Values(c) ==
     /\ pc[c] = "values"
     /\ IF running = target[c] /\ flows[running]
          THEN Finish(c, "upgraded") /\ verified' = verified \cup {target[c]}
-         ELSE Goto(c, IF Bug = "restart-first" THEN "rb_up" ELSE "rb_write") /\ UNCHANGED <<outcome, verified>>
+         ELSE Goto(c, "rb_logs") /\ UNCHANGED <<outcome, verified>>
     /\ UNCHANGED <<file, running, flows, target, old, checked, changedEarly, restartFile, wrote>>
 
-\* rollback: compose.yaml back first.
+\* rollback starts with the failed release's last log lines: a docker.run whose DeployFailed (docker-timeout,
+\* docker-missing) ends the upgrade with that error, before anything is put back.
+RbLogs(c) ==
+    /\ pc[c] = "rb_logs"
+    /\ \/ Goto(c, IF Bug = "restart-first" THEN "rb_up" ELSE "rb_write") /\ UNCHANGED outcome
+       \/ LogsFail /\ Finish(c, "failed")
+    /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote>>
+
+\* Then compose.yaml back, before compose up.
 RbWrite(c) ==
     /\ pc[c] = "rb_write"
     /\ file' = old[c]
@@ -192,15 +206,23 @@ RbValues(c) ==
     /\ UNCHANGED <<file, running, flows, target, old, checked, changedEarly, restartFile, wrote>>
 
 \* Ctrl-C: NodeRuntime.runMain interrupts the fiber. Before the write nothing changed; inside onInterrupt's scope
-\* the handler runs (uninterruptible); in the step between, only when CtrlCWindow lets it land there.
+\* the handler runs (uninterruptible). During the rename (the fiber stops, the rename lands) and in the step after
+\* it, only when CtrlCWindow lets it land there.
 CtrlC(c) ==
     /\ \/ /\ pc[c] \in {"read", "pull", "check", "write"}
           /\ Finish(c, "interrupted")
+          /\ UNCHANGED <<file, wrote>>
+       \/ /\ pc[c] = "write" /\ CtrlCWindow
+          /\ file' = target[c]
+          /\ wrote' = [wrote EXCEPT ![c] = target[c]]
+          /\ Finish(c, "interrupted")
        \/ /\ pc[c] = "arm" /\ CtrlCWindow
           /\ Finish(c, "interrupted")
+          /\ UNCHANGED <<file, wrote>>
        \/ /\ pc[c] \in Guarded
           /\ IF Bug = "no-on-interrupt" THEN Finish(c, "interrupted") ELSE Goto(c, "int_write") /\ UNCHANGED outcome
-    /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote>>
+          /\ UNCHANGED <<file, wrote>>
+    /\ UNCHANGED <<running, flows, target, old, checked, verified, changedEarly, restartFile>>
 
 \* onInterrupt: replaceFile(compose, text), then composeUp, without waiting for values.
 IntWrite(c) ==
@@ -229,7 +251,7 @@ Terminating == NoCliRunning /\ UNCHANGED vars
 
 Next ==
     \/ \E c \in CLIs :
-        \/ Read(c) \/ Pull(c) \/ Check(c) \/ Write(c) \/ Arm(c) \/ Up(c) \/ Values(c)
+        \/ Read(c) \/ Pull(c) \/ Check(c) \/ Write(c) \/ Arm(c) \/ Up(c) \/ Values(c) \/ RbLogs(c)
         \/ RbWrite(c) \/ RbUp(c) \/ RbValues(c) \/ CtrlC(c) \/ IntWrite(c) \/ IntUp(c) \/ Killed(c)
     \/ Terminating
 

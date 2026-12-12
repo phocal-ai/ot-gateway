@@ -39,6 +39,7 @@ upgrade Upgrade upgrade-mutation-write-before-check NothingChangedBeforeChecks
 upgrade Upgrade upgrade-gap-ctrl-c-after-write FileNamesWhatRuns
 upgrade Upgrade upgrade-gap-kill-after-write FileNamesWhatRuns
 upgrade Upgrade upgrade-gap-kill-after-start NoUncheckedRelease
+upgrade Upgrade upgrade-gap-logs-fail NoUncheckedRelease
 upgrade Upgrade upgrade-gap-two-upgrades EndsOldOrNew
 '
 

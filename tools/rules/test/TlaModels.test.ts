@@ -162,6 +162,25 @@ describe("R9.7, R9.8 tla-models", () => {
     ])
   })
 
+  it("counts only a planted bug as breaking a rule, not a known gap", () => {
+    const base = files()
+    const repo = memoryRepo({
+      ...base,
+      [checkScript]: [
+        "verdicts='",
+        "queue Queue queue -",
+        "queue Queue queue-gap-crash NoLoss",
+        "queue Queue queue-mutation-stuck deadlock",
+        "'"
+      ].join("\n"),
+      "test/tla/queue/queue-gap-crash.cfg": "INVARIANTS TypeOK NoLoss"
+    })
+    expect(tlaModels(repo).map(({ message }) => message)).toEqual([
+      "a config with no verdict line in test/tla/check.sh",
+      "queue: no planted bug breaks NoLoss; add a *-mutation-*.cfg for it"
+    ])
+  })
+
   it("keeps .claude/rules/tla.md's paths equal to the mapped files", () => {
     const repo = memoryRepo({ ...files(), [claudeRule]: '---\npaths:\n  - "packages/q/src/Old.ts"\n---\n' })
     expect(tlaModels(repo).map(({ message }) => message)).toEqual([
