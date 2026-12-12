@@ -123,6 +123,7 @@ export const mergeDiscovered = Effect.fn("mergeDiscovered")(function* (
  * Writes `merged` over the config at `path`, unless the file is no longer `fileText`: a change made meanwhile (the
  * status page, an editor) is refused rather than overwritten.
  */
+// tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliSave, CliWriteBak, CliWriteFile, against the text discover read)
 export const writeMerged = Effect.fn("writeMerged")(function* (path: string, fileText: string, merged: Merged) {
   const store = yield* makeConfigStore(path)
   yield* store.save(merged.text, etagOf(fileText)).pipe(
@@ -140,3 +141,4 @@ export const writeMerged = Effect.fn("writeMerged")(function* (path: string, fil
     })
   )
 })
+// tla:config-save end

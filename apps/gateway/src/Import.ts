@@ -264,9 +264,11 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
     )
   )
   const units = unitsWritten(listText)
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliRead, the ETag of the text import read)
   // One read: the text the devices are appended to and the ETag the save checks, so a change in between is refused.
   const fileText = checkOnly ? "" : yield* fs.readFileString(path)
   const etag = etagOf(fileText)
+  // tla:config-save end
   const raw = checkOnly ? checkOnlyConfig : yield* Schema.decodeUnknownEffect(ConfigObject)(fileText)
   const {
     text,
@@ -289,6 +291,7 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const decoded = replace ? config.devices.filter((device) => addedIds.has(device.id)) : config.devices.slice(devices)
   const against = checkOnly ? undefined : path
   if (options.dryRun) return { added, decoded, config: undefined, against, units, replaced } satisfies ImportResult
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliSave, CliWriteBak, CliWriteFile)
   const store = yield* makeConfigStore(path)
   yield* store.save(text, etag).pipe(
     Effect.catchTags({
@@ -304,5 +307,6 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
         Effect.fail(new PointsListError({ message: `${error.message}; ${path} is as it was` }))
     })
   )
+  // tla:config-save end
   return { added, decoded, config, against, units, replaced } satisfies ImportResult
 })

@@ -4,6 +4,13 @@ paths:
   - "apps/gateway/src/Deploy.ts"
   - "packages/buffer/src/BufferedPublisher.ts"
   - "packages/buffer/src/Outbox.ts"
+  - "apps/gateway/src/ConfigStore.ts"
+  - "apps/gateway/src/ConfigEditor.ts"
+  - "apps/gateway/src/Gateway.ts"
+  - "apps/gateway/src/ConfigFileEdit.ts"
+  - "apps/gateway/src/Import.ts"
+  - "apps/gateway/src/DiscoverSave.ts"
+  - "apps/gateway/src/ConfigEdit.ts"
 ---
 
 This file holds code that a TLA+ model describes (RULES.md R9.7, R9.8). The model's code sits between `// tla:<model> begin` and `// tla:<model> end`; `test/tla/models.json` names the spec and keeps a hash of those lines.

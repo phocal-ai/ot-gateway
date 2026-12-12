@@ -80,11 +80,13 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   const store = yield* makeConfigStore(deps.file.path)
   const token = yield* editToken
   const access = editAccess(deps.bindAddress, token)
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the editor's permit, saving)
   // One save at a time, from the check of the ETag to the end of the apply.
   const saving = yield* Semaphore.make(1)
   // A save outlives the request that started it: the gateway's scope owns it, so a timeout or a closed tab cannot
   // stop it between the write and the restore.
   const scope = yield* Effect.scope
+  // tla:config-save end
 
   /** The variable `mqtt.passwordEnv` names and whether it is set; never its value. */
   const password = Effect.gen(function* () {
@@ -118,6 +120,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       })
     )
 
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: a page save, Save to Restore; the timeout is not a step)
   const saveAndApply = Effect.fn("ConfigEditor.saveAndApply")(function* (text: string, etag: string) {
     const editable = yield* store.editability
     if (!editable.writable) return yield* new EditingDisabled({ message: `${editable.reason} ${editable.fix}` })
@@ -164,6 +167,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     }
     return yield* outcome.value
   })
+  // tla:config-save end
 
   return {
     access,

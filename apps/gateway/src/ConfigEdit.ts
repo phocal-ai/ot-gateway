@@ -397,10 +397,12 @@ export const undoConfig = Effect.fn("undoConfig")(function* (
   const cli = options.command ?? "ot-gateway"
   const backup = `${path}.bak`
   const again = `${cli} config undo${configFlag(path)}`
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliRead, the file and its ETag)
   const store = yield* makeConfigStore(path)
   const file = yield* store.read.pipe(
     Effect.mapError((error) => new ConfigEditFailed({ message: error.message, code: "no-config" }))
   )
+  // tla:config-save end
   // A config that is not valid now is the one most in need of the previous one: it only cannot be compared.
   const current = yield* Effect.option(parseConfig(file.text))
   const previous = yield* fs.readFileString(backup).pipe(
@@ -437,6 +439,7 @@ export const undoConfig = Effect.fn("undoConfig")(function* (
     onSome: (config) => describeConfigChange(config, restored).changes
   })
   const saved = changed && !options.dryRun
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliSave, CliWriteBak, CliWriteFile; .bak's text written back)
   if (saved) {
     yield* store.save(previous, file.etag).pipe(
       Effect.catchTags({
@@ -448,6 +451,7 @@ export const undoConfig = Effect.fn("undoConfig")(function* (
       })
     )
   }
+  // tla:config-save end
   return {
     ok: true,
     path,
