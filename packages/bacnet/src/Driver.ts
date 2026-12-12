@@ -366,6 +366,7 @@ const describeObject = (object: ObjectId) => `${nameOf(ObjectType, object.object
 
 const OTHER_DEVICE = "for another device"
 
+// tla:cov begin (the gateway's state per object, live, AttemptSend and AttemptAnswer, Deliver, Stop, resync)
 /** One subscribed object and the present-value points it feeds. */
 interface CovObject {
   readonly object: ObjectId
@@ -650,6 +651,7 @@ const makeCovSubscriptions = (deps: {
 
   return { objects: objects.length, changes, pushedPointIds, resync }
 }
+// tla:cov end
 
 export interface BacnetDriverOptions {
   /** Start with this many properties per ReadPropertyMultiple instead of sizing them from the device's I-Am. */
@@ -1287,6 +1289,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       ? error.message
       : `no reply from device ${device.deviceInstance} at ${error.peer} within ${error.within}`
 
+  // tla:cov begin (AttemptSend's gate: found and not lost; CycleStart: toPoll and its probe)
   const cov = device.cov
     ? makeCovSubscriptions({
         client,
@@ -1317,6 +1320,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       ? { polled: points.slice(0, 1), pushed: pushed.size, probes: true }
       : { polled, pushed: pushed.size, probes: false }
   })
+  // tla:cov end
 
   /** Read the points `due` at this tick (all when `undefined`), except those COV keeps up to date. */
   const readDue = (due: ReadonlySet<string> | undefined) =>
@@ -1330,10 +1334,12 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
         const waitSeconds = Math.ceil((busyUntil - now) / 1000)
         return yield* fail("protocol", `device is busy (${busyReason ?? "aborted"}); asking again in ${waitSeconds} s`)
       }
+      // tla:cov begin (CycleRead: where the device is found)
       // Taken before `locate`: finding the device again by Who-Is resets `lostCycles`, and it still needs a resync.
       const wasLost = lostCycles > 0
       const locatedBefore = location
       const target = yield* locate
+      // tla:cov end
       const { outcomes, requests, shrunk, timedOut, busy } = yield* readPoints(target, polled)
       yield* report(outcomes)
       const readings = outcomes.flatMap((outcome): ReadonlyArray<Reading> =>
@@ -1359,18 +1365,21 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
         const reasons = [...new Set(outcomes.flatMap((outcome) => (outcome._tag === "Failed" ? [outcome.reason] : [])))]
         return yield* fail("protocol", `no point could be read (${reasons.join(", ")})`)
       }
+      // tla:cov begin (CycleRead: resync after the device was lost)
       if (wasLost) {
         cov?.resync()
         // A device found again by Who-Is was already logged as found; one line per recovery.
         if (target === locatedBefore) yield* Effect.log("BACnet device answers again")
       }
       lostCycles = 0
+      // tla:cov end
       yield* countPointFailures("not_read", notReadPoints)
       yield* regrow(shrunk || busy !== undefined)
       // The probe answered, so the device is alive; its value came, and comes, by COV.
       return probes ? [] : readings
     }).pipe(
       Effect.catchTags({
+        // tla:cov begin (CycleRead: a cycle that cannot reach the device marks it lost)
         BacnetTimeout: (error) =>
           Effect.suspend(() => {
             lostCycles++
@@ -1381,6 +1390,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
                 )
               : Effect.void
           }).pipe(Effect.andThen(fail("timeout", timeoutMessage(error)))),
+        // tla:cov end
         // An unreadable answer is contained per batch in `readPoints`, so it never gets here.
         BacnetSocketError: (error) => fail("connection", error.message)
       })

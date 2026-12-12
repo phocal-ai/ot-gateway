@@ -316,6 +316,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     )
   )
 
+  // tla:cov begin (Deliver and CycleEnd: a polled value is dropped when a push was handled after polledSince)
   /**
    * When each point's last pushed value was handled, on the monotonic clock.
    * A polled value from a cycle that started before then is older than what
@@ -323,6 +324,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * time, which can step back, so they are never compared.
    */
   const pushedAt = new Map<string, bigint>()
+  // tla:cov end
 
   /**
    * Each point's last value the broker took, with its own timestamp, in the modes that publish a read as it is. A
@@ -355,8 +357,10 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const decideReading = Effect.fnUntraced(function* (reading: Reading, polledSince?: bigint) {
     const point = points.get(reading.pointId)
     if (point === undefined) return nothing
+    // tla:cov begin (Deliver sets pushedDuring, CycleEnd drops the polled value)
     if (polledSince === undefined) pushedAt.set(point.id, yield* Clock.monotonicTimeNanos)
     else if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
+    // tla:cov end
     const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
     // NaN or ±Infinity (a float register holding NaN, or scaling that overflows) is not a reading:
     // JSON has no such number, and NaN as the deadband reference would never compare as changed again.
@@ -526,7 +530,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const pollCycle = (tickAt: number | undefined) =>
     Effect.gen(function* () {
       if (unpublishedMeta.size > 0) yield* publishMeta
+      // tla:cov begin (CycleStart: polledSince is taken before the device is read)
       const polledSince = yield* Clock.monotonicTimeNanos
+      // tla:cov end
       const due = dueAt(tickAt)
       const read = due === undefined || driver.readPoints === undefined ? driver.readAll : driver.readPoints(due)
       const readings = yield* read.pipe(
