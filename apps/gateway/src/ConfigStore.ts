@@ -9,10 +9,29 @@
  * the old config or the new one, never half of each. That needs the file's folder to be writable: a single file
  * bind-mounted into a container cannot be replaced by a rename (EBUSY), which is why compose.yaml mounts the folder.
  * `editability` says whether saving can work here, and if not, why and what to change.
+ *
+ * Every process that writes the file (the gateway's page, the CLI, import, discover) holds `<file>.lock` from the
+ * ETag check to the end of the write, so the check holds between processes too; a lock left by a process that ended
+ * is broken once it is older than a save could take. A page save also writes `<file>.pending` before the file: the
+ * new text's ETag and the previous text, until the new config runs or the previous one is back. A process that
+ * ended in between finds it when it starts (`recoverPending`) and puts the previous text back.
  */
 import { type ConfigIssue, ConfigConflict, ConfigInvalid, ConfigUnreadable, ConfigWriteFailed } from "@ot-gateway/api"
 import { type GatewayConfig, parseConfig } from "@ot-gateway/core"
-import { Context, Effect, FileSystem, Layer, Path, Predicate, Result, SchemaIssue, Semaphore } from "effect"
+import {
+  Clock,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Predicate,
+  Result,
+  Schema,
+  SchemaIssue,
+  Semaphore
+} from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { createHash } from "node:crypto"
 
@@ -30,6 +49,22 @@ export interface SavedConfig {
   /** Whether the replaced text went to `<file>.bak`: not for init's empty config, the first time (`keepsBackup`). */
   readonly backedUp: boolean
 }
+
+/** What a restore did: the previous text is back, or the file had changed since the save and was left as it is. */
+export type Restored = "restored" | "changed"
+
+/** A page save cut off between its write and its end, put right when the gateway starts. */
+export interface Recovered {
+  readonly message: string
+}
+
+/** How long a save may wait for another process's lock, and when a lock counts as left behind by one that ended. */
+export const LOCK_WAIT_MS = 5_000
+export const LOCK_STALE_MS = 10_000
+const LOCK_RETRY = "50 millis"
+
+/** `<file>.pending`: the ETag of the text a page save wrote, and the text it replaced. */
+const Pending = Schema.fromJsonString(Schema.Struct({ etag: Schema.String, previous: Schema.String }))
 
 /** Whether a save can work here; when not, why and the change that makes it work. */
 export type Editability =
@@ -126,14 +161,23 @@ export interface ConfigStoreShape {
   readonly check: (text: string) => Effect.Effect<Result.Result<GatewayConfig, ReadonlyArray<ConfigIssue>>>
   /**
    * Write `text` if the file still has `etag` and `text` is a valid config: the previous text to `<file>.bak`, then
-   * the new one atomically. Nothing is written when any check fails.
+   * the new one atomically, all under the lock file. Nothing is written when any check fails. With `pending`, a
+   * `<file>.pending` goes before the new text, for a save that is applied next (`clearPending` when it ends).
    */
   readonly save: (
     text: string,
-    etag: string
+    etag: string,
+    options?: { readonly pending?: boolean }
   ) => Effect.Effect<SavedConfig, ConfigConflict | ConfigInvalid | ConfigUnreadable | ConfigWriteFailed>
-  /** Put `previous` back, after a saved config did not start: the file holds what runs. */
-  readonly restore: (previous: string) => Effect.Effect<void, ConfigWriteFailed>
+  /**
+   * Put `previous` back after `saved` did not start, while the file still holds `saved`: the file holds what runs.
+   * A file that changed since (an edit from the CLI) is left as it is. Either way `.pending` goes.
+   */
+  readonly restore: (previous: string, saved: string) => Effect.Effect<Restored, ConfigWriteFailed>
+  /** `.pending` goes once the save of `saved` has ended (its config runs), unless another save's took its place. */
+  readonly clearPending: (saved: string) => Effect.Effect<void>
+  /** At the start, before the config is read: a page save cut off before it ended gets its previous text back. */
+  readonly recoverPending: Effect.Effect<Option.Option<Recovered>>
   readonly editability: Effect.Effect<Editability>
 }
 
@@ -147,8 +191,11 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   const paths = yield* Path.Path
   const path = paths.resolve(configPath)
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the store's permit, Save's ETag check, WriteBak, WriteFile, Restore)
-  // One save at a time: two browsers saving at once cannot both pass the ETag check.
+  // One save at a time: two browsers saving at once cannot both pass the ETag check. The lock file does the same
+  // between processes: the page and the CLI.
   const writing = yield* Semaphore.make(1)
+  const lockPath = `${path}.lock`
+  const pendingPath = `${path}.pending`
 
   const unreadable = (error: PlatformError) =>
     new ConfigUnreadable({ message: `could not read ${path}: ${error.message}` })
@@ -197,6 +244,66 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     Effect.orElseSucceed(() => 0o644)
   )
 
+  /** Remove `file`; one that is gone already is fine, any other failure is logged. */
+  const removeQuietly = (file: string) =>
+    fs
+      .remove(file)
+      .pipe(
+        Effect.catchTag("PlatformError", (error) =>
+          error.reason._tag === "NotFound"
+            ? Effect.void
+            : Effect.logWarning("could not remove a config file").pipe(
+                Effect.annotateLogs({ path: file, error: error.message })
+              )
+        )
+      )
+
+  const lockBusy = new ConfigWriteFailed({
+    message: `could not write ${path}: another save holds ${lockPath} (the status page, or an ot-gateway command); run it again`
+  })
+
+  /**
+   * `<file>.lock`, created only if it is not there (O_EXCL). One that is there is waited for, up to LOCK_WAIT_MS; one
+   * older than LOCK_STALE_MS was left by a process that ended (a save holds it for milliseconds) and is broken.
+   */
+  const takeLock: Effect.Effect<void, ConfigWriteFailed> = Effect.gen(function* () {
+    const started = yield* Clock.currentTimeMillis
+    while (true) {
+      const created = yield* Effect.result(
+        Effect.scoped(
+          Effect.flatMap(fs.open(lockPath, { flag: "wx" }), (file) =>
+            file.writeAll(new TextEncoder().encode(`${process.pid}\n`))
+          )
+        )
+      )
+      if (Result.isSuccess(created)) return
+      if (created.failure.reason._tag !== "AlreadyExists") return yield* writeFailed(lockPath)(created.failure)
+      const now = yield* Clock.currentTimeMillis
+      const modified = yield* fs.stat(lockPath).pipe(
+        Effect.map((info) => Option.map(info.mtime, (date) => date.getTime())),
+        Effect.orElseSucceed(() => Option.none<number>())
+      )
+      if (Option.isSome(modified) && now - modified.value > LOCK_STALE_MS) {
+        yield* Effect.logWarning("broke a config lock left by a process that ended").pipe(
+          Effect.annotateLogs({ path: lockPath, ageMs: now - modified.value })
+        )
+        yield* removeQuietly(lockPath)
+        continue
+      }
+      if (now - started >= LOCK_WAIT_MS) return yield* lockBusy
+      yield* Effect.sleep(LOCK_RETRY)
+    }
+  })
+
+  /** `body` under the process's permit and the lock file. */
+  const locked = <A, E>(body: Effect.Effect<A, E>) =>
+    Effect.scoped(
+      Effect.andThen(
+        Effect.acquireRelease(takeLock, () => removeQuietly(lockPath)),
+        body
+      )
+    ).pipe(Semaphore.withPermit(writing))
+
   /**
    * Whether a save keeps `previous` as the `.bak`: always, except for a config without devices in a folder without a
    * `.bak` yet, which is the one init has just written. Its first devices (import, discover --save) then leave no
@@ -209,7 +316,11 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
       return Result.isFailure(parsed) || parsed.success.devices.length > 0
     })
 
-  const save = Effect.fn("ConfigStore.save")(function* (text: string, etag: string) {
+  const saveLocked = Effect.fn("ConfigStore.save")(function* (
+    text: string,
+    etag: string,
+    options?: { readonly pending?: boolean }
+  ) {
     const current = yield* read
     if (current.etag !== etag) {
       return yield* new ConfigConflict({
@@ -227,13 +338,86 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     const mode = yield* modeOf
     const backedUp = yield* keepsBackup(current.text)
     if (backedUp) yield* replaceFile(`${path}.bak`, current.text, mode)
+    if (options?.pending === true) {
+      yield* replaceFile(pendingPath, JSON.stringify({ etag: etagOf(text), previous: current.text }), mode)
+    }
     yield* replaceFile(path, text, mode)
     return { etag: etagOf(text), previous: current.text, config: checked.success, backedUp } satisfies SavedConfig
-  }, Semaphore.withPermit(writing))
+  })
+  const save = (text: string, etag: string, options?: { readonly pending?: boolean }) =>
+    locked(saveLocked(text, etag, options))
 
-  const restore = Effect.fn("ConfigStore.restore")(function* (previous: string) {
-    yield* replaceFile(path, previous, yield* modeOf)
-  }, Semaphore.withPermit(writing))
+  /** The `.pending` there now, if there is one and it reads. */
+  const readPending = fs.readFileString(pendingPath).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Pending)),
+    Effect.map(Option.some),
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed(Option.none())
+          : Effect.as(
+              Effect.logWarning("could not read a pending config save").pipe(
+                Effect.annotateLogs({ path: pendingPath, error: error.message })
+              ),
+              Option.none()
+            ),
+      SchemaError: () =>
+        Effect.as(
+          Effect.logWarning("a pending config save that does not read").pipe(
+            Effect.annotateLogs({ path: pendingPath })
+          ),
+          Option.none()
+        )
+    })
+  )
+
+  const clearOwnPending = (saved: string) =>
+    Effect.flatMap(readPending, (found) =>
+      Option.isSome(found) && found.value.etag !== etagOf(saved) ? Effect.void : removeQuietly(pendingPath)
+    )
+
+  const restore = Effect.fn("ConfigStore.restore")(function* (previous: string, saved: string) {
+    return yield* locked(
+      Effect.gen(function* () {
+        const now = yield* read.pipe(Effect.mapError((error) => new ConfigWriteFailed({ message: error.message })))
+        const outcome: Restored = now.etag === etagOf(saved) ? "restored" : "changed"
+        if (outcome === "restored") yield* replaceFile(path, previous, yield* modeOf)
+        yield* clearOwnPending(saved)
+        return outcome
+      })
+    )
+  })
+
+  const recoverPending = Effect.gen(function* () {
+    // Cheap when there is nothing: no lock taken.
+    if (!(yield* fs.exists(pendingPath).pipe(Effect.orElseSucceed(() => false)))) return Option.none<Recovered>()
+    return yield* locked(
+      Effect.gen(function* () {
+        const found = yield* readPending
+        const now = yield* read.pipe(Effect.mapError((error) => new ConfigWriteFailed({ message: error.message })))
+        let recovered = Option.none<Recovered>()
+        if (Option.isSome(found) && found.value.etag === now.etag) {
+          yield* replaceFile(path, found.value.previous, yield* modeOf)
+          recovered = Option.some({
+            message: `The gateway ended while it applied a config saved from the status page, before it ran. ${path} holds the config from before that save again, and the gateway starts with it. Save the change again on the status page once the gateway runs.`
+          })
+        }
+        yield* removeQuietly(pendingPath)
+        return recovered
+      })
+    )
+  }).pipe(
+    // The start goes on with the file as it is: a lock held too long or a failed write is logged, not fatal.
+    Effect.catchTag("ConfigWriteFailed", (error) =>
+      Effect.as(
+        Effect.logWarning("could not check for a config save cut off before it ended").pipe(
+          Effect.annotateLogs({ path: pendingPath, error: error.message })
+        ),
+        Option.none<Recovered>()
+      )
+    ),
+    Effect.withSpan("ConfigStore.recoverPending")
+  )
   // tla:config-save end
 
   return ConfigStore.of({
@@ -242,6 +426,8 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     check: checkConfigText,
     save,
     restore,
+    clearPending: (saved) => Semaphore.withPermit(writing)(clearOwnPending(saved)),
+    recoverPending,
     editability: checkEditability(path).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, paths)

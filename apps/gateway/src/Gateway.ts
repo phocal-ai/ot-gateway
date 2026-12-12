@@ -95,6 +95,8 @@ export interface GatewayOptions {
    * Without it (the demo, a test) the page is read-only.
    */
   readonly configFile?: ConfigFileSource
+  /** What the start put right before the config was read (`ConfigStore.recoverPending`): an event and a warning. */
+  readonly recovered?: string
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
    * at a terminal sees of `run` (RunView.ts).
@@ -688,6 +690,10 @@ export const runGateway = Effect.fn("Gateway")(
     const runFile = runFilePath(config, yield* Path.Path)
     const previousRun = runFile === undefined ? Option.none() : yield* trackRun(runFile, startedAt)
     events.started(options.version ?? "unknown", config.devices.length, Option.getOrUndefined(previousRun))
+    if (options.recovered !== undefined) {
+      events.configApplyFailed(options.recovered)
+      yield* Effect.logWarning(options.recovered)
+    }
     const logs = yield* GatewayLogs
     logs.addSecrets(yield* knownSecrets(config))
     const host =

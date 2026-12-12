@@ -80,6 +80,7 @@ import { backgroundRuns, processesLayer, restartBackground, startBackground, sto
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
 import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { makeConfigStore, type Recovered } from "./ConfigStore.ts"
 import {
   broadcastToSave,
   discover,
@@ -510,9 +511,17 @@ export const humanRun = (verbose: boolean, stdoutIsTTY: boolean | undefined, std
  * The gateway for `config`, with host monitoring and telemetry, until it is stopped. With the file it came from,
  * the status page can edit it.
  */
-const runConfigured = Effect.fn("runConfigured")(function* (config: GatewayConfig, path?: string, human = false) {
+const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfig, path?: string, human = false) {
   const version = yield* readVersion
   const configFile = path === undefined ? undefined : yield* configFileSource(path)
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: Start, a page save cut off before it ended)
+  const recovered =
+    configFile === undefined
+      ? Option.none<Recovered>()
+      : yield* Effect.flatMap(makeConfigStore(configFile.path), (store) => store.recoverPending)
+  // The previous config is back in the file: run that, not the one read before.
+  const config = Option.isSome(recovered) && path !== undefined ? yield* loadConfig(path) : loaded
+  // tla:config-save end
   const ui = terminalUi()
   const pageUrl = config.status === undefined ? undefined : statusUrlOf(config.status)
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
@@ -522,6 +531,7 @@ const runConfigured = Effect.fn("runConfigured")(function* (config: GatewayConfi
         host,
         version,
         ...(configFile === undefined ? {} : { configFile }),
+        ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
         ...(human ? { watch: runView(ui, config, pageUrl) } : {})
       })
     )
