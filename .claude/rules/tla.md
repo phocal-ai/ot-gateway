@@ -11,6 +11,8 @@ paths:
   - "apps/gateway/src/Import.ts"
   - "apps/gateway/src/DiscoverSave.ts"
   - "apps/gateway/src/ConfigEdit.ts"
+  - "packages/bacnet/src/Driver.ts"
+  - "packages/core/src/Pipeline.ts"
   - "apps/gateway/src/Cli.ts"
 ---
 
