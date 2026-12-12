@@ -31,16 +31,16 @@ outbox Outbox outbox-mutation-delete-on-send NoLoss
 outbox Outbox outbox-mutation-overflow-in-flight OverflowSparesInFlight
 outbox Outbox outbox-mutation-end-needs-all deadlock
 upgrade Upgrade upgrade -
+upgrade Upgrade upgrade-three -
 upgrade Upgrade upgrade-mutation-restart-first RollbackFileFirst
 upgrade Upgrade upgrade-mutation-no-on-interrupt NoUncheckedRelease
 upgrade Upgrade upgrade-mutation-interrupt-no-restart FileNamesWhatRuns
 upgrade Upgrade upgrade-mutation-no-values-wait EndsOldOrNew
 upgrade Upgrade upgrade-mutation-write-before-check NothingChangedBeforeChecks
-upgrade Upgrade upgrade-gap-ctrl-c-after-write FileNamesWhatRuns
-upgrade Upgrade upgrade-gap-kill-after-write FileNamesWhatRuns
-upgrade Upgrade upgrade-gap-kill-after-start NoUncheckedRelease
-upgrade Upgrade upgrade-gap-logs-fail NoUncheckedRelease
-upgrade Upgrade upgrade-gap-two-upgrades EndsOldOrNew
+upgrade Upgrade upgrade-mutation-unguarded-write FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-logs-can-fail NoUncheckedRelease
+upgrade Upgrade upgrade-mutation-no-lock WritesOverOwn
+upgrade Upgrade upgrade-mutation-no-recovery FileNamesWhatRuns
 config-save ConfigSave config-save -
 config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
 config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite
@@ -50,6 +50,16 @@ config-save ConfigSave config-save-mutation-no-restore FileSaysWhatRuns
 config-save ConfigSave config-save-mutation-no-temp FileIsWhole
 config-save ConfigSave config-save-mutation-no-permit OneApplyAtATime
 config-save ConfigSave config-save-mutation-no-rollback PreviousRunsAgain
+cov Cov cov -
+cov Cov cov-deep - deep
+cov Cov cov-mutation-no-probe PolledOrPushed
+cov Cov cov-mutation-live-without-heard BlindBounded
+cov Cov cov-mutation-resync-keeps-heard BlindBounded
+cov Cov cov-mutation-refused-keeps-sub RefusedIsPolled
+cov Cov cov-mutation-accept-keeps-heard MovedNotLive
+cov Cov cov-mutation-no-pushed-check NewestWins
+cov Cov cov-mutation-stop-before-interrupt StopClears
+cov Cov cov-mutation-silent-keeps-sub BacksOff
 config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
 invoke-id InvokeId invoke-id -
 invoke-id InvokeId invoke-id-stray - deep

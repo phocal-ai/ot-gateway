@@ -49,19 +49,18 @@
       "name": "upgrade",
       "folder": "test/tla/upgrade",
       "spec": "Upgrade.tla",
-      "guarantee": "An upgrade changes nothing before the new release passed its checks, ends on the new release with values or the old one back in compose.yaml, and puts compose.yaml back before it restarts, through a bad new release, an old one that does not come back and Ctrl-C; a killed CLI, a failed log fetch before the rollback and two upgrades at once are known gaps.",
+      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, Ctrl-C and kills at any step.",
       "sources": [
         {
           "file": "apps/gateway/src/Deploy.ts",
-          "sourcesHash": "a52f6aa390548993c76333087cc4b6a28a911846ac95cc2118530c5655d88fa4"
+          "sourcesHash": "c89991735efbf668c11903e5a5a0632671061ae9d3553b4dca8b53a9baf738e0"
         }
       ],
       "invariants": [
         {
           "name": "FileNamesWhatRuns",
-          "rule": "When no upgrade is running, compose.yaml names the release that runs.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: no test interrupts an upgrade."
+          "rule": "When no upgrade is running, compose.yaml names the release that runs, or a killed upgrade's lock records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NothingChangedBeforeChecks",
@@ -70,7 +69,7 @@
         },
         {
           "name": "EndsOldOrNew",
-          "rule": "An upgrade that reports success leaves its release in compose.yaml and running with values; one that rolled back leaves the old release there with values; one rejected or stopped wrote nothing but the old tag (Ctrl-C not tested yet).",
+          "rule": "What an upgrade reports is true when it reports: success means its release is in compose.yaml and runs with values; rolled back, the old one with values; rejected or stopped, it wrote nothing but the old tag.",
           "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         },
         {
@@ -81,9 +80,13 @@
         },
         {
           "name": "NoUncheckedRelease",
-          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: no test stops an upgrade between compose up and the values."
+          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or a killed upgrade's lock records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "WritesOverOwn",
+          "rule": "An upgrade writes compose.yaml only over what it read or last wrote itself, so two upgrades never undo each other.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         }
       ]
     },
@@ -162,6 +165,59 @@
           "name": "StartsAfterRestart",
           "rule": "A gateway that ended while it applied a saved config starts again with the previous one, never stuck on a config that did not start.",
           "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "cov",
+      "folder": "test/tla/cov",
+      "spec": "Cov.tla",
+      "guarantee": "A BACnet value is always either pushed by a live subscription or polled, through lost notifications and answers, refusals, a device that restarts, moves or goes away, and stop.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Driver.ts",
+          "sourcesHash": "6066293c4d1ba3f0254d03e51872a42dfbdc925f3e620875833c815189864596"
+        },
+        {
+          "file": "packages/core/src/Pipeline.ts",
+          "sourcesHash": "b246faba6507e9509bdd75c98287860e511f11ee7df6b94aea532cde5cd1e308"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "PolledOrPushed",
+          "rule": "Every polling cycle reads at least one object, also when every point is pushed, so a device that stops answering is noticed within a cycle.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "BlindBounded",
+          "rule": "A point the cycle skips while the device holds no subscription for it has been so for less than a lifetime, and never since the gateway found the device again after losing it.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/ClockJump.test.ts"]
+        },
+        {
+          "name": "RefusedIsPolled",
+          "rule": "An object the device refused a subscription for is polled, never skipped.",
+          "checkedInCode": ["packages/bacnet/test/Driver.test.ts"]
+        },
+        {
+          "name": "MovedNotLive",
+          "rule": "An object subscribed again at a new address does not count as pushed until a notification arrives after that subscription.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "NewestWins",
+          "rule": "A polled value is never published after a pushed value newer than it.",
+          "checkedInCode": ["packages/core/test/Pipeline.test.ts"]
+        },
+        {
+          "name": "StopClears",
+          "rule": "Once the subscriptions stop, nothing is subscribed on the gateway side, so every point is polled again.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "BacksOff",
+          "rule": "An object is not asked again before its renewal, retry or refusal wait ends, unless the device was found at another address since.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/CovStorm.test.ts"]
         }
       ]
     },
