@@ -5,9 +5,10 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem } from "effect"
-import { chmodSync, statSync } from "node:fs"
-import { checkEditability, etagOf, makeConfigStore } from "../src/ConfigStore.ts"
+import { Clock, Effect, Fiber, FileSystem, Option } from "effect"
+import { TestClock } from "effect/testing"
+import { chmodSync, existsSync, readFileSync, statSync } from "node:fs"
+import { checkEditability, etagOf, LOCK_STALE_MS, LOCK_WAIT_MS, makeConfigStore } from "../src/ConfigStore.ts"
 
 const valid = (site: string) =>
   `${JSON.stringify({ site, building: "b", mqtt: { url: "mqtt://localhost:1883" }, devices: [] }, null, 2)}\n`
@@ -42,6 +43,24 @@ const folderWithConfig = (text: string, mode = 0o644) =>
     return { fs, folder, path, store }
   })
 
+/** A lock another process of this boot took: this machine's boot id (Linux), a pid and a token. */
+const otherLock = (
+  boot = existsSync("/proc/sys/kernel/random/boot_id")
+    ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+    : ""
+) => `${boot} 4242 other-token\n`
+
+/** Let `fiber`, which does real file I/O and waits on the TestClock, run to its end: virtual time in 10 ms steps. */
+const untilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    for (let step = 0; step < 5_000 && fiber.pollUnsafe() === undefined; step++) {
+      yield* TestClock.adjust("10 millis")
+      // A turn of the event loop, so the file system's callbacks come in; not a timer.
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
+    }
+    return yield* Fiber.await(fiber)
+  })
+
 describe("ConfigStore", () => {
   it.effect("reads the file with an ETag that changes with its text", () =>
     Effect.gen(function* () {
@@ -68,7 +87,7 @@ describe("ConfigStore", () => {
       // Nothing left behind but the config and its backup.
       expect((yield* fs.readDirectory(folder)).toSorted()).toEqual(["ot-gateway.json", "ot-gateway.json.bak"])
       // Put back after a failed apply.
-      yield* store.restore(saved.previous)
+      expect(yield* store.restore(saved.previous, withDevice("after"))).toBe("restored")
       expect(yield* fs.readFileString(path)).toBe(withDevice("before"))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -128,6 +147,92 @@ describe("ConfigStore", () => {
       expect(inContainer).toMatchObject({ writable: false, fix: expect.stringContaining("- .:/etc/ot-gateway") })
     }).pipe(Effect.provide(NodeServices.layer))
   )
+  it.effect("waits for another process's lock, and refuses once it held on too long; the file is unchanged", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+      const { etag } = yield* store.read
+      // The CLI's lock, taken just now.
+      yield* fs.writeFileString(`${path}.lock`, otherLock())
+      yield* fs.utimes(`${path}.lock`, 0, 0)
+      const exit = yield* untilDone(yield* Effect.forkChild(store.save(withDevice("page"), etag)))
+      expect(exit._tag).toBe("Failure")
+      const error = yield* Effect.flip(exit)
+      expect(error._tag).toBe("ConfigWriteFailed")
+      expect(error.message).toContain("another save holds")
+      expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(LOCK_WAIT_MS)
+      expect(yield* fs.readFileString(path)).toBe(withDevice("before"))
+      // Not ours: it stays for its holder.
+      expect(yield* fs.exists(`${path}.lock`)).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("breaks a lock left by a process that ended, and saves", () =>
+    Effect.gen(function* () {
+      const { fs, folder, path, store } = yield* folderWithConfig(withDevice("before"))
+      const { etag } = yield* store.read
+      yield* fs.writeFileString(`${path}.lock`, otherLock())
+      yield* fs.utimes(`${path}.lock`, 0, 0)
+      yield* TestClock.setTime(LOCK_STALE_MS + 1_000)
+      yield* store.save(withDevice("after"), etag)
+      expect(yield* fs.readFileString(path)).toBe(withDevice("after"))
+      expect((yield* fs.readDirectory(folder)).toSorted()).toEqual(["ot-gateway.json", "ot-gateway.json.bak"])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("restores only while the file holds what the save wrote: a CLI edit since is kept", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+      const saved = yield* store.save(withDevice("page"), (yield* store.read).etag, { pending: true })
+      expect(yield* fs.exists(`${path}.pending`)).toBe(true)
+      // While the page's config is applied, the CLI saves through a store of its own (another process).
+      const cli = yield* makeConfigStore(path)
+      yield* cli.save(withDevice("cli"), etagOf(withDevice("page")))
+      expect(yield* store.restore(saved.previous, withDevice("page"))).toBe("changed")
+      expect(yield* fs.readFileString(path)).toBe(withDevice("cli"))
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("page"))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps .pending until the save ends: clearPending removes its own, not another save's", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+      yield* store.save(withDevice("page"), (yield* store.read).etag, { pending: true })
+      yield* store.clearPending(withDevice("other"))
+      expect(yield* fs.exists(`${path}.pending`)).toBe(true)
+      yield* store.clearPending(withDevice("page"))
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("puts the previous text back at the start when a page save was cut off before it ended", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+      yield* store.save(withDevice("page"), (yield* store.read).etag, { pending: true })
+      // The process ends here; the next one starts with a store of its own.
+      const recovered = yield* (yield* makeConfigStore(path)).recoverPending
+      expect(Option.isSome(recovered)).toBe(true)
+      expect(Option.getOrThrow(recovered).message).toContain("holds the config from before that save again")
+      expect(yield* fs.readFileString(path)).toBe(withDevice("before"))
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      expect(yield* fs.exists(`${path}.lock`)).toBe(false)
+      // Nothing to do the next time.
+      expect(Option.isNone(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect(
+    "leaves the file at the start when it changed since the cut off save (a CLI edit), and drops .pending",
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+        yield* store.save(withDevice("page"), (yield* store.read).etag, { pending: true })
+        yield* (yield* makeConfigStore(path)).save(withDevice("cli"), etagOf(withDevice("page")))
+        expect(Option.isNone(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+        expect(yield* fs.readFileString(path)).toBe(withDevice("cli"))
+        expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
 })
 
 // Not as root (a cloud container, Docker's default user): root may write whatever the mode bits say.
@@ -153,3 +258,25 @@ describe.skipIf(process.getuid?.() === 0)("ConfigStore, as a user the mode bits 
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })
+
+describe.skipIf(!existsSync("/proc/sys/kernel/random/boot_id"))(
+  "ConfigStore on Linux, where each boot has an id",
+  () => {
+    it.effect(
+      "breaks at once a lock from an earlier boot (a power cut) or written in the future (the clock went back)",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+          yield* fs.writeFileString(`${path}.lock`, otherLock("an-earlier-boot"))
+          yield* fs.utimes(`${path}.lock`, 0, 0)
+          yield* store.save(withDevice("after"), (yield* store.read).etag)
+          expect(yield* fs.readFileString(path)).toBe(withDevice("after"))
+          yield* fs.writeFileString(`${path}.lock`, otherLock())
+          yield* fs.utimes(`${path}.lock`, 60, 60)
+          yield* store.save(withDevice("again"), (yield* store.read).etag)
+          expect(yield* fs.readFileString(path)).toBe(withDevice("again"))
+          expect(yield* fs.exists(`${path}.lock`)).toBe(false)
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+    )
+  }
+)

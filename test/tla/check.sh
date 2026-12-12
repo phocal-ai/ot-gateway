@@ -42,10 +42,9 @@ upgrade Upgrade upgrade-gap-kill-after-start NoUncheckedRelease
 upgrade Upgrade upgrade-gap-logs-fail NoUncheckedRelease
 upgrade Upgrade upgrade-gap-two-upgrades EndsOldOrNew
 config-save ConfigSave config-save -
-config-save ConfigSave config-save-gap-cli-during-save NoSilentOverwrite
-config-save ConfigSave config-save-gap-cli-during-apply NoSilentOverwrite
-config-save ConfigSave config-save-gap-cli-bak PreviousInBak
 config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
+config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite
+config-save ConfigSave config-save-mutation-blind-restore NoSilentOverwrite
 config-save ConfigSave config-save-mutation-bak-after-file PreviousInBak
 config-save ConfigSave config-save-mutation-no-restore FileSaysWhatRuns
 config-save ConfigSave config-save-mutation-no-temp FileIsWhole
@@ -61,6 +60,7 @@ cov Cov cov-mutation-accept-keeps-heard MovedNotLive
 cov Cov cov-mutation-no-pushed-check NewestWins
 cov Cov cov-mutation-stop-before-interrupt StopClears
 cov Cov cov-mutation-silent-keeps-sub BacksOff
+config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
 '
 
 quick=false

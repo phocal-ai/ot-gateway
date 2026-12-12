@@ -152,6 +152,9 @@ describe("applying a config saved from the status page", () => {
       expect(saved.body).toMatchObject({ applied: { changes: ["gateway: site", "broker: clientId"] } })
       expect(yield* fs.readFileString(path)).toBe(configText(port, { site: "t", clientId: "gw-2" }))
       expect(yield* fs.readFileString(`${path}.bak`)).toBe(configText(port, {}))
+      // It runs: nothing pending for the next start, and no lock left.
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      expect(yield* fs.exists(`${path}.lock`)).toBe(false)
       yield* settle(10)
       expect(topicsUnder(control, "t/b/meter/").length).toBeGreaterThan(0)
       expect(control.connects.map((connect) => connect.clientId)).toContain("gw-2")
@@ -194,6 +197,8 @@ describe("applying a config saved from the status page", () => {
       expect(refused.body).toMatchObject({ _tag: "ConfigApplyFailed" })
       expect(String(refused.body["message"])).toContain("holds the previous config again")
       expect(yield* fs.readFileString(path)).toBe(configText(port, {}))
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      expect(yield* fs.exists(`${path}.lock`)).toBe(false)
       expect(yield* eventTypes(port)).toContain("config-apply-failed")
       const view = yield* call(port, "GET", "/api/status?points=none", {})
       expect(view.body).toMatchObject({ site: "s", building: "b" })
