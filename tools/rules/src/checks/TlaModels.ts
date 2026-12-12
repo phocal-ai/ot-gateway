@@ -10,7 +10,7 @@
  * The check fails when:
  * - a folder under `test/tla/` has no map entry, no README row or no planted bug (`*-mutation-*.cfg`); a config
  *   has no verdict in `check.sh`, or a verdict names a config that is gone; a mapped rule is broken by no planted
- *   bug, is not defined in the spec, or the passing config checks a rule the map does not name (R9.7);
+ *   bug (a known gap, `*-gap-*.cfg`, does not count), is not defined in the spec, or the passing config checks a rule the map does not name (R9.7);
  * - an anchor is unpaired, malformed or names no mapped model; a mapped file lost its anchors, or a file has anchors
  *   its model does not list; the anchored lines changed since their hash was written; a `checkedInCode` path is gone;
  *   `.claude/rules/tla.md` does not list exactly the mapped files (R9.8);
@@ -342,7 +342,12 @@ export const tlaModels = (repo: Repo): ReadonlyArray<Violation> => {
     const defined = definitionsOf(spec)
     const name = model.folder.slice("test/tla/".length)
     const mine = verdicts.filter((verdict) => verdict.folder === name)
-    const broken = new Set(mine.map((verdict) => (verdict.expect === "deadlock" ? deadlockRule : verdict.expect)))
+    // Only a planted bug shows the model can see a rule break; a known gap (*-gap-*.cfg) does not count.
+    const broken = new Set(
+      mine
+        .filter((verdict) => /-mutation-/.test(verdict.config))
+        .map((verdict) => (verdict.expect === "deadlock" ? deadlockRule : verdict.expect))
+    )
     const mapped = new Set(model.invariants.map((invariant) => invariant.name))
     for (const invariant of model.invariants) {
       if (invariant.name !== deadlockRule && !defined.has(invariant.name)) {

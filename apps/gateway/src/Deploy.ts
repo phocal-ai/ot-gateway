@@ -329,6 +329,7 @@ export const observe = (
   if (snapshot.site !== expected.site || snapshot.building !== expected.building || snapshot.id !== expected.id) {
     return { _tag: "Other", found: gatewayName(snapshot) }
   }
+  // tla:upgrade begin (Values, RbValues: only the release waited for passes)
   // The whole tag, so a release candidate still answering is not taken for the release.
   if (
     options.version !== undefined &&
@@ -336,6 +337,7 @@ export const observe = (
   ) {
     return { _tag: "OldRelease", version: snapshot.version }
   }
+  // tla:upgrade end
   const all = snapshot.devices.flatMap((device) => device.points.map((point) => pointKey(device.id, point.id)))
   // A point the config no longer has is not waited for.
   const required = options.required === undefined ? all : all.filter((key) => options.required?.has(key) === true)
@@ -523,6 +525,7 @@ const readCompose = Effect.fn("readCompose")(function* (paths: DeployPaths, opti
 const logsCommand = (paths: DeployPaths, options: DeployOptions) =>
   composeCommand(paths, options.cwd, "logs --tail 50 gateway")
 
+// tla:upgrade begin (Up, RbUp, IntUp: compose up starts what compose.yaml names)
 /** `docker compose up -d`, the container recreated when `recreate`. */
 const composeUp = Effect.fn("composeUp")(function* (paths: DeployPaths, options: DeployOptions, recreate: boolean) {
   const docker = yield* Docker
@@ -533,6 +536,7 @@ const composeUp = Effect.fn("composeUp")(function* (paths: DeployPaths, options:
     return yield* dockerFailure(result, "compose-failed", "docker compose up failed", logsCommand(paths, options))
   }
 })
+// tla:upgrade end
 
 /** The wait for values, when the config has a status page; `null` (and a warning) when it has none. */
 const valuesFor = Effect.fn("valuesFor")(function* (
@@ -733,6 +737,7 @@ const compareTags = (left: string, right: string) => {
   return left < right ? -1 : 1
 }
 
+// tla:upgrade begin (Write, RbWrite, IntWrite: a write of compose.yaml is whole or absent)
 /** Writes `text` to `path` through a new file renamed over it, so a cut-off write leaves the old file whole. */
 const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: string) {
   const fs = yield* FileSystem.FileSystem
@@ -744,6 +749,7 @@ const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: stri
   yield* fs.chmod(temporary, mode)
   yield* fs.rename(temporary, target).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
 })
+// tla:upgrade end
 
 /** The tag Compose would run instead of compose.yaml's: `OT_GATEWAY_TAG` in the environment or the folder's .env. */
 const overridingTag = Effect.fn("overridingTag")(function* (paths: DeployPaths, envTag: string | undefined) {
@@ -798,6 +804,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
       next: newer ? installed.update : null
     } satisfies UpgradeCheckReport
   }
+  // tla:upgrade begin (Read, Pull, Check, Write, Arm, Up, Values, RbLogs, RbWrite, RbUp, RbValues, CtrlC, IntWrite, IntUp)
   const text = yield* readCompose(paths, options)
   const current = composeTag(text)
   const image = composeImage(text)
@@ -1002,6 +1009,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
     values,
     next: `${options.cli} status`
   } satisfies UpgradeReport
+  // tla:upgrade end
 })
 
 /** The last lines of a report for a person: the command to run next. */

@@ -44,6 +44,48 @@
           "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "scripts/soak.sh"]
         }
       ]
+    },
+    {
+      "name": "upgrade",
+      "folder": "test/tla/upgrade",
+      "spec": "Upgrade.tla",
+      "guarantee": "An upgrade changes nothing before the new release passed its checks, ends on the new release with values or the old one back in compose.yaml, and puts compose.yaml back before it restarts, through a bad new release, an old one that does not come back and Ctrl-C; a killed CLI, a failed log fetch before the rollback and two upgrades at once are known gaps.",
+      "sources": [
+        {
+          "file": "apps/gateway/src/Deploy.ts",
+          "sourcesHash": "a52f6aa390548993c76333087cc4b6a28a911846ac95cc2118530c5655d88fa4"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "FileNamesWhatRuns",
+          "rule": "When no upgrade is running, compose.yaml names the release that runs.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: no test interrupts an upgrade."
+        },
+        {
+          "name": "NothingChangedBeforeChecks",
+          "rule": "compose.yaml and the container change only after the pull and the new release's config check passed.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "EndsOldOrNew",
+          "rule": "An upgrade that reports success leaves its release in compose.yaml and running with values; one that rolled back leaves the old release there with values; one rejected or stopped wrote nothing but the old tag (Ctrl-C not tested yet).",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "RollbackFileFirst",
+          "rule": "A rollback, or the Ctrl-C handler, starts the container only once compose.yaml names the old release again.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: the rollback test checks the file and the number of compose up calls, not their order."
+        },
+        {
+          "name": "NoUncheckedRelease",
+          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: no test stops an upgrade between compose up and the values."
+        }
+      ]
     }
   ]
 }
