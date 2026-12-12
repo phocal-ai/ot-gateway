@@ -576,6 +576,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: "Write the old tag back into compose.yaml's image line by hand, then start it; the message names the tag.",
     next: "docker compose up -d"
   },
+  {
+    code: "upgrade-running",
+    area: "deploy",
+    reportedBy: ["upgrade", "up", "restart"],
+    meaning:
+      "Another upgrade, up or restart is changing this folder's gateway, so this one stopped and changed nothing.",
+    fix: "Run it again once the other has ended. A lock whose command is gone (killed, a power cut) goes stale 30 s after its last sign of life, and the next command puts back what it had changed.",
+    next: "ot-gateway status"
+  },
+  {
+    code: "upgrade-lock-failed",
+    area: "deploy",
+    reportedBy: ["upgrade", "up", "restart"],
+    meaning:
+      "The upgrade lock (.ot-gateway-upgrade.json) could not be written in the gateway's folder, so nothing changed.",
+    fix: "The folder must be writable for the user that runs ot-gateway.",
+    next: "ls -la"
+  },
 
   // Devices
   {

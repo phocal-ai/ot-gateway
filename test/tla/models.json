@@ -49,19 +49,18 @@
       "name": "upgrade",
       "folder": "test/tla/upgrade",
       "spec": "Upgrade.tla",
-      "guarantee": "An upgrade changes nothing before the new release passed its checks, ends on the new release with values or the old one back in compose.yaml, and puts compose.yaml back before it restarts, through a bad new release, an old one that does not come back and Ctrl-C; a killed CLI, a failed log fetch before the rollback and two upgrades at once are known gaps.",
+      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, Ctrl-C and kills at any step.",
       "sources": [
         {
           "file": "apps/gateway/src/Deploy.ts",
-          "sourcesHash": "a52f6aa390548993c76333087cc4b6a28a911846ac95cc2118530c5655d88fa4"
+          "sourcesHash": "c89991735efbf668c11903e5a5a0632671061ae9d3553b4dca8b53a9baf738e0"
         }
       ],
       "invariants": [
         {
           "name": "FileNamesWhatRuns",
-          "rule": "When no upgrade is running, compose.yaml names the release that runs.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: no test interrupts an upgrade."
+          "rule": "When no upgrade is running, compose.yaml names the release that runs, or a killed upgrade's lock records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NothingChangedBeforeChecks",
@@ -70,7 +69,7 @@
         },
         {
           "name": "EndsOldOrNew",
-          "rule": "An upgrade that reports success leaves its release in compose.yaml and running with values; one that rolled back leaves the old release there with values; one rejected or stopped wrote nothing but the old tag (Ctrl-C not tested yet).",
+          "rule": "What an upgrade reports is true when it reports: success means its release is in compose.yaml and runs with values; rolled back, the old one with values; rejected or stopped, it wrote nothing but the old tag.",
           "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         },
         {
@@ -81,9 +80,13 @@
         },
         {
           "name": "NoUncheckedRelease",
-          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: no test stops an upgrade between compose up and the values."
+          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or a killed upgrade's lock records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "WritesOverOwn",
+          "rule": "An upgrade writes compose.yaml only over what it read or last wrote itself, so two upgrades never undo each other.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         }
       ]
     },
