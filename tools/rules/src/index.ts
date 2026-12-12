@@ -3,6 +3,7 @@ import { referenceRepos, runtimeDependencies } from "./checks/Dependencies.ts"
 import { platformTests } from "./checks/PlatformTests.ts"
 import { publicSurface } from "./checks/PublicSurface.ts"
 import { testSleeps } from "./checks/TestSleeps.ts"
+import { tlaModels } from "./checks/TlaModels.ts"
 import { wallClock } from "./checks/WallClock.ts"
 import type { Repo, Violation } from "./Repo.ts"
 
@@ -15,5 +16,6 @@ export const checks: ReadonlyArray<readonly [string, (repo: Repo) => ReadonlyArr
   ["wall-clock", wallClock],
   ["public-surface", publicSurface],
   ["test-sleeps", testSleeps],
-  ["platform-tests", platformTests]
+  ["platform-tests", platformTests],
+  ["tla-models", tlaModels]
 ]

@@ -2,7 +2,8 @@
  * The checks behind RULES.md, run by `pnpm rules` (and so by `pnpm check` and CI):
  *
  *   pnpm rules                 every check; exit 1 with each violation and its rule ID
- *   pnpm rules --write         write tools/rules/test-sleeps.json when the sleeps in tests went down
+ *   pnpm rules --write         write tools/rules/test-sleeps.json when the sleeps in tests went down, and the
+ *                              TLA+ map's hashes and docs/verification.md's tables (after the model was read again)
  *   pnpm rules hash "<term>"   the line to add to tools/rules/public-terms.json for a brand or customer (R8.1)
  */
 import { writeFileSync } from "node:fs"
@@ -11,6 +12,7 @@ import { checks } from "./index.ts"
 import { diskRepo, type Violation } from "./Repo.ts"
 import { hashTerm } from "./checks/PublicSurface.ts"
 import { baselineFile, nextBaseline } from "./checks/TestSleeps.ts"
+import { writeTlaModels } from "./checks/TlaModels.ts"
 
 const root = join(import.meta.dirname, "..", "..", "..")
 const args = process.argv.slice(2)
@@ -28,6 +30,16 @@ if (args[0] === "hash") {
 const repo = diskRepo(root)
 
 if (args.includes("--write")) {
+  // The TLA+ hashes and tables first: a sleep baseline that cannot be written does not hold them back.
+  try {
+    for (const [file, text] of writeTlaModels(repo)) {
+      writeFileSync(join(root, file), text)
+      console.log(`wrote ${file}`)
+    }
+  } catch (error) {
+    console.error(`the TLA+ map could not be written: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  }
   const next = nextBaseline(repo)
   if (next === undefined) {
     console.error(`R9.3: the tests sleep more than ${baselineFile} allows, so it was not written`)

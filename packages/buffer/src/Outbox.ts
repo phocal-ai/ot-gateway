@@ -27,6 +27,7 @@ export interface OldestRows {
 }
 const CountRow = Schema.Struct({ n: Schema.Int })
 
+// tla:outbox begin (test/tla/outbox/Outbox.tla: ids only grow (AUTOINCREMENT), and what each statement does to the table)
 /** Schema migrations, run once each, in order, when the buffer opens. */
 export const outboxMigrations = Migrator.fromRecord({
   "0001_create_outbox": Effect.gen(function* () {
@@ -118,5 +119,6 @@ export const makeOutbox = (sql: SqlClient.SqlClient) => {
     vacuum: sql`PRAGMA incremental_vacuum`.pipe(Effect.asVoid, withoutSpans)
   }
 }
+// tla:outbox end
 
 export type Outbox = ReturnType<typeof makeOutbox>

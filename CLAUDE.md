@@ -15,7 +15,7 @@ pnpm format           # oxfmt --write .
 pnpm lint             # oxlint, type-aware (lint:fix to autofix)
 pnpm typecheck
 pnpm test
-pnpm rules            # the checks behind RULES.md (tools/rules); --write lowers the test-sleep baseline, hash "<term>" adds a public term
+pnpm rules            # the checks behind RULES.md (tools/rules); --write lowers the test-sleep baseline and writes the TLA+ hashes and docs tables, hash "<term>" adds a public term
 pnpm demo             # the gateway, a test broker and simulated devices in one process (status page on :8080)
 pnpm gateway          # build the status page (cached), then run apps/gateway with examples/gateway.json (with pnpm bench)
 pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml out (the CLI: apps/gateway/src/Cli.ts)
@@ -63,7 +63,7 @@ pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory netw
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
 evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
-test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent) with TLC: each design passes, each planted bug is caught (Java, tla2tools.jar; test/tla/README.md)
+test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent) with TLC: each design passes, each planted bug is caught (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)
 scripts/size.sh measure   # what ships: the bundle in bytes and gzipped, and its start time (report <base.json> <head.json>: the change, against size-budget.json's ceilings)
 scripts/build-package.sh   # the ot-gateway npm package (the CLI bundled, with the status page) in dist/
 ```
@@ -101,7 +101,7 @@ Work happens on `dev`: branch off it and open pull requests against it. `main` i
 
 ## Rules
 
-[RULES.md](RULES.md) holds every rule with an ID, and wins over this file. Cite the IDs in plans, reviews and pull requests. The ones a script can check are checked by `tools/rules` (`pnpm rules`, part of `pnpm check`): runtime dependencies, imports from `repos/`, codec purity, workspace boundaries, wall-clock time in packages, brands and personal data in public text, and real sleeps in tests. When a rule check fails, fix the code, never the check (R0.2). The ones that matter most day to day:
+[RULES.md](RULES.md) holds every rule with an ID, and wins over this file. Cite the IDs in plans, reviews and pull requests. The ones a script can check are checked by `tools/rules` (`pnpm rules`, part of `pnpm check`): runtime dependencies, imports from `repos/`, codec purity, workspace boundaries, wall-clock time in packages, brands and personal data in public text, real sleeps in tests, and TLA+ models tied to the code they describe. When a rule check fails, fix the code, never the check (R0.2). The ones that matter most day to day:
 
 - Effect-native, no non-Effect runtime dependency, no third-party protocol library (R1.1 to R1.3).
 - Expected failures are `Schema.TaggedError`, resources live in a Scope (R1.4, R1.5).
@@ -176,6 +176,7 @@ Project hooks in `.claude/settings.json` back this up:
 - `/code-review` before pushing. `REVIEW.md` holds the review rules for Code Review and PR Steward; local `/code-review` reads only this file, so keep the two in step.
 - `/steward` watches an open pull request (failing checks, conflicts, review comments) until it is merged or closed. `.claude/skills/steward/SKILL.md` says how pull requests here are kept. `/ship` does not commit in a public repository, so commit and open the pull request yourself, then run `/steward` from a separate worktree.
 - `.claude/skills/verify/SKILL.md` runs the demo and checks a change end to end.
+- Code between `// tla:<model> begin` and `end` is described by a TLA+ model (`.claude/rules/tla.md`). When `pnpm rules` says it changed, `/tla drift` reads the model against the diff; the pull request changes the `.tla` or says why the model still holds, and `pnpm rules --write` writes the hash (R9.8). A new state machine with two actors, retries or crash recovery gets a model with `/tla new` (R9.7).
 - A pattern becomes a rule in one of these files after it shows up on two pull requests, committed by hand.
 
 ## Quickstart
