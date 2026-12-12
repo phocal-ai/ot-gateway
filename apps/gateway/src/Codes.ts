@@ -580,8 +580,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "upgrade-running",
     area: "deploy",
     reportedBy: ["upgrade", "up", "restart"],
-    meaning: "Another upgrade, up or restart is changing this folder's gateway, so this one waits for it to end.",
-    fix: "Wait for it to end. A lock whose command is gone (killed, a power cut) goes stale 30 s after its last sign of life, and the next command puts back what it had changed.",
+    meaning:
+      "Another upgrade, up or restart is changing this folder's gateway, so this one stopped and changed nothing.",
+    fix: "Run it again once the other has ended. A lock whose command is gone (killed, a power cut) goes stale 30 s after its last sign of life, and the next command puts back what it had changed.",
     next: "ot-gateway status"
   },
   {

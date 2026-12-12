@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest"
 import type { DeviceStatus } from "@ot-gateway/api"
 import { Duration, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
@@ -21,6 +21,7 @@ import {
   down,
   type FetchSnapshot,
   type GatewaySnapshot,
+  lockAge,
   type LockRecord,
   observe,
   up,
@@ -90,10 +91,23 @@ const scriptedDocker = (respond: (args: ReadonlyArray<string>) => DockerResult |
 }
 
 const lockPath = (directory: string) => join(directory, upgradeLockName)
+/** This machine's boot id, as the lock reads it ("" where there is none). */
+const boot = existsSync("/proc/sys/kernel/random/boot_id")
+  ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+  : ""
 const writeLock = (directory: string, record: Partial<LockRecord>) =>
   writeFileSync(
     lockPath(directory),
-    JSON.stringify({ pid: 4242, host: "other", command: "upgrade", startedAt: 0, beat: 0, ...record })
+    JSON.stringify({
+      pid: 4242,
+      host: "other",
+      command: "upgrade",
+      boot,
+      beat: 0,
+      beatAt: 0,
+      startedAt: 0,
+      ...record
+    })
   )
 
 const device = (overrides: Partial<DeviceStatus> = {}): DeviceStatus => ({
@@ -273,6 +287,26 @@ describe("dockerFailure", () => {
   })
 })
 
+describe("lockAge", () => {
+  const record: LockRecord = {
+    pid: 1,
+    host: "h",
+    command: "upgrade",
+    boot: "a",
+    beat: 1_000,
+    beatAt: 50_000,
+    startedAt: 0
+  }
+  it("uses the monotonic clock under the same boot, and none across boots", () => {
+    expect(lockAge(record, { boot: "a", monotonic: 4_000, wall: 0 })).toBe(3_000)
+    expect(lockAge(record, { boot: "b", monotonic: 4_000, wall: 50_000 })).toBeUndefined()
+  })
+  it("uses the wall clock where either side has no boot id", () => {
+    expect(lockAge({ ...record, boot: "" }, { boot: "a", monotonic: 0, wall: 53_000 })).toBe(3_000)
+    expect(lockAge(record, { boot: "", monotonic: 0, wall: 47_000 })).toBe(3_000)
+  })
+})
+
 describe("up", () => {
   it.effect("checks the config, writes compose.yaml, starts it and waits for values", () =>
     Effect.gen(function* () {
@@ -303,8 +337,8 @@ describe("up", () => {
   it.effect("puts back what an upgrade stopped halfway before a reboot had moved away from", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.16.0" })
-      // A beat ahead of this machine's clock was written before it booted.
-      writeLock(directory, { beat: 10_000_000, from: "v0.15.0", to: "v0.16.0" })
+      // Written under another boot (and, where there is no boot id, long ago by the wall clock).
+      writeLock(directory, { boot: "another-boot", beatAt: -10_000_000, from: "v0.15.0", to: "v0.16.0" })
       const docker = scriptedDocker()
       const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
         Effect.provide(docker.layer)
@@ -318,12 +352,29 @@ describe("up", () => {
   it.effect("only removes a lock a stopped command left when it had changed nothing", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
+      // Cut off as it was first written (a folder without hard links), long enough ago.
       writeFileSync(lockPath(directory), "")
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
       const docker = scriptedDocker()
       const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
         Effect.provide(docker.layer)
       )
       expect(report).toMatchObject({ recovered: null })
+      expect(docker.calls).toHaveLength(1)
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves a release set by hand since an upgrade was stopped", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.17.0" })
+      writeLock(directory, { boot: "another-boot", beatAt: -10_000_000, from: "v0.15.0", to: "v0.16.0" })
+      const docker = scriptedDocker()
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: null, image: "ghcr.io/phocal-ai/ot-gateway:v0.17.0" })
       expect(docker.calls).toHaveLength(1)
       expect(existsSync(lockPath(directory))).toBe(false)
     }).pipe(Effect.provide(NodeServices.layer))
@@ -630,6 +681,7 @@ describe("upgrade", () => {
       const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(Effect.provide(docker.layer), Effect.flip)
       expect(error).toMatchObject({ code: "upgrade-running" })
       expect(error.message).toContain("pid 4242 on other")
+      expect(error.message).toContain("so upgrade stopped")
       const refused = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
         Effect.provide(docker.layer),
         Effect.flip

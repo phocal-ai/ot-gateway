@@ -22,7 +22,11 @@
  - Docker's restart policy (`unless-stopped`) restarts the container that exists after a reboot; it does not read
    compose.yaml again. So a killed CLI or a power cut leaves `running` as it was.
  - A lock is stale exactly when its holder was killed (the heartbeat stopped). Taking a stale lock over is one
-   atomic step (a rename that only one CLI wins).
+   atomic step: the code renames it aside and checks that what moved is the stale lock it read, putting anything
+   else back and stopping. A lock appears whole (linked into place), and a failed record stops the upgrade before
+   it changes anything.
+ - Recovery puts the recorded release back only while compose.yaml names one of the two releases that upgrade
+   moved between; nothing else writes compose.yaml here, so in the model it always does.
  - Whether a release brings values (`flows`) is chosen once per behaviour: the new one may not start or bring no
    values, the old one may not come back. A pull or a config check may fail. A values check passes only for the
    release it waits for (`waitForValues` compares the version), with values.

@@ -32,10 +32,12 @@ import {
   Layer,
   Option,
   type PlatformError,
+  Clock,
   Ref,
   Schedule,
   Schema,
   type Scope,
+  Semaphore,
   Stream
 } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
@@ -691,13 +693,17 @@ export const down = Effect.fn("down")(function* (target: string, options: Pick<D
  * and the container at a time, and an upgrade stopped halfway (the CLI killed, the power cut) is recorded, so the
  * next one puts it right (test/tla/upgrade/Upgrade.tla, the Lock and Recover actions).
  *
- * The lock is created only when absent. Its holder rewrites it every few seconds (`beat`); one whose beat is older
- * than `STALE_AFTER` belongs to a CLI that is gone, also when it ran in another container (the Docker wrapper), where
- * its pid says nothing. Times are this machine's monotonic clock, which every process and container on it shares and
- * NTP does not step; a beat ahead of now was written before a reboot. A stale lock is taken over by renaming it
- * aside, which only one CLI wins, and handed back to the caller with the release it recorded (`from`), to put back.
- * The holder records `from` (the tag compose.yaml named before it changed anything) and `to` once it read
- * compose.yaml. The lock goes away when the scope that holds it closes; a killed CLI leaves it.
+ * The lock appears whole or not at all: the record is written to a file of its own, then hard-linked to the lock's
+ * name, which fails when a lock is there (a folder that takes no hard links gets an exclusive create instead). Its
+ * holder rewrites it every few seconds (`beat`). A lock that has not beaten for `STALE_AFTER` belongs to a CLI that
+ * is gone, also one that ran in another container (the Docker wrapper), where its pid says nothing. Two clocks say
+ * how long ago: the kernel's monotonic clock, which every process and container on one Linux kernel shares and NTP
+ * does not step, when the lock was written under the same boot (`/proc/sys/kernel/random/boot_id`); a lock from
+ * another boot is stale; without a boot id on either side (macOS, or a Docker Desktop VM next to its host), the wall
+ * clock. A stale lock is taken over by renaming it aside and checking that what was moved is the stale lock read
+ * before; anything else goes back and this CLI stops. The holder records `from` (the tag compose.yaml named before it
+ * changed anything) and `to` before it changes anything, and stops when that record cannot be written. The lock goes
+ * away when the scope that holds it closes; a killed CLI leaves it.
  */
 // tla:upgrade begin (Lock: created when absent, a live one refused, a stale one taken over with its tags)
 export const upgradeLockName = ".ot-gateway-upgrade.json"
@@ -712,8 +718,13 @@ export const LockRecord = Schema.Struct({
   host: Schema.String,
   /** What holds it: upgrade, up or restart. */
   command: Schema.String,
-  startedAt: Schema.Number,
+  /** The kernel's boot id, empty where there is none (macOS). */
+  boot: Schema.String,
+  /** The last beat on the monotonic clock (ms), comparable under the same boot id. */
   beat: Schema.Number,
+  /** The last beat on the wall clock (Unix ms). */
+  beatAt: Schema.Number,
+  startedAt: Schema.Number,
   /** The tag compose.yaml named before the holder changed anything: what to put back. */
   from: Schema.optionalKey(Schema.String),
   /** The tag it upgrades to. */
@@ -721,15 +732,32 @@ export const LockRecord = Schema.Struct({
 })
 export type LockRecord = typeof LockRecord.Type
 
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(LockRecord))
-const encode = (record: LockRecord) => `${JSON.stringify(record)}\n`
+const decodeLock = Schema.decodeUnknownOption(Schema.fromJsonString(LockRecord))
+const encodeLock = (record: LockRecord) => `${JSON.stringify(record)}\n`
 
 export interface UpgradeLock {
   /** The lock that was taken over from a CLI that is gone, with the release it recorded; none when the lock was free. */
   readonly stale: Option.Option<LockRecord>
-  /** Records what compose.yaml named before this CLI changes it, and the tag it moves to. */
-  readonly record: (tags: { readonly from: string; readonly to?: string | undefined }) => Effect.Effect<void>
+  /** Records what compose.yaml names before this CLI changes it, and the tag it moves to; fails when it cannot. */
+  readonly record: (tags: { readonly from: string; readonly to: string }) => Effect.Effect<void, DeployFailed>
 }
+
+/** How long ago `record` last beat, by the clock both sides share; undefined when it is from another boot. */
+export const lockAge = (
+  record: LockRecord,
+  now: { readonly boot: string; readonly monotonic: number; readonly wall: number }
+): number | undefined => {
+  if (record.boot !== "" && now.boot !== "") {
+    return record.boot === now.boot ? now.monotonic - record.beat : undefined
+  }
+  return Math.abs(now.wall - record.beatAt)
+}
+
+const bootId = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const text = yield* fs.readFileString("/proc/sys/kernel/random/boot_id").pipe(Effect.option)
+  return Option.match(text, { onNone: () => "", onSome: (id) => id.trim() })
+})
 
 const ago = (ms: number) => `${Math.max(0, Math.round(ms / 1000))} s ago`
 
@@ -743,72 +771,110 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
 ): Effect.fn.Return<UpgradeLock, DeployFailed, FileSystem.FileSystem | Scope.Scope> {
   const fs = yield* FileSystem.FileSystem
   const path = join(folder, upgradeLockName)
-  const startedAt = yield* monotonicMillis
+  const boot = yield* bootId
+  const clocks = Effect.all({ boot: Effect.succeed(boot), monotonic: monotonicMillis, wall: Clock.currentTimeMillis })
+  const started = yield* clocks
   const mine = yield* Ref.make<LockRecord>({
     pid: process.pid,
     host: hostname(),
     command: options.command,
-    startedAt,
-    beat: startedAt
+    boot,
+    beat: started.monotonic,
+    beatAt: started.wall,
+    startedAt: started.wall
   })
-  const unwritable = (error: { readonly message: string }) =>
+  const failed = (what: string, error: { readonly message: string }) =>
     new DeployFailed({
       code: "upgrade-lock-failed",
-      message: `the upgrade lock ${path} could not be written: ${error.message}`,
-      hint: "The folder must be writable for the user that runs ot-gateway",
-      next: `ls -la ${folder}`
+      message: `the upgrade lock ${path} could not be ${what}: ${error.message}`,
+      hint: "The folder must be writable for the user that runs ot-gateway, with space left on its disk",
+      next: `ls -la ${shellArgument(folder)}`
     })
+  const running = (message: string) =>
+    new DeployFailed({
+      code: "upgrade-running",
+      message,
+      hint: `Run ${options.command} again once it has ended. A lock whose CLI is gone goes stale ${Duration.format(STALE_AFTER)} after its last sign of life, and the next command puts back what it had changed`,
+      next: `${options.cli} status`
+    })
+  let sequence = 0
+  const temporaryName = () => `${path}.${process.pid}-${sequence++}`
 
-  // Created only when absent (wx); a lock that is there is read, and taken over only when stale.
+  // The record whole under a name of its own, then linked to the lock's name: false when a lock is there.
   const tryCreate = Effect.gen(function* () {
-    const record = yield* Ref.get(mine)
-    return yield* fs.writeFileString(path, encode(record), { flag: "wx", mode: 0o644 }).pipe(
+    const text = encodeLock(yield* Ref.get(mine))
+    const temporary = temporaryName()
+    yield* fs
+      .writeFileString(temporary, text, { mode: 0o644 })
+      .pipe(Effect.mapError((error) => failed("written", error)))
+    const linked = yield* fs.link(temporary, path).pipe(
       Effect.as(true),
       Effect.catchTag("PlatformError", (error) =>
-        error.reason._tag === "AlreadyExists" ? Effect.succeed(false) : Effect.fail(unwritable(error))
+        error.reason._tag === "AlreadyExists"
+          ? Effect.succeed(false)
+          : // No hard links here (a FAT stick, some shares): an exclusive create, written right after.
+            fs.writeFileString(path, text, { flag: "wx", mode: 0o644 }).pipe(
+              Effect.as(true),
+              Effect.catchTag("PlatformError", (inner) =>
+                inner.reason._tag === "AlreadyExists" ? Effect.succeed(false) : Effect.fail(failed("written", inner))
+              )
+            )
       )
     )
-  })
+    yield* fs.remove(temporary).pipe(Effect.ignore)
+    return linked
+  }).pipe(Effect.uninterruptible)
+
+  /** Whether the lock read as `text` (its file changed at `modified`) belongs to a CLI that is gone. */
+  const isStale = (text: string, modified: Option.Option<Date>) =>
+    Effect.gen(function* () {
+      const now = yield* clocks
+      const found = decodeLock(text)
+      if (Option.isNone(found)) {
+        // Unreadable (cut off on a folder without hard links): stale only once its file is old.
+        return Option.match(modified, {
+          onNone: () => true,
+          onSome: (date) => now.wall - date.getTime() > Duration.toMillis(STALE_AFTER)
+        })
+      }
+      const age = lockAge(found.value, now)
+      if (age !== undefined && age <= Duration.toMillis(STALE_AFTER)) {
+        const holder = found.value
+        return yield* running(
+          `${options.cli} ${holder.command} (pid ${holder.pid} on ${holder.host}, started ${ago(now.wall - holder.startedAt)}, last sign of life ${ago(age)}) is changing this folder's gateway, so ${options.command} stopped`
+        )
+      }
+      return true
+    })
 
   let stale = Option.none<LockRecord>()
   for (let attempt = 0; ; attempt += 1) {
+    if (attempt > 3) return yield* running(`other commands keep taking this folder's upgrade lock (${path})`)
     if (yield* tryCreate) break
     const text = yield* fs.readFileString(path).pipe(Effect.option)
     // Gone between the two calls: its holder just ended.
     if (Option.isNone(text)) continue
-    const now = yield* monotonicMillis
-    // An unreadable lock was cut off while it was first written: nothing was recorded, nothing changed yet. A beat
-    // ahead of now was written before this machine booted.
-    const found = decode(text.value)
-    if (Option.isSome(found) && found.value.beat <= now && now - found.value.beat <= Duration.toMillis(STALE_AFTER)) {
-      const holder = found.value
-      return yield* new DeployFailed({
-        code: "upgrade-running",
-        message: `${options.cli} ${holder.command} (pid ${holder.pid} on ${holder.host}, started ${ago(now - holder.startedAt)}) is changing this folder's gateway, so ${options.command} waits for it to end`,
-        hint: `Wait for it to end. A lock whose CLI is gone goes stale ${Duration.format(STALE_AFTER)} after its last sign of life (${ago(now - holder.beat)})`,
-        next: `${options.cli} status`
-      })
-    }
-    // Stale: rename it aside. Only one CLI's rename finds it; another tries again and finds the winner's lock.
-    const aside = `${path}.stale-${process.pid}-${now}`
+    const info = yield* fs.stat(path).pipe(Effect.option)
+    yield* isStale(
+      text.value,
+      Option.flatMap(info, (each) => each.mtime)
+    )
+    // Stale: rename it aside, then make sure what moved is what was read; anything else goes back.
+    const aside = `${path}.stale-${process.pid}-${sequence++}`
     const moved = yield* fs.rename(path, aside).pipe(
       Effect.as(true),
       Effect.catchTag("PlatformError", (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(unwritable(error))
+        error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(failed("taken over", error))
       )
     )
-    if (!moved) {
-      if (attempt >= 3) {
-        return yield* new DeployFailed({
-          code: "upgrade-running",
-          message: `another ${options.cli} keeps taking this folder's upgrade lock (${path})`,
-          hint: "Let the other command end, then run this one again",
-          next: `${options.cli} status`
-        })
-      }
-      continue
+    if (!moved) continue
+    const movedText = yield* fs.readFileString(aside).pipe(Effect.option)
+    if (Option.getOrUndefined(movedText) !== text.value) {
+      yield* fs.link(aside, path).pipe(Effect.ignore)
+      yield* fs.remove(aside).pipe(Effect.ignore)
+      return yield* running(`another command took this folder's upgrade lock (${path}) at the same moment`)
     }
-    stale = found
+    const found = decodeLock(text.value)
     // The stale record's tags carry over: until this CLI records its own, a kill still leaves them to put back.
     if (Option.isSome(found)) {
       const { from, to } = found.value
@@ -818,46 +884,67 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
         ...(to === undefined ? {} : { to })
       }))
     }
-    if (yield* tryCreate) {
-      yield* fs.remove(aside).pipe(Effect.ignore)
+    const created = yield* tryCreate
+    yield* fs.remove(aside).pipe(Effect.ignore)
+    if (created) {
+      stale = found
       break
     }
-    // Someone else made a fresh lock in between: put nothing back, theirs is live.
-    yield* fs.remove(aside).pipe(Effect.ignore)
-    stale = Option.none()
   }
 
-  // Rewritten whole (a new file renamed over it) on every beat and record, so a reader never sees half of it.
-  const rewrite = Effect.gen(function* () {
-    const beat = yield* monotonicMillis
-    const record = yield* Ref.updateAndGet(mine, (current) => ({ ...current, beat }))
-    const temporary = `${path}.${process.pid}`
-    yield* fs.writeFileString(temporary, encode(record), { mode: 0o644 })
-    yield* fs.rename(temporary, path)
-  }).pipe(Effect.ignore)
-
-  // Closed in reverse: the beat stops, then the lock goes, unless another CLI took it over meanwhile.
-  yield* Effect.addFinalizer(() =>
+  // One write at a time, each whole (its own file renamed over the lock), and only while the lock is still this
+  // CLI's: a lock another command took over is left alone, and said once.
+  const writes = yield* Semaphore.make(1)
+  const lost = yield* Ref.make(false)
+  const rewrite = writes.withPermits(1)(
     Effect.gen(function* () {
-      const record = yield* Ref.get(mine)
-      const text = yield* fs.readFileString(path).pipe(Effect.option)
-      const now = Option.flatMap(text, decode)
-      if (Option.isSome(now) && now.value.startedAt === record.startedAt && now.value.pid === record.pid) {
-        yield* fs.remove(path).pipe(Effect.ignore)
+      const now = yield* clocks
+      const record = yield* Ref.updateAndGet(mine, (current) => ({ ...current, beat: now.monotonic, beatAt: now.wall }))
+      const current = Option.flatMap(yield* fs.readFileString(path).pipe(Effect.option), decodeLock)
+      if (Option.isNone(current) || current.value.pid !== record.pid || current.value.startedAt !== record.startedAt) {
+        if (!(yield* Ref.getAndSet(lost, true))) {
+          yield* Effect.logWarning(`the upgrade lock ${path} is no longer this command's: another one took it over`)
+        }
+        return
       }
-    })
+      const temporary = temporaryName()
+      yield* fs.writeFileString(temporary, encodeLock(record), { mode: 0o644 }).pipe(
+        Effect.andThen(fs.rename(temporary, path)),
+        Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)),
+        Effect.mapError((error) => failed("rewritten", error))
+      )
+    }).pipe(Effect.uninterruptible)
   )
-  yield* Effect.forkScoped(rewrite.pipe(Effect.repeat(Schedule.spaced(BEAT)), Effect.delay(BEAT)))
+
+  // Closed in reverse: the beat stops, then the lock goes, unless another command took it over meanwhile.
+  yield* Effect.addFinalizer(() =>
+    writes.withPermits(1)(
+      Effect.gen(function* () {
+        const record = yield* Ref.get(mine)
+        const current = Option.flatMap(yield* fs.readFileString(path).pipe(Effect.option), decodeLock)
+        if (
+          Option.isSome(current) &&
+          current.value.pid === record.pid &&
+          current.value.startedAt === record.startedAt
+        ) {
+          yield* fs.remove(path).pipe(Effect.ignore)
+        }
+      })
+    )
+  )
+  yield* Effect.forkScoped(
+    rewrite.pipe(
+      Effect.catchTag("DeployFailed", (error) => Effect.logWarning(error.message)),
+      Effect.repeat(Schedule.spaced(BEAT)),
+      Effect.delay(BEAT)
+    )
+  )
 
   return {
     stale,
     record: (tags) =>
       Effect.andThen(
-        Ref.update(mine, (record) => ({
-          ...record,
-          from: tags.from,
-          ...(tags.to === undefined ? {} : { to: tags.to })
-        })),
+        Ref.update(mine, (record) => ({ ...record, from: tags.from, to: tags.to })),
         rewrite
       )
   } satisfies UpgradeLock
@@ -867,7 +954,8 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
 // tla:upgrade begin (RecoverWrite, RecoverUp: the recorded release back into compose.yaml, then compose up)
 /**
  * Puts right an upgrade that was stopped halfway (its lock, taken over as `stale`): the release it recorded back
- * into compose.yaml, then `compose up`, uninterruptible. The tag put back, or null when there was nothing to do.
+ * into compose.yaml, then `compose up`, uninterruptible. Only when compose.yaml still names one of the two releases
+ * that upgrade moved between: a tag set by hand since is left as it is. The tag put back, or null.
  */
 const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
   paths: DeployPaths,
@@ -880,13 +968,20 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
     yield* Console.log(`! a stopped ${options.cli} ${command} had changed nothing yet; its lock is gone`)
     return null
   }
+  const text = yield* readCompose(paths, options)
+  const tag = composeTag(text)
+  if (tag !== from && tag !== to) {
+    yield* Console.log(
+      `! ${options.cli} ${command} to ${versionName(to ?? "a new release")} was stopped halfway, but compose.yaml names ${versionName(tag ?? "no release")} since, so it is left as it is`
+    )
+    return null
+  }
   yield* Console.log(
     `! ${options.cli} ${command}${to === undefined ? "" : ` to ${versionName(to)}`} was stopped halfway; putting ${versionName(from)} back`
   )
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const text = yield* readCompose(paths, options)
-      if (composeTag(text) !== from) yield* replaceFile(paths.compose, withComposeTag(text, from))
+      if (tag !== from) yield* replaceFile(paths.compose, withComposeTag(text, from))
       yield* composeUp(paths, options, false)
     })
   )
