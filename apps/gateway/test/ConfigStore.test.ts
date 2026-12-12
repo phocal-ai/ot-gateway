@@ -7,7 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, FileSystem, Option } from "effect"
 import { TestClock } from "effect/testing"
-import { chmodSync, statSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, statSync } from "node:fs"
 import { checkEditability, etagOf, LOCK_STALE_MS, LOCK_WAIT_MS, makeConfigStore } from "../src/ConfigStore.ts"
 
 const valid = (site: string) =>
@@ -42,6 +42,13 @@ const folderWithConfig = (text: string, mode = 0o644) =>
     const store = yield* makeConfigStore(path)
     return { fs, folder, path, store }
   })
+
+/** A lock another process of this boot took: this machine's boot id (Linux), a pid and a token. */
+const otherLock = (
+  boot = existsSync("/proc/sys/kernel/random/boot_id")
+    ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+    : ""
+) => `${boot} 4242 other-token\n`
 
 /** Let `fiber`, which does real file I/O and waits on the TestClock, run to its end: virtual time in 10 ms steps. */
 const untilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
@@ -145,7 +152,7 @@ describe("ConfigStore", () => {
       const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
       const { etag } = yield* store.read
       // The CLI's lock, taken just now.
-      yield* fs.writeFileString(`${path}.lock`, "4242\n")
+      yield* fs.writeFileString(`${path}.lock`, otherLock())
       yield* fs.utimes(`${path}.lock`, 0, 0)
       const exit = yield* untilDone(yield* Effect.forkChild(store.save(withDevice("page"), etag)))
       expect(exit._tag).toBe("Failure")
@@ -163,7 +170,7 @@ describe("ConfigStore", () => {
     Effect.gen(function* () {
       const { fs, folder, path, store } = yield* folderWithConfig(withDevice("before"))
       const { etag } = yield* store.read
-      yield* fs.writeFileString(`${path}.lock`, "4242\n")
+      yield* fs.writeFileString(`${path}.lock`, otherLock())
       yield* fs.utimes(`${path}.lock`, 0, 0)
       yield* TestClock.setTime(LOCK_STALE_MS + 1_000)
       yield* store.save(withDevice("after"), etag)
@@ -251,3 +258,25 @@ describe.skipIf(process.getuid?.() === 0)("ConfigStore, as a user the mode bits 
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })
+
+describe.skipIf(!existsSync("/proc/sys/kernel/random/boot_id"))(
+  "ConfigStore on Linux, where each boot has an id",
+  () => {
+    it.effect(
+      "breaks at once a lock from an earlier boot (a power cut) or written in the future (the clock went back)",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+          yield* fs.writeFileString(`${path}.lock`, otherLock("an-earlier-boot"))
+          yield* fs.utimes(`${path}.lock`, 0, 0)
+          yield* store.save(withDevice("after"), (yield* store.read).etag)
+          expect(yield* fs.readFileString(path)).toBe(withDevice("after"))
+          yield* fs.writeFileString(`${path}.lock`, otherLock())
+          yield* fs.utimes(`${path}.lock`, 60, 60)
+          yield* store.save(withDevice("again"), (yield* store.read).etag)
+          expect(yield* fs.readFileString(path)).toBe(withDevice("again"))
+          expect(yield* fs.exists(`${path}.lock`)).toBe(false)
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+    )
+  }
+)

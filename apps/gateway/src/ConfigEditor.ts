@@ -157,7 +157,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       message: Result.isSuccess(restored)
         ? restored.success === "restored"
           ? `${failed.message} Nothing changed: ${store.path} holds the previous config again.`
-          : `${failed.message} ${store.path} changed since this save (edited from the CLI or by hand) and is left as it is; the gateway runs the previous config until it restarts.`
+          : `${failed.message} ${store.path} changed since this save (edited from the CLI or by hand) and is left as it is; the gateway runs the previous config until it restarts. That edit may have been made on top of the config that did not start: check the file (ot-gateway check) before a restart.`
         : `${failed.message} Putting the previous config back into ${store.path} failed too (${restored.failure.message})${saved.backedUp ? `; ${store.path}.bak has it` : ""}.`
     })
   }, Semaphore.withPermit(saving))

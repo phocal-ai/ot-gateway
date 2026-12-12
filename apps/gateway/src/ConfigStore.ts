@@ -33,7 +33,7 @@ import {
   Semaphore
 } from "effect"
 import type { PlatformError } from "effect/PlatformError"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 
 /** The file's text and its ETag. */
 export interface ConfigText {
@@ -195,6 +195,11 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   // between processes: the page and the CLI.
   const writing = yield* Semaphore.make(1)
   const lockPath = `${path}.lock`
+  // This boot of the machine (Linux; containers share it with the host), so a lock from before a power cut is stale.
+  const bootId = yield* fs.readFileString("/proc/sys/kernel/random/boot_id").pipe(
+    Effect.map((text) => text.trim()),
+    Effect.orElseSucceed(() => "")
+  )
   const pendingPath = `${path}.pending`
 
   const unreadable = (error: PlatformError) =>
@@ -263,44 +268,98 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   })
 
   /**
-   * `<file>.lock`, created only if it is not there (O_EXCL). One that is there is waited for, up to LOCK_WAIT_MS; one
-   * older than LOCK_STALE_MS was left by a process that ended (a save holds it for milliseconds) and is broken.
+   * Whether the lock that holds `held` (its text) and was last written at `modified` was left by a process that
+   * ended: written in an earlier boot of this machine (a power cut; Linux names each boot), written "in the future"
+   * (the clock went back, as on a Pi without a clock after a power cut), or older than a save could take.
    */
-  const takeLock: Effect.Effect<void, ConfigWriteFailed> = Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis
-    while (true) {
-      const created = yield* Effect.result(
-        Effect.scoped(
-          Effect.flatMap(fs.open(lockPath, { flag: "wx" }), (file) =>
-            file.writeAll(new TextEncoder().encode(`${process.pid}\n`))
-          )
-        )
-      )
-      if (Result.isSuccess(created)) return
-      if (created.failure.reason._tag !== "AlreadyExists") return yield* writeFailed(lockPath)(created.failure)
-      const now = yield* Clock.currentTimeMillis
-      const modified = yield* fs.stat(lockPath).pipe(
-        Effect.map((info) => Option.map(info.mtime, (date) => date.getTime())),
-        Effect.orElseSucceed(() => Option.none<number>())
-      )
-      if (Option.isSome(modified) && now - modified.value > LOCK_STALE_MS) {
-        yield* Effect.logWarning("broke a config lock left by a process that ended").pipe(
-          Effect.annotateLogs({ path: lockPath, ageMs: now - modified.value })
-        )
-        yield* removeQuietly(lockPath)
-        continue
-      }
-      if (now - started >= LOCK_WAIT_MS) return yield* lockBusy
-      yield* Effect.sleep(LOCK_RETRY)
-    }
-  })
+  const isStale = (held: string, modified: number, now: number) => {
+    const boot = held.split(" ")[0] ?? ""
+    return (bootId !== "" && boot !== "" && boot !== bootId) || modified > now + 1_000 || now - modified > LOCK_STALE_MS
+  }
 
-  /** `body` under the process's permit and the lock file. */
-  const locked = <A, E>(body: Effect.Effect<A, E>) =>
+  /**
+   * One try at `<file>.lock`, created only if it is not there (O_EXCL) and holding this save's own text, so its
+   * release removes only its own. True when it is ours; a file made but not written is removed again.
+   */
+  const tryLock = (mine: string) =>
+    Effect.gen(function* () {
+      const opened = yield* Effect.result(fs.open(lockPath, { flag: "wx" }).pipe(Effect.scoped))
+      if (Result.isFailure(opened)) {
+        if (opened.failure.reason._tag === "AlreadyExists") return false
+        return yield* writeFailed(lockPath)(opened.failure)
+      }
+      yield* fs.writeFileString(lockPath, mine).pipe(
+        Effect.tapError(() => removeQuietly(lockPath)),
+        Effect.mapError(writeFailed(lockPath))
+      )
+      return true
+    })
+
+  /**
+   * A stale lock set aside under a name of this save's own, then removed, but only when it is still the one judged
+   * stale: when another save broke it first and took a new one, that one is put back (link fails if the name is
+   * taken again meanwhile).
+   */
+  const breakStale = (held: string, token: string) =>
+    Effect.gen(function* () {
+      const aside = `${lockPath}.${token}.broken`
+      const moved = yield* Effect.result(fs.rename(lockPath, aside))
+      if (Result.isFailure(moved)) return
+      const text = yield* fs.readFileString(aside).pipe(Effect.orElseSucceed(() => held))
+      if (text === held) {
+        yield* Effect.logWarning("broke a config lock left by a process that ended").pipe(
+          Effect.annotateLogs({ path: lockPath })
+        )
+      } else {
+        yield* fs.link(aside, lockPath).pipe(Effect.ignore)
+      }
+      yield* removeQuietly(aside)
+    })
+
+  /** Removes the lock only while it holds `mine`: a lock broken as stale and taken by another save stays theirs. */
+  const releaseLock = (mine: string) =>
+    fs.readFileString(lockPath).pipe(
+      Effect.flatMap((held) =>
+        held === mine
+          ? removeQuietly(lockPath)
+          : Effect.logWarning("the config lock was taken over while a save held it").pipe(
+              Effect.annotateLogs({ path: lockPath })
+            )
+      ),
+      Effect.catchTag("PlatformError", () => Effect.void)
+    )
+
+  /**
+   * `body` under the process's permit and the lock file. A lock that is there is waited for, up to `wait` ms, and one
+   * left by a process that ended is broken. The waiting can be interrupted; taking the lock and registering its
+   * release cannot be torn apart.
+   */
+  const locked = <A, E>(body: Effect.Effect<A, E>, wait = LOCK_WAIT_MS) =>
     Effect.scoped(
-      Effect.andThen(
-        Effect.acquireRelease(takeLock, () => removeQuietly(lockPath)),
-        body
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const token = randomUUID()
+          const mine = `${bootId} ${process.pid} ${token}\n`
+          const started = yield* Clock.currentTimeMillis
+          while (!(yield* tryLock(mine))) {
+            const now = yield* Clock.currentTimeMillis
+            const held = yield* fs.readFileString(lockPath).pipe(Effect.option)
+            const modified = yield* fs.stat(lockPath).pipe(
+              Effect.map((info) => Option.map(info.mtime, (date) => date.getTime())),
+              Effect.orElseSucceed(() => Option.none<number>())
+            )
+            // Gone meanwhile: try again at once.
+            if (Option.isNone(held) || Option.isNone(modified)) continue
+            if (isStale(held.value, modified.value, now)) {
+              yield* breakStale(held.value, token)
+              continue
+            }
+            if (now - started >= wait) return yield* lockBusy
+            yield* restore(Effect.sleep(LOCK_RETRY))
+          }
+          yield* Effect.addFinalizer(() => releaseLock(mine))
+          return yield* restore(body)
+        })
       )
     ).pipe(Semaphore.withPermit(writing))
 
@@ -341,7 +400,10 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     if (options?.pending === true) {
       yield* replaceFile(pendingPath, JSON.stringify({ etag: etagOf(text), previous: current.text }), mode)
     }
-    yield* replaceFile(path, text, mode)
+    // A file that was not written leaves no .pending behind, or the next start would take it for a cut off save.
+    yield* replaceFile(path, text, mode).pipe(
+      Effect.tapError(() => (options?.pending === true ? removeQuietly(pendingPath) : Effect.void))
+    )
     return { etag: etagOf(text), previous: current.text, config: checked.success, backedUp } satisfies SavedConfig
   })
   const save = (text: string, etag: string, options?: { readonly pending?: boolean }) =>
@@ -404,7 +466,9 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
         }
         yield* removeQuietly(pendingPath)
         return recovered
-      })
+      }),
+      // Longer than a lock takes to go stale: a process that ended holding it is restarted within seconds.
+      LOCK_STALE_MS + 2_000
     )
   }).pipe(
     // The start goes on with the file as it is: a lock held too long or a failed write is logged, not fatal.
@@ -426,7 +490,24 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     check: checkConfigText,
     save,
     restore,
-    clearPending: (saved) => Semaphore.withPermit(writing)(clearOwnPending(saved)),
+    clearPending: (saved) =>
+      Semaphore.withPermit(writing)(
+        Effect.flatMap(readPending, (found) =>
+          Option.isSome(found) && found.value.etag !== etagOf(saved)
+            ? Effect.void
+            : fs
+                .remove(pendingPath)
+                .pipe(
+                  Effect.catchTag("PlatformError", (error) =>
+                    error.reason._tag === "NotFound"
+                      ? Effect.void
+                      : Effect.logError(
+                          `could not remove ${pendingPath}: the next start would put the config from before this save back into ${path}; remove it by hand`
+                        ).pipe(Effect.annotateLogs({ error: error.message }))
+                  )
+                )
+        )
+      ),
     recoverPending,
     editability: checkEditability(path).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),

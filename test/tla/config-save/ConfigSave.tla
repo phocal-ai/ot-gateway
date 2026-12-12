@@ -49,8 +49,13 @@
  - A failed write (full disk, read-only mount): the store removes its `.tmp` and reports it, and the message of a
    failed restore names `.bak`. The store's tests cover those.
  - A hand edit: a writer without an ETag check or the lock overwrites whatever is there by definition.
- - A lock broken while its holder still runs: the model breaks only the lock of a process that ended. A save that
-   holds the lock for longer than 10 s is not expected (it writes three small files).
+ - How a stale lock is told and broken: the model breaks only the lock of a process that ended. The code counts a
+   lock as stale when it names an earlier boot of the machine, was written in the future (the clock went back) or is
+   older than 10 s; it sets a stale lock aside under a name of its own and puts it back if it was not the one it
+   judged; a release removes only a lock that holds its own token; and the start waits longer than a lock takes to go
+   stale (Start waits for the lock here). A save that holds the lock for longer than 10 s is not expected.
+ - A CLI edit made on top of a page's config that then does not start carries its fault: the model's CLI text always
+   starts. The restore keeps that edit and says to check the file before a restart.
  - The schema check, editability and the page's own refusals: a refused candidate writes nothing.
  - The request's 25 s timeout: the save runs on in the gateway's scope and the request only returns early, so the
    model's page save is that fiber and the timeout is not a step.
@@ -110,10 +115,10 @@ VARIABLES
 vars == <<file, bak, pending, pendingPrev, running, bad, bakMissed, pc, base, cur, prev, saving, writing, applying,
           cliPc, cliBase, cliCur, acked, lost, crashes>>
 
-PageSteps == {"idle", "loaded", "save", "bak", "torn", "file", "apply", "applying", "restore", "dying", "dyingRestored",
-              "done"}
+PageSteps == {"idle", "loaded", "save", "bak", "torn", "file", "apply", "applying", "clearing", "restore", "dying",
+              "dyingRestored", "done"}
 \* Steps of a save that is under way: the process ending ends it.
-InFlight == {"save", "bak", "torn", "file", "apply", "applying", "restore", "dying", "dyingRestored"}
+InFlight == {"save", "bak", "torn", "file", "apply", "applying", "clearing", "restore", "dying", "dyingRestored"}
 
 Init ==
     /\ file = "init" /\ bak = None /\ pending = None /\ pendingPrev = None /\ running = "init"
@@ -202,16 +207,24 @@ StartApply(p) ==
 ClearPending(p) ==
     IF pending = p THEN pending' = None /\ pendingPrev' = None ELSE UNCHANGED <<pending, pendingPrev>>
 
-\* The new config starts: `.pending` goes, and the page is told it is saved and applied.
+\* The new config starts.
 Applied(p) ==
     /\ pc[p] = "applying" /\ p \notin bad
     /\ running' = p
     /\ applying' = applying \ {p}
+    /\ pc' = [pc EXCEPT ![p] = "clearing"]
+    /\ UNCHANGED <<file, bak, pending, pendingPrev, bad, bakMissed, base, cur, prev, saving, writing, cliPc, cliBase,
+                   cliCur, acked, lost, crashes>>
+
+\* Then `.pending` goes, and only then is the page told it is saved and applied.
+Cleared(p) ==
+    /\ pc[p] = "clearing"
     /\ ClearPending(p)
     /\ pc' = [pc EXCEPT ![p] = "done"]
     /\ acked' = acked \cup {p}
     /\ saving' = IF saving = p THEN None ELSE saving
-    /\ UNCHANGED <<file, bak, bad, bakMissed, base, cur, prev, writing, cliPc, cliBase, cliCur, lost, crashes>>
+    /\ UNCHANGED <<file, bak, running, bad, bakMissed, base, cur, prev, writing, applying, cliPc, cliBase, cliCur, lost,
+                   crashes>>
 
 \* It does not start: the previous config starts again, then the editor restores the file.
 ApplyFailed(p) ==
@@ -364,7 +377,7 @@ Done ==
 Next ==
     \/ CliRead \/ CliSave \/ CliWriteBak \/ CliWriteFile \/ PowerCut \/ BreakStale \/ Start \/ Supervise \/ Done
     \/ \E p \in Pages : Load(p) \/ Save(p) \/ WriteBak(p) \/ WriteTorn(p) \/ WriteFile(p) \/ StartApply(p)
-                       \/ Applied(p) \/ ApplyFailed(p) \/ PreviousFails(p) \/ DyingRestore(p) \/ ProcessEnds(p)
+                       \/ Applied(p) \/ Cleared(p) \/ ApplyFailed(p) \/ PreviousFails(p) \/ DyingRestore(p) \/ ProcessEnds(p)
                        \/ Restore(p)
 
 Spec == Init /\ [][Next]_vars
