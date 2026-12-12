@@ -626,6 +626,115 @@ describe("discover with a quiet period", () => {
   )
 })
 
+describe("invoke IDs under the test clock", () => {
+  /**
+   * A client at 10.0.0.1, a simulated device at 10.0.2.1 and a peer at 10.0.2.9 on an in-memory network. The peer
+   * records each confirmed request's invoke ID and answers it with a present value of 1 after the milliseconds
+   * `answerAfter(count)` gives, or never for undefined.
+   */
+  const setUp = Effect.fnUntraced(function* (answerAfter: (count: number) => number | undefined, retries: number) {
+    const network = makeMemoryNetwork()
+    const peerSocket = yield* network.host("10.0.2.9").udp({ address: "10.0.2.9", port: 47_808 })
+    const reader = yield* peerSocket.reader
+    const writer = yield* peerSocket.writer
+    const invokeIds: Array<number> = []
+    const handle = (datagram: DatagramSocket.Datagram) => {
+      const frame = decodeFrame(datagram.payload)
+      if (Result.isFailure(frame) || frame.success?.apdu._tag !== "ConfirmedRequest") return Effect.void
+      invokeIds.push(frame.success.apdu.invokeId)
+      const after = answerAfter(invokeIds.length)
+      if (after === undefined) return Effect.void
+      const payload = encodeFrame(presentValueAck(frame.success.apdu, 1))
+      return Effect.sleep(after).pipe(Effect.andThen(writer.write({ payload, address: datagram.address })))
+    }
+    yield* Effect.forever(Effect.flatMap(reader.pull, (datagrams) => Effect.forEach(datagrams, handle))).pipe(
+      Effect.forkScoped
+    )
+    const deviceSocket = yield* network.host("10.0.2.1").udp({ address: "10.0.2.1", port: 47_808 })
+    const device = { address: yield* serveSimulatedDevice(deviceSocket, makeDevice()) }
+    const socket = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47_808 })
+    const client = yield* makeBacnetClient(socket, {
+      broadcastAddress: at("255.255.255.255"),
+      requestTimeout: "1 second",
+      retries
+    })
+    const readPeer = client.readProperty({ address: at("10.0.2.9") }, { object: supplyTemp, property: presentValue })
+    const readDevice = client.readProperty(device, { object: supplyTemp, property: presentValue })
+    /** `count` requests to the peer side by side, run while the clock moves on by `seconds`. */
+    const readPeerMany = (count: number, seconds: number) =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.all(
+          Array.from({ length: count }, () => Effect.ignore(readPeer)),
+          { concurrency: "unbounded" }
+        ).pipe(Effect.forkChild)
+        yield* TestClock.adjust(`${seconds} seconds`)
+        yield* Fiber.join(fiber)
+      })
+    return { invokeIds, readPeer, readDevice, readPeerMany }
+  })
+
+  // The answer to one attempt can still be on its way when the other attempt's answer ended the request.
+  it.effect("rests the invoke ID of a request it sent twice, also when an answer came", () =>
+    Effect.gen(function* () {
+      const { invokeIds, readPeer, readPeerMany } = yield* setUp((count) => (count > 1 ? 0 : undefined), 1)
+      const first = yield* Effect.forkChild(readPeer)
+      yield* TestClock.adjust("1 second")
+      expect(yield* Fiber.join(first)).toEqual([{ type: "real", value: 1 }])
+      expect(invokeIds).toEqual([0, 0])
+      // Every other ID once, so the next request comes round to the first one again.
+      yield* readPeerMany(255, 0)
+      yield* readPeer
+      expect(invokeIds.at(-1)).not.toBe(0)
+    }).pipe(Effect.scoped)
+  )
+
+  // An ID taken out of its rest early could get the late answer of the request it rests for.
+  it.effect("waits for a resting invoke ID rather than taking one early, and times out when none comes", () =>
+    Effect.gen(function* () {
+      const { invokeIds, readPeer, readPeerMany } = yield* setUp(() => undefined, 0)
+      // Every ID gets a request without an answer, so every ID rests for 10 s, longer than the next one's deadline.
+      yield* readPeerMany(256, 1)
+      expect(invokeIds).toHaveLength(256)
+      const reading = yield* Effect.forkChild(Effect.flip(readPeer))
+      yield* TestClock.adjust("1 second")
+      const error = yield* Fiber.join(reading)
+      expect(error).toMatchObject({ _tag: "BacnetTimeout" })
+      expect(error.message).toMatch(/^too many BACnet requests in flight/)
+      expect(invokeIds).toHaveLength(256)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends a request once an invoke ID comes out of its rest, within the request's deadline", () =>
+    Effect.gen(function* () {
+      // Ten retries of 1 s: a deadline of 11 s, longer than the 10 s rest.
+      const { readDevice, readPeerMany } = yield* setUp(() => undefined, 10)
+      yield* readPeerMany(256, 11)
+      // Every ID now rests until 21 s.
+      const reading = yield* Effect.forkChild(readDevice)
+      yield* TestClock.adjust("9 seconds")
+      expect(reading.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 second")
+      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 18.5 }])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("wakes a request waiting for an invoke ID as soon as an answered request frees one", () =>
+    Effect.gen(function* () {
+      // The first 255 requests get no answer and rest; the 256th is answered after 0.5 s, which frees its ID at once.
+      const { readDevice, readPeer, readPeerMany } = yield* setUp((count) => (count === 256 ? 500 : undefined), 0)
+      yield* readPeerMany(255, 1)
+      const last = yield* Effect.forkChild(readPeer)
+      yield* Effect.yieldNow
+      const reading = yield* Effect.forkChild(readDevice)
+      yield* TestClock.adjust("400 millis")
+      expect(reading.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("100 millis")
+      expect(yield* Fiber.join(last)).toEqual([{ type: "real", value: 1 }])
+      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 18.5 }])
+    }).pipe(Effect.scoped)
+  )
+})
+
 describe("discover on an in-memory network", () => {
   it.effect("keeps every other address that answered for an instance, and an answer resent from one only once", () =>
     Effect.gen(function* () {
