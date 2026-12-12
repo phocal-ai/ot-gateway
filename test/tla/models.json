@@ -220,6 +220,42 @@
           "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/CovStorm.test.ts"]
         }
       ]
+    },
+    {
+      "name": "invoke-id",
+      "folder": "test/tla/invoke-id",
+      "spec": "InvokeId.tla",
+      "guarantee": "A BACnet answer completes only the request it was sent for, once, through resends with the same invoke ID, late and lost answers, answers from other hosts, interruption at any step and every ID busy or resting; it assumes an answer arrives within the 10 s rest and is not duplicated by the network.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Client.ts",
+          "sourcesHash": "504b1c14fca4f9c2ce514dec7c49fe2625e1771eef2a1c1144763ac3e82749e3"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "NoMisdelivery",
+          "rule": "An answer completes only the request it was sent for: an invoke ID rests after a request sent and not answered or sent more than once, and is never taken before its rest ends.",
+          "checkedInCode": ["packages/bacnet/test/Client.test.ts", "packages/bacnet/test/chaos/Client.test.ts"]
+        },
+        {
+          "name": "OneAnswer",
+          "rule": "A request takes at most one answer.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not needed in a test: the answer is a Deferred, which completes once."
+        },
+        {
+          "name": "EndsByDeadline",
+          "rule": "Every request ends by its deadline, waiting for a permit or an invoke ID included.",
+          "checkedInCode": ["packages/bacnet/test/Client.test.ts", "packages/bacnet/test/chaos/Client.test.ts"]
+        },
+        {
+          "name": "IdsReturned",
+          "rule": "A request that ended, answered, timed out or interrupted, leaves no pending invoke ID behind.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: no test interrupts a request and then looks at the pending IDs."
+        }
+      ]
     }
   ]
 }

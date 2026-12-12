@@ -14,6 +14,7 @@ paths:
   - "packages/bacnet/src/Driver.ts"
   - "packages/core/src/Pipeline.ts"
   - "apps/gateway/src/Cli.ts"
+  - "packages/bacnet/src/Client.ts"
 ---
 
 This file holds code that a TLA+ model describes (RULES.md R9.7, R9.8). The model's code sits between `// tla:<model> begin` and `// tla:<model> end`; `test/tla/models.json` names the spec and keeps a hash of those lines.
