@@ -116,9 +116,11 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
     code: "config-not-saved",
     hint: `run it again: ${edit.again}`
   })
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliRead, the text whose ETag the save sends)
   const fileText = yield* fs.readFileString(path).pipe(Effect.mapError(() => changedMeanwhile))
   const current = yield* parseConfig(fileText).pipe(Effect.mapError(() => changedMeanwhile))
   const raw = yield* Schema.decodeUnknownEffect(ConfigObject)(fileText).pipe(Effect.mapError(() => changedMeanwhile))
+  // tla:config-save end
   const change = edit.change(raw, current)
   if (change instanceof ConfigEditFailed) return yield* change
 
@@ -147,6 +149,7 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
   if (refusal !== undefined) return yield* refusal
   const report = change.report(config)
   if (report instanceof ConfigEditFailed) return yield* report
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliSave, CliWriteBak, CliWriteFile, through the CLI's own store and permit)
   const changed = text !== configText(raw)
   const saved = changed && !options.dryRun
   const backedUp = !saved
@@ -168,6 +171,7 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
         }),
         Effect.map((done) => done.backedUp)
       )
+  // tla:config-save end
   return {
     report,
     changed,

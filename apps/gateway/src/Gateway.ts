@@ -720,6 +720,7 @@ export const runGateway = Effect.fn("Gateway")(
     const status = running.status === undefined ? undefined : switchableStatus(running.status)
     if (host !== undefined) yield* keepRunning("host monitor", host.run).pipe(Effect.forkScoped)
 
+    // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)
     // Configs saved from the page, applied here, one at a time, in the gateway's own fiber and scope.
     const requests = yield* Queue.bounded<ApplyRequest>(1)
     const apply = Effect.fn("Gateway.applyConfig")(function* (next: GatewayConfig) {
@@ -775,6 +776,7 @@ export const runGateway = Effect.fn("Gateway")(
         Effect.flatMap(Effect.exit(apply(request.config)), (exit) => Deferred.done(request.done, exit))
       )
     )
+    // tla:config-save end
 
     if (config.status !== undefined && status !== undefined) {
       const editor =

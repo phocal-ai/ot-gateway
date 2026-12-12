@@ -146,6 +146,7 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
   const path = paths.resolve(configPath)
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the store's permit, Save's ETag check, WriteBak, WriteFile, Restore)
   // One save at a time: two browsers saving at once cannot both pass the ETag check.
   const writing = yield* Semaphore.make(1)
 
@@ -233,6 +234,7 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   const restore = Effect.fn("ConfigStore.restore")(function* (previous: string) {
     yield* replaceFile(path, previous, yield* modeOf)
   }, Semaphore.withPermit(writing))
+  // tla:config-save end
 
   return ConfigStore.of({
     path,
