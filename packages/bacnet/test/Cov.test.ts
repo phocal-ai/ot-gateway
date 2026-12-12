@@ -159,16 +159,20 @@ const start = Effect.fnUntraced(function* (
   const scripted = scriptedClient()
   const driver = yield* makeBacnetDriverFromClient(deviceConfig(points, address), scripted.client, { cov })
   const pushed: Array<number | boolean> = []
+  const received: Array<bigint | undefined> = []
   const poll = Effect.map(driver.readAll, ids)
   // Nothing is subscribed before the device has been found by the first cycle.
   const firstPoll = yield* poll
   if (driver.changes !== undefined) {
-    yield* Stream.runForEach(driver.changes, (reading) => Effect.sync(() => pushed.push(reading.value))).pipe(
-      Effect.forkScoped
-    )
+    yield* Stream.runForEach(driver.changes, (reading) =>
+      Effect.sync(() => {
+        pushed.push(reading.value)
+        received.push(reading.receivedAt)
+      })
+    ).pipe(Effect.forkScoped)
   }
   yield* settle
-  return { ...scripted, driver, pushed, poll, firstPoll }
+  return { ...scripted, driver, pushed, received, poll, firstPoll }
 })
 
 describe("change of value, over time", () => {
@@ -187,6 +191,17 @@ describe("change of value, over time", () => {
       // The device acknowledged the renewal but sent nothing since: after a lifetime it is polled again.
       yield* TestClock.adjust("150 seconds")
       expect(yield* poll).toEqual(["supply-temp", "ai-type"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("stamps a pushed value with when it arrived, on the monotonic clock, not when it was taken", () =>
+    Effect.gen(function* () {
+      const { notify, received } = yield* start([supplyTemp], "10.0.0.5")
+      yield* TestClock.adjust("5 seconds")
+      const arrivedAt = yield* Clock.monotonicTimeNanos
+      notify(21)
+      yield* settle
+      expect(received).toEqual([arrivedAt])
     }).pipe(Effect.scoped)
   )
 
