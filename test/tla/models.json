@@ -91,15 +91,15 @@
       "name": "config-save",
       "folder": "test/tla/config-save",
       "spec": "ConfigSave.tla",
-      "guarantee": "A config saved from the status page is written whole, keeps the previous text as .bak, and runs, or the previous config runs again and the file holds it, through configs that do not start and power cuts. Known gaps with a CLI edit at the same time: the ETag holds only within one process, and a restore overwrites a CLI edit.",
+      "guarantee": "A config saved from the status page or the CLI is written whole, never over an edit its writer had not read, keeps the previous text as .bak, and runs, or the previous config runs again and the file holds it, through configs that do not start, CLI edits at the same time and power cuts.",
       "sources": [
         {
           "file": "apps/gateway/src/ConfigStore.ts",
-          "sourcesHash": "fdbcc803ede1b8810418beb1382eacfe807e45c74c21a7e0ff7838a96f34598b"
+          "sourcesHash": "c731a0f42df2dbbd98de6c145bb9a58cd0402243991c566f5b1e9e6fc079d228"
         },
         {
           "file": "apps/gateway/src/ConfigEditor.ts",
-          "sourcesHash": "879cb59713910a73a3815eed0174c24a5f5d492857ac4799e7619800fb5764c6"
+          "sourcesHash": "7b9d27e6649b99e9bda009ee6304202385337e6557ac1f122cbd9ca9255c5deb"
         },
         {
           "file": "apps/gateway/src/Gateway.ts",
@@ -120,6 +120,10 @@
         {
           "file": "apps/gateway/src/ConfigEdit.ts",
           "sourcesHash": "a77cd8f34c3dca9fc15bda193cc4917d7ada5719122e140fd8cfe782bb642245"
+        },
+        {
+          "file": "apps/gateway/src/Cli.ts",
+          "sourcesHash": "bd91d14fdb5a6b093706691fda5517357dab9cb9af089bee0f8178fe7bb8d462"
         }
       ],
       "invariants": [
@@ -130,12 +134,12 @@
         },
         {
           "name": "NoSilentOverwrite",
-          "rule": "An edit its writer was told is saved is never replaced by a writer that had not read it. Known gaps: a CLI save at the same time as a page save, and a restore after a CLI save during an apply.",
+          "rule": "An edit its writer was told is saved is never replaced by a writer that had not read it, between the page and the CLI too.",
           "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
         },
         {
           "name": "PreviousInBak",
-          "rule": "Right after a save, .bak holds the text that save replaced, so config undo brings it back. Known gap: a CLI save at the same time as a page save.",
+          "rule": "Right after a save, .bak holds the text that save replaced, so config undo brings it back.",
           "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigApply.test.ts"]
         },
         {
@@ -151,8 +155,13 @@
         },
         {
           "name": "PreviousRunsAgain",
-          "rule": "After a saved config did not start, the previous one runs again, or the process ends and starts from the file.",
+          "rule": "After a saved config did not start, the previous one runs again, or the process ends and starts again with the previous one.",
           "checkedInCode": ["apps/gateway/test/ConfigApply.test.ts"]
+        },
+        {
+          "name": "StartsAfterRestart",
+          "rule": "A gateway that ended while it applied a saved config starts again with the previous one, never stuck on a config that did not start.",
+          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
         }
       ]
     }
