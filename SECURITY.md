@@ -4,11 +4,11 @@
 
 Report a vulnerability privately, through [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new). Only the maintainers see the report. Please do not put the details in a public issue, a pull request or a discussion.
 
-Say which release you run, what an attacker needs to reach (the broker, the device network, the status page) and what they gain.
+[Report a vulnerability](docs/security.md#report-a-vulnerability) in the docs says what to include.
 
 ## Supported versions
 
-Fixes go into the newest release. OT Gateway is before 1.0, so older releases get no backports: `ot-gateway upgrade` moves a gateway to the newest one.
+Fixes go into the newest release. OT Gateway is before 1.0, so older releases get no backports. Under Docker Compose, `ot-gateway upgrade` moves a gateway to the newest one, and [Upgrade](docs/operations.md#upgrade) covers the other installs.
 
 ## How the gateway is secured
 
