@@ -20,6 +20,7 @@ disable-model-invocation: true
 - **CI passed** is the one required check: it fails when a job before it failed or was cancelled. Fix that job; a skipped job is fine (nothing to check).
 - **`test-arm64`** fails where `quality` passes: a test that depends on the CPU's speed or byte order. Fix the test or the code, as for any test.
 - **`macos`** runs the tests in `tools/rules/platform-tests.json` on macOS. A failure is a real platform difference: fix the code's platform branch, not the test.
+- **`page`** launches the verify-ot-gateway baseline and drives the status page with Playwright. Reproduce it with `S=.claude/skills/verify-ot-gateway/scripts/control.sh; $S launch && $S doctor && $S page; $S cleanup`, and read the `status-page-evidence` artifact (screenshots, ARIA snapshots, `logs/`). A console error is a real failure: fix its cause, never filter it out.
 - **`size`** fails only over a ceiling in `size-budget.json`. Make the change smaller; raising a ceiling is the author's decision, so leave that to them.
 - **`ConfigDocs.test.ts`** fails when the config schema and `docs/configuration.md` drift. Update the docs to match the schema.
 - **`ReleasePins.test.ts`** fails when a release tag pin differs between files. Pins move only in a release; on a feature branch, merge `dev` again rather than editing pins.
