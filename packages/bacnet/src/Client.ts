@@ -687,6 +687,10 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
    */
   const exchange = (target: DeviceAddress, service: number, body: Uint8Array, deadlineAt: number) =>
     Effect.gen(function* () {
+      // Read before each try: a release between a failed try and the wait resolves this one and takes its place, so
+      // a waiter that read it later would sleep on one that nothing resolves. Read here, the wait at worst ends at
+      // once and the loop tries again.
+      let freed = idFreed
       let answer = yield* exchangeOnce(target, service, body, deadlineAt)
       while (Option.isNone(answer)) {
         // Every ID is pending or quarantined: wait until a request frees one or a quarantine ends, within the deadline.
@@ -698,7 +702,6 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
             Effect.annotateLogs({ resting: quarantined.size, inFlight: pending.size })
           )
         }
-        const freed = idFreed
         yield* Deferred.await(freed).pipe(
           Effect.timeoutOrElse({
             duration: Duration.millis(Math.min(quarantineEnds() ?? deadlineAt, deadlineAt) - now),
@@ -706,6 +709,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           })
         )
         if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
+        freed = idFreed
         answer = yield* exchangeOnce(target, service, body, deadlineAt)
       }
       return answer.value
