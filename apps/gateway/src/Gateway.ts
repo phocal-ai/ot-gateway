@@ -62,6 +62,7 @@ import { type AlarmTracker, makeAlarmTracker } from "./Alarms.ts"
 import { type CounterTracker, makeCounterTracker } from "./Counters.ts"
 import { gatewayEventsLayer, GatewayEvents, type GatewayEventsShape } from "./Events.ts"
 import { keepRunning } from "./KeepRunning.ts"
+import { readDeployRecord } from "./DeployRecord.ts"
 import { runFilePath, trackRun } from "./PreviousRun.ts"
 import { GatewayLogs, gatewayLogsLayer, knownSecrets } from "./LogRing.ts"
 import { makeOtherGatewaysCheck, type OtherGatewaysCheck } from "./OtherGateways.ts"
@@ -97,6 +98,8 @@ export interface GatewayOptions {
   readonly configFile?: ConfigFileSource
   /** What the start put right before the config was read (`ConfigStore.recoverPending`): an event and a warning. */
   readonly recovered?: string
+  /** `.ot-gateway-deploy.json` next to compose.yaml: what started this release, told in the started event. */
+  readonly deployFile?: string
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
    * at a terminal sees of `run` (RunView.ts).
@@ -689,7 +692,21 @@ export const runGateway = Effect.fn("Gateway")(
     const events = yield* GatewayEvents
     const runFile = runFilePath(config, yield* Path.Path)
     const previousRun = runFile === undefined ? Option.none() : yield* trackRun(runFile, startedAt)
-    events.started(options.version ?? "unknown", config.devices.length, Option.getOrUndefined(previousRun))
+    const deploy =
+      options.deployFile === undefined || options.version === undefined
+        ? Option.none()
+        : yield* readDeployRecord(
+            options.deployFile,
+            options.version,
+            startedAt,
+            Option.getOrUndefined(previousRun)?.started
+          )
+    events.started(
+      options.version ?? "unknown",
+      config.devices.length,
+      Option.getOrUndefined(previousRun),
+      Option.getOrUndefined(deploy)
+    )
     if (options.recovered !== undefined) {
       events.configApplyFailed(options.recovered)
       yield* Effect.logWarning(options.recovered)

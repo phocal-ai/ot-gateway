@@ -61,7 +61,7 @@ import { Stdio } from "effect/Stdio"
 import type { ChildProcessSpawner } from "effect/process"
 import { Argument, CliOutput, Command, CommandSpec, Flag, Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
-import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
@@ -80,6 +80,7 @@ import { backgroundRuns, processesLayer, restartBackground, startBackground, sto
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
 import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { DEPLOY_FILE } from "./DeployRecord.ts"
 import { makeConfigStore, type Recovered } from "./ConfigStore.ts"
 import {
   broadcastToSave,
@@ -532,6 +533,7 @@ const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfi
         version,
         ...(configFile === undefined ? {} : { configFile }),
         ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
+        ...(path === undefined ? {} : { deployFile: join(dirname(resolve(path)), DEPLOY_FILE) }),
         ...(human ? { watch: runView(ui, config, pageUrl) } : {})
       })
     )

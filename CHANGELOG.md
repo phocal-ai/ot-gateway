@@ -4,6 +4,13 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.27.1 (2026-12-13)
+
+- BACnet: each device has its own 256 request IDs and its own limit of requests in flight, so requests waiting on one slow device no longer hold up the others. An answer is checked against the question it claims to answer: one for another service, object or property is dropped and the request waits for its own, and a request that times out says what came instead. A very late or doubled answer can now only reach a later request that asks the same device the same thing.
+- CLI: after `upgrade` rolls back, its message quotes the failed release's last warning or error from its log as one line, instead of the log's last line (which could be a lone `}`).
+- Events: the first start of a release that `upgrade` started says so, in `ot-gateway events` and on the status page: `upgraded from v0.27.0 at 08:13`, `back on v0.27.0 at 08:20 after v0.28.0 failed: …`, or `back on v0.27.0 at 08:31: an upgrade to v0.28.0 was stopped halfway` (a recovery or a Ctrl-C). `upgrade` leaves `.ot-gateway-deploy.json` in the folder for it.
+- For scripts and agents: the `gateway-started` event of `/api/events` and `events --json` has `deploy` (`by`, `from`, `to`, `at`, `reason`) after such a start.
+
 ## v0.27.0 (2026-12-13)
 
 Fixes for the gaps the new TLA+ models of upgrade, config saves and BACnet found ([docs/verification.md](docs/verification.md)).

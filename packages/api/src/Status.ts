@@ -739,7 +739,23 @@ export const GatewayStartedEvent = Schema.Struct({
    * history): `started` Unix ms, and `stopped` after a clean stop (SIGTERM, Ctrl-C). Without `stopped` it ended
    * some other way: a crash, the power pulled, the kernel's OOM killer.
    */
-  previousRun: Schema.optionalKey(Schema.Struct({ started: Schema.Number, stopped: Schema.optionalKey(Schema.Number) }))
+  previousRun: Schema.optionalKey(
+    Schema.Struct({ started: Schema.Number, stopped: Schema.optionalKey(Schema.Number) })
+  ),
+  /**
+   * What started this release, when `ot-gateway upgrade` did in the last 15 minutes (it writes
+   * `.ot-gateway-deploy.json` next to compose.yaml): `upgrade` from the release `from`; `rollback` after `from`
+   * failed (`reason`); `recovery` after an upgrade to `from` was stopped halfway. `at` is Unix ms of that moment.
+   */
+  deploy: Schema.optionalKey(
+    Schema.Struct({
+      by: Schema.Literals(["upgrade", "rollback", "recovery"]),
+      from: Schema.String,
+      to: Schema.String,
+      at: Schema.Number,
+      reason: Schema.optionalKey(Schema.String)
+    })
+  )
 })
 
 /**

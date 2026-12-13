@@ -393,15 +393,53 @@ describe("BACnet/IP client", () => {
     })
   )
 
-  it.live("refuses an answer about another object than was asked", () =>
+  // A late or repeated answer to an earlier request on the same invoke ID is not taken for this one's.
+  it.live("drops an answer about another object than was asked, waits for its own, and says why it ended", () =>
     Effect.gen(function* () {
       const peer = yield* startPeer((request) => ({ apdu: presentValueAck(request, 1) }))
-      const client = yield* startClient(peer.target.address)
+      const client = yield* startClient(peer.target.address, { ...short, retries: 0 })
       const error = yield* client.readProperty(peer.target, { object: fan, property: presentValue }).pipe(Effect.flip)
+      // Its own never came: a timeout, which says what came instead.
+      expect(error).toMatchObject({ _tag: "BacnetTimeout" })
+      expect(error.message).toContain(
+        "about another question (answer is for another object or property than was asked)"
+      )
+    })
+  )
+
+  it.live("refuses at once an answer about the object and property asked with another array index", () =>
+    Effect.gen(function* () {
+      const peer = yield* startPeer((request) => ({ apdu: presentValueAck(request, 1) }))
+      const client = yield* startClient(peer.target.address, short)
+      const error = yield* client
+        .readProperty(peer.target, { object: supplyTemp, property: presentValue, arrayIndex: 1 })
+        .pipe(Effect.flip)
       expect(error).toMatchObject({
         _tag: "BacnetCodecError",
         message: "answer is for another object or property than was asked"
       })
+      expect(peer.invokeIds).toHaveLength(1)
+    })
+  )
+
+  it.live("drops an answer for another service on the request's invoke ID, and takes its own after it", () =>
+    Effect.gen(function* () {
+      const peer = yield* startPeer((request) => ({
+        before: [
+          encodeFrame({ _tag: "SimpleAck", invokeId: invokeIdOf(request), service: 15 }),
+          encodeFrame({
+            _tag: "Error",
+            invokeId: invokeIdOf(request),
+            service: 15,
+            body: Uint8Array.of(0x91, 2, 0x91, 31)
+          })
+        ],
+        apdu: presentValueAck(request, 1)
+      }))
+      const client = yield* startClient(peer.target.address, short)
+      expect(yield* client.readProperty(peer.target, { object: supplyTemp, property: presentValue })).toEqual([
+        { type: "real", value: 1 }
+      ])
     })
   )
 
@@ -706,31 +744,72 @@ describe("invoke IDs under the test clock", () => {
 
   it.effect("sends a request once an invoke ID comes out of its rest, within the request's deadline", () =>
     Effect.gen(function* () {
-      // Ten retries of 1 s: a deadline of 11 s, longer than the 10 s rest.
-      const { readDevice, readPeerMany } = yield* setUp(() => undefined, 10)
+      // Ten retries of 1 s: a deadline of 11 s, longer than the 10 s rest. Only what comes after the first 256
+      // requests' 11 attempts each is answered.
+      const { invokeIds, readPeer, readPeerMany } = yield* setUp((count) => (count > 256 * 11 ? 0 : undefined), 10)
       yield* readPeerMany(256, 11)
       // Every ID now rests until 21 s.
-      const reading = yield* Effect.forkChild(readDevice)
+      const reading = yield* Effect.forkChild(readPeer)
       yield* TestClock.adjust("9 seconds")
       expect(reading.pollUnsafe()).toBeUndefined()
       yield* TestClock.adjust("1 second")
-      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 18.5 }])
+      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 1 }])
+      expect(invokeIds.at(-1)).toBe(0)
     }).pipe(Effect.scoped)
   )
 
   it.effect("wakes a request waiting for an invoke ID as soon as an answered request frees one", () =>
     Effect.gen(function* () {
-      // The first 255 requests get no answer and rest; the 256th is answered after 0.5 s, which frees its ID at once.
-      const { readDevice, readPeer, readPeerMany } = yield* setUp((count) => (count === 256 ? 500 : undefined), 0)
+      // The first 255 requests get no answer and rest; the 256th is answered after 0.5 s, which frees its ID at once
+      // for the 257th request to the same device, answered at once.
+      const { invokeIds, readPeer, readPeerMany } = yield* setUp(
+        (count) => (count === 256 ? 500 : count > 256 ? 0 : undefined),
+        0
+      )
       yield* readPeerMany(255, 1)
       const last = yield* Effect.forkChild(readPeer)
       yield* Effect.yieldNow
-      const reading = yield* Effect.forkChild(readDevice)
+      const reading = yield* Effect.forkChild(readPeer)
       yield* TestClock.adjust("400 millis")
       expect(reading.pollUnsafe()).toBeUndefined()
       yield* TestClock.adjust("100 millis")
       expect(yield* Fiber.join(last)).toEqual([{ type: "real", value: 1 }])
-      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 18.5 }])
+      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 1 }])
+      expect(invokeIds.at(-1)).toBe(invokeIds[255])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("goes round a device's invoke IDs, also after it forgot the device", () =>
+    Effect.gen(function* () {
+      const { invokeIds, readPeer } = yield* setUp(() => 0, 0)
+      yield* readPeer
+      yield* readPeer
+      // Answered on their only attempt, so neither ID rests; the next one is taken all the same.
+      expect(invokeIds).toEqual([0, 1])
+      // A whole rest without requests: the device is forgotten, and starts again where the IDs had got to, not at 0.
+      yield* TestClock.adjust("21 seconds")
+      yield* readPeer
+      yield* readPeer
+      expect(invokeIds).toEqual([0, 1, 2, 3])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives each device its own invoke IDs and permits, so one device's busy IDs do not hold up another", () =>
+    Effect.gen(function* () {
+      const { invokeIds, readPeer, readDevice, readPeerMany } = yield* setUp(() => undefined, 0)
+      yield* readPeerMany(256, 1)
+      expect(invokeIds).toHaveLength(256)
+      // Every ID of the peer rests for 10 s, and 300 more requests to it wait, each holding one of its permits.
+      yield* Effect.forkChild(
+        Effect.all(
+          Array.from({ length: 300 }, () => Effect.ignore(readPeer)),
+          { concurrency: "unbounded" }
+        )
+      )
+      yield* Effect.yieldNow
+      // The device gets an answer at once.
+      expect(yield* readDevice).toEqual([{ type: "real", value: 18.5 }])
+      expect(invokeIds).toHaveLength(256)
     }).pipe(Effect.scoped)
   )
 })

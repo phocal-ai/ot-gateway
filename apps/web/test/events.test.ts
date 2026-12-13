@@ -22,6 +22,9 @@ const at = (hours: number, minutes: number, seconds: number) =>
 const now = at(12, 20, 0)
 
 const started: GatewayEvent = { id: 1, at: at(12, 16, 2), type: "gateway-started", version: "0.9.0", devices: 3 }
+/** The started event's sentence when an upgrade, a rollback or a recovery started that release. */
+const deployed = (deploy: NonNullable<Extract<GatewayEvent, { type: "gateway-started" }>["deploy"]>) =>
+  eventSentence({ ...started, deploy }, undefined, now)
 const failing: GatewayEvent = {
   id: 2,
   at: at(12, 18, 20),
@@ -73,6 +76,18 @@ describe("eventSentence", () => {
     expect(eventSentence(conflict)).toBe("Gateway roof publishes energy-meter too: values from both gateways mix")
     expect(eventSentence({ ...conflict, gateway: "main", devices: [], sameId: true })).toBe(
       "Another gateway with this gateway's id (main) is online: both publish into the same topics"
+    )
+  })
+
+  it("says what started the release: an upgrade, a rollback or a recovery", () => {
+    expect(deployed({ by: "upgrade", from: "v0.8.0", to: "v0.9.0", at: at(12, 15, 40) })).toBe(
+      "Gateway started (0.9.0, 3 devices); upgraded from v0.8.0 at 12:15:40"
+    )
+    expect(
+      deployed({ by: "rollback", from: "v1.0.0", to: "v0.9.0", at: at(12, 15, 40), reason: "no values within 2 min" })
+    ).toBe("Gateway started (0.9.0, 3 devices); back on v0.9.0 at 12:15:40 after v1.0.0 failed: no values within 2 min")
+    expect(deployed({ by: "recovery", from: "v1.0.0", to: "v0.9.0", at: at(12, 15, 40) })).toBe(
+      "Gateway started (0.9.0, 3 devices); back on v0.9.0 at 12:15:40: an upgrade to v1.0.0 was stopped halfway"
     )
   })
 
