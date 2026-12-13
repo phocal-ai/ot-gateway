@@ -10,6 +10,11 @@
  * `covNotifications` says who to notify when an object changed, and
  * `onChange` listeners hear about every change.
  *
+ * With `readPropertyOnly` it answers like an older device that implements
+ * only the basics: ReadPropertyMultiple and SubscribeCOV are rejected as
+ * unrecognized services (BACnetRejectReason, clause 21), so a
+ * client reads it property by property and polls every value.
+ *
  * The UDP server that puts it on the network lives with the transport.
  */
 import type { BacnetDevice } from "@ot-gateway/core"
@@ -52,6 +57,8 @@ export interface SimulatedDeviceConfig {
   readonly vendorId?: number
   /** Largest APDU the device accepts and sends (default 1476). */
   readonly maxApdu?: number
+  /** Reject ReadPropertyMultiple and SubscribeCOV as unrecognized, as an older device does (default false). */
+  readonly readPropertyOnly?: boolean
   readonly objects: ReadonlyArray<SimulatedObjectConfig>
 }
 
@@ -69,6 +76,8 @@ export interface SimulatedDevice {
   readonly instance: number
   readonly vendorId: number
   readonly maxApdu: number
+  /** Answers only Who-Is, ReadProperty and WriteProperty: ReadPropertyMultiple and SubscribeCOV are rejected. */
+  readonly readPropertyOnly: boolean
   /** Property values by object (`type:instance`) and property number. */
   readonly objects: Map<string, Map<number, ReadonlyArray<BacnetValue>>>
   /** By subscriber, process and object: a new subscription for the same three replaces the old one. */
@@ -93,6 +102,9 @@ const subscriptionKey = (subscriber: string, processId: number, object: ObjectId
 
 /** Properties whose change is reported to COV subscribers (clause 13.1, Table 13-1). */
 const covProperties = [PropertyId["present-value"], PropertyId["status-flags"]] as const
+
+/** What a `readPropertyOnly` device implements of the confirmed services. */
+const readPropertyOnlyServices = new Set<number>([ConfirmedService.ReadProperty, ConfirmedService.WriteProperty])
 
 /** Device instance 4,194,303 in a request means "this device", whatever its instance (clause 15.5.1.1.1). */
 const WILDCARD_INSTANCE = 4_194_303
@@ -165,6 +177,7 @@ export const makeSimulatedDevice = (config: SimulatedDeviceConfig): SimulatedDev
     instance: config.instance,
     vendorId,
     maxApdu,
+    readPropertyOnly: config.readPropertyOnly ?? false,
     objects,
     subscriptions: new Map(),
     onChange: new Set(),
@@ -311,6 +324,9 @@ export const answer = (
   if (request._tag !== "ConfirmedRequest") return undefined
   const { invokeId, service } = request
   const reject = (reason: number): Apdu => ({ _tag: "Reject", invokeId, reason })
+  if (device.readPropertyOnly && !readPropertyOnlyServices.has(service)) {
+    return reject(RejectReason.UnrecognizedService)
+  }
   const ack = (body: Uint8Array): Apdu => {
     const response: Apdu = { _tag: "ComplexAck", invokeId, service, body }
     // Never segments: an answer that does not fit what either side accepts is aborted (clause 20.1.2.5).

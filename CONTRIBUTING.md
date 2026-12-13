@@ -9,7 +9,7 @@ pnpm install
 pnpm check
 ```
 
-You need Node.js 22.18 or newer (24 LTS recommended) and pnpm 10.
+You need Node.js 24 or newer (the version in `.nvmrc`) and pnpm 10. The npm package and a systemd install still run on Node.js 22.18 or newer.
 
 ## Ground rules
 

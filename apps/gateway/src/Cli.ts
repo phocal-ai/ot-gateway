@@ -3533,9 +3533,15 @@ const simulateBacnetCommand = Command.make(
     listen: Flag.String("listen").pipe(
       Flag.withDescription("The IPv4 address to listen on: 0.0.0.0, every interface, receives broadcasts"),
       Flag.withDefault("0.0.0.0")
+    ),
+    readPropertyOnly: Flag.Boolean("read-property-only").pipe(
+      Flag.withDescription(
+        "Answer like an older device: ReadProperty and WriteProperty only, ReadPropertyMultiple and SubscribeCOV rejected"
+      ),
+      Flag.withDefault(false)
     )
   },
-  ({ instance, port, listen }) =>
+  ({ instance, port, listen, readPropertyOnly }) =>
     Effect.gen(function* () {
       if (!Number.isInteger(instance) || instance < 0 || instance > 4_194_302) {
         return yield* new SimulateError({ message: `--instance takes 0 to 4194302, not ${instance}` })
@@ -3548,7 +3554,7 @@ const simulateBacnetCommand = Command.make(
           message: `--listen takes an IPv4 address (BACnet/IP is IPv4 only), not ${listen}`
         })
       }
-      return yield* simulateBacnet({ instance, port, listen })
+      return yield* simulateBacnet({ instance, port, listen, readPropertyOnly })
     }).pipe(
       Effect.scoped,
       // Nothing has run yet: one plain line, like a one-shot command's answer, not a log line.
@@ -3565,6 +3571,10 @@ const simulateBacnetCommand = Command.make(
     {
       command: "ot-gateway simulate bacnet --port 47810 --instance 1002",
       description: "Next to a gateway on this machine; discover it with --address <ip>:47810"
+    },
+    {
+      command: "ot-gateway simulate bacnet --read-property-only",
+      description: "An older device: the gateway reads it point by point with ReadProperty and polls every value"
     }
   ])
 )

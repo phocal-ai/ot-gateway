@@ -23,6 +23,7 @@ import {
   encodeFrame,
   makeBacnetClient,
   makeBacnetDriverFromClient,
+  makeSimulatedDevice,
   parseDeviceAddress,
   RejectReason,
   resolvePoint,
@@ -325,6 +326,42 @@ describe("BACnet driver over UDP", () => {
       expect((yield* driver.readAll).map((reading) => reading.value)).toEqual([7, false])
       expect((yield* driver.readAll).map((reading) => reading.value)).toEqual([7, false])
       expect(multipleRequests).toBe(1)
+    })
+  )
+
+  it.live("reads a ReadProperty-only simulated device point by point, every cycle", () =>
+    Effect.gen(function* () {
+      const requests = new Map<number, number>()
+      const points = [supplyTemp, fanRunning, setpoint]
+      const simulated = makeSimulatedDevice({
+        instance: 2001,
+        name: "older device",
+        readPropertyOnly: true,
+        objects: [
+          { objectType: "analog-input", instance: 1, name: "supply-temp", presentValue: { type: "real", value: 7 } },
+          { objectType: "binary-output", instance: 2, name: "fan", presentValue: { type: "enumerated", value: 1 } },
+          { objectType: "analog-value", instance: 3, name: "setpoint", presentValue: { type: "real", value: 21 } }
+        ]
+      })
+      const { client, config } = yield* setUp(points, {
+        simulated,
+        respond: (device, request) => {
+          if (request._tag === "ConfirmedRequest") {
+            requests.set(request.service, (requests.get(request.service) ?? 0) + 1)
+          }
+          return answer(device, request)
+        }
+      })
+      const driver = yield* makeBacnetDriverFromClient(config, client)
+      for (let cycle = 0; cycle < 3; cycle++) {
+        expect((yield* driver.readAll).map((reading) => reading.value)).toEqual([7, true, 21])
+      }
+      setPresentValue(simulated, { objectType: "analog-input", instance: 1 }, { type: "real", value: 8 })
+      expect((yield* driver.readAll).map((reading) => reading.value)).toEqual([8, true, 21])
+      // One ReadPropertyMultiple finds out, then every point is read alone each cycle (after the identity check, one
+      // ReadProperty of the device's instance).
+      expect(requests.get(ConfirmedService.ReadPropertyMultiple)).toBe(1)
+      expect(requests.get(ConfirmedService.ReadProperty)).toBe(1 + 4 * points.length)
     })
   )
 

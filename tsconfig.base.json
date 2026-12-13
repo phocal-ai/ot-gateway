@@ -40,7 +40,8 @@
           "catchAllToMapError": "error",
           "unknownInEffectCatch": "error",
           "schemaSyncInEffect": "error",
-          "unstableApiUsage": "off"
+          "unstableApiUsage": "off",
+          "experimentalApiUsage": "off"
         }
       }
     ]

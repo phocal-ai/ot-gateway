@@ -32,6 +32,6 @@ A pull request gets no Vercel preview unless its branch is named `site/...`; CI 
 Project settings: root directory `apps/site` and Node.js 24.x. The rest lives in this directory, so it is reviewed with the code:
 
 - `vercel.json` sets the Next.js framework, the branches that deploy and the Ignored Build Step, rewrites `/` to the exported `index` page (without it, `/` is a 404 under clean URLs) and serves the `.md` twins.
-- `package.json` pins `engines.node` to `24.x`, the version in `.nvmrc`. Vercel otherwise resolves the root's `>=22.18` to a Node version it does not support.
+- `package.json` pins `engines.node` to `24.x`, the version in `.nvmrc`. Vercel otherwise resolves the root's open range (`>=24`) to whatever Node version is newest, which it may not support.
 
 Links to GitHub point at the commit being built (`VERCEL_GIT_COMMIT_SHA`), or at `dev` in a local build.

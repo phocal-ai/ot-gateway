@@ -352,38 +352,17 @@ export const checkReadPropertyMultipleAck = (
   return Result.succeed(results)
 }
 
-/**
- * Why a ReadProperty answer is for another request, if it is: another object or property. One that only differs in
- * its array index counts, and fails as invalid (checkReadPropertyAck), as a device that echoes the index wrongly
- * would.
- */
-export const staleReadPropertyAck = (request: ReadPropertyRequest, ack: ReadPropertyAck): string | undefined =>
-  sameObject(request.object, ack.object) && request.property === ack.property
-    ? undefined
-    : "answer is for another object or property than was asked"
-
-/**
- * Why a ReadPropertyMultiple answer is for another request, if it is: another object at a place both list. One with
- * fewer or more objects, or other properties, counts, and fails as invalid (checkReadPropertyMultipleAck), as a
- * device that answers out of the standard would.
- */
-export const staleReadPropertyMultipleAck = (
-  specifications: ReadonlyArray<ReadAccessSpecification>,
-  results: ReadonlyArray<ReadAccessResult>
-): string | undefined =>
-  specifications.some((specification, index) => {
-    const result = results[index]
-    return result !== undefined && !sameObject(specification.object, result.object)
-  })
-    ? "answer is for other objects than was asked"
-    : undefined
+/** The reason a check of an answer against its request failed, if it did. */
+const mismatchOf = <A>(checked: Result.Result<A, BacnetCodecError>): string | undefined =>
+  Result.isFailure(checked) ? checked.failure.message : undefined
 
 /**
  * Why `apdu`, on a request's invoke ID, does not answer that request's question, or undefined when it does: an ack
- * or error for its service and, with data, `about` its object and property. An Error names only its service, and a
- * Reject or Abort nothing, so they count for any question on the ID (they fail the request; no wrong value is taken);
- * so does a segment, which is aborted and read as a failure. A late or repeated answer to an earlier request on the
- * same ID is dropped, so the request keeps waiting for its own.
+ * or error for its service and, with data, `about` what it asked (objects, properties, array indexes). An Error names
+ * only its service, and a Reject or Abort nothing, so they count for any question on the ID (they fail the request;
+ * no wrong value is taken); so does a segment, which is aborted and read as a failure. The receive loop drops an
+ * answer that does not answer the request's question but does answer the question the ID's previous request asked:
+ * a late or repeated answer to that one. Any other answer is taken, and one about something else fails at once.
  */
 export const answersQuestion =
   (service: number, about: ((body: Uint8Array) => string | undefined) | undefined) =>
@@ -480,9 +459,9 @@ const recoverReceiving = <R>(receiving: Effect.Effect<void, DatagramSocket.Datag
 
 interface Pending {
   readonly answer: Deferred.Deferred<Apdu>
-  /** Why an answer on this ID is not about the question asked (its service, or its object and property), if not. */
+  /** Why an answer on this ID is not about the question asked (its service, and for data its objects, properties and array indexes), if not. */
   readonly mismatch: (apdu: Apdu) => string | undefined
-  /** The last answer dropped as about another question: the request fails with it if its own never comes. */
+  /** The last answer dropped as an earlier request's: its timeout says so if its own never comes. */
   readonly dropped: { reason: string | undefined }
 }
 
@@ -494,6 +473,8 @@ interface DeviceIds {
   readonly pending: Map<number, Pending>
   /** Per resting ID: when its rest ends (monotonic ms). */
   readonly resting: Map<number, number>
+  /** Per ID: how its last request told an answer to its question from others, to know a late answer to it. */
+  readonly previous: Map<number, (apdu: Apdu) => string | undefined>
   /** The round robin's next ID. */
   next: number
   /** Its requests are waiting for an ID: logged when it starts and when it ends. */
@@ -617,7 +598,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         // The gateway serves no objects of its own, never sends segments and
         // asks for unconfirmed notifications only, so it answers no requests.
         return Effect.void
-      // tla:invoke-id begin (InvokeId.tla: Deliver, the match on ID, address and network)
+      // tla:invoke-id begin (InvokeId.tla: Deliver, the match on ID, address and network, and the question)
       case "SimpleAck":
       case "ComplexAck":
       case "Error":
@@ -625,12 +606,14 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       case "Abort": {
         // An Abort from a client ends a transaction in its own invoke ID space, not one of ours.
         if (apdu._tag === "Abort" && !apdu.fromServer) return Effect.void
-        const waiting = devices.get(deviceKey(from, frame.source))?.pending.get(apdu.invokeId)
-        if (waiting === undefined) return Effect.void
+        const ids = devices.get(deviceKey(from, frame.source))
+        const waiting = ids?.pending.get(apdu.invokeId)
+        if (ids === undefined || waiting === undefined) return Effect.void
         const mismatch = waiting.mismatch(apdu)
-        if (mismatch !== undefined) {
-          // A late or repeated answer to an earlier request on this ID: the request waits for its own, and fails with
-          // this reason if that never comes.
+        const previous = ids.previous.get(apdu.invokeId)
+        if (mismatch !== undefined && previous !== undefined && previous(apdu) === undefined) {
+          // A late or repeated answer to the ID's previous request: this one waits for its own, and its timeout names
+          // this reason if that never comes. Anything else is the device's answer, and fails at once if it is wrong.
           waiting.dropped.reason = mismatch
           return Effect.logDebug("dropped a BACnet answer that is not about the question asked").pipe(
             Effect.annotateLogs({ from: keyOf(from), invokeId: apdu.invokeId, answer: apdu._tag, mismatch })
@@ -676,6 +659,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     const made: DeviceIds = {
       pending: new Map(),
       resting: new Map(),
+      previous: new Map(),
       next: cursor,
       short: false,
       freed: Deferred.makeUnsafe<void>(),
@@ -856,7 +840,8 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
 
   /**
    * One exchange on an invoke ID of the device (`key`), or none when none is free and out of quarantine. The permits
-   * of `after` (the COV pool) are taken once the ID is, so a request waiting on its device's IDs holds none of them.
+   * of `after` (the COV pool) are taken once the ID is, so a request waiting on its device's IDs holds none of them;
+   * one waiting for them holds its ID, which is its own device's and no other's.
    */
   const exchangeOnce = (
     target: DeviceAddress,
@@ -897,6 +882,8 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
                         orElse: () => noFreeInvokeId()
                       })
                     )
+                    // A permit that came only as the deadline passed is no better than none: nothing is sent.
+                    if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
                     // Timed from here: waiting for an ID or a permit is not the device's latency.
                     return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken))
                   })
@@ -910,6 +897,9 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           : Effect.flatMap(monotonicMillis, (now) =>
               Effect.sync(() => {
                 ids.pending.delete(taken.invokeId)
+                // Only a request that was sent can have an answer still on its way: one that never sent keeps the
+                // question of the last that did.
+                if (taken.sends > 0) ids.previous.set(taken.invokeId, mismatch)
                 ids.usedAt = now
                 // Sent and not answered, or sent more than once (an answer to another attempt can still be on its
                 // way): the ID rests before it is used again. Otherwise it is free now, and a waiting request hears
@@ -988,15 +978,17 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
       // Answers came on the ID, only about another question: the timeout says so, so a device that keeps answering
       // something else is not taken for a silent one in the log, while it still counts as a timeout.
-      Effect.mapError((error) => {
+      Effect.catchTag("BacnetTimeout", (error) => {
         const reason = taken.dropped.reason
-        return error._tag !== "BacnetTimeout" || reason === undefined
-          ? error
-          : new BacnetTimeout({
-              message: `${error.message}; what came on its invoke ID was about another question (${reason})`,
-              ...(error.peer === undefined ? {} : { peer: error.peer }),
-              ...(error.within === undefined ? {} : { within: error.within })
-            })
+        return Effect.fail(
+          reason === undefined
+            ? error
+            : new BacnetTimeout({
+                message: `${error.message}; what came on its invoke ID was an earlier request's answer (${reason})`,
+                ...(error.peer === undefined ? {} : { peer: error.peer }),
+                ...(error.within === undefined ? {} : { within: error.within })
+              })
+        )
       }),
       // The abort is a courtesy to the device: it gets what is left of the deadline, so the request still ends by it.
       Effect.tap((apdu) =>
@@ -1152,7 +1144,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           about: (body) =>
             Result.match(decodeReadPropertyAck(body), {
               onFailure: () => undefined,
-              onSuccess: (ack) => staleReadPropertyAck(readRequest, ack)
+              onSuccess: (ack) => mismatchOf(checkReadPropertyAck(readRequest, ack))
             })
         }
       ),
@@ -1169,7 +1161,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           about: (body) =>
             Result.match(decodeReadPropertyMultipleAck(body), {
               onFailure: () => undefined,
-              onSuccess: (results) => staleReadPropertyMultipleAck(specifications, results)
+              onSuccess: (results) => mismatchOf(checkReadPropertyMultipleAck(specifications, results))
             })
         }
       ),
