@@ -110,5 +110,5 @@
   ],
   "title": "Command result",
   "description": "One per command whose topic can name a point, on site/building/device/point/$set/result with the command's correlation data. QoS 1, not retained, and never buffered: delivered now or not at all.",
-  "x-ot-gateway-contract": "1.0"
+  "x-ot-gateway-contract": "1.1"
 }

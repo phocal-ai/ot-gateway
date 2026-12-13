@@ -321,7 +321,10 @@ export const publishOnce = Effect.fn("publishOnce")(function* (
 /** A point read once, as `read --publish` sends it: the topic and the value with its unit. */
 export interface ReadingToSend {
   readonly topic: string
-  readonly value: number | boolean
+  readonly value: number | boolean | string
+  /** A multi-state point's state by name, and what the device says is off about the value, as the gateway sends them. */
+  readonly text?: string
+  readonly quality?: ReadonlyArray<string>
   readonly unit?: string
 }
 
@@ -343,7 +346,13 @@ export const publishReadings = Effect.fn("publishReadings")(function* (
       client
         .publish(
           reading.topic,
-          JSON.stringify({ value: reading.value, ...(reading.unit === undefined ? {} : { unit: reading.unit }), ts }),
+          JSON.stringify({
+            value: reading.value,
+            ...(reading.text === undefined ? {} : { text: reading.text }),
+            ...(reading.quality === undefined ? {} : { quality: reading.quality }),
+            ...(reading.unit === undefined ? {} : { unit: reading.unit }),
+            ts
+          }),
           { qos: 1, retain: false }
         )
         .pipe(

@@ -49,7 +49,11 @@ export type ReadFailure = typeof ReadFailure.Type
 export const PointTest = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
+  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.String])),
+  /** What the number stands for, in the device's words: the name of a multi-state point's state. */
+  text: Schema.optionalKey(Schema.String),
+  /** What the device says is off about the value (fault, overridden, out-of-service); absent when nothing is. */
+  quality: Schema.optionalKey(Schema.Array(Schema.String)),
   /** What the device sent, before scaling, when scaling changed it. */
   raw: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
   unit: Schema.optionalKey(Schema.String),

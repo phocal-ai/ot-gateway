@@ -17,6 +17,7 @@
  * The rules for changing any of this are in `docs/mqtt-contract.md` ("Versioning").
  */
 import { Exit, Schema } from "effect"
+import { qualityFlags } from "./Driver.ts"
 import { AlarmWhen, Semantics, Slug } from "./Point.ts"
 import { Publish } from "./Publish.ts"
 
@@ -25,7 +26,7 @@ import { Publish } from "./Publish.ts"
  * consumer may ignore); anything else is a major version. Not the gateway's release version: most releases change
  * no topic or payload at all.
  */
-export const contractVersion = "1.0"
+export const contractVersion = "1.1"
 
 /** Where the project site serves the JSON Schemas (`apps/site/scripts/content.ts` copies them): each one's `$id`. */
 export const contractSchemaBaseUrl = "https://ot-gateway.vercel.app/mqtt-contract"
@@ -42,10 +43,22 @@ const UnixMillis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
     "Unix time in milliseconds, from the gateway's wall clock. A gateway without a real-time clock can be wrong until NTP sets it."
 })
 
-/** What a point reads as, after scaling. */
+/** What a point with a number or a binary state reads as, after scaling: all a window can aggregate. */
 const PointValue = Schema.Union([Schema.Finite, Schema.Boolean]).annotate({
   description:
     "A finite number in engineering units (after scaling), or true or false for a binary point. A multi-state point publishes its state as a whole number from 1. Never NaN, Infinity or a string: a reading that is not a finite number is not published."
+})
+
+/** What any point reads as: the above, or text. */
+const SampleValue = Schema.Union([Schema.Finite, Schema.Boolean, Schema.String]).annotate({
+  description:
+    "A finite number in engineering units (after scaling), true or false for a binary point, or text for a point that reads a string (a BACnet character string; since 1.1). A multi-state point publishes its state as a whole number from 1, with its name in text. Never NaN or Infinity: a reading that is not a finite number is not published. One point keeps one type."
+})
+
+/** What the device says is off about a value (`QualityFlag` in `Driver.ts`). */
+const Quality = Schema.Array(Schema.Literals(qualityFlags)).check(Schema.isMinLength(1)).annotate({
+  description:
+    "What the device says is off about the value, from the BACnet status flags: fault (the object or its sensor reports a fault), overridden (held at the device, so it follows neither the process nor commands), out-of-service (decoupled from its input or output). Absent when the device says nothing is off, or cannot say (Modbus, an object without status flags): absent is not a promise that the value is good. Since 1.1."
 })
 
 const Unit = Schema.String.annotate({
@@ -65,7 +78,14 @@ const DriverReason = Schema.Literals([
 // Values: `site/building/device/point`
 
 export const SampleValuePayload = Schema.Struct({
-  value: PointValue,
+  value: SampleValue,
+  text: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "What the number stands for, in the device's words: the name of a multi-state point's state (Auto for 2), once the gateway has read the state names. Since 1.1."
+    })
+  ),
+  quality: Schema.optionalKey(Quality),
   unit: Schema.optionalKey(Unit),
   ts: UnixMillis.annotate({
     description:
@@ -106,6 +126,12 @@ export const AggregateValuePayload = Schema.Struct({
   partial: Schema.optionalKey(
     Schema.Literal(true).annotate({
       description: "The gateway started inside the window, so it covers only from from."
+    })
+  ),
+  quality: Schema.optionalKey(
+    Quality.annotate({
+      description:
+        "Every flag a value in the window carried (see the plain value's quality): part of what was averaged was read with it. Absent when none did. Since 1.1."
     })
   ),
   unit: Schema.optionalKey(Unit)
@@ -380,12 +406,25 @@ export const decodeContractMessage = (
 /**
  * A `reason` may gain values in a minor version, so the published schemas take any string there and list the known
  * values as `examples`. The strict decode the tests run keeps the closed list, so a new reason still needs the
- * contract changed first. Statuses stay closed: a new one is a major version.
+ * contract changed first. Statuses stay closed: a new one is a major version. The flags in a `quality` are open the
+ * same way: another protocol may say something else is off.
  */
 const openReasons = (node: unknown, key?: string): unknown => {
   if (Array.isArray(node)) return node.map((item) => openReasons(item))
   if (typeof node !== "object" || node === null) return node
   const entries = Object.entries(node)
+  const flags =
+    key === "quality" && "items" in node && typeof node.items === "object" && node.items !== null
+      ? enumValues(node.items)
+      : undefined
+  if (flags !== undefined) {
+    const description = "description" in node && typeof node.description === "string" ? `${node.description} ` : ""
+    return {
+      ...node,
+      description: `${description}A later minor version may add flags: treat an unknown one as "something is off".`,
+      items: { type: "string", examples: flags }
+    }
+  }
   const known = key === "reason" ? enumValues(node) : undefined
   if (known !== undefined) {
     const description = "description" in node && typeof node.description === "string" ? `${node.description} ` : ""

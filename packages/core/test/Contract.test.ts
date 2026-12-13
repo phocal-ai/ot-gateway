@@ -119,14 +119,42 @@ describe("MQTT contract", () => {
 
   it("refuses what the gateway must not send", () => {
     // A field without a schema: CI fails before a consumer sees it.
+    expect(valid("value", JSON.stringify({ value: 1, ts: 0, source: "poll" }))).toBe(false)
+    // Quality is a list of the flags the device set: never a word, never empty, never a flag without a schema.
     expect(valid("value", JSON.stringify({ value: 1, ts: 0, quality: "good" }))).toBe(false)
-    expect(valid("value", JSON.stringify({ value: "1", ts: 0 }))).toBe(false)
+    expect(valid("value", JSON.stringify({ value: 1, ts: 0, quality: [] }))).toBe(false)
+    expect(valid("value", JSON.stringify({ value: 1, ts: 0, quality: ["stale"] }))).toBe(false)
+    expect(valid("value", JSON.stringify({ value: null, ts: 0 }))).toBe(false)
+    // An aggregate has no text: its value and last are what a window can average.
+    expect(
+      valid("value", JSON.stringify({ value: "Auto", avg: 1, last: "Auto", count: 1, from: 0, to: 1000, ts: 1000 }))
+    ).toBe(false)
     expect(valid("health", JSON.stringify({ status: "offline", reason: "tired" }))).toBe(false)
     expect(valid("command-result", JSON.stringify({ status: "rejected", reason: "busy", message: "", ts: 0 }))).toBe(
       false
     )
     // A cleared point: an empty retained $meta.
     expect(valid("meta", "")).toBe(true)
+  })
+
+  it("takes a value with what the device says about it: text, a state's name, quality (1.1)", () => {
+    expect(valid("value", JSON.stringify({ value: "Filter due", ts: 0 }))).toBe(true)
+    expect(valid("value", JSON.stringify({ value: 2, text: "Auto", ts: 0 }))).toBe(true)
+    expect(valid("value", JSON.stringify({ value: 21.5, quality: ["fault", "out-of-service"], ts: 0 }))).toBe(true)
+    expect(
+      valid(
+        "value",
+        JSON.stringify({ value: 1, avg: 1, last: 1, count: 2, from: 0, to: 1000, ts: 1000, quality: ["overridden"] })
+      )
+    ).toBe(true)
+    // A command is still a number, true, false or null.
+    expect(valid("command", JSON.stringify({ value: "Auto" }))).toBe(false)
+  })
+
+  it("publishes quality flags open, so a minor version can add one", () => {
+    const schema = JSON.stringify(contractJsonSchemas().value)
+    expect(schema).toContain('"examples":["fault","overridden","out-of-service"]')
+    expect(schema).not.toMatch(/"enum":\["fault"/)
   })
 
   it("takes a command only as the guard does: exactly {value}", () => {

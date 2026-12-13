@@ -169,7 +169,7 @@ const start = Effect.fnUntraced(function* (
 ) {
   const scripted = scriptedClient()
   const driver = yield* makeBacnetDriverFromClient(deviceConfig(points, address), scripted.client, { cov })
-  const pushed: Array<number | boolean> = []
+  const pushed: Array<number | boolean | string> = []
   const received: Array<bigint | undefined> = []
   const poll = Effect.map(driver.readAll, ids)
   // Nothing is subscribed before the device has been found by the first cycle.

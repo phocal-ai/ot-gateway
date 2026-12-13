@@ -23,6 +23,7 @@ import {
 import { endpointOf } from "@ot-gateway/modbus"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
 import { Clock, Duration, Effect, Schema } from "effect"
+import type { ReadingToSend } from "./Broker.ts"
 import { readPoints, targetOf, testModbus } from "./SetupTools.ts"
 import { closestMatch } from "./Suggest.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
@@ -67,8 +68,12 @@ export interface PointRead {
   readonly name: string
   readonly topic: string
   readonly ok: boolean
-  /** As the gateway would publish it: scaled. */
-  readonly value?: number | boolean
+  /** As the gateway would publish it: scaled; text for a point that reads a string. */
+  readonly value?: number | boolean | string
+  /** The name of a multi-state point's state, as the device names it. */
+  readonly text?: string
+  /** What the device says is off about the value (fault, overridden, out-of-service); absent when nothing is. */
+  readonly quality?: ReadonlyArray<string>
   /** What the device sent, when scaling changed it. */
   readonly raw?: number | boolean
   readonly unit?: string
@@ -204,6 +209,8 @@ const pointRead = (config: GatewayConfig, device: Device, test: PointTest): Poin
   topic: pointTopic({ site: config.site, building: config.building, device: device.id, point: test.id }),
   ok: test.error === undefined,
   ...(test.value === undefined ? {} : { value: test.value }),
+  ...(test.text === undefined ? {} : { text: test.text }),
+  ...(test.quality === undefined ? {} : { quality: test.quality }),
   ...(test.raw === undefined ? {} : { raw: test.raw }),
   ...(test.unit === undefined ? {} : { unit: test.unit }),
   ...(test.error === undefined ? {} : { error: { code: test.error.reason, message: pointMessage(test.error.message) } })
@@ -381,9 +388,14 @@ export const readOnce = Effect.fn("readOnce")(function* (
 const valueText = (point: PointRead) => {
   if (point.value === undefined) return ""
   // A switch in words, as the status page and history say it (write takes on and off too); --json keeps the boolean.
-  if (typeof point.value === "boolean") return point.value ? "on" : "off"
+  // What the device says is off about it comes last, in brackets: `21.5 °C [fault]`.
+  const quality = point.quality === undefined || point.quality.length === 0 ? "" : ` [${point.quality.join(", ")}]`
+  if (typeof point.value === "boolean") return `${point.value ? "on" : "off"}${quality}`
+  if (typeof point.value === "string") return `${JSON.stringify(point.value)}${quality}`
   const unit = unitLabel(point.unit)
-  return unit === "" ? String(point.value) : `${point.value} ${unit}`
+  // A state by its name, as the device names it: `2 (Auto)`.
+  const state = point.text === undefined ? String(point.value) : `${point.value} (${point.text})`
+  return `${unit === "" ? state : `${state} ${unit}`}${quality}`
 }
 
 const took = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`)
@@ -477,7 +489,7 @@ export const incompleteMessage = (report: ReadReport) => {
  * (counted in `skipped`): its topic carries the gateway's window message, not single values.
  */
 export const readingsToSend = (config: GatewayConfig, report: ReadReport) => {
-  const readings: Array<{ readonly topic: string; readonly value: number | boolean; readonly unit?: string }> = []
+  const readings: Array<ReadingToSend> = []
   let skipped = 0
   for (const device of report.devices) {
     const configured = config.devices.find((each) => each.id === device.device)
@@ -491,6 +503,8 @@ export const readingsToSend = (config: GatewayConfig, report: ReadReport) => {
       readings.push({
         topic: point.topic,
         value: point.value,
+        ...(point.text === undefined ? {} : { text: point.text }),
+        ...(point.quality === undefined ? {} : { quality: point.quality }),
         ...(point.unit === undefined ? {} : { unit: point.unit })
       })
     }

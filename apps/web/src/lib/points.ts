@@ -67,7 +67,7 @@ export const matchesWords = (text: string, query: string) => {
 
 /** A point's last read, as `/api/values` and `/api/status` give it. */
 export interface LastRead {
-  readonly value?: number | boolean
+  readonly value?: number | boolean | string
   readonly ts?: number
 }
 

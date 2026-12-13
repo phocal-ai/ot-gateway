@@ -4,7 +4,14 @@
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import { describe, expect, it } from "@effect/vitest"
-import { driverConnects, driverRequests, makeMemoryPublisher, runDevice, withMetricAttributes } from "@ot-gateway/core"
+import {
+  driverConnects,
+  driverRequests,
+  makeMemoryPublisher,
+  pointReadFailures,
+  runDevice,
+  withMetricAttributes
+} from "@ot-gateway/core"
 import type { ModbusDevice, ModbusPoint } from "@ot-gateway/core"
 import { Effect, Metric } from "effect"
 import type * as SocketServer from "effect/socket/SocketServer"
@@ -127,6 +134,43 @@ describe("Modbus driver over TCP", () => {
       const driver = yield* makeModbusDriver(deviceOn(port, [swappedFloat, littleCounter, swappedBytes]))
       const values = Object.fromEntries((yield* driver.readAll).map((reading) => [reading.pointId, reading.value]))
       expect(values).toEqual({ swapped: 21.5, counter: 0x0001_0203_0405_0607, bytes: -2 })
+    })
+  )
+
+  it.live("leaves out a 64-bit integer a number cannot hold exactly, and reads the points beside it", () =>
+    Effect.gen(function* () {
+      const { port, bank } = yield* startSimulator
+      const counter = point("counter", "holding", 400, "uint64")
+      const beside = point("beside", "holding", 404, "uint16")
+      // 2^53 + 1, which a number would publish as 2^53: wrong in its last digit, with nothing to show it.
+      for (const [address, register] of [
+        [400, 0x0020],
+        [401, 0x0000],
+        [402, 0x0000],
+        [403, 0x0001],
+        [404, 7]
+      ] as const) {
+        bank.holding.set(address, register)
+      }
+      const driver = yield* makeModbusDriver(deviceOn(port, [counter, beside]))
+      const valuesOf = Effect.map(driver.readAll, (readings) =>
+        Object.fromEntries(readings.map((reading) => [reading.pointId, reading.value]))
+      )
+      const failures = Metric.value(Metric.withAttributes(pointReadFailures, { reason: "not_exact" }))
+      const before = (yield* failures).count
+      expect(yield* valuesOf).toEqual({ beside: 7 })
+      expect(yield* valuesOf).toEqual({ beside: 7 })
+      expect((yield* failures).count - before).toBe(2)
+      // The largest whole number a float64 holds with both its neighbours is a reading again.
+      for (const [address, register] of [
+        [400, 0x001f],
+        [401, 0xffff],
+        [402, 0xffff],
+        [403, 0xffff]
+      ] as const) {
+        bank.holding.set(address, register)
+      }
+      expect(yield* valuesOf).toEqual({ counter: Number.MAX_SAFE_INTEGER, beside: 7 })
     })
   )
 

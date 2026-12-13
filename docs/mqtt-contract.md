@@ -24,15 +24,25 @@ QoS 1 is capped to what the broker allows. `{site}/{building}/$gateway/{gateway}
 
 The schemas are in [`docs/mqtt-contract/v1/`](mqtt-contract/v1/), one file per message. In short:
 
-- **`value`**: `{"value": 21.5, "unit": "unit:DEG_C", "ts": 1764075600000}`. `value` is a finite number in engineering units, or `true`/`false`; a multi-state point sends its state as a whole number from 1. `ts` is when the device was read, so a value buffered through an outage arrives late with its own time. A point in publish mode `aggregate` sends one message per clock-aligned window instead: `value` (the time-weighted average), `min`, `max`, `avg`, `last`, `count`, `from`, `to`, `ts` (= `to`) and `partial: true` when the gateway started inside the window.
+- **`value`**: `{"value": 21.5, "unit": "unit:DEG_C", "ts": 1764075600000}`. `value` is a finite number in engineering units, `true`/`false`, or text for a point that reads a string; a multi-state point sends its state as a whole number from 1, with the state's name in `text` (`{"value": 2, "text": "Auto", …}`). `quality` is there only when the device says something is off about the value: `["fault"]`, `["overridden"]`, `["out-of-service"]` or several of them ([Quality and text](#quality-and-text)). `ts` is when the device was read, so a value buffered through an outage arrives late with its own time. A point in publish mode `aggregate` sends one message per clock-aligned window instead: `value` (the time-weighted average), `min`, `max`, `avg`, `last`, `count`, `from`, `to`, `ts` (= `to`), `partial: true` when the gateway started inside the window, and `quality` with every flag a value of the window carried.
 - **`meta`**: `name`, `unit`, `writable`, `publish` (the point's mode and its settings), and when they apply `cov: true`, `semantics` (Brick class, Haystack tags), `alarmWhen` and `gateway` (the id of the gateway that owns it). An empty retained message clears it when the point leaves the config.
-- **`health`**: `{"status": "online", "contract": "1.0", "since", "ts", "devices": {id: {status, lastSuccess, reason, failingSince}}, "host": {…}}`, refreshed every `health.intervalMs` and about a second after a device's status changes; `{"status": "offline", "reason": "shutdown" | "connection-lost"}` on a clean stop or as the MQTT last will. Error text stays on the gateway (`/api/status`): it names addresses on the building's network.
+- **`health`**: `{"status": "online", "contract": "1.1", "since", "ts", "devices": {id: {status, lastSuccess, reason, failingSince}}, "host": {…}}`, refreshed every `health.intervalMs` and about a second after a device's status changes; `{"status": "offline", "reason": "shutdown" | "connection-lost"}` on a clean stop or as the MQTT last will. Error text stays on the gateway (`/api/status`): it names addresses on the building's network.
 - **`command`**: exactly `{"value": …}` (a number, `true`/`false`, or `null` to release a BACnet priority slot), sent live, never retained. Anything else is rejected.
 - **`command-result`**: `{"status": "written", "value", "ts"}`, `{"status": "rejected", "reason", "message", "ts"}` (the gateway refused it; no device saw it) or `{"status": "failed", "reason", "message", "ts"}` (the write did not succeed; `timeout` means it may still have been applied). It carries the command's MQTT 5 correlation data and is never buffered.
 
 All times are Unix milliseconds, whole numbers, from the gateway's wall clock.
 
 On an MQTT 3.1.1 broker (`mqtt.version`), commands lose the two MQTT 5 features: correlation data and message expiry. A result can then be matched to its command only by its topic and its time, and a command waits at most the gateway's own 10 seconds.
+
+### Quality and text
+
+Added in 1.1. All three are additions: a consumer of 1.0 that ignores fields it does not know reads the same numbers as before.
+
+- **`quality`** is what the device itself says is off about a value it still delivers, from a BACnet object's status flags. `fault`: the object or its sensor reports a fault, so the number is not to be trusted (an open sensor circuit that still reads 21.5). `overridden`: the value is held at the device (a hand switch, a local override), so it follows neither the process nor a command. `out-of-service`: the object is decoupled from its input or output (commissioning, a test), so the value is whatever was written last. The field is a list because a device can set several. It is absent when none is set, so most messages are byte for byte what they were. Absent is not a promise that the value is good: Modbus has no such flags, and neither has a BACnet object without status flags. The fourth BACnet flag, in alarm, is left out: it says the value crossed a limit, not that it is wrong. A later minor version may add flags, so treat one you do not know as "something is off".
+- **`text`** is what a number stands for, in the device's words: the name of a multi-state point's state (`Auto` for 2). `value` stays the state number, so nothing that reads it changes, and a command still takes the number. The gateway reads the names from the device once per object and again every hour; a value read before then, or a state the device has no name for, goes out without `text`.
+- **A text value**: a point that reads a string (a BACnet character string: a message, a mode a device gives as a word, an object's name or description) sends it as `value`, an empty string included. Before 1.1 such a point failed to read, so no existing topic changes its type, and a point keeps one type. Text has no scaling and no deadband: in publish mode `change` it is sent when it differs from the last one. It has no average either: a point that reads text in mode `aggregate` publishes nothing and is counted as a point read failure (`not_aggregated`).
+
+A point in publish mode `change` is sent again when its `quality` or `text` changes, also inside its deadband: a value that turns faulty, or recovers, has changed for whoever reads it.
 
 ## Design
 
@@ -75,13 +85,13 @@ ot-gateway watch --check             # check what arrives against the contract, 
 
 ## Versioning
 
-The contract has its own version, `major.minor` (`contractVersion`, now `1.0`), separate from the gateway's release: most releases change no topic or payload.
+The contract has its own version, `major.minor` (`contractVersion`, now `1.1`), separate from the gateway's release: most releases change no topic or payload.
 
 - **Minor** (1.0 → 1.1): only additions a consumer can ignore. A new optional field, a new value of a `reason`, a new topic under `$gateway` or a new `$`-suffix.
 - **Major** (1.x → 2.0): anything else. Removing or renaming a field or topic level, changing a type, unit or meaning, making a field required, or a new required topic level.
-- A consumer treats an unknown `reason` as "failing" or "rejected for another reason", and ignores fields it does not know. So the published schemas take any string as a `reason` and list the known ones as `examples`, while the gateway's own strict tests keep the closed list. Statuses (`online`, `ok`, `written`, …) stay closed: a new one is a major version.
+- A consumer treats an unknown `reason` as "failing" or "rejected for another reason", and ignores fields it does not know. So the published schemas take any string as a `reason` and list the known ones as `examples`, while the gateway's own strict tests keep the closed list. The flags in a `quality` are open in the same way. Statuses (`online`, `ok`, `written`, …) stay closed: a new one is a major version.
 - The JSON Schemas for each major live in their own folder (`v1/`, later `v2/`), each carrying `x-ot-gateway-contract` with the exact version.
-- A gateway says which version it speaks in its online health message (`"contract": "1.0"`): one retained field per gateway, readable on MQTT 3.1.1 too. A consumer checks the major and ignores the minor. An MQTT 5 user property on every message was the alternative; it costs bytes on every value and does not exist on 3.1.1.
+- A gateway says which version it speaks in its online health message (`"contract": "1.1"`): one retained field per gateway, readable on MQTT 3.1.1 too. A consumer checks the major and ignores the minor. An MQTT 5 user property on every message was the alternative; it costs bytes on every value and does not exist on 3.1.1.
 - A major version is announced one minor release ahead, in the release notes and in this page. Whether a gateway can publish both majors for a transition is left until there is a 2.0.
 
 ## Decisions
@@ -95,3 +105,8 @@ Settled in review of this draft:
 5. **An aggregate point in the simulation** is a follow-up of its own: it changes the simulation's numbers. Aggregates are covered by the unit tests until then.
 6. **One topic classifier**: the status page uses the contract's.
 7. **MQTT 3.1.1** limits are stated under "Messages".
+
+Versions:
+
+- **1.1**: `quality` on a value and on an aggregate, `text` on a value, and text as a `value` ([Quality and text](#quality-and-text)).
+- **1.0**: the first version.

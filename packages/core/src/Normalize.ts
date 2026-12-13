@@ -35,17 +35,17 @@ export const applyScaling = (raw: number, scaling: Scaling | undefined): number 
 
 /**
  * Decide whether a new value should be published.
- * Booleans publish on any change; numbers publish when they move by at least
- * the deadband. The first value always publishes.
+ * Booleans and text publish on any change; numbers publish when they move by
+ * at least the deadband. The first value always publishes.
  */
 export const exceedsDeadband = (
-  previous: Option.Option<number | boolean>,
-  next: number | boolean,
+  previous: Option.Option<number | boolean | string>,
+  next: number | boolean | string,
   deadband: number | undefined
 ): boolean => {
   if (Option.isNone(previous)) return true
   const prev = previous.value
-  if (typeof prev === "boolean" || typeof next === "boolean") return prev !== next
+  if (typeof prev !== "number" || typeof next !== "number") return prev !== next
   if (deadband === undefined || deadband <= 0) return prev !== next
   return Math.abs(next - prev) >= deadband
 }

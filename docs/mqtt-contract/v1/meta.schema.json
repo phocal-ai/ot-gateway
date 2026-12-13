@@ -108,5 +108,5 @@
   "additionalProperties": true,
   "title": "Point metadata",
   "description": "A point's description on site/building/device/point/$meta. Published retained with QoS 1 when the gateway starts; an empty retained message clears it when the point leaves the config.",
-  "x-ot-gateway-contract": "1.0"
+  "x-ot-gateway-contract": "1.1"
 }

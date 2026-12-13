@@ -19,7 +19,7 @@ import {
   Semaphore,
   Stream
 } from "effect"
-import type { Driver, PointValue, Reading } from "./Driver.ts"
+import type { Driver, PointValue, QualityFlag, Reading } from "./Driver.ts"
 import type { HealthReason, HealthRegistry } from "./Health.ts"
 import { applyScaling, exceedsDeadband } from "./Normalize.ts"
 import type { AnyPoint, Slug } from "./Point.ts"
@@ -86,9 +86,16 @@ export interface DeviceContext {
 /** Payload of a value: on a read, on a change, or the latest once per interval. */
 export interface ValueMessage {
   readonly value: PointValue
+  /** What the number stands for, in the device's words (a multi-state point's state). */
+  readonly text?: string
+  /** What the device says is off about the value; absent when nothing is, never empty. */
+  readonly quality?: ReadonlyArray<QualityFlag>
   readonly unit?: string
   readonly ts: number
 }
+
+/** Flags as one comparable word, in the driver's order: two readings carry the same flags when these are equal. */
+const qualityKey = (quality: ReadonlyArray<QualityFlag> | undefined) => (quality === undefined ? "" : quality.join(","))
 
 /**
  * A point's retained metadata. `cov: true` marks a point asked for by change of value: its values come when the
@@ -195,8 +202,13 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     // Nothing due (meters of different intervals between their windows): read all, so the device is still heard.
     return due.size === 0 || due.size === driver.points.length ? undefined : due
   }
-  /** Change mode: the last value sent, and when (monotonic), for the deadband and `maxSilenceMs`. */
+  /**
+   * Change mode: the last value sent, and when (monotonic), for the deadband and `maxSilenceMs`; and what went with
+   * it (its text and flags), since a value that turns faulty, or gets its state's name, has changed for a consumer
+   * even when the number has not.
+   */
   const last = new Map<string, PointValue>()
+  const lastWith = new Map<string, string>()
   const lastSentAt = new Map<string, number>()
   /** Sample mode with an interval: the latest value per point, and which points read one since the last send. */
   const latest = new Map<string, ValueMessage>()
@@ -336,7 +348,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * change-of-value subscription's first notification can read the same value in the same millisecond), so it is
    * neither published nor recorded again. One whose publish failed is not remembered, so a repeat retries it.
    */
-  const lastPublished = new Map<string, { readonly value: PointValue; readonly ts: number }>()
+  const lastPublished = new Map<string, { readonly value: PointValue; readonly ts: number; readonly with: string }>()
 
   /**
    * Points whose last value was not a finite number. Each one is a point read
@@ -351,6 +363,20 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     yield* Effect.logWarning("point value is not a finite number, not publishing it").pipe(
       Effect.annotateLogs({ point: pointId, raw: String(raw) })
     )
+  })
+
+  /**
+   * Points in publish mode `aggregate` that read text: a window has no average of it. A point read failure like a
+   * non-finite number, counted every time and logged once; the fix is the point's publish mode.
+   */
+  const textInWindow = new Set<string>()
+  const notAggregated = Effect.fnUntraced(function* (pointId: string) {
+    yield* Metric.update(Metric.withAttributes(pointReadFailures, { reason: "not_aggregated" }), 1)
+    if (textInWindow.has(pointId)) return
+    textInWindow.add(pointId)
+    yield* Effect.logWarning(
+      "point reads text, which cannot be aggregated, not publishing it; set its publish mode to change or sample"
+    ).pipe(Effect.annotateLogs({ point: pointId }))
   })
 
   /**
@@ -384,12 +410,25 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     if (nonFinitePoints.delete(point.id)) {
       yield* Effect.logInfo("point delivers numbers again").pipe(Effect.annotateLogs({ point: point.id }))
     }
+    const quality = reading.quality === undefined || reading.quality.length === 0 ? undefined : reading.quality
+    // What goes out with the value. A text of its own (a string point) has none beside it.
+    const text = typeof value === "string" ? undefined : reading.text
+    const withValue = `${qualityKey(quality)}|${text ?? ""}`
     const previous = lastPublished.get(point.id)
-    if (previous !== undefined && previous.ts === reading.timestamp && previous.value === value) return nothing
-    const published = () => lastPublished.set(point.id, { value, ts: reading.timestamp })
+    if (
+      previous !== undefined &&
+      previous.ts === reading.timestamp &&
+      previous.value === value &&
+      previous.with === withValue
+    ) {
+      return nothing
+    }
+    const published = () => lastPublished.set(point.id, { value, ts: reading.timestamp, with: withValue })
     ctx.history?.record(driver.deviceId, point.id, value, reading.timestamp)
     const message: ValueMessage = {
       value,
+      ...(text === undefined ? {} : { text }),
+      ...(quality === undefined ? {} : { quality }),
       ts: reading.timestamp,
       ...(point.unit === undefined ? {} : { unit: point.unit })
     }
@@ -405,7 +444,17 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         // A polled value counts from its cycle's start, the tick it was read on, so the read's latency is not
         // credited to the value before it (nor, on a closing tick, to the window it closes).
         const atMono = polledSince === undefined ? yield* monotonicMillis : Number(polledSince / 1_000_000n)
-        windows.set(point.id, addReading(windows.get(point.id) ?? openWindow(atMono), value, atMono, reading.timestamp))
+        if (typeof value === "string") {
+          // Text ends what the window held, as a value that is not a number does.
+          yield* notAggregated(point.id)
+          const window = windows.get(point.id)
+          if (window !== undefined) windows.set(point.id, interruptWindow(window, atMono))
+          return nothing
+        }
+        windows.set(
+          point.id,
+          addReading(windows.get(point.id) ?? openWindow(atMono), value, atMono, reading.timestamp, quality)
+        )
         return nothing
       }
       case "change": {
@@ -413,7 +462,13 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         const sentAt = lastSentAt.get(point.id)
         const quietTooLong =
           policy.maxSilenceMs !== undefined && sentAt !== undefined && atMono - sentAt >= policy.maxSilenceMs
-        if (!quietTooLong && !exceedsDeadband(Option.fromUndefinedOr(last.get(point.id)), value, policy.deadband)) {
+        // Inside the deadband, but faulty now (or no longer), or named now: that is the change.
+        const sameWith = (lastWith.get(point.id) ?? withValue) === withValue
+        if (
+          !quietTooLong &&
+          sameWith &&
+          !exceedsDeadband(Option.fromUndefinedOr(last.get(point.id)), value, policy.deadband)
+        ) {
           yield* Metric.update(counters.suppressed, 1)
           return nothing
         }
@@ -423,6 +478,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
           message,
           onSent: () => {
             last.set(point.id, value)
+            lastWith.set(point.id, withValue)
             lastSentAt.set(point.id, atMono)
             published()
           }

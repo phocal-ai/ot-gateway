@@ -15,6 +15,7 @@
  * Everything here is pure; the pipeline (`Pipeline.ts`) holds the state and the timers.
  */
 import { Schema } from "effect"
+import { type QualityFlag, qualityFlags } from "./Driver.ts"
 import { withoutBinaryNoise } from "./Normalize.ts"
 
 const DAY_MS = 86_400_000
@@ -119,15 +120,36 @@ export interface Window {
   readonly weightMs: number
   /** Wall time of the first read when the window started without a value (the gateway started inside it). */
   readonly firstReadAt?: number
+  /** What the device said was off about the value in effect, carried with it into the next window. */
+  readonly heldQuality?: ReadonlyArray<QualityFlag>
+  /** Every flag a value of this window carried. */
+  readonly quality?: ReadonlyArray<QualityFlag>
 }
 
-export const openWindow = (atMono: number, held?: number | boolean): Window => ({
+/** The flags of either list, each once, in the order of `qualityFlags`; undefined when there are none. */
+const mergeQuality = (
+  left: ReadonlyArray<QualityFlag> | undefined,
+  right: ReadonlyArray<QualityFlag> | undefined
+): ReadonlyArray<QualityFlag> | undefined => {
+  if (left === undefined || left.length === 0) return right === undefined || right.length === 0 ? undefined : right
+  if (right === undefined || right.length === 0) return left
+  return qualityFlags.filter((flag) => left.includes(flag) || right.includes(flag))
+}
+
+export const openWindow = (
+  atMono: number,
+  held?: number | boolean,
+  heldQuality?: ReadonlyArray<QualityFlag>
+): Window => ({
   ...(held === undefined ? {} : { held, last: held }),
   heldSince: atMono,
   count: 0,
   ...(typeof held === "number" ? { min: held, max: held } : {}),
   weightedSum: 0,
-  weightMs: 0
+  weightMs: 0,
+  ...(held === undefined || heldQuality === undefined || heldQuality.length === 0
+    ? {}
+    : { heldQuality, quality: heldQuality })
 })
 
 const asNumber = (value: number | boolean) => (typeof value === "boolean" ? (value ? 1 : 0) : value)
@@ -139,10 +161,17 @@ const credit = (window: Window, atMono: number): Window => {
   return { ...window, weightedSum: window.weightedSum + asNumber(window.held) * ms, weightMs: window.weightMs + ms }
 }
 
-/** A read: `value` holds from `atMono` on; `readAt` is its wall time. */
-export const addReading = (window: Window, value: number | boolean, atMono: number, readAt: number): Window => {
-  const credited = credit(window, atMono)
+/** A read: `value` holds from `atMono` on, with what the device said was off about it; `readAt` is its wall time. */
+export const addReading = (
+  window: Window,
+  value: number | boolean,
+  atMono: number,
+  readAt: number,
+  quality?: ReadonlyArray<QualityFlag>
+): Window => {
+  const { heldQuality: _before, quality: seen, ...credited } = credit(window, atMono)
   const numeric = typeof value === "number"
+  const merged = mergeQuality(seen, quality)
   return {
     ...credited,
     held: value,
@@ -151,7 +180,9 @@ export const addReading = (window: Window, value: number | boolean, atMono: numb
     last: value,
     ...(numeric ? { min: Math.min(credited.min ?? value, value), max: Math.max(credited.max ?? value, value) } : {}),
     // Nothing known yet in this window: it covers only from this read on.
-    ...(credited.last === undefined ? { firstReadAt: readAt } : {})
+    ...(credited.last === undefined ? { firstReadAt: readAt } : {}),
+    ...(quality === undefined || quality.length === 0 ? {} : { heldQuality: quality }),
+    ...(merged === undefined ? {} : { quality: merged })
   }
 }
 
@@ -161,7 +192,7 @@ export const addReading = (window: Window, value: number | boolean, atMono: numb
  */
 export const interruptWindow = (window: Window, atMono: number): Window => {
   const credited = credit(window, atMono)
-  const { held: _held, ...rest } = credited
+  const { held: _held, heldQuality: _heldQuality, ...rest } = credited
   return { ...rest, heldSince: atMono }
 }
 
@@ -181,6 +212,8 @@ export interface AggregateMessage {
   readonly to: number
   readonly ts: number
   readonly partial?: true
+  /** Every flag a value of the window carried; absent when none did. */
+  readonly quality?: ReadonlyArray<QualityFlag>
   readonly unit?: string
 }
 
@@ -196,7 +229,7 @@ export const closeWindow = (
   unit: string | undefined
 ): { readonly message: AggregateMessage | undefined; readonly next: Window } => {
   const closed = credit(window, atMono)
-  const next = openWindow(atMono, closed.held)
+  const next = openWindow(atMono, closed.held, closed.heldQuality)
   // A window says something if it had a value at all: read in it, or carried in. One the device stopped answering
   // in still reports what it read before.
   if (closed.last === undefined) return { message: undefined, next }
@@ -216,6 +249,7 @@ export const closeWindow = (
       to: toMs,
       ts: toMs,
       ...(from > start ? { partial: true as const } : {}),
+      ...(closed.quality === undefined ? {} : { quality: closed.quality }),
       ...(unit === undefined ? {} : { unit })
     },
     next

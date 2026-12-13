@@ -10,14 +10,19 @@
  * read; a permanent one (illegal function, address or value) is not. The read
  * fails when every block is refused, or on any timeout or connection
  * problem, since the device is unreachable then.
+ *
+ * A 64-bit integer beyond ±(2^53 - 1) is not a reading: a JSON number cannot
+ * hold it exactly, and its last digits would be published wrong without a
+ * sign of it. It costs only that point, counted every time and logged when it
+ * starts and when the point reads a value that fits again.
  */
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { DriverError, driverRefusals } from "@ot-gateway/core"
+import { DriverError, driverRefusals, pointReadFailures } from "@ot-gateway/core"
 import type { Driver, ModbusDevice, ModbusPoint, Network, Reading, WriteValue } from "@ot-gateway/core"
 import { Clock, Duration, Effect, Metric, Schedule } from "effect"
 import { makeModbusClient, makeModbusLink } from "./Client.ts"
 import type { ModbusClient, ModbusClientError, ModbusLink } from "./Client.ts"
-import { encodeValue, exceptionName, FunctionCode, isTransientException } from "./Frame.ts"
+import { encodeValue, exceedsSafeInteger, exceptionName, FunctionCode, isTransientException } from "./Frame.ts"
 import type { ModbusException, WriteRequest } from "./Frame.ts"
 import { planReads, valueFromBits, valueFromRegisters } from "./Plan.ts"
 import type { PlanOptions, ReadBlock } from "./Plan.ts"
@@ -41,6 +46,18 @@ const transientRetry = {
   while: (error: ModbusClientError) => error._tag === "ModbusException" && isTransientException(error.exceptionCode)
 }
 
+/** A point whose registers hold a 64-bit integer no number holds exactly, with that integer. */
+interface Inexact {
+  readonly point: ModbusPoint
+  readonly exact: bigint
+}
+
+/** What one block's answer gave: its points' values, and the points left out because a number cannot hold theirs. */
+interface BlockRead {
+  readonly readings: ReadonlyArray<Reading>
+  readonly inexact: ReadonlyArray<Inexact>
+}
+
 /** Read one block and pick its points' values out of the result. */
 const readBlock = Effect.fnUntraced(function* (client: ModbusClient, block: ReadBlock) {
   const { address, quantity, points } = block
@@ -49,21 +66,30 @@ const readBlock = Effect.fnUntraced(function* (client: ModbusClient, block: Read
     case FunctionCode.ReadDiscreteInputs: {
       const bits = yield* client.readBits(block.functionCode, address, quantity)
       const timestamp = yield* Clock.currentTimeMillis
-      return points.map((point): Reading => ({
-        pointId: point.id,
-        value: valueFromBits(point, address, bits),
-        timestamp
-      }))
+      const read: BlockRead = {
+        readings: points.map((point) => ({ pointId: point.id, value: valueFromBits(point, address, bits), timestamp })),
+        inexact: []
+      }
+      return read
     }
     case FunctionCode.ReadHoldingRegisters:
     case FunctionCode.ReadInputRegisters: {
       const registers = yield* client.readRegisters(block.functionCode, address, quantity)
       const timestamp = yield* Clock.currentTimeMillis
-      return points.map((point): Reading => ({
-        pointId: point.id,
-        value: valueFromRegisters(point, address, registers),
-        timestamp
-      }))
+      const readings: Array<Reading> = []
+      const inexact: Array<Inexact> = []
+      for (const point of points) {
+        const offset = point.address - address
+        const exact =
+          point.bit === undefined
+            ? exceedsSafeInteger(registers.slice(offset, offset + 4), point.dataType, point.byteOrder)
+            : undefined
+        if (exact === undefined) {
+          readings.push({ pointId: point.id, value: valueFromRegisters(point, address, registers), timestamp })
+        } else inexact.push({ point, exact })
+      }
+      const read: BlockRead = { readings, inexact }
+      return read
     }
   }
 })
@@ -109,25 +135,60 @@ export const makeModbusDriverFromClient = (
       ? Effect.logInfo("device answers a block it refused before").pipe(Effect.annotateLogs(blockAnnotations(block)))
       : Effect.void
 
+  /** The points whose last value was a 64-bit integer beyond what a number holds exactly. */
+  const inexactPoints = new Set<string>()
+
+  /** Counts each value left out, and logs a point when it starts and when it reads a value that fits again. */
+  const reportInexact = Effect.fnUntraced(function* (block: ReadBlock, read: BlockRead) {
+    if (read.inexact.length > 0) {
+      yield* Metric.update(Metric.withAttributes(pointReadFailures, { reason: "not_exact" }), read.inexact.length)
+    }
+    for (const { point, exact } of read.inexact) {
+      if (inexactPoints.has(point.id)) continue
+      inexactPoints.add(point.id)
+      yield* Effect.logWarning(
+        "64-bit value is beyond what a number holds exactly (2^53), not publishing it; is the byte order right?"
+      ).pipe(
+        Effect.annotateLogs({
+          point: point.id,
+          table: block.table,
+          address: point.address,
+          dataType: point.dataType,
+          byteOrder: point.byteOrder,
+          raw: exact.toString()
+        })
+      )
+    }
+    if (inexactPoints.size === 0) return
+    for (const reading of read.readings) {
+      if (!inexactPoints.delete(reading.pointId)) continue
+      yield* Effect.logInfo("point reads a value a number holds exactly again").pipe(
+        Effect.annotateLogs({ point: reading.pointId })
+      )
+    }
+  })
+
   /** Read `wanted` blocks; a block is one request, so every point in it comes along. */
   const readBlocks = (wanted: ReadonlyArray<ReadBlock>) =>
     Effect.gen(function* () {
       const readings: Array<Reading> = []
       const refusals: Array<string> = []
       for (const block of wanted) {
-        const blockReadings = yield* readBlock(client, block).pipe(
+        const read = yield* readBlock(client, block).pipe(
           Effect.retry(transientRetry),
           Effect.tap(() => recordAnswer(block)),
           Effect.catchTag("ModbusException", (error) =>
             recordRefusal(block, error).pipe(
               Effect.map((reason) => {
                 refusals.push(reason)
-                return []
+                return undefined
               })
             )
           )
         )
-        readings.push(...blockReadings)
+        if (read === undefined) continue
+        yield* reportInexact(block, read)
+        readings.push(...read.readings)
       }
       yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": wanted.length, "ot_gateway.refused": refusals.length })
       // Only every block refused is the device refusing: a few blocks due at this tick are counted and logged above.

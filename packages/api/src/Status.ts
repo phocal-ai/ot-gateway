@@ -18,7 +18,7 @@ export const PointStatus = Schema.Struct({
   name: Schema.String,
   unit: Schema.optionalKey(Schema.String),
   writable: Schema.Boolean,
-  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
+  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.String])),
   /** Unix ms of the reading, from the gateway's wall clock. */
   ts: Schema.optionalKey(Schema.Number),
   /** The point is an alarm, active when its value is on or off (`effectiveAlarmWhen`: `alarmWhen`, else semantics). */
@@ -315,7 +315,7 @@ export type GatewayStatus = typeof GatewayStatus.Type
 export const PointReading = Schema.Struct({
   device: Schema.String,
   point: Schema.String,
-  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
+  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.String])),
   ts: Schema.optionalKey(Schema.Number)
 })
 export type PointReading = typeof PointReading.Type
