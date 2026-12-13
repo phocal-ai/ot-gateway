@@ -119,6 +119,12 @@ describe("formatValue", () => {
     expect(formatValue(true)).toBe("on")
     expect(formatValue(undefined)).toBe("–")
   })
+
+  it("shows text as the device sent it, cut where a list would not hold it", () => {
+    expect(formatValue("Filter due")).toBe("Filter due")
+    expect(formatValue("")).toBe("")
+    expect(formatValue("x".repeat(41))).toBe(`${"x".repeat(39)}…`)
+  })
 })
 
 describe("fillPercent", () => {

@@ -132,8 +132,11 @@ describe("point values", () => {
     expect(toPointValue({ binary: true }, [{ type: "enumerated", value: 1 }])).toEqual(Result.succeed(true))
     expect(toPointValue({ binary: false }, [{ type: "boolean", value: false }])).toEqual(Result.succeed(false))
     expect(toPointValue({ binary: false }, [{ type: "null" }])).toEqual(Result.fail("the property has no value (null)"))
-    expect(toPointValue({ binary: false }, [{ type: "character-string", value: "x" }])).toEqual(
-      Result.fail("a character-string is not a number or boolean")
+    expect(toPointValue({ binary: false }, [{ type: "character-string", value: "Heating" }])).toEqual(
+      Result.succeed("Heating")
+    )
+    expect(toPointValue({ binary: false }, [{ type: "bit-string", value: [true] }])).toEqual(
+      Result.fail("a bit-string is not a number, boolean or text")
     )
     expect(toPointValue({ binary: false }, [])).toEqual(Result.fail("expected one value, got 0"))
     expect(toPointValue({ binary: false }, [{ type: "real", value: Number.NaN }])).toEqual(
@@ -151,9 +154,9 @@ describe("point values", () => {
   })
 
   it("sizes batches so the answer fits the device's largest APDU", () => {
-    expect([50, 128, 206, 480, 1476].map(batchSizeFor)).toEqual([2, 5, 9, 21, 66])
+    expect([50, 128, 206, 480, 1476].map(batchSizeFor)).toEqual([1, 4, 7, 16, 50])
     // A device claiming more than BACnet/IP carries gets what fits in one datagram.
-    expect(batchSizeFor(65_535)).toBe(66)
+    expect(batchSizeFor(65_535)).toBe(50)
   })
 })
 
@@ -204,9 +207,9 @@ describe("BACnet driver over UDP", () => {
   it.live("skips a point the device cannot read and keeps the others", () =>
     Effect.gen(function* () {
       const missing = point("missing", "analog-input", 99)
-      const text = point("name", "analog-input", 1, "object-name")
+      const identifier = point("identifier", "analog-input", 1, "object-identifier")
       const simulated = simulatedDeviceFor(deviceConfig([supplyTemp]))
-      const { client, config } = yield* setUp([supplyTemp, missing, text], { simulated })
+      const { client, config } = yield* setUp([supplyTemp, missing, identifier], { simulated })
       const driver = yield* makeBacnetDriverFromClient(config, client)
       expect((yield* driver.readAll).map((reading) => reading.pointId)).toEqual(["supply-temp"])
       // The failures are logged once; a second read behaves the same.
@@ -359,9 +362,9 @@ describe("BACnet driver over UDP", () => {
       setPresentValue(simulated, { objectType: "analog-input", instance: 1 }, { type: "real", value: 8 })
       expect((yield* driver.readAll).map((reading) => reading.value)).toEqual([8, true, 21])
       // One ReadPropertyMultiple finds out, then every point is read alone each cycle (after the identity check, one
-      // ReadProperty of the device's instance).
+      // ReadProperty of the device's instance). Each object's status flags are read once: they count for a minute.
       expect(requests.get(ConfirmedService.ReadPropertyMultiple)).toBe(1)
-      expect(requests.get(ConfirmedService.ReadProperty)).toBe(1 + 4 * points.length)
+      expect(requests.get(ConfirmedService.ReadProperty)).toBe(1 + 4 * points.length + points.length)
     })
   )
 
@@ -630,7 +633,7 @@ describe("BACnet batch size", () => {
   it.effect("shrinks a batch shorter than the batch size that the device finds too large", () =>
     Effect.gen(function* () {
       const { client, counts } = fitsOnly(3)
-      // 1476-byte APDUs: 66 points per request, far more than the device has.
+      // 1476-byte APDUs: 50 points per request, far more than the device has.
       const config = scriptedConfig(scriptedPoints(6), { address: "10.0.0.5" })
       const driver = yield* makeBacnetDriverFromClient(config, client)
       expect(yield* driver.readAll).toHaveLength(6)

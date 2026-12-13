@@ -286,6 +286,46 @@ describe("formatReadReport", () => {
     ])
   })
 
+  it.effect("says a state by its name, text in quotes, and what the device says is off about a value", () =>
+    Effect.gen(function* () {
+      const [first] = report.devices
+      const named: ReadReport = {
+        ...report,
+        ok: true,
+        summary: { devices: 1, points: 4, read: 4, failed: 0 },
+        devices: [
+          {
+            device: "demo-room",
+            protocol: "bacnet-ip",
+            target: first?.target ?? "",
+            ok: true,
+            durationMs: 30,
+            points: [
+              { id: "t", name: "", topic: "", ok: true, value: 20.5, unit: "unit:DEG_C", quality: ["fault"] },
+              { id: "mode", name: "", topic: "", ok: true, value: 2, text: "Auto" },
+              { id: "message", name: "", topic: "", ok: true, value: "Filter due" },
+              { id: "fan", name: "", topic: "", ok: true, value: true, quality: ["overridden", "out-of-service"] }
+            ]
+          }
+        ]
+      }
+      expect(formatReadReport(named).split("\n").slice(0, 4)).toEqual([
+        "demo-room/t        20.5 °C [fault]",
+        "demo-room/mode     2 (Auto)",
+        'demo-room/message  "Filter due"',
+        "demo-room/fan      on [overridden, out-of-service]"
+      ])
+      // read --publish sends them as the gateway would.
+      const config = yield* configWith([])
+      expect(readingsToSend(config, named).readings).toMatchObject([
+        { value: 20.5, quality: ["fault"], unit: "unit:DEG_C" },
+        { value: 2, text: "Auto" },
+        { value: "Filter due" },
+        { value: true, quality: ["overridden", "out-of-service"] }
+      ])
+    })
+  )
+
   it("counts devices when every point was read", () => {
     const fine: ReadReport = {
       ...report,

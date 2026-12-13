@@ -446,7 +446,8 @@ export const openHistory = (
     return {
       sink: {
         record: (device, point, value, ts) => {
-          if (off !== undefined) return
+          // The history is numbers (minimum, maximum, average per minute): text has none of them and is not kept.
+          if (off !== undefined || typeof value === "string") return
           pending.push({ device, point, ts, value: typeof value === "boolean" ? (value ? 1 : 0) : value })
           if (pending.length > MAX_PENDING + MAX_PENDING / 10) pending = keepAtMost(pending)
         }

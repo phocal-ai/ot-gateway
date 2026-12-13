@@ -52,7 +52,7 @@ describe("chaos: driver", () => {
       yield* TestClock.adjust("1 hour")
       state.rp = 0
       for (let cycle = 0; cycle < 10; cycle++) yield* driver.readAll
-      // 200 points in batches of 66: four requests a cycle, no ReadProperty.
+      // 200 points in batches of 50: four requests a cycle, no ReadProperty.
       expect(state.rpm).toBe(4 * 10)
       expect(state.rp).toBe(0)
     })
@@ -85,8 +85,8 @@ describe("chaos: driver", () => {
       state.answersMaxApdu = false
       const driver = yield* makeBacnetDriverFromClient(deviceConfig(points(200), fixed), client)
       yield* driver.readAll
-      // 480-byte batches of 21 points.
-      expect(state.rpm).toBe(10)
+      // 480-byte batches of 16 points.
+      expect(state.rpm).toBe(13)
       state.answersWhoIs = true
       yield* TestClock.adjust("10 minutes")
       state.rpm = 0
@@ -155,8 +155,10 @@ describe("chaos: driver", () => {
         state.rp = 0
         state.rpm = 0
         expect(yield* Effect.flip(driver.readAll)).toMatchObject({ reason: "protocol" })
-        // One request per batch (16 of 66 points at most), and 32 more to find the culprits.
-        expect(state.rpm + state.rp).toBeLessThanOrEqual(16 + 32)
+        // One request per batch (20 of 50 points), 32 more to find the culprits, and the first refused batch asked
+        // once more without the status flags, in case they were why.
+        expect(state.rpm + state.rp).toBeLessThanOrEqual(20 + 32 + 1)
+        expect(state.flags).toBe(0)
       }
     })
   )
@@ -168,8 +170,9 @@ describe("chaos: driver", () => {
       state.missing = new Set([3])
       const driver = yield* makeBacnetDriverFromClient(deviceConfig(points(100), fixed), client)
       expect(yield* driver.readAll).toHaveLength(99)
-      // Batches of 66 and 34; the first refused, then halved 6 times (2 requests each) and point 3 asked alone.
-      expect([state.rpm, state.rp]).toEqual([2 + 12, 1])
+      // Two batches of 50; the first refused, asked once more without the status flags, then halved 6 times
+      // (2 requests each) and point 3 asked alone.
+      expect([state.rpm, state.rp]).toEqual([2 + 1 + 12, 1])
       state.rpm = 0
       state.rp = 0
       // From then on the missing point is read alone, and the other 99 in two batches.

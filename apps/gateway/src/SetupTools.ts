@@ -140,6 +140,9 @@ const failureOf = (error: DriverError): ReadFailure => ({ reason: error.reason, 
 
 /** A reading as the gateway would publish it: scaled, with the device's own value next to it when that differs. */
 const pointResult = (point: Device["points"][number], reading: Reading): PointTest => {
+  if (reading.unusable !== undefined) {
+    return { id: point.id, name: point.name, error: { reason: "invalid-response", message: reading.unusable } }
+  }
   const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
   if (typeof value === "number" && !Number.isFinite(value)) {
     return {
@@ -152,7 +155,10 @@ const pointResult = (point: Device["points"][number], reading: Reading): PointTe
     id: point.id,
     name: point.name,
     value,
-    ...(value === reading.value ? {} : { raw: reading.value }),
+    ...(reading.text === undefined || typeof value === "string" ? {} : { text: reading.text }),
+    ...(reading.quality === undefined || reading.quality.length === 0 ? {} : { quality: reading.quality }),
+    // Only a number is scaled, so only a number has a raw value beside it.
+    ...(value === reading.value || typeof reading.value === "string" ? {} : { raw: reading.value }),
     ...(point.unit === undefined ? {} : { unit: point.unit })
   }
 }

@@ -48,6 +48,10 @@ export interface SimulatedObjectConfig {
   readonly presentValue: BacnetValue
   /** BACnetEngineeringUnits, for analog objects (e.g. 62 = degrees Celsius). */
   readonly units?: number
+  /** The names of a multi-state object's states, the first for state 1 (State_Text, clause 12.18.11). */
+  readonly stateText?: ReadonlyArray<string>
+  /** Leave Status_Flags out, as an object type without them (or a device that left them out) does. */
+  readonly withoutStatusFlags?: boolean
 }
 
 export interface SimulatedDeviceConfig {
@@ -163,7 +167,15 @@ export const makeSimulatedDevice = (config: SimulatedDeviceConfig): SimulatedDev
       [PropertyId["event-state"], one({ type: "enumerated", value: 0 })],
       [PropertyId["out-of-service"], one({ type: "boolean", value: false })]
     ])
+    if (object.withoutStatusFlags === true) properties.delete(PropertyId["status-flags"])
     if (object.units !== undefined) properties.set(PropertyId.units, one({ type: "enumerated", value: object.units }))
+    if (object.stateText !== undefined) {
+      properties.set(PropertyId["number-of-states"], one({ type: "unsigned", value: object.stateText.length }))
+      properties.set(
+        PropertyId["state-text"],
+        object.stateText.map((value): BacnetValue => ({ type: "character-string", value }))
+      )
+    }
     if (commandable.has(object.objectType)) {
       properties.set(
         PropertyId["priority-array"],
@@ -248,6 +260,25 @@ export const covNotifications = (
   }
   return notifications
 }
+
+/**
+ * Set an object's status flags, as a sensor fault, a hand switch or a commissioning engineer would (clause 12,
+ * Status_Flags): the flags not named are cleared. Subscribers are notified, as for a change of value.
+ */
+export const setStatusFlags = (
+  device: SimulatedDevice,
+  object: { readonly objectType: ObjectTypeName | number; readonly instance: number },
+  flags: {
+    readonly inAlarm?: boolean
+    readonly fault?: boolean
+    readonly overridden?: boolean
+    readonly outOfService?: boolean
+  }
+) =>
+  setProperty(device, object, PropertyId["status-flags"], {
+    type: "bit-string",
+    value: [flags.inAlarm === true, flags.fault === true, flags.overridden === true, flags.outOfService === true]
+  })
 
 /** Change an object's present value. */
 export const setPresentValue = (

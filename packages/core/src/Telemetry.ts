@@ -85,8 +85,11 @@ export const deviceLastSuccess = Metric.gauge("ot_gateway_device_last_success_ti
  * Points a cycle did not get a value for while the device was reachable, by
  * `reason`: `refused` (the device answered without one, e.g. an unknown
  * object or a value that is not a number), `not_read` (it stopped answering
- * or was busy partway through the cycle) or `not_finite` (NaN or Infinity,
- * also after scaling; never published). A device that does not answer at all
+ * or was busy partway through the cycle), `not_finite` (NaN or Infinity,
+ * also after scaling; never published), `not_exact` (a 64-bit integer beyond
+ * ±2^53, which a number cannot hold exactly; never published) or
+ * `not_aggregated` (text on a point in publish mode `aggregate`, which has no
+ * average). A device that does not answer at all
  * is a read failure, not a point failure. Without a `point`
  * attribute, to keep the series count flat; the log says which point.
  */

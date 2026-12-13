@@ -134,7 +134,7 @@ const MAX_BODY = ByteSize.bytes(MAX_IMPORT_BYTES * 2 + 64 * 1024)
 
 /** A value message as the pipeline publishes it; read back from what the gateway itself sent. */
 const ValueMessage = Schema.fromJsonString(
-  Schema.Struct({ value: Schema.Union([Schema.Number, Schema.Boolean]), ts: Schema.Number })
+  Schema.Struct({ value: Schema.Union([Schema.Number, Schema.Boolean, Schema.String]), ts: Schema.Number })
 )
 const decodeValue = Schema.decodeUnknownOption(ValueMessage)
 
@@ -245,7 +245,7 @@ export const makeStatusState = (
   // The last payload per point, decoded only when someone asks for a snapshot: publishing stays cheap.
   const payloads = new Map<string, string>()
   // The last read per device/point: one entry per configured point, so bounded by the config.
-  const reads = new Map<string, { readonly value: number | boolean; readonly ts: number }>()
+  const reads = new Map<string, { readonly value: number | boolean | string; readonly ts: number }>()
   const latest = new Map<
     string,
     {

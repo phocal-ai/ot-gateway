@@ -42,27 +42,25 @@ Awkward devices are normal. The config has a setting for a device that needs a p
 
 Any device that speaks BACnet/IP over UDP on the gateway's network works: a building controller, a heat pump, an air handling unit, a room controller, a BACnet gateway in front of other equipment.
 
-| What            | Supported                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Discovery       | Who-Is and I-Am, sent to every network of the machine, or to one address                                                                          |
-| Reads           | ReadPropertyMultiple in batches, and ReadProperty for devices that lack it                                                                        |
-| Change of value | SubscribeCOV with unconfirmed notifications. Objects that refuse it are polled instead                                                            |
-| Writes          | WriteProperty with a priority from 1 to 16, except 6. `null` releases the gateway's slot                                                          |
-| Objects         | `discover` drafts analog, binary and multi-state inputs, outputs and values. The config takes any object type and any property, by name or number |
-| Values          | numbers, and `true` or `false` for binary objects. A multi-state object sends its state number, from 1                                            |
-| Other subnets   | a device at a fixed `address`, or forwarded by the BBMD that `bacnet.bbmdAddress` names                                                           |
-| EDE files       | `ot-gateway import` reads the EDE export of a BACnet engineering tool as it is                                                                    |
+| What            | Supported                                                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discovery       | Who-Is and I-Am, sent to every network of the machine, or to one address                                                                                                                                                           |
+| Reads           | ReadPropertyMultiple in batches, and ReadProperty for devices that lack it                                                                                                                                                         |
+| Change of value | SubscribeCOV with unconfirmed notifications. Objects that refuse it are polled instead                                                                                                                                             |
+| Writes          | WriteProperty with a priority from 1 to 16, except 6. `null` releases the gateway's slot                                                                                                                                           |
+| Objects         | `discover` drafts analog, binary and multi-state inputs, outputs and values. The config takes any object type and any property, by name or number                                                                                  |
+| Values          | numbers, `true` or `false` for binary objects, and text for a character string. A multi-state object sends its state number, from 1, with the state's name. A value says when its object is in fault, overridden or out of service |
+| Other subnets   | a device at a fixed `address`, or forwarded by the BBMD that `bacnet.bbmdAddress` names                                                                                                                                            |
+| EDE files       | `ot-gateway import` reads the EDE export of a BACnet engineering tool as it is                                                                                                                                                     |
 
 Limits worth knowing:
 
 - **Devices behind a BACnet router are read-only, and only where Who-Is finds them.** A device on an MS/TP trunk or on another BACnet network number has no IP address of its own. The gateway reads one when its Who-Is reaches the router and the device answers. The config cannot name such a device by a fixed address, and a writable point needs one, so it takes no commands.
 - **The gateway does not register with a BBMD.** It accepts messages a BBMD forwards, but it does not sign up as a foreign device. So where no BBMD on the gateway's subnet passes broadcasts on, discovery finds devices on the gateway's own subnets only. A device on another subnet works once you give it a fixed `address`, and `bacnet.bbmdAddress` names the BBMD whose forwarded answers the gateway accepts.
 - **No segmentation.** An answer too large for one message makes the gateway ask for fewer properties at a time. It does not reassemble segmented answers.
-- **Text is not published.** A value that is a string, and the state text of a multi-state object, do not go to the broker. The state number does.
-- **Status flags are not published.** A value from an object that reports a fault or is out of service goes out like any other value.
 - The gateway is a client. It is not a BACnet server and holds no objects of its own for other systems to read.
 
-Work on routed devices, BBMD registration, status flags and text values is under way. This page changes when each one ships, and the [changelog](../CHANGELOG.md) names the release.
+Work on routed devices and BBMD registration is under way. This page changes when each one ships, and the [changelog](../CHANGELOG.md) names the release.
 
 BACnet discovery needs broadcasts. On Linux the container runs on the host's network for that reason. Docker Desktop on macOS and Windows does not pass broadcasts to a container, so there the gateway runs on the machine itself. [Try BACnet with two machines](try-bacnet.md) shows the whole path with a simulated device.
 

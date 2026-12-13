@@ -29,6 +29,7 @@ export const ObjectType = {
   "trend-log": 20,
   accumulator: 23,
   "pulse-converter": 24,
+  "characterstring-value": 40,
   "large-analog-value": 46,
   "integer-value": 45,
   "positive-integer-value": 48

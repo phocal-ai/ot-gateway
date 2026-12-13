@@ -6,6 +6,9 @@
 import type { PointValue } from "./Driver.ts"
 
 export interface HistorySink {
-  /** One scaled, finite read of `point` on `device`, at `ts` (Unix ms, wall clock). */
+  /**
+   * One read of `point` on `device`, at `ts` (Unix ms, wall clock): a scaled, finite number, true or false, or
+   * text, which a store of numbers leaves out.
+   */
   readonly record: (device: string, point: string, value: PointValue, ts: number) => void
 }
