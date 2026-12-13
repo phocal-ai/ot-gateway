@@ -117,6 +117,33 @@ describe("loadConfig's file paths", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("resolves the certificates of mqtt.tls against the config's folder, wherever the data goes", () =>
+    Effect.gen(function* () {
+      const path = yield* configFile(
+        JSON.stringify({
+          site: "site-1",
+          building: "main",
+          mqtt: {
+            url: "mqtts://broker.example:8883",
+            tls: { caFile: "certs/ca.pem", certFile: "./client.pem", keyFile: "/etc/ssl/private/client.key" }
+          },
+          buffer: { path: "buffer.sqlite" },
+          devices: []
+        })
+      )
+      const resolved = {
+        caFile: `${dirname(path)}/certs/ca.pem`,
+        certFile: `${dirname(path)}/client.pem`,
+        keyFile: "/etc/ssl/private/client.key"
+      }
+      expect((yield* loadConfig(path).pipe(withEnv({}))).mqtt.tls).toEqual(resolved)
+      // A person puts them next to the config: the container's data volume does not move them.
+      const inContainer = yield* loadConfig(path).pipe(withEnv({ OT_GATEWAY_DATA_DIR: "/var/lib/ot-gateway" }))
+      expect(inContainer.mqtt.tls).toEqual(resolved)
+      expect(inContainer.buffer?.path).toBe("/var/lib/ot-gateway/buffer.sqlite")
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("reads ot-gateway.env next to a config in another folder, so the broker password is found there", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

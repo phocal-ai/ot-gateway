@@ -26,7 +26,7 @@ pnpm ot-gateway doctor network             # this machine's networks (LAN, link-
 pnpm ot-gateway up                         # the folder's gateway under Docker Compose (compose.yaml written when missing), until every point has a value (down, restart; exit 1 with code, hint, next)
 pnpm ot-gateway upgrade --check            # is a newer release out (upgrade: pull, check the config with it, switch compose.yaml's tag, wait for values, roll back when they do not come)
 pnpm ot-gateway start                      # the folder's gateway in the background on this machine (macOS: Docker Desktop reaches no LAN device), until every point has a value; stop stops it, restart stops and starts it (.ot-gateway.pid; apps/gateway/src/Background.ts)
-pnpm ot-gateway discover ot-gateway.json   # find devices (BACnet: Who-Is to every network of the machine, --interface <name> for one); in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
+pnpm ot-gateway discover ot-gateway.json   # find devices (BACnet: Who-Is to every network of the machine, --interface <name> for one, --bbmd <ip> registers with a BBMD on another subnet as a foreign device first); in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
 pnpm ot-gateway discover modbus 192.168.1.0/24   # find Modbus TCP devices and unit ids on a range (none: this machine's networks), read-only and rate-limited (--unit-ids 1-247 behind a gateway, --points-list writes draft rows, a unit is recognized by its library profile (FC 43 identification) or given one with --profile <id|file.json>, --save all|<ids> saves the units with a profile into the config as discover --save does for BACnet; discover bacnet is plain discover by name)
 pnpm ot-gateway import points.csv          # add a points list's devices to ot-gateway.json (examples/points.csv; --replace: a changed list again, its devices take the place of theirs)
 pnpm ot-gateway points schema              # the points list's columns (--json; --brief --json in short); points template prints a list to fill in (--protocol modbus|bacnet: only that protocol's columns)
@@ -42,7 +42,7 @@ pnpm ot-gateway watch ot-gateway.json      # print what arrives at the config's 
 pnpm ot-gateway broker ot-gateway.json     # the broker's MQTT version and limits, and a round trip
 pnpm ot-gateway read                       # every point of ./ot-gateway.json read once, without a running gateway or broker (read <device>[/<point>], --json, --publish also sends them to the broker once; exit 1 when one fails)
 pnpm ot-gateway probe 127.0.0.1:5020 100   # read Modbus registers once (read-only): every type and byte order they read as, a points list row
-pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the LAN (a room: temperature, writable setpoint, heating) to try from another machine (docs/try-bacnet.md)
+pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the LAN (a room: temperature, writable setpoint, heating) to try from another machine (--network 2001 --mac 12: as a controller behind a BACnet router; --bbmd: also a BBMD that takes foreign devices; docs/try-bacnet.md)
 pnpm ot-gateway simulate modbus --port 1502   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip[:port]> --output points.csv writes its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
 pnpm ot-gateway publish <topic> [payload]  # one message (--retain with no payload clears a retained topic)
 pnpm ot-gateway write <device/point> <value>   # a guarded command on the point's $set topic and its result (exit 1 with code and hint when not written)
@@ -63,7 +63,7 @@ pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory netw
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
 evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
-test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent, upgrade with rollback, the config save and apply) with TLC: each design passes, each planted bug is caught, each known gap (*-gap-*.cfg) still breaks its rule (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)
+test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent, upgrade with rollback, the config save and apply, BACnet invoke IDs, change of value and the foreign device registration) with TLC: each design passes, each planted bug is caught, each known gap (*-gap-*.cfg) still breaks its rule (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)
 scripts/size.sh measure   # what ships: the bundle in bytes and gzipped, and its start time (report <base.json> <head.json>: the change, against size-budget.json's ceilings)
 scripts/build-package.sh   # the ot-gateway npm package (the CLI bundled, with the status page) in dist/
 ```
@@ -86,7 +86,7 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 - `packages/api`: the local HTTP API's contract (`HttpApi`), shared by the gateway and the status page
 - `apps/gateway`: the runnable gateway
 - `apps/web`: the status page, Next.js and shadcn/ui as a static export (`pnpm --filter @ot-gateway/web build`) that the gateway serves; no Next server at runtime
-- `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md`, the README and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
+- `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md` and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
 - `tools/rules`: the checks behind `RULES.md`, never shipped
 - `tools/fuzz`: the codec fuzzers' shared parts: the corpus replay (`packages/*/test/corpus`, every test run) and the nightly run (`FUZZ_SECONDS`, `.github/workflows/fuzz.yml`)
 - `examples/`: sample configs
@@ -168,7 +168,9 @@ Run `pnpm check`. Add or update tests for new behaviour. Update `README.md` or `
 The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The `standard` hooks back this up:
 
 - After every Write or Edit, oxfmt formats the file and oxlint's findings for it come back to you. Fix them while the file is still in view.
-- At the end of a turn with uncommitted changes, `pnpm check` runs and blocks the stop if it fails.
+- At the end of a turn with uncommitted changes, `pnpm check` runs and blocks the stop if it fails. When it passes, the hook asks once for proof in the running app with `/verify` (`proofOnStop`).
+- A cloud session with no `node_modules` runs `pnpm install --frozen-lockfile` at its start (`installOnStart`).
+- Commits this session made without a `Verified-by:` trailer are logged to `standard-hooks.log` in the git dir, not blocked (`stampCommits: "observe"` in `.claude/standard.json`): add one anyway, `/verify` with its evidence path or the commands that ran.
 - `npm` and `yarn` commands are denied (`permissions.deny`, not a hook: a `PreToolUse` hook on Bash stops `/ship` and `/steward` from watching a pull request); use pnpm.
 
 `pnpm check` also runs `pnpm standard` (`.claude/standard.mjs check`), which compares the config with the standard this repository applied (`.claude/standard.lock.json`). A difference fails it: fix the config, or record a deliberate one with its reason under `overrides` in `.claude/standard.json` (`/standard:override`). `.claude/standard.mjs` and the lock are generated by `/standard:apply`; never edit them by hand.
@@ -177,7 +179,7 @@ The tooling follows the phocal-ai engineering standard, the `standard` plugin of
 
 - `/code-review` before pushing. `REVIEW.md` holds the review rules for Code Review and PR Steward; local `/code-review` reads only this file, so keep the two in step.
 - `/steward` watches an open pull request (failing checks, conflicts, review comments) until it is merged or closed. `.claude/skills/steward/SKILL.md` says how pull requests here are kept. `/ship` does not commit in a public repository, so commit and open the pull request yourself, then run `/steward` from a separate worktree.
-- `.claude/skills/verify-ot-gateway/SKILL.md` (`/verify-ot-gateway`) proves a change in the running app: the MQTT test broker, the simulated devices and the gateway as three processes on ports a run owns, the status, messages and events checks, the status page with Playwright, and broker and device outages (`scripts/control.sh`; evidence in the gitignored `.verify/`). Its feature map (`features/`) links each feature to the TLA+ rules it shows; `/verify:maintain` keeps the map honest.
+- `.claude/skills/verify/SKILL.md` (`/verify`) proves a change in the running app: the MQTT test broker, the simulated devices and the gateway as three processes on ports a run owns, the status, messages and events checks, the status page with Playwright, and broker and device outages (`scripts/control.sh`; evidence in the gitignored `.verify/`). Its feature map (`features/`) links each feature to the TLA+ rules it shows; `/verify:maintain` keeps the map honest.
 - Code between `// tla:<model> begin` and `end` is described by a TLA+ model (`.claude/rules/tla.md`). When `pnpm rules` says it changed, `/tla drift` reads the model against the diff; the pull request changes the `.tla` or says why the model still holds, and `pnpm rules --write` writes the hash (R9.8). A new state machine with two actors, retries or crash recovery gets a model with `/tla new` (R9.7).
 - A pattern becomes a rule in one of these files after it shows up on two pull requests, committed by hand.
 

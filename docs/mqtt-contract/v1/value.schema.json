@@ -68,6 +68,15 @@
           "enum": [true],
           "description": "The gateway started inside the window, so it covers only from from."
         },
+        "quality": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "examples": ["fault", "overridden", "out-of-service"]
+          },
+          "minItems": 1,
+          "description": "Every flag a value in the window carried (see the plain value's quality): part of what was averaged was read with it. Absent when none did. Since 1.1. A later minor version may add flags: treat an unknown one as \"something is off\"."
+        },
         "unit": {
           "type": "string",
           "description": "QUDT unit identifier, e.g. unit:DEG_C, as the point's config says."
@@ -88,9 +97,25 @@
             },
             {
               "type": "boolean"
+            },
+            {
+              "type": "string"
             }
           ],
-          "description": "A finite number in engineering units (after scaling), or true or false for a binary point. A multi-state point publishes its state as a whole number from 1. Never NaN, Infinity or a string: a reading that is not a finite number is not published."
+          "description": "A finite number in engineering units (after scaling), true or false for a binary point, or text for a point that reads a string (a BACnet character string; since 1.1). A multi-state point publishes its state as a whole number from 1, with its name in text. Never NaN or Infinity: a reading that is not a finite number is not published. One point keeps one type."
+        },
+        "text": {
+          "type": "string",
+          "description": "What the number stands for, in the device's words: the name of a multi-state point's state (Auto for 2), once the gateway has read the state names. Since 1.1."
+        },
+        "quality": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "examples": ["fault", "overridden", "out-of-service"]
+          },
+          "minItems": 1,
+          "description": "What the device says is off about the value, from the BACnet status flags: fault (the object or its sensor reports a fault), overridden (held at the device, so it follows neither the process nor commands), out-of-service (decoupled from its input or output). Absent when the device says nothing is off, or cannot say (Modbus, an object without status flags): absent is not a promise that the value is good. Since 1.1. A later minor version may add flags: treat an unknown one as \"something is off\"."
         },
         "unit": {
           "type": "string",
@@ -111,5 +136,5 @@
   ],
   "title": "Value message",
   "description": "The payload on site/building/device/point. Its point's $meta says which form: publish.mode aggregate sends the aggregate form, sample and change the plain one.",
-  "x-ot-gateway-contract": "1.0"
+  "x-ot-gateway-contract": "1.1"
 }

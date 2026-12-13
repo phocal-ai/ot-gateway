@@ -23,6 +23,11 @@ export interface Frame {
 
 export interface EncodeOptions {
   readonly broadcast?: boolean
+  /**
+   * A broadcast a foreign device hands to its BBMD to pass on (Distribute-Broadcast-To-Network, Annex J.2.10): sent
+   * to the BBMD's address, in place of `broadcast`.
+   */
+  readonly distribute?: boolean
   /** A device on another BACnet network, reached through a router. */
   readonly destination?: NetworkAddress
   /** Where the message comes from on another network; set by a router, or a simulated device behind one. */
@@ -32,7 +37,11 @@ export interface EncodeOptions {
 /** Encode an APDU as a BACnet/IP datagram. */
 export const encodeFrame = (apdu: Apdu, options: EncodeOptions = {}): Uint8Array =>
   encodeBvlc(
-    options.broadcast === true ? BvlcFunction.OriginalBroadcastNpdu : BvlcFunction.OriginalUnicastNpdu,
+    options.distribute === true
+      ? BvlcFunction.DistributeBroadcastToNetwork
+      : options.broadcast === true
+        ? BvlcFunction.OriginalBroadcastNpdu
+        : BvlcFunction.OriginalUnicastNpdu,
     encodeNpdu({
       expectingReply: apdu._tag === "ConfirmedRequest",
       priority: 0,

@@ -48,8 +48,7 @@ import {
   type AnyPoint,
   type GatewayConfig,
   type HealthChange,
-  type HistorySink,
-  type PointValue
+  type HistorySink
 } from "@ot-gateway/core"
 import { type Clock, type Context, Effect, Metric } from "effect"
 import type { AlarmEventInput } from "./Events.ts"
@@ -257,7 +256,7 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
     state.listed.reset()
   }
 
-  const change = (state: AlarmPoint, active: boolean, value: PointValue, ts: number, now: number) => {
+  const change = (state: AlarmPoint, active: boolean, value: number | boolean, ts: number, now: number) => {
     const activeMs = now - state.changedAt
     state.active = active
     state.since = ts
@@ -305,7 +304,7 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
   const resume = (
     state: AlarmPoint,
     active: boolean,
-    value: PointValue,
+    value: number | boolean,
     ts: number,
     now: number,
     seenUntil: number
@@ -333,7 +332,7 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
     list(state, event, now, false)
   }
 
-  const first = (state: AlarmPoint, active: boolean, value: PointValue, ts: number, now: number) => {
+  const first = (state: AlarmPoint, active: boolean, value: number | boolean, ts: number, now: number) => {
     state.active = active
     state.since = ts
     state.changedAt = now
@@ -353,7 +352,8 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
     sink: {
       record: (device, point, value, ts) => {
         const state = byDevice.get(device)?.get(point)
-        if (state === undefined) return
+        // Text is neither on nor off: an alarm point that reads it has no alarm state.
+        if (state === undefined || typeof value === "string") return
         const active = isAlarmActive(state.alarmWhen, value)
         const now = monotonicMs()
         const seenUntil = state.lastReadAt ?? now

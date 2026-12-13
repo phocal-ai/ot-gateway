@@ -1,0 +1,111 @@
+# Security
+
+A gateway sits between a building's control network and the software that uses its data, so it has to be safe on both sides. This page says what the gateway opens on the network, how it guards writes to devices and changes to its config, where secrets live, and what it leaves to you.
+
+The short version: the gateway only reads unless you allow a point to take commands, it listens on one local port by default, and it needs no connection from the internet into the site.
+
+## What it opens on the network
+
+| Connection                | Direction | Default                    | What it is for                                      |
+| ------------------------- | --------- | -------------------------- | --------------------------------------------------- |
+| MQTT to your broker       | outbound  | the `mqtt.url` you set     | values, metadata, health, and commands coming back  |
+| Modbus TCP to each device | outbound  | TCP 502                    | reads, and writes to points you allowed             |
+| BACnet/IP                 | both      | UDP 47808 on every network | reads, change-of-value notifications, discovery     |
+| Status page and local API | inbound   | TCP 8080 on `127.0.0.1`    | the status page, `ot-gateway status` and the like   |
+| OpenTelemetry             | outbound  | off                        | metrics, logs and traces, only when `OTEL_*` is set |
+
+Nothing else listens. The site's firewall needs no inbound rule from the internet, because the gateway dials out to the broker and commands come back on that connection.
+
+The BACnet socket opens only when the config has a BACnet device. Leave `status` out of the config and the gateway serves no page and no API.
+
+An installed `ot-gateway` CLI asks the npm registry at most once a day whether a newer release is out. The container image never asks, and `OT_GATEWAY_NO_UPDATE_CHECK=1` turns the question off elsewhere. The gateway sends no usage data to anyone.
+
+## Writes to devices
+
+Reading is all a gateway does until you say otherwise. A command from MQTT reaches a device only through the command guard, and the guard refuses it unless every one of these holds:
+
+- You made the point writable, by name. `ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25` does it for one point per call. No points list, device profile or discovery makes a point writable, and neither does `config set`.
+- A number lies within the point's limits. Every writable numeric point must have a minimum and a maximum.
+- The value has the point's type.
+- The command is live. The guard refuses a retained command every time it sees one, and the gateway's clean MQTT session means a command sent while it was offline never arrives later.
+- The command is fresh. One that waited more than 10 seconds is refused as `expired`.
+
+The gateway writes an accepted command once, logs it and publishes one result. It never replays a command from the buffer. A Modbus write is never resent. [Commands](../README.md#commands) in the README has every rule and every reason a result can carry.
+
+Two more protections apply to BACnet. A device with a writable point needs a fixed `address` in the config, so a forged I-Am cannot redirect its writes to another host. And the gateway asks the device at that address which device it is, at start and every hour, and reads nothing from one that answers with another instance.
+
+The status page sends no commands by itself. It can allow a point to take commands, which is a config change and goes through the edit guard below. For a point that takes commands it can send one value as a test, after a confirmation that names the point and the value (`POST /api/test/write`): that request passes the same edit guard, and the value then goes through the command guard like a command from MQTT, so the point's `writable` and `limits` hold, the write is logged and its result goes to the point's `$set/result` topic. Who may edit the config from the page may so also write within the limits the config sets; a page opened from another machine without the edit token can do neither.
+
+## Who may send commands
+
+The gateway accepts a command from anyone the broker lets publish on a `$set` topic. It cannot tell one MQTT client from another, so who may write is the broker's decision. Set the broker's access control list so that:
+
+| Client                     | May publish on                            | May subscribe to  |
+| -------------------------- | ----------------------------------------- | ----------------- |
+| The gateway                | `site/building/#`                         | `site/building/#` |
+| Software that reads values | nothing                                   | `site/building/#` |
+| Software that may write    | `site/building/+/+/$set`, or fewer points | `site/building/#` |
+
+The gateway subscribes to more than commands. It reads the retained `$meta` of its own devices to clear what a removed point left behind, and the health of other gateways under `site/building/$gateway/` to notice a second gateway on its topics. `ot-gateway broker`, `doctor` and `write` send a test message to `site/building/$gateway/<id>/check/…` and wait for it to come back, so the user that runs them must be able to publish and subscribe there too.
+
+The gateway ignores a command's Response Topic. Answering wherever a sender asks would let that sender make the gateway publish on topics the sender may not publish on itself.
+
+A public test broker lets anyone read and write every topic. The gateway refuses a config that names one of the well-known public brokers together with a device that is not simulated on the same machine.
+
+## The status page and the edit guard
+
+The status page has no login. Two things keep it safe by default:
+
+- It listens on `127.0.0.1` only, and answers only requests addressed to a loopback name. A web page you visit cannot reach it through DNS rebinding.
+- From another machine you reach it through an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 user@gateway`.
+
+You can bind it to the LAN with `status.bindAddress: "0.0.0.0"` on a network you trust. Anyone who can reach the port can then read the page: devices, addresses, values and the config without its secrets.
+
+Changing the config from the page goes through the edit guard:
+
+- Every request that changes something must carry an `Origin` header that matches the address it went to, and the `X-OT-Gateway` header. A page on another site can send neither.
+- On loopback, with no token set, that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. Once a token is set, every write needs it, on loopback too. `ot-gateway secret set edit-token --generate` writes one. The page asks for it once and keeps it until the browser tab closes.
+- The token protects writes only.
+
+A save writes the config through a temporary file, keeps the previous one as `.bak`, and rolls back when the new config does not start. [Editing in the status page](operations.md#editing-in-the-status-page) has the details.
+
+The page serves plain HTTP. On a LAN the edit token crosses the network unencrypted, so prefer the SSH tunnel.
+
+## Secrets
+
+- The broker password and the edit token live in `ot-gateway.env` next to the config, never in `ot-gateway.json`. The config holds only the name of the variable.
+- `ot-gateway secret set broker-password` asks for the value without showing it, or reads it from stdin. The value is never a command-line argument, never printed and never in a `--json` result. The file stays readable by you alone.
+- The status page never receives the password. It shows only whether the variable is set.
+- The MCP server has no tool that sets a secret. An agent tells you which command to run, and you type the secret yourself.
+- `ot-gateway support` and `ot-gateway report draft` replace secrets before they write a file. The report draft, which is meant for a public issue, also replaces names and addresses.
+
+## MQTT
+
+- Use `mqtts://`. A password over `mqtt://` crosses the network in clear text, and the gateway warns about it at start and in `check` unless the broker is on the same machine.
+- With `mqtts://` the gateway checks the broker's certificate and host name against the public certificate authorities that Node.js trusts. A private CA and client certificates are not supported yet. Work on both is under way, and this section changes when it ships.
+- The health message carries each device's status and a short reason. It carries no error text, because error text names addresses on the building's network. The full text stays on the gateway.
+
+## The field protocols
+
+Modbus TCP and BACnet/IP have no authentication and no encryption. Any host on the same network can read and write the same devices the gateway can, with or without a gateway. So the network is the control:
+
+- Keep the devices on their own network or VLAN, and let only the gateway's machine reach across.
+- Give the gateway's machine one interface on the device network and one toward the broker. It does not route between them.
+- Set `bacnet.bbmdAddress` when a BBMD forwards messages from other subnets. Without it the gateway drops forwarded messages that do not come from the device itself, and logs a warning.
+
+The gateway treats every byte from a device, the broker and the local API as untrusted. It bounds every length it reads off the wire before it allocates, and it drops a frame it cannot read without stopping. Every test run replays the codecs' fuzz corpus, and the fuzzers run longer every night. [How it is verified](verification.md) describes the rest.
+
+## The machine and the software
+
+- The container runs as an unprivileged user, not root. It uses the host's network, because BACnet discovery needs the site's broadcasts.
+- The systemd service runs as its own user with a read-only view of the system, apart from its data folder.
+- The gateway's runtime depends on Effect and Node.js and on no third-party protocol library. The Modbus, BACnet and MQTT stacks are in the repository.
+- Releases are container images and an npm package built by the repository's GitHub Actions. `compose.yaml` pins a release tag, and `ot-gateway upgrade` moves it on your command and back when values stop.
+
+What stays with you: the machine's operating system updates, its SSH access, the broker's users and access control list, and the network between them.
+
+## Report a vulnerability
+
+Report a vulnerability privately, through [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new). Only the maintainers see the report. Please do not put the details in a public issue, a pull request or a discussion.
+
+Say which release you run, what an attacker needs to reach (the broker, the device network, the status page) and what they gain. The status page shows the running gateway's release, and `ot-gateway --version` prints the CLI's. A maintainer answers on the report.

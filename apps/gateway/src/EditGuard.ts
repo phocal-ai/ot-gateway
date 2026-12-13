@@ -10,6 +10,8 @@
  *   itself, and the rules above are enough. Bound to the LAN, editing is off unless `OT_GATEWAY_EDIT_TOKEN` is set,
  *   and then every write must carry it as `Authorization: Bearer <token>`.
  *
+ * Reading a page bound to the LAN has its own rule, the sign-in (PageLogin.ts); a write passes both.
+ *
  * The status server's Host check (DNS rebinding) runs before these, as for every request.
  */
 import { EDIT_HEADER, EDIT_HEADER_VALUE } from "@ot-gateway/api"
@@ -39,7 +41,7 @@ export const editAccess = (bindAddress: string, token: Option.Option<Redacted.Re
   if (isLoopbackAddress(bindAddress)) return { allowed: true, auth: "none" }
   return {
     allowed: false,
-    reason: `The status page listens on ${bindAddress}, so anyone on the network can open it, and editing is off without a token.`,
+    reason: `The status page listens on ${bindAddress}, where other machines reach it, and editing is off without a token.`,
     fix: `Set ${EDIT_TOKEN_VARIABLE} in ot-gateway.env to a long random secret (openssl rand -hex 32) and restart the gateway; the page asks for it once. Or set status.bindAddress to 127.0.0.1 and open the page through an SSH tunnel.`
   }
 }

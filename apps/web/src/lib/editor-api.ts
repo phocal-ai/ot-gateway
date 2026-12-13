@@ -1,5 +1,5 @@
 /**
- * The config editor's requests (`/api/config/edit`, `/api/config/file`, `/api/config/check`), through the typed
+ * The config editor's requests (`/api/config/edit`, `/api/config/file`, `/api/config/previous`, `/api/config/check`), through the typed
  * client for `OtGatewayApi`. Every write carries the `X-OT-Gateway` header the gateway asks for, and the edit
  * token when the gateway is guarded by one; the browser adds the `Origin` it checks against its address.
  *
@@ -10,6 +10,7 @@ import {
   type ConfigCheck,
   type ConfigFile,
   type ConfigIssue,
+  type ConfigPrevious,
   type ConfigSaved,
   EDIT_HEADER,
   EDIT_HEADER_VALUE,
@@ -80,9 +81,17 @@ export const fetchConfigFile: Effect.Effect<ConfigFile, StatusUnavailable> = edi
   (request) => within(request, "3 seconds")
 )
 
-export const checkConfig = (text: string): Effect.Effect<ConfigCheck, StatusUnavailable> =>
+/** The config from before the last save, and what going back to it changes: what Undo saves. */
+export const fetchPrevious: Effect.Effect<ConfigPrevious, StatusUnavailable> = editor(undefined).pipe(
+  Effect.flatMap((client) => client.previous()),
+  Effect.provide(FetchHttpClient.layer),
+  (request) => within(request, "3 seconds")
+)
+
+/** `withPassword`: the save will carry a broker password, so the candidate may name the variable it goes into. */
+export const checkConfig = (text: string, withPassword = false): Effect.Effect<ConfigCheck, StatusUnavailable> =>
   editor(readToken()).pipe(
-    Effect.flatMap((client) => client.check({ payload: { text } })),
+    Effect.flatMap((client) => client.check({ payload: withPassword ? { text, withPassword } : { text } })),
     Effect.provide(FetchHttpClient.layer),
     (request) => within(request, "5 seconds")
   )
@@ -97,9 +106,15 @@ export type SaveOutcome =
   /** Saved but not started (rolled back), not written, or no answer: the message says which. */
   | { readonly _tag: "failed"; readonly message: string }
 
-export const saveConfig = (text: string, etag: string): Effect.Effect<SaveOutcome> =>
+/**
+ * `password`: a new broker password to set with the save. It goes to the gateway and nowhere else: not into the
+ * outcome, not into storage.
+ */
+export const saveConfig = (text: string, etag: string, password?: string): Effect.Effect<SaveOutcome> =>
   editor(readToken()).pipe(
-    Effect.flatMap((client) => client.save({ payload: { text, etag } })),
+    Effect.flatMap((client) =>
+      client.save({ payload: password === undefined ? { text, etag } : { text, etag, password } })
+    ),
     Effect.map((saved): SaveOutcome => ({ _tag: "saved", saved })),
     Effect.catchTags({
       EditingDisabled: (error) => Effect.succeed<SaveOutcome>({ _tag: "refused", message: error.message }),

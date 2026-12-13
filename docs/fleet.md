@@ -32,6 +32,8 @@ ot-gateway gateways points site-1/building-b/main --broker mqtts://broker.exampl
 
 `ot-gateway gateways export -o ~/Downloads/gateways.csv` writes the list as a CSV (or `--format json`), one row per gateway with its status, contract, start and last heartbeat, and devices by status ([Operations](operations.md)).
 
+`--broker` checks the broker's certificate against the CAs the system trusts and sends no client certificate. For a broker with a private CA or one that asks for client certificates, run the commands in a folder whose `ot-gateway.json` names the broker and its certificate files under [`mqtt.tls`](configuration.md#tls) (`"devices": []` is enough), or name that config with `--config`.
+
 A gateway that is gone for good stays on the list as offline, because the broker keeps its last health. `ot-gateway gateways forget site-1/building-b/old` takes it off: it clears that retained health and the retained `$meta` of its points (`--dry-run` names the topics first). It refuses a gateway that is online, which would publish both again.
 
 `gateways list` prints one line per gateway:
@@ -47,7 +49,7 @@ A gateway that is gone for good stays on the list as offline, because the broker
 
 ```text
 site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
-  MQTT contract 1.0
+  MQTT contract 1.1
   host: memory 139 MB, event-loop lag 5 ms, disk free 6012 MB, 52 °C
   energy-meter  ok, last read 4 s ago
   heat-pump     failing since 10:41:07 (timeout), last read 12 min ago

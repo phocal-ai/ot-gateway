@@ -10,6 +10,7 @@ import {
   encodeReadRequest,
   encodeRegisterResponse,
   encodeValue,
+  exceedsSafeInteger,
   exceptionName,
   FunctionCode,
   isTransientException,
@@ -137,6 +138,23 @@ describe("decodeValue", () => {
     // 1.0 = 0x3FF0000000000000; -2 = 0xFFFFFFFFFFFFFFFE
     expect(decodeValue([0x3ff0, 0, 0, 0], "float64")).toBe(1)
     expect(decodeValue([0xffff, 0xffff, 0xffff, 0xfffe], "int64")).toBe(-2)
+  })
+  it("names a 64-bit integer a number cannot hold exactly, and only that", () => {
+    // 2^53 - 1 = 0x001FFFFFFFFFFFFF is the last whole number with both neighbours; 2^53 + 1 already reads as 2^53.
+    expect(exceedsSafeInteger([0x001f, 0xffff, 0xffff, 0xffff], "uint64")).toBeUndefined()
+    expect(exceedsSafeInteger([0x0020, 0x0000, 0x0000, 0x0001], "uint64")).toBe(9_007_199_254_740_993n)
+    expect(decodeValue([0x0020, 0x0000, 0x0000, 0x0001], "uint64")).toBe(9_007_199_254_740_992)
+    // Every bit set: "not available" as a uint64, -1 as an int64.
+    expect(exceedsSafeInteger([0xffff, 0xffff, 0xffff, 0xffff], "uint64")).toBe(18_446_744_073_709_551_615n)
+    expect(exceedsSafeInteger([0xffff, 0xffff, 0xffff, 0xffff], "int64")).toBeUndefined()
+    expect(exceedsSafeInteger([0xffe0, 0x0000, 0x0000, 0x0001], "int64")).toBeUndefined()
+    expect(exceedsSafeInteger([0xffe0, 0x0000, 0x0000, 0x0000], "int64")).toBe(-9_007_199_254_740_992n)
+    // In the point's byte order: the same registers are small read the right way round.
+    expect(exceedsSafeInteger([0x0001, 0x0000, 0x0000, 0xffff], "uint64", "CDAB")).toBe(0xffff_0000_0000_0001n)
+    expect(exceedsSafeInteger([0x0001, 0x0000, 0x0000, 0xffff], "uint64", "ABCD")).toBeUndefined()
+    // Other types never: a float64 is a number already.
+    expect(exceedsSafeInteger([0xffff, 0xffff, 0xffff, 0xffff], "float64")).toBeUndefined()
+    expect(exceedsSafeInteger([0xffff, 0xffff], "uint32")).toBeUndefined()
   })
 })
 

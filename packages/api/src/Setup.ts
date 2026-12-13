@@ -7,17 +7,26 @@
  * broker test connects with a client id of its own and sends one message to itself; a device test reads the chosen
  * points once over a connection of its own. One test runs at a time, each within a short deadline, and the same
  * device or broker is not asked again within a moment, so a page cannot hammer a device. The broker password comes
- * from the variable the config names, as for the gateway, never from the request.
+ * from the variable the config names, as for the gateway, or from the request when the form has a new one typed in.
  *
  * BACnet discovery (`/api/discover/devices`, then `/api/discover/objects` for the device picked) sends Who-Is and
  * reads a device's object list, names, units and present values, as `ot-gateway discover` does, from a UDP socket of
  * its own, under the same one-at-a-time rule and a deadline, and bounded in devices and objects.
+ *
+ * The Modbus scan (`/api/discover/modbus`) asks the addresses of a range for one register and for what each device
+ * says it is, as `ot-gateway discover modbus` does: read-only, rate-limited, under the same one-at-a-time rule and
+ * a deadline, and bounded in addresses and unit ids.
+ *
+ * The test write (`/api/test/write`) sends one value to one point that takes commands, through the gateway's
+ * command guard like a command from MQTT: within the point's limits, logged, and answered on its `$set/result`
+ * topic too.
  *
  * Every one of these is a POST, so it passes the edit guard (same origin, `X-OT-Gateway: 1`, loopback or the token).
  */
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 import {
+  BrokerPassword,
   ConfigApplyFailed,
   ConfigChange,
   ConfigConflict,
@@ -49,7 +58,11 @@ export type ReadFailure = typeof ReadFailure.Type
 export const PointTest = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
+  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.String])),
+  /** What the number stands for, in the device's words: the name of a multi-state point's state. */
+  text: Schema.optionalKey(Schema.String),
+  /** What the device says is off about the value (fault, overridden, out-of-service); absent when nothing is. */
+  quality: Schema.optionalKey(Schema.Array(Schema.String)),
   /** What the device sent, before scaling, when scaling changed it. */
   raw: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean])),
   unit: Schema.optionalKey(Schema.String),
@@ -210,6 +223,79 @@ export const DiscoveredObjects = Schema.Struct({
 })
 export type DiscoveredObjects = typeof DiscoveredObjects.Type
 
+/** The most addresses a Modbus scan from the page asks: a /24. `ot-gateway discover modbus` takes more. */
+export const MAX_SCAN_ADDRESSES = 256
+/** The most unit ids a Modbus scan from the page asks on one address: a silent one costs a second. */
+export const MAX_SCAN_UNIT_IDS = 16
+/** The most address and unit id pairs one scan asks: 16 unit ids go with at most 32 addresses. */
+export const MAX_SCAN_REQUESTS = 512
+
+/** A Modbus unit that answered a scan, with the device a save would add for it. */
+export const FoundModbusUnit = Schema.Struct({
+  host: Schema.String,
+  port: Schema.Number,
+  unitId: Schema.Number,
+  /** Its model when the library knows it, otherwise where it is; printable characters only. */
+  name: Schema.String,
+  /** What it says it is (vendor, product, revision), when it says; printable characters only. */
+  identity: Schema.optionalKey(Schema.String),
+  /** The id of the library profile it was recognized as. */
+  profile: Schema.optionalKey(Schema.String),
+  /** Register 0 as it read, and in which table: a sign of life, not a named value. */
+  table: Schema.optionalKey(Schema.Literals(["holding", "input"])),
+  value: Schema.optionalKey(Schema.Number),
+  /**
+   * The device to add, as the config's `devices` entry, with an id the running config does not have: its profile's
+   * points, or one placeholder point to replace. Nothing in it is writable. Left out for a unit that refused every
+   * read and has no profile.
+   */
+  device: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  points: Schema.optionalKey(Schema.Number),
+  /** Its points are known (it has a profile); otherwise the draft holds a placeholder. */
+  known: Schema.Boolean,
+  /** The id of the device in the running config that reads this unit already. */
+  configured: Schema.optionalKey(Schema.String)
+})
+export type FoundModbusUnit = typeof FoundModbusUnit.Type
+
+/** What a Modbus scan found. */
+export const ScannedModbus = Schema.Struct({
+  /** The range asked, as given or as worked out from this machine's network. */
+  asked: Schema.String,
+  /** How many addresses were asked. */
+  addresses: Schema.Number,
+  units: Schema.Array(FoundModbusUnit),
+  /** What to know about single addresses: a Modbus gateway, a device that hung up, something that is not Modbus. */
+  notes: Schema.Array(Schema.String),
+  /** Why none answered and what to check, when none did. */
+  nothing: Schema.optionalKey(Schema.String),
+  durationMs: Schema.Number
+})
+export type ScannedModbus = typeof ScannedModbus.Type
+
+/** A device or point id, as the config has them. */
+const Id = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)))
+
+/** What became of a test write: the command guard's outcome, as `…/$set/result` carries it. */
+export const WriteTest = Schema.Struct({
+  /** `device/point`. */
+  target: Schema.String,
+  /** The `$set` topic a consumer sends the same command on. */
+  topic: Schema.String,
+  status: Schema.Literals(["written", "rejected", "failed"]),
+  /** What was written, in the point's unit. */
+  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.Null])),
+  /**
+   * The guard's reason (`not-writable`, `out-of-range`, …), the driver's (`timeout`, …), `busy` (too many commands
+   * wait), `restarting` (the gateway applies another config) or `no-result`.
+   */
+  reason: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+  /** Whether the device applied it: false when nothing reached it or it refused, `unknown` when it may have. */
+  written: Schema.Union([Schema.Boolean, Schema.Literal("unknown")])
+})
+export type WriteTest = typeof WriteTest.Type
+
 /** Discovery could not run, or the device did not answer: no UDP port, no answer within the deadline. */
 export class DiscoveryFailed extends Schema.TaggedError<DiscoveryFailed>()(
   "DiscoveryFailed",
@@ -291,6 +377,8 @@ export const pointsListColumnNames = [
   "byte_order",
   "device_instance",
   "address",
+  "network",
+  "mac",
   "object_type",
   "object_instance"
 ] as const
@@ -328,7 +416,11 @@ export class SetupGroup extends HttpApiGroup.make("setup")
   .add(HttpApiEndpoint.get("pointsListFormat", "/api/points/format", { success: PointsListFormat }))
   .add(
     HttpApiEndpoint.post("testBroker", "/api/test/broker", {
-      payload: Schema.Struct({ text: CandidateText }),
+      payload: Schema.Struct({
+        text: CandidateText,
+        /** A password typed into the form and not saved yet: this test logs in with it, and nothing keeps it. */
+        password: Schema.optionalKey(BrokerPassword)
+      }),
       success: BrokerTest,
       error: [EditingDisabled, TestBusy, TestInvalid]
     })
@@ -344,6 +436,18 @@ export class SetupGroup extends HttpApiGroup.make("setup")
       }),
       success: ReadTest,
       error: [EditingDisabled, TestBusy, TestInvalid]
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("testWrite", "/api/test/write", {
+      payload: Schema.Struct({
+        device: Id,
+        point: Id,
+        /** A number in the point's unit, or true or false for an on/off point. */
+        value: Schema.Union([Schema.Finite, Schema.Boolean])
+      }),
+      success: WriteTest,
+      error: [EditingDisabled, TestBusy]
     })
   )
   .add(
@@ -367,6 +471,18 @@ export class SetupGroup extends HttpApiGroup.make("setup")
         address: Schema.String.pipe(Schema.check(Schema.isMaxLength(64)))
       }),
       success: DiscoveredObjects,
+      error: [EditingDisabled, TestBusy, TestInvalid, DiscoveryFailed]
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("discoverModbus", "/api/discover/modbus", {
+      payload: Schema.Struct({
+        /** An address, a network, first and last, or several with commas; this machine's network when left out. */
+        range: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(255)))),
+        /** `1`, `1,2,5` or `1-16`; 1, then 255 and 0, when left out. */
+        unitIds: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(64))))
+      }),
+      success: ScannedModbus,
       error: [EditingDisabled, TestBusy, TestInvalid, DiscoveryFailed]
     })
   )

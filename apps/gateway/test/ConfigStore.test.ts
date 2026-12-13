@@ -221,6 +221,108 @@ describe("ConfigStore", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("a rolled back save leaves .bak as it was before it: undo still goes back one change", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      yield* store.save(withDevice("second"), (yield* store.read).etag)
+      // The save that does not start: .bak holds "second" until the rollback.
+      const saved = yield* store.save(withDevice("third"), (yield* store.read).etag, { pending: true })
+      expect(saved.backupBefore).toBe(withDevice("first"))
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("second"))
+      expect(yield* store.restore(saved.previous, withDevice("third"), saved.backupBefore)).toBe("restored")
+      expect(yield* fs.readFileString(path)).toBe(withDevice("second"))
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("first"))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("a rolled back save that wrote the first .bak takes it away again", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      const saved = yield* store.save(withDevice("second"), (yield* store.read).etag, { pending: true })
+      expect(saved.backupBefore).toBeNull()
+      expect(yield* store.restore(saved.previous, withDevice("second"), saved.backupBefore)).toBe("restored")
+      expect(yield* fs.readFileString(path)).toBe(withDevice("first"))
+      expect(yield* fs.exists(`${path}.bak`)).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("a rollback leaves a .bak alone that another writer changed since, and one it was not told about", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      yield* store.save(withDevice("second"), (yield* store.read).etag)
+      const saved = yield* store.save(withDevice("third"), (yield* store.read).etag, { pending: true })
+      // Not this save's backup any more (a hand copy, another writer): left as it is.
+      yield* fs.writeFileString(`${path}.bak`, withDevice("kept"))
+      expect(yield* store.restore(saved.previous, withDevice("third"), saved.backupBefore)).toBe("restored")
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("kept"))
+      // A rollback that was not told what .bak held (a caller from before it was) leaves this save's .bak.
+      const again = yield* store.save(withDevice("fourth"), (yield* store.read).etag, { pending: true })
+      expect(yield* store.restore(again.previous, withDevice("fourth"))).toBe("restored")
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("second"))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("the start puts .bak back after a power cut between a save's .bak and its file", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      yield* store.save(withDevice("second"), (yield* store.read).etag)
+      // A save of "third" got as far as .pending and .bak; the file still holds "second".
+      yield* fs.writeFileString(
+        `${path}.pending`,
+        JSON.stringify({
+          etag: etagOf(withDevice("third")),
+          previous: withDevice("second"),
+          backup: withDevice("first")
+        })
+      )
+      yield* fs.writeFileString(`${path}.bak`, withDevice("second"))
+      // Nothing was saved, so nothing to tell the person; the backup is the one from before again.
+      expect(Option.isNone(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+      expect(yield* fs.readFileString(path)).toBe(withDevice("second"))
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("first"))
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("the start finishes a rollback that a power cut ended between the file and .bak", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      const saved = yield* store.save(withDevice("second"), (yield* store.read).etag, { pending: true })
+      expect(saved.backupBefore).toBeNull()
+      // The rollback put the file back and ended there: .bak and .pending are still the save's.
+      yield* fs.writeFileString(path, withDevice("first"))
+      expect(Option.isNone(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+      expect(yield* fs.exists(`${path}.bak`)).toBe(false)
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      // A file someone changed since is not the rollback's: its .bak stays.
+      yield* store.save(withDevice("third"), (yield* store.read).etag, { pending: true })
+      yield* fs.writeFileString(path, withDevice("by-hand"))
+      expect(Option.isNone(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("first"))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("the start puts .bak back too when a page save was cut off, and reads an older release's .pending", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      yield* store.save(withDevice("second"), (yield* store.read).etag)
+      yield* store.save(withDevice("third"), (yield* store.read).etag, { pending: true })
+      expect(Option.isSome(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+      expect(yield* fs.readFileString(path)).toBe(withDevice("second"))
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("first"))
+      // A .pending written before it carried the backup: the file goes back, .bak stays as that save left it.
+      yield* fs.writeFileString(path, withDevice("third"))
+      yield* fs.writeFileString(`${path}.bak`, withDevice("second"))
+      yield* fs.writeFileString(
+        `${path}.pending`,
+        JSON.stringify({ etag: etagOf(withDevice("third")), previous: withDevice("second") })
+      )
+      expect(Option.isSome(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+      expect(yield* fs.readFileString(path)).toBe(withDevice("second"))
+      expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("second"))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect(
     "leaves the file at the start when it changed since the cut off save (a CLI edit), and drops .pending",
     () =>

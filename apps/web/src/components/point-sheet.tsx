@@ -12,6 +12,7 @@ import { useGatewayEvents } from "@/components/gateway-shell"
 import { HistoryChart } from "@/components/history-chart"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
+import { WriteTest } from "@/components/write-test"
 import { counterNote, pointCounterEvents } from "@/lib/events"
 import { alarmWhen, pointFreshness, readLabel, readsOnChange } from "@/lib/glance"
 import {
@@ -174,6 +175,8 @@ export const PointSheet = ({
       }}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLInputElement) return
+        // A write being typed, confirmed or sent keeps its point: a stray j or arrow must not take it away.
+        if (event.target instanceof Element && event.target.closest("[data-keeps-point]") !== null) return
         const delta =
           event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0
         if (delta === 0) return
@@ -321,6 +324,15 @@ export const PointSheet = ({
             </p>
           )}
         </section>
+
+        {point.writable ? (
+          <WriteTest
+            key={`${point.device}/${point.id}`}
+            point={point}
+            // What the guard takes; a gateway that does not say yet: on or off where the point reads so.
+            kind={point.writeKind ?? (typeof value?.value === "boolean" ? "binary" : "number")}
+          />
+        ) : null}
 
         <section className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">Configuration</h3>

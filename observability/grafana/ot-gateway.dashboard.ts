@@ -307,7 +307,7 @@ timeseries(
     w: 8,
     stack: true,
     description:
-      "A healthy link connects once. Repeated ok connects mean it keeps dropping; failed means it cannot connect. $bacnet is the one UDP socket every BACnet device shares."
+      "A healthy link connects once. Repeated ok connects mean it keeps dropping; failed means it cannot connect. $bacnet is the one UDP socket every BACnet device shares, $bacnet-bbmd its foreign device registration with a BBMD."
   }
 )
 timeseries(
@@ -654,7 +654,7 @@ timeseries(
     x: 12,
     w: 12,
     description:
-      "Points a device did not deliver, by reason. refused: it answered without a value (unknown object or property, a value that is not a number). not_finite: the value was NaN or Infinity, also after scaling, and was not published. The gateway log names each point once when it starts and stops failing. not_read: the device stopped answering or was busy partway through a cycle, so the rest waited for the next one. A device that does not answer at all is counted under read failures, not per point."
+      "Points a device did not deliver, by reason. refused: it answered without a value (unknown object or property, a value that is not a number). not_finite: the value was NaN or Infinity, also after scaling, and was not published. not_exact: a Modbus 64-bit integer beyond 2^53, which a number cannot hold exactly, was not published. not_aggregated: a point in publish mode aggregate read text, which has no average. The gateway log names each point once when it starts and stops failing. not_read: the device stopped answering or was busy partway through a cycle, so the rest waited for the next one. A device that does not answer at all is counted under read failures, not per point."
   }
 )
 y += 8

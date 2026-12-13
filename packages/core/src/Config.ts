@@ -146,6 +146,17 @@ const port = "(6553[0-5]|655[0-2]\\d|65[0-4]\\d\\d|6[0-4]\\d{3}|[1-5]\\d{4}|[1-9
 /** An IPv4 address, optionally with a port: `192.168.1.20` or `192.168.1.20:47809`. */
 const Ipv4Endpoint = Schema.String.pipe(Schema.check(Schema.isPattern(new RegExp(`^${ipv4}(:${port})?$`))))
 
+const hexByte = "[0-9a-fA-F]{2}"
+
+/**
+ * A device's MAC address on a BACnet network behind a router (clause 6.2.2, DADR), as the points list and `discover`
+ * write it: one byte in decimal (`12`, an MS/TP station), two to seven bytes in hex with colons (`00:1a:2b:3c:4d:5e`),
+ * or `ip:port` for a device on another BACnet/IP network (six bytes).
+ */
+export const BacnetMac = Schema.String.pipe(
+  Schema.check(Schema.isPattern(new RegExp(`^(${octet}|${hexByte}(:${hexByte}){1,6}|${ipv4}:${port})$`)))
+)
+
 export const BacnetDevice = Schema.Struct({
   protocol: Schema.Literal("bacnet-ip"),
   id: Slug,
@@ -157,6 +168,15 @@ export const BacnetDevice = Schema.Struct({
    * address only (to learn the largest request the device accepts).
    */
   address: Schema.optionalKey(Ipv4Endpoint),
+  /**
+   * For a device behind a BACnet router (an MS/TP controller, a device on
+   * another BACnet network): the number of its network, 1 to 65534, with
+   * `mac`. `address` is then the router's. Without the two, a device at an
+   * `address` is on the gateway's own BACnet/IP network.
+   */
+  network: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 65_534 })))),
+  /** The device's MAC address on `network`: `12` (an MS/TP station, decimal), hex bytes with colons, or `ip:port`. */
+  mac: Schema.optionalKey(BacnetMac),
   /** Use change-of-value subscriptions where the device supports them. */
   cov: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   pollIntervalMs,
@@ -173,6 +193,23 @@ export const BacnetDevice = Schema.Struct({
       !device.points.some((point) => point.writable) || {
         path: ["address"],
         issue: "a device with writable points needs a fixed address, so a spoofed I-Am cannot redirect its writes"
+      }
+  ),
+  // A network number alone names no device, a MAC alone no network, and the two reach nothing without their router.
+  Schema.makeFilter(
+    (device) =>
+      (device.network === undefined) === (device.mac === undefined) || {
+        path: [device.network === undefined ? "network" : "mac"],
+        issue:
+          "a device behind a BACnet router needs both: network (the number of its network) and mac (its address there)"
+      }
+  ),
+  Schema.makeFilter(
+    (device) =>
+      device.network === undefined ||
+      device.address !== undefined || {
+        path: ["address"],
+        issue: "a device behind a BACnet router (network and mac) needs address: the router's IP address"
       }
   )
 )
@@ -220,6 +257,52 @@ export const deviceReadIntervalMs = (device: Device): number =>
 /** Strings in the MQTT CONNECT packet are length-prefixed: keep them well inside the 65,535-byte limit. */
 const ConnectString = Schema.NonEmptyString.pipe(Schema.check(Schema.isMaxLength(1_024)))
 
+/** A file path in the config: whitespace around it is refused rather than trimmed, as for `mqtt.url`. */
+const FilePath = Schema.NonEmptyString.pipe(
+  Schema.check(Schema.makeFilter((path) => path.trim() === path || "must not start or end with whitespace"))
+)
+
+/**
+ * TLS for an `mqtts://` broker beyond the defaults: a private CA to trust, and a client certificate for a broker
+ * that asks for one (mutual TLS). Files, never inline PEM: a key in the config would be printed and saved with it.
+ * Relative paths are resolved against the config's folder.
+ */
+export const MqttTls = Schema.Struct({
+  /** PEM file with the CA certificates the broker's certificate is checked against, instead of the system's. */
+  caFile: Schema.optionalKey(FilePath),
+  /** PEM file with the gateway's client certificate (and its chain), for a broker that asks for one. */
+  certFile: Schema.optionalKey(FilePath),
+  /**
+   * PEM file with the client certificate's private key, not encrypted. Left out, the key is read from `certFile`
+   * (one file with both), which also lets the two be set one after the other.
+   */
+  keyFile: Schema.optionalKey(FilePath),
+  /** The name the broker's certificate is checked against, when `mqtt.url` names the broker another way (an IP). */
+  serverName: Schema.optionalKey(
+    Schema.NonEmptyString.pipe(
+      Schema.check(
+        Schema.isMaxLength(253),
+        // A name, not an address: an address is never sent as the server name (RFC 6066 §3) and needs no override.
+        Schema.makeFilter(
+          (name) =>
+            (/^[A-Za-z0-9.-]+$/.test(name) && !/^[0-9.]+$/.test(name)) ||
+            "must be a host name, such as broker.example.com"
+        )
+      )
+    )
+  )
+}).check(
+  Schema.makeFilter(
+    (tls) =>
+      tls.keyFile === undefined ||
+      tls.certFile !== undefined || {
+        path: ["keyFile"],
+        issue: "needs certFile, the client certificate the key belongs to: set certFile first"
+      }
+  )
+)
+export type MqttTls = typeof MqttTls.Type
+
 export const MqttSettings = Schema.Struct({
   /**
    * `mqtts://host:port` (TLS) or `mqtt://host:port`, without credentials (they
@@ -249,8 +332,20 @@ export const MqttSettings = Schema.Struct({
    * The MQTT spoken: `auto` dials with MQTT 5 and falls back to 3.1.1 for a
    * broker that refuses it; `5` or `3.1.1` speak only that.
    */
-  version: Schema.Literals(["auto", "5", "3.1.1"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("auto" as const)))
-})
+  version: Schema.Literals(["auto", "5", "3.1.1"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("auto" as const))),
+  /** A private CA and a client certificate for an `mqtts://` broker; see `MqttTls`. */
+  tls: Schema.optionalKey(MqttTls)
+}).check(
+  // Certificates over mqtt:// would be read and never used: the connection they are meant to protect is not there.
+  Schema.makeFilter(
+    (mqtt) =>
+      mqtt.tls === undefined ||
+      URL.parse(mqtt.url)?.protocol !== "mqtt:" || {
+        path: ["tls"],
+        issue: "needs an mqtts:// url: mqtt:// has no TLS, so the certificates would not be used"
+      }
+  )
+)
 export type MqttSettings = typeof MqttSettings.Type
 
 const loopbackIpv4 = new RegExp(`^127(\\.${octet}){3}$`)
@@ -335,6 +430,22 @@ export const BacnetSettings = Schema.Struct({
    * forwarded answer or COV notification from any other host is dropped.
    */
   bbmdAddress: Schema.optionalKey(Ipv4Endpoint),
+  /**
+   * Register with `bbmdAddress` as a foreign device (Annex J.5.2, default
+   * false): for a gateway on a subnet without a BBMD of its own (an isolated
+   * VLAN, a VPN), whose broadcasts reach no device. The BBMD then passes the
+   * gateway's Who-Is on to its networks and their broadcasts to the gateway.
+   * The BBMD must accept foreign devices; one that refuses is logged.
+   */
+  foreignDevice: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /**
+   * How long the BBMD keeps a registration (default 300 s). The gateway
+   * registers again at half of it, so one lost registration costs nothing.
+   */
+  foreignDeviceTtlSeconds: Schema.Int.pipe(
+    Schema.check(Schema.isBetween({ minimum: 30, maximum: 65_535 })),
+    Schema.withDecodingDefaultKey(Effect.succeed(300))
+  ),
   /** How long to wait for an answer before resending (default 3 s). */
   requestTimeoutMs: Schema.Int.pipe(
     Schema.check(Schema.isBetween({ minimum: 100, maximum: 60_000 })),
@@ -355,13 +466,23 @@ export const BacnetSettings = Schema.Struct({
     Schema.check(Schema.isBetween({ minimum: 10, maximum: 86_400 })),
     Schema.withDecodingDefaultKey(Effect.succeed(300))
   )
-})
+}).check(
+  Schema.makeFilter(
+    (settings) =>
+      !settings.foreignDevice ||
+      settings.bbmdAddress !== undefined || {
+        path: ["bbmdAddress"],
+        issue: "foreignDevice needs bbmdAddress: the BBMD to register with"
+      }
+  )
+)
 export type BacnetSettings = typeof BacnetSettings.Type
 
 /**
  * The local status page and its read-only API (`GET /api/status`). Off unless
  * the block is present. It listens on this machine only by default; set
- * `bindAddress` to `0.0.0.0` to open it to the LAN. It never takes commands.
+ * `bindAddress` to `0.0.0.0` to open it to the LAN, where another machine must
+ * sign in with the page password (`OT_GATEWAY_PAGE_PASSWORD`). It never takes commands.
  */
 export const StatusSettings = Schema.Struct({
   bindAddress: Ipv4Address.pipe(Schema.withDecodingDefaultKey(Effect.succeed("127.0.0.1"))),

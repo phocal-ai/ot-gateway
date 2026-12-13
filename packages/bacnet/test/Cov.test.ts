@@ -79,6 +79,7 @@ const scriptedClient = () => {
     message: "rejected: UnrecognizedService"
   })
   const client: BacnetClient = {
+    foreignDevice: Effect.succeed({ _tag: "Off" }),
     confirmed: () => Effect.die("not scripted"),
     writeProperty: () => Effect.die("not scripted"),
     // Only the driver's question at a fixed address: which device is this?
@@ -169,7 +170,7 @@ const start = Effect.fnUntraced(function* (
 ) {
   const scripted = scriptedClient()
   const driver = yield* makeBacnetDriverFromClient(deviceConfig(points, address), scripted.client, { cov })
-  const pushed: Array<number | boolean> = []
+  const pushed: Array<number | boolean | string> = []
   const received: Array<bigint | undefined> = []
   const poll = Effect.map(driver.readAll, ids)
   // Nothing is subscribed before the device has been found by the first cycle.

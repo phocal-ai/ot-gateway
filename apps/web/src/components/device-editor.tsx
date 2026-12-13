@@ -536,8 +536,9 @@ const Topic = ({ topic }: { readonly topic: string }) => (
 
 /**
  * Whether commands may write a point: off unless set on purpose. Turning it on needs the point's limits (a numeric
- * one) and a confirmation that names the point and what it controls. The page itself never writes a value: commands
- * go through MQTT and the gateway's command guard, which checks the limits and logs each one.
+ * one) and a confirmation that names the point and what it controls. This form never writes a value: commands go
+ * through the gateway's command guard, which checks the limits and logs each one, from MQTT or from the point
+ * panel's test write (components/write-test.tsx).
  */
 const Commands = ({
   protocol,
@@ -612,7 +613,7 @@ const Commands = ({
             Allow commands to change <span className="font-medium">{name}</span> ({pointSource(protocol, point)}) on the
             device? A message on <Topic topic={`…/${path}/$set`} /> then sets it
             {limits ? (limitsTyped ? `, within ${range}` : ", within the limits above") : ""}, and whatever it controls
-            follows. This page itself never writes a value.
+            follows. Saving this writes nothing to the device.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -883,6 +884,8 @@ export const DeviceEditor = ({
   const pending = candidate !== undefined && checked?.candidate !== candidate
   const issues = checked !== undefined && checked.candidate === candidate ? checked.issues : []
   const byField = visibleIssues(deviceIssues(issues, form.index, draft), draft, touched, false)
+  // Behind a BACnet router: the address is then the router's.
+  const routed = draft.network.trim() !== "" || draft.mac.trim() !== ""
   const changed = isDeviceChanged(draft)
   const busy = saving._tag === "saving"
   const testing = deviceTest?._tag === "running" || Object.values(pointTests).some((test) => test._tag === "running")
@@ -1077,11 +1080,40 @@ export const DeviceEditor = ({
                 column="address"
                 label="Address"
                 value={draft.address}
-                optional
+                optional={!routed}
                 placeholder="192.168.1.40"
-                hint="Left empty, the gateway finds it by broadcast in its own subnet."
+                hint={
+                  routed
+                    ? "The BACnet router's IP address: the device is on the network behind it."
+                    : "Left empty, the gateway finds it by broadcast in its own subnet."
+                }
                 issues={byField.device["address"]}
                 onChange={set("address")}
+                disabled={busy}
+              />
+              <TextField
+                id={deviceField("network")}
+                column="network"
+                label="Network behind a router"
+                value={draft.network}
+                optional
+                numeric
+                placeholder="2001"
+                hint="Only for a device behind a BACnet router (an MS/TP controller): the number of its network, 1 to 65534, from the router's settings."
+                issues={byField.device["network"]}
+                onChange={set("network")}
+                disabled={busy}
+              />
+              <TextField
+                id={deviceField("mac")}
+                column="mac"
+                label="MAC address on that network"
+                value={draft.mac}
+                optional
+                placeholder="12"
+                hint="With a network: the MS/TP station address (12), hex bytes with colons, or ip:port on another BACnet/IP network."
+                issues={byField.device["mac"]}
+                onChange={set("mac")}
                 disabled={busy}
               />
             </>

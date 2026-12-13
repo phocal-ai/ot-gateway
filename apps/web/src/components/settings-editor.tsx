@@ -1,15 +1,21 @@
 "use client"
 /**
- * The Gateway, Broker and BACnet/IP settings' form on the Settings tab, in a dialog over the page, so the cards
+ * The Gateway, Broker, BACnet/IP, Buffer and History settings' form on the Settings tab, in a dialog over the page, so the cards
  * behind it never move. Edit reads the config file as it is on disk (with
  * its ETag), the form changes only that card's settings, every change is checked by the gateway while typing (the
  * same check as `ot-gateway check`, issues under their field), and Save writes the file and applies it without a
  * restart. A save the gateway cannot start is rolled back there and the page says why; a file that changed in the
- * meantime is never overwritten: the page offers to load it again.
+ * meantime is never overwritten: the page offers to load it again. The buffer and the history are blocks a config
+ * can leave out: their form turns one on (Save, with the file `ot-gateway init` would give it) and off again.
+ *
+ * The Broker form also takes the broker password: typed here, sent to the gateway with the test or the save, and
+ * never read back (the gateway keeps it in ot-gateway.env and says only whether one is set). A test that fails
+ * shows what to check for that failure (components/broker-checklist.tsx).
  */
-import type { BrokerTest, ConfigIssue, EditStatus } from "@ot-gateway/api"
+import type { BrokerContext, BrokerTest, ConfigIssue, EditStatus } from "@ot-gateway/api"
 import { Effect } from "effect"
-import { useEffect, useRef, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
+import { BrokerChecklist } from "@/components/broker-checklist"
 import { DetailDialog } from "@/components/detail-dialog"
 import { Button } from "@/components/ui/button"
 import { Input, NativeSelect } from "@/components/ui/input"
@@ -20,9 +26,19 @@ import {
   type EditValues,
   hourMinute,
   isChanged,
+  isOff,
+  isOptionalCard,
   issuesByField,
+  passwordProblem,
+  passwordTravelsInClear,
   savedMessage,
+  splitPasswordIssues,
+  SWITCH_ON,
+  turnOffQuestion,
   valuesFrom,
+  withoutBlock,
+  withoutPasswordVariable,
+  withPasswordVariable,
   withValues
 } from "@/lib/editor"
 import { checkConfig, fetchConfigFile, readToken, type SaveOutcome, saveConfig, storeToken } from "@/lib/editor-api"
@@ -39,7 +55,14 @@ type Form =
   | { readonly _tag: "ready"; readonly text: string; readonly etag: string; readonly values: EditValues }
 
 /** The broker's test as the form shows it: connecting while `outcome` is undefined. */
-const BrokerResult = ({ outcome }: { readonly outcome: Outcome<BrokerTest> | undefined }) => {
+const BrokerResult = ({
+  outcome,
+  context
+}: {
+  readonly outcome: Outcome<BrokerTest> | undefined
+  /** The settings the test ran with, for what to check when it fails. */
+  readonly context: BrokerContext
+}) => {
   if (outcome === undefined) return <p className="text-sm text-muted-foreground">Connecting…</p>
   if (outcome._tag !== "ok")
     return (
@@ -58,9 +81,12 @@ const BrokerResult = ({ outcome }: { readonly outcome: Outcome<BrokerTest> | und
           .
         </p>
       ) : (
-        <p className="break-words text-destructive">
-          No connection: {result.error ?? `no answer from ${result.broker}`}
-        </p>
+        <>
+          <p className="break-words text-destructive">
+            No connection: {result.error ?? `no answer from ${result.broker}`}
+          </p>
+          <BrokerChecklist context={context} error={result.error} />
+        </>
       )}
       {result.warnings.map((warning) => (
         <p className="text-xs text-muted-foreground" key={warning}>
@@ -125,6 +151,10 @@ const EditForm = ({
   const [brokerTest, setBrokerTest] = useState<{ readonly outcome: Outcome<BrokerTest> | undefined } | undefined>(
     undefined
   )
+  /** A new broker password, typed here; empty keeps the one the gateway has. Never filled from anywhere. */
+  const [password, setPassword] = useState("")
+  /** The settings the last broker test ran with, for its checklist. */
+  const [tested, setTested] = useState<BrokerContext | undefined>(undefined)
   const checkRun = useRef(0)
   const formElement = useRef<HTMLFormElement>(null)
   const busy = saving._tag === "saving"
@@ -160,18 +190,35 @@ const EditForm = ({
   useEffect(load, [])
 
   // Check the candidate as it is typed: the last answer wins, an older one that comes late is dropped.
-  const candidate = form._tag === "ready" ? withValues(form.text, card, form.values) : undefined
+  const typedPassword = card === "mqtt" && password !== "" ? password : undefined
+  const edited = form._tag === "ready" ? withValues(form.text, card, form.values) : undefined
+  // A password needs a variable to be kept under: the file's own, or the usual one.
+  // A user name that was there and is cleared takes the password's variable with it, unless a password is typed.
+  const loginRemoved =
+    card === "mqtt" &&
+    form._tag === "ready" &&
+    (valuesFrom(form.text, card)?.["username"] ?? "").trim() !== "" &&
+    (form.values["username"] ?? "").trim() === ""
+  const candidate =
+    edited === undefined
+      ? undefined
+      : typedPassword !== undefined
+        ? withPasswordVariable(edited)
+        : loginRemoved
+          ? withoutPasswordVariable(edited)
+          : edited
+  const withPassword = typedPassword !== undefined
   useEffect(() => {
     if (candidate === undefined) return
     const run = ++checkRun.current
     const timer = setTimeout(() => {
-      void Effect.runPromise(Effect.result(checkConfig(candidate))).then((result) => {
+      void Effect.runPromise(Effect.result(checkConfig(candidate, withPassword))).then((result) => {
         // No answer to a check is no news: the save checks again.
         if (run === checkRun.current && result._tag === "Success") setIssues(result.success.issues)
       })
     }, CHECK_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [candidate])
+  }, [candidate, withPassword])
 
   if (form._tag === "loading") return <p className="text-sm text-muted-foreground">Reading the config file…</p>
   if (form._tag === "unreadable")
@@ -189,26 +236,45 @@ const EditForm = ({
       </div>
     )
 
-  const { byField, elsewhere } = issuesByField(issues, card)
-  const changed = isChanged(form.text, card, form.values)
+  const passwordIssues = splitPasswordIssues(issues)
+  const { byField, elsewhere } = issuesByField(passwordIssues.rest, card)
+  const typedProblem = typedPassword === undefined ? undefined : passwordProblem(typedPassword)
+  const passwordMessages = typedProblem === undefined ? passwordIssues.password : [typedProblem]
+  const changed = isChanged(form.text, card, form.values) || typedPassword !== undefined
   const setValue = (key: string, value: string) => setForm({ ...form, values: { ...form.values, [key]: value } })
 
-  const save = () => {
-    if (candidate === undefined) return
+  const off = isOff(form.text, card)
+  const write = (text: string | undefined) => {
+    if (text === undefined) return
     if (edit.auth === "token") storeToken(token)
     setSaving({ _tag: "saving" })
-    void Effect.runPromise(saveConfig(candidate, form.etag)).then((outcome) => {
+    void Effect.runPromise(saveConfig(text, form.etag, typedPassword)).then((outcome) => {
       if (outcome._tag === "saved") return onDone(savedMessage(outcome.saved.applied, hourMinute(Date.now())))
       if (outcome._tag === "invalid") setIssues(outcome.issues)
       setSaving({ _tag: "done", outcome })
     })
+  }
+  const save = () => write(candidate)
+  /** The block out of the file, after a confirmation that says what that costs. */
+  const turnOff = () => {
+    if (!isOptionalCard(card) || !window.confirm(turnOffQuestion[card])) return
+    write(withoutBlock(form.text, card))
   }
 
   const runBrokerTest = () => {
     if (candidate === undefined) return
     if (edit.auth === "token") storeToken(token)
     setBrokerTest({ outcome: undefined })
-    void Effect.runPromise(testBroker(candidate)).then((result) => {
+    const username = (form.values["username"] ?? "").trim()
+    setTested({
+      url: (form.values["url"] ?? "").trim(),
+      username: username === "" ? undefined : username,
+      password:
+        typedPassword !== undefined
+          ? { variable: edit.password?.variable ?? "MQTT_PASSWORD", set: true }
+          : edit.password
+    })
+    void Effect.runPromise(testBroker(candidate, typedPassword)).then((result) => {
       if (result._tag === "invalid") setIssues(result.issues)
       setBrokerTest({ outcome: result })
     })
@@ -220,6 +286,36 @@ const EditForm = ({
     const id = `edit-${card}-${field.key}`
     const fieldIssues = byField[field.key] ?? []
     const value = form.values[field.key] ?? ""
+    if (field.kind === "switch") {
+      return (
+        <div className="grid gap-1.5" key={field.key}>
+          <div className="flex items-start gap-2">
+            <input
+              id={id}
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0"
+              checked={value === SWITCH_ON}
+              onChange={(event) => setValue(field.key, event.target.checked ? SWITCH_ON : "")}
+              disabled={busy}
+              aria-describedby={field.hint === undefined ? undefined : `${id}-hint`}
+            />
+            <label className="text-sm font-medium" htmlFor={id}>
+              {field.label}
+            </label>
+          </div>
+          {field.hint === undefined ? null : (
+            <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+              {field.hint}
+            </p>
+          )}
+          {fieldIssues.map((issue) => (
+            <p key={issue} className="text-xs text-destructive" role="alert">
+              {issue}
+            </p>
+          ))}
+        </div>
+      )
+    }
     return (
       <div className="grid gap-1.5" key={field.key}>
         <label className="text-sm font-medium" htmlFor={id}>
@@ -266,6 +362,49 @@ const EditForm = ({
       </div>
     )
   }
+  /** The broker password, right below the user name it belongs to. */
+  const passwordField = (
+    <div className="grid gap-1.5">
+      <label className="text-sm font-medium" htmlFor="edit-mqtt-password">
+        Password
+        <span className="font-normal text-muted-foreground">
+          {edit.password?.set === true ? " (one is set; leave empty to keep it)" : " (optional)"}
+        </span>
+      </label>
+      <Input
+        id="edit-mqtt-password"
+        type="password"
+        value={password}
+        // A broker's password, not this page's: a password manager should not offer the page's own here.
+        autoComplete="new-password"
+        spellCheck={false}
+        aria-invalid={passwordMessages.length > 0}
+        aria-describedby="edit-mqtt-password-help"
+        onChange={(event) => setPassword(event.target.value)}
+        disabled={busy}
+      />
+      <div id="edit-mqtt-password-help" className="text-xs">
+        {passwordMessages.map((message) => (
+          <p className="text-destructive" key={message}>
+            {message}
+          </p>
+        ))}
+        {passwordMessages.length > 0 ? null : (
+          <p className="text-muted-foreground">
+            Kept on the gateway in <code className="font-mono">ot-gateway.env</code>
+            {edit.password === undefined ? "" : ` (${edit.password.variable})`}, never in the config file. This page
+            cannot read it back: it only knows whether one is set.
+          </p>
+        )}
+        {typedPassword !== undefined && passwordTravelsInClear(window.location) ? (
+          <p className="mt-1.5 rounded-md border border-warning/70 px-2 py-1">
+            This page is open over the network without encryption, so the password travels to the gateway readable for
+            anyone on that network. Through an SSH tunnel (http://localhost) it does not.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  )
   return (
     <form
       ref={formElement}
@@ -275,7 +414,16 @@ const EditForm = ({
         save()
       }}
     >
-      {fields.main.map(renderField)}
+      {fields.main.map((field) =>
+        card === "mqtt" && field.key === "username" ? (
+          <Fragment key={field.key}>
+            {renderField(field)}
+            {passwordField}
+          </Fragment>
+        ) : (
+          renderField(field)
+        )
+      )}
       {fields.advanced.length === 0 ? null : (
         // Protocol tuning, collapsed: the defaults suit nearly every site. Open when one of them has a problem.
         <details open={fields.advanced.some((field) => (byField[field.key] ?? []).length > 0)}>
@@ -283,16 +431,24 @@ const EditForm = ({
           <div className="mt-3 grid gap-4">{fields.advanced.map(renderField)}</div>
         </details>
       )}
-      {card === "mqtt" && edit.password !== undefined ? (
-        <p className="text-xs text-muted-foreground">
-          The password stays in <code className="font-mono">ot-gateway.env</code> ({edit.password.variable}, now{" "}
-          {edit.password.set ? "set" : "not set"}); this page never sees it.
-        </p>
-      ) : null}
       {card === "bacnet" ? (
         <p className="text-xs text-muted-foreground">
           Save moves the gateway&apos;s BACnet/IP socket at once, without a restart. If the port cannot be opened
           (another program holds it), nothing changes and this form says why.
+        </p>
+      ) : null}
+      {card === "buffer" ? (
+        <p className="text-xs text-muted-foreground">
+          {off
+            ? "The buffer is off: values read while the broker is away are lost. Save turns it on, and the gateway keeps them in this file until the broker takes them."
+            : "Save applies at once, without a restart: the gateway opens the file, and if it cannot, nothing changes and this form says why."}
+        </p>
+      ) : null}
+      {card === "history" ? (
+        <p className="text-xs text-muted-foreground">
+          {off ? "The history is off: the point panel shows no history. Save turns it on. " : ""}
+          The gateway opens the history when it starts, so a change here is saved now and takes effect at its next
+          restart.
         </p>
       ) : null}
       {card === "mqtt" ? (
@@ -308,7 +464,9 @@ const EditForm = ({
             </Button>
             <span className="text-xs text-muted-foreground">With the settings above; nothing is saved.</span>
           </div>
-          {brokerTest === undefined ? null : <BrokerResult outcome={brokerTest.outcome} />}
+          {brokerTest === undefined ? null : (
+            <BrokerResult outcome={brokerTest.outcome} context={tested ?? { url: (form.values["url"] ?? "").trim() }} />
+          )}
         </div>
       ) : null}
       {elsewhere.length > 0 ? (
@@ -359,12 +517,17 @@ const EditForm = ({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={busy || !changed || issues.length > 0}>
-          {busy ? "Saving and applying…" : "Save and apply"}
+        <Button type="submit" size="sm" disabled={busy || !changed || issues.length > 0 || typedProblem !== undefined}>
+          {busy ? "Saving and applying…" : off ? "Turn on and apply" : "Save and apply"}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => onDone(undefined)} disabled={busy}>
           Cancel
         </Button>
+        {isOptionalCard(card) && !off ? (
+          <Button size="sm" variant="outline" className="ml-auto" onClick={turnOff} disabled={busy}>
+            Turn off
+          </Button>
+        ) : null}
       </div>
     </form>
   )

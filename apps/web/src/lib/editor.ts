@@ -1,9 +1,9 @@
 /**
- * Editing the gateway and broker settings on the Settings tab, as pure functions over the config file's text: the
+ * Editing the gateway, broker, BACnet/IP, buffer and history settings on the Settings tab, as pure functions over the config file's text: the
  * fields the page edits, their values read from the file, the file with new values written in (everything else, the
  * devices among it, as it was), and the gateway's check issues put next to the field they are about.
  */
-import type { ConfigChange, ConfigIssue } from "@ot-gateway/api"
+import { type ConfigChange, type ConfigIssue, MAX_BROKER_PASSWORD_LENGTH } from "@ot-gateway/api"
 
 /** A clock time to the minute, 13:27, for a saved message. */
 export const hourMinute = (at: number) =>
@@ -23,7 +23,8 @@ export interface EditField {
   readonly key: string
   readonly path: readonly [string] | readonly [string, string]
   readonly label: string
-  readonly kind: "text" | "number" | "choice"
+  /** `switch`: on or off; on writes `true`, off removes the key, so the gateway's default (off) applies. */
+  readonly kind: "text" | "number" | "choice" | "switch"
   /** Left empty, the key is removed from the file and the gateway's default applies. */
   readonly optional: boolean
   readonly placeholder?: string
@@ -33,10 +34,33 @@ export interface EditField {
   readonly scale?: number
 }
 
-export type EditCard = "gateway" | "mqtt" | "bacnet"
+export type EditCard = "gateway" | "mqtt" | "bacnet" | "buffer" | "history"
 
 export const isEditCard = (key: string | null | undefined): key is EditCard =>
-  key === "gateway" || key === "mqtt" || key === "bacnet"
+  key === "gateway" || key === "mqtt" || key === "bacnet" || key === "buffer" || key === "history"
+
+/**
+ * The blocks a config can leave out, which turns what they do off: the form turns one on (with the file
+ * `ot-gateway init` gives it, to change) and off again, by taking the block out of the file.
+ */
+export type OptionalCard = "buffer" | "history"
+
+export const isOptionalCard = (card: string | null | undefined): card is OptionalCard =>
+  card === "buffer" || card === "history"
+
+/** What an optional block gets when it is turned on, as `ot-gateway init` writes it. */
+const turnedOn: Readonly<Record<OptionalCard, EditValues>> = {
+  buffer: { path: "./ot-gateway-buffer.sqlite" },
+  history: { path: "./ot-gateway-history.sqlite" }
+}
+
+/** What turning a block off means, for the confirmation. */
+export const turnOffQuestion: Readonly<Record<OptionalCard, string>> = {
+  buffer:
+    "Turn the buffer off? Values read while the broker is away are then lost. Its file stays on disk, with what waits in it.",
+  history:
+    "Turn the history off? The point panel then shows no history, from the gateway's next restart on. Its file stays on disk."
+}
 
 export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = {
   gateway: [
@@ -122,7 +146,24 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       kind: "text",
       optional: true,
       placeholder: "none",
-      hint: "The BBMD on this subnet that forwards devices on other subnets; leave empty without one."
+      hint: "The BBMD on this subnet that forwards devices on other subnets. With the registration below: the one on the devices' subnet. Leave empty without one."
+    },
+    {
+      key: "foreignDevice",
+      path: ["bacnet", "foreignDevice"],
+      label: "Register with the BBMD as a foreign device",
+      kind: "switch",
+      optional: true,
+      hint: "For a gateway on a subnet without a BBMD of its own (an isolated VLAN, a VPN): the BBMD above, on the devices' subnet, then passes the gateway's search on to them. It must accept foreign devices; ot-gateway doctor and the log say when it refuses."
+    },
+    {
+      key: "foreignDeviceTtlSeconds",
+      path: ["bacnet", "foreignDeviceTtlSeconds"],
+      label: "Registration kept for (s)",
+      kind: "number",
+      optional: true,
+      placeholder: "300",
+      hint: "How long the BBMD keeps the registration, 30 to 65535 seconds; the gateway registers again at half of it."
     },
     {
       key: "bindAddress",
@@ -160,6 +201,46 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       placeholder: "300",
       hint: "How long a device sends changes before the gateway renews; it renews at half of this."
     }
+  ],
+  buffer: [
+    {
+      key: "path",
+      path: ["buffer", "path"],
+      label: "File",
+      kind: "text",
+      optional: false,
+      placeholder: "./ot-gateway-buffer.sqlite",
+      hint: "The SQLite file. A path that does not start with / is in the gateway's data folder: the config file's folder, or /var/lib/ot-gateway under Docker. Messages waiting in another file stay there."
+    },
+    {
+      key: "maxRows",
+      path: ["buffer", "maxRows"],
+      label: "Holds up to (messages)",
+      kind: "number",
+      optional: true,
+      placeholder: "1000000",
+      hint: "Beyond this, the oldest are dropped and counted."
+    }
+  ],
+  history: [
+    {
+      key: "path",
+      path: ["history", "path"],
+      label: "File",
+      kind: "text",
+      optional: false,
+      placeholder: "./ot-gateway-history.sqlite",
+      hint: "The SQLite file, apart from the buffer's. A path that does not start with / is in the gateway's data folder: the config file's folder, or /var/lib/ot-gateway under Docker."
+    },
+    {
+      key: "retentionDays",
+      path: ["history", "retentionDays"],
+      label: "Keeps per-minute values for (days)",
+      kind: "number",
+      optional: true,
+      placeholder: "7",
+      hint: "From 1 to 30 days. Every single read is kept for the last day."
+    }
   ]
 }
 
@@ -188,22 +269,47 @@ const valueAt = (config: JsonObject, path: EditField["path"]): unknown => {
   return isObject(section) ? section[second] : undefined
 }
 
-/** The fields of `card` as the file has them, or undefined when the file is not a JSON object. */
+/** Whether the file leaves `card`'s block out: the buffer or the history is off. */
+export const isOff = (text: string, card: EditCard) => {
+  const config = parseConfigText(text)
+  return config !== undefined && isOptionalCard(card) && config[card] === undefined
+}
+
+/** The file without `card`'s block: the buffer or the history turned off, everything else as it was. */
+export const withoutBlock = (text: string, card: OptionalCard): string | undefined => {
+  const config = parseConfigText(text)
+  if (config === undefined) return undefined
+  delete config[card]
+  return `${JSON.stringify(config, null, 2)}\n`
+}
+
+/**
+ * The fields of `card` as the file has them, or undefined when the file is not a JSON object. A block that is off
+ * starts with what turning it on writes.
+ */
 export const valuesFrom = (text: string, card: EditCard): EditValues | undefined => {
   const config = parseConfigText(text)
   if (config === undefined) return undefined
+  if (isOptionalCard(card) && config[card] === undefined) {
+    return Object.fromEntries(editFields[card].map((field) => [field.key, turnedOn[card][field.key] ?? ""]))
+  }
   return Object.fromEntries(
     editFields[card].map((field) => {
       const value = valueAt(config, field.path)
       const shown = typeof value === "number" && field.scale !== undefined ? value / field.scale : value
+      if (field.kind === "switch") return [field.key, shown === true ? SWITCH_ON : ""]
       return [field.key, typeof shown === "string" || typeof shown === "number" ? String(shown) : ""]
     })
   )
 }
 
+/** A switch's value in the form when it is on; off is the empty value, which removes the key. */
+export const SWITCH_ON = "true"
+
 /** A typed-in value as the file keeps it: a number field's digits as a number, anything else as written. */
 const fileValue = (field: EditField, typed: string): unknown => {
   const trimmed = typed.trim()
+  if (field.kind === "switch") return trimmed === SWITCH_ON
   if (field.kind !== "number") return trimmed
   const number = Number(trimmed)
   // Not a number: written as typed, so the gateway's check names the field.
@@ -229,6 +335,9 @@ export const withValues = (text: string, card: EditCard, values: EditValues): st
     }
     const existing = config[first]
     const section: JsonObject = isObject(existing) ? existing : {}
+    // A switch that is off leaves a value that is no boolean ("true", 1 by hand) in place, so the check names it.
+    const kept = field.kind === "switch" && remove && second in section && typeof section[second] !== "boolean"
+    if (kept) continue
     if (remove) delete section[second]
     else section[second] = fileValue(field, typed)
     // A section left empty (every BACnet/IP setting at its default) goes, as the file had it before.
@@ -238,14 +347,24 @@ export const withValues = (text: string, card: EditCard, values: EditValues): st
   return `${JSON.stringify(config, null, 2)}\n`
 }
 
-/** Whether the form differs from the file. */
+/** Whether the form differs from the file. A block that is off differs as it is: saving the form turns it on. */
 export const isChanged = (text: string, card: EditCard, values: EditValues) => {
   const before = valuesFrom(text, card)
   return (
     before !== undefined &&
-    editFields[card].some((field) => (before[field.key] ?? "").trim() !== (values[field.key] ?? "").trim())
+    (isOff(text, card) ||
+      editFields[card].some((field) => (before[field.key] ?? "").trim() !== (values[field.key] ?? "").trim()))
   )
 }
+
+/**
+ * What an undo that went through says: what going back changed, and that a second undo brings it back (the config
+ * it replaced is the backup now).
+ */
+export const undoneMessage = (applied: ConfigChange, at?: string) =>
+  applied.changes.length === 0
+    ? "Went back to the config from before the last change. Nothing had to be applied."
+    : `Went back to the config from before the last change${at === undefined ? "" : ` at ${at}`}: ${applied.summary}. Undo again brings the change back.`
 
 /**
  * The check's issues by the field of `card` they are about (`["mqtt", "url"]` → `url`), and the rest: issues
@@ -264,4 +383,67 @@ export const issuesByField = (issues: ReadonlyArray<ConfigIssue>, card: EditCard
     } else (byField[field.key] ??= []).push(issue.message)
   }
   return { byField, elsewhere }
+}
+
+/** The variable the page names for a broker password when the file names none, as `ot-gateway init` does. */
+export const DEFAULT_PASSWORD_VARIABLE = "MQTT_PASSWORD"
+
+/**
+ * The file with a variable for the broker password named, for a save that carries one: the file's own when it has
+ * one, `MQTT_PASSWORD` otherwise. Everything else as it was.
+ */
+export const withPasswordVariable = (text: string): string | undefined => {
+  const config = parseConfigText(text)
+  if (config === undefined) return undefined
+  const existing = config["mqtt"]
+  const mqtt: JsonObject = isObject(existing) ? existing : {}
+  if (typeof mqtt["passwordEnv"] === "string" && mqtt["passwordEnv"] !== "") return text
+  mqtt["passwordEnv"] = DEFAULT_PASSWORD_VARIABLE
+  config["mqtt"] = mqtt
+  return `${JSON.stringify(config, null, 2)}\n`
+}
+
+/**
+ * Why a typed broker password cannot be kept, before it is sent: the gateway's env file has no spelling for a
+ * single quote or a line break that every reader of it agrees on. Undefined when it can.
+ */
+export const passwordProblem = (password: string): string | undefined =>
+  /['\r\n]/.test(password)
+    ? "A password with a single quote or a line break cannot be kept in ot-gateway.env. Use one without, or write its line into the file by hand."
+    : password.length > MAX_BROKER_PASSWORD_LENGTH
+      ? `Longer than ${MAX_BROKER_PASSWORD_LENGTH} characters.`
+      : undefined
+
+/** The issues about the typed password itself (`["mqtt", "password"]`, not a key of the file), and the rest. */
+export const splitPasswordIssues = (issues: ReadonlyArray<ConfigIssue>) => ({
+  password: issues.filter(isPasswordIssue).map((issue) => issue.message),
+  rest: issues.filter((issue) => !isPasswordIssue(issue))
+})
+
+const isPasswordIssue = (issue: ConfigIssue) => issue.path[0] === "mqtt" && issue.path[1] === "password"
+
+/**
+ * Whether a password typed into this page travels to the gateway unencrypted over a network: plain HTTP to a host
+ * that is not this machine. Through an SSH tunnel or on the gateway itself (localhost) it does not.
+ */
+export const passwordTravelsInClear = (location: { readonly protocol: string; readonly hostname: string }) =>
+  location.protocol === "http:" &&
+  !(
+    location.hostname === "localhost" ||
+    location.hostname === "[::1]" ||
+    location.hostname === "::1" ||
+    location.hostname.startsWith("127.")
+  )
+
+/**
+ * The file without a variable for the broker password, for a form whose user name was cleared: a login that is
+ * gone needs no password, and a variable left named would keep the gateway from connecting while it is not set.
+ */
+export const withoutPasswordVariable = (text: string): string | undefined => {
+  const config = parseConfigText(text)
+  if (config === undefined) return undefined
+  const mqtt = config["mqtt"]
+  if (!isObject(mqtt) || !("passwordEnv" in mqtt)) return text
+  delete mqtt["passwordEnv"]
+  return `${JSON.stringify(config, null, 2)}\n`
 }

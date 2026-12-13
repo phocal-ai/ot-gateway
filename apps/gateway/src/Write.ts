@@ -161,7 +161,7 @@ const Result = Schema.Union([
 const decodeResult = Schema.decodeUnknownOption(Schema.fromJsonString(Result))
 
 /** The gateway's `failed` reasons that come before anything is sent to the device. */
-const notSentReasons: ReadonlySet<string> = new Set(["device-unavailable", "configuration", "not-implemented"])
+export const notSentReasons: ReadonlySet<string> = new Set(["device-unavailable", "configuration", "not-implemented"])
 
 /**
  * The Modbus exceptions that do not say the write was left undone: accepted and still being worked on (05), a

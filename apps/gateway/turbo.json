@@ -25,7 +25,8 @@
         "../../docs/agents.md",
         "../../AGENTS.md",
         "../../CLAUDE.md",
-        "../../profiles/**"
+        "../../profiles/**",
+        "../../packages/mqtt/test/certs/**"
       ]
     }
   }

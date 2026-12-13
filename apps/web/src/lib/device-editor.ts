@@ -70,6 +70,9 @@ export interface DeviceDraft {
   readonly unitId: string
   readonly deviceInstance: string
   readonly address: string
+  /** Behind a BACnet router: the number of the device's network and its MAC address there (both or neither). */
+  readonly network: string
+  readonly mac: string
   readonly intervalSeconds: string
   readonly points: ReadonlyArray<PointDraft>
   /** The device as the file has it; undefined for a new one. */
@@ -172,6 +175,8 @@ export const deviceDraft = (device: unknown): DeviceDraft | undefined => {
     unitId: text(device["unitId"]),
     deviceInstance: text(device["deviceInstance"]),
     address: text(device["address"]),
+    network: text(device["network"]),
+    mac: text(device["mac"]),
     intervalSeconds: seconds(device["pollIntervalMs"]),
     points: points.map(pointDraft),
     original: device
@@ -188,6 +193,8 @@ export const newDevice = (protocol: EditableProtocol): DeviceDraft => ({
   unitId: "",
   deviceInstance: "",
   address: "",
+  network: "",
+  mac: "",
   intervalSeconds: "",
   points: [newPoint(protocol)],
   original: undefined
@@ -307,6 +314,8 @@ export const deviceJson = (draft: DeviceDraft): JsonObject => {
   } else {
     device["deviceInstance"] = typedNumber(draft.deviceInstance)
     setOrRemove(device, "address", draft.address.trim())
+    setOrRemove(device, "network", draft.network.trim() === "" ? "" : typedNumber(draft.network))
+    setOrRemove(device, "mac", draft.mac.trim())
   }
   setOrRemove(
     device,
@@ -360,6 +369,8 @@ const deviceFieldOf: Readonly<Record<string, string>> = {
   unitId: "unitId",
   deviceInstance: "deviceInstance",
   address: "address",
+  network: "network",
+  mac: "mac",
   pollIntervalMs: "intervalSeconds"
 }
 
@@ -679,6 +690,19 @@ export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<s
       publishSeconds: seconds(object.publish?.intervalMs)
     }))
 })
+
+/**
+ * A unit a Modbus scan found as the form's new device: the draft the gateway made for it (its profile's points, or
+ * one placeholder point when its model is not `known`), with the id it suggests. Undefined for a draft the form
+ * does not read.
+ */
+export const scannedDevice = (device: unknown, known: boolean): DeviceDraft | undefined => {
+  const draft = deviceDraft(device)
+  if (draft === undefined || draft.protocol !== "modbus-tcp") return undefined
+  // A placeholder's id follows the name it is given, as a new point's does: it is there to be replaced.
+  const points = known ? draft.points : draft.points.map((point) => ({ ...point, autoId: true }))
+  return { ...draft, points, original: undefined }
+}
 
 /** Points the form draws at first, and adds with each "Show more": a form of fields per point is some 100 elements. */
 export const POINT_PAGE = 25

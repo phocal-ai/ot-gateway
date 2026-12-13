@@ -308,6 +308,8 @@ describe("chaos: client over UDP", () => {
         bindAddress: "127.0.0.1",
         port: holder.address.port,
         broadcastAddress: "127.0.0.255",
+        foreignDevice: false,
+        foreignDeviceTtlSeconds: 300,
         requestTimeoutMs: 500,
         retries: 0,
         covLifetimeSeconds: 300

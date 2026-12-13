@@ -44,7 +44,12 @@ export const LogPage = Schema.Struct({
   maxLines: Schema.Number,
   /** And at most about this many bytes of text. */
   maxBytes: Schema.Number,
-  dropped: Schema.Number
+  dropped: Schema.Number,
+  /**
+   * Names this run of the gateway: another value means it restarted and its ids count from 1 again, also when the
+   * new run has already logged more lines than the id a client follows from. Absent from a gateway before v0.29.
+   */
+  run: Schema.optionalKey(Schema.String)
 })
 export type LogPage = typeof LogPage.Type
 

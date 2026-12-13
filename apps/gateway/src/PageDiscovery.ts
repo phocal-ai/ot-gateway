@@ -257,7 +257,10 @@ export const makePageDiscovery = (deps: {
               Effect.flatMap((driver) => driver.readAll),
               Effect.orElseSucceed(() => [])
             )
-        return { described: { ...named, draft }, values: new Map(readings.map((each) => [each.pointId, each.value])) }
+        return {
+          described: { ...named, draft },
+          values: new Map(readings.flatMap((each) => (each.unusable === undefined ? [[each.pointId, each.value]] : [])))
+        }
       }).pipe(
         Effect.scoped,
         Effect.timeoutOrElse({

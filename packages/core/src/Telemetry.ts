@@ -85,8 +85,11 @@ export const deviceLastSuccess = Metric.gauge("ot_gateway_device_last_success_ti
  * Points a cycle did not get a value for while the device was reachable, by
  * `reason`: `refused` (the device answered without one, e.g. an unknown
  * object or a value that is not a number), `not_read` (it stopped answering
- * or was busy partway through the cycle) or `not_finite` (NaN or Infinity,
- * also after scaling; never published). A device that does not answer at all
+ * or was busy partway through the cycle), `not_finite` (NaN or Infinity,
+ * also after scaling; never published), `not_exact` (a 64-bit integer beyond
+ * ±2^53, which a number cannot hold exactly; never published) or
+ * `not_aggregated` (text on a point in publish mode `aggregate`, which has no
+ * average). A device that does not answer at all
  * is a read failure, not a point failure. Without a `point`
  * attribute, to keep the series count flat; the log says which point.
  */
@@ -163,7 +166,8 @@ export const driverRefusals = Metric.counter("ot_gateway_driver_refusals", {
 /**
  * Connection attempts to a device, by `outcome`: `ok` or `failed`. A rising `ok` count means the link keeps
  * dropping. Devices behind one Modbus gateway share a connection; it is counted under the device whose request
- * opened it.
+ * opened it. `$bacnet` is the BACnet/IP socket every BACnet device shares, and `$bacnet-bbmd` the foreign device
+ * registration with a BBMD: `ok` when one is accepted after none was, `failed` for each attempt that is not.
  */
 export const driverConnects = Metric.counter("ot_gateway_driver_connects", {
   description: "Connection attempts to field devices, by outcome",
@@ -301,6 +305,15 @@ export const commands = Metric.counter("ot_gateway_commands", {
  */
 export const configApplies = Metric.counter("ot_gateway_config_applies", {
   description: "Configs applied without a restart, by outcome",
+  incremental: true
+})
+
+/**
+ * Sign-ins to a status page bound to the network, by `outcome`: `signed-in`, `wrong` (a wrong password) or
+ * `throttled` (refused unread while the sign-in waits after wrong ones). A warning is logged when the waiting starts.
+ */
+export const pageLogins = Metric.counter("ot_gateway_page_logins", {
+  description: "Sign-ins to the status page, by outcome",
   incremental: true
 })
 

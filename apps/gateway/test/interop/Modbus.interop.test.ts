@@ -57,7 +57,7 @@ const deviceConfig = Effect.gen(function* () {
   return device
 })
 
-const valuesOf = (readings: ReadonlyArray<{ readonly pointId: string; readonly value: number | boolean }>) =>
+const valuesOf = (readings: ReadonlyArray<{ readonly pointId: string; readonly value: number | boolean | string }>) =>
   Object.fromEntries(readings.map((reading) => [reading.pointId, reading.value]))
 
 describe.runIf(enabled)("interop: Modbus TCP against pymodbus", () => {

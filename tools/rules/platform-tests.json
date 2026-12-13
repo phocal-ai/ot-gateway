@@ -11,6 +11,7 @@
     "apps/gateway/src/NetworkDoctor.ts": ["apps/gateway/test/Doctor.test.ts"],
     "apps/gateway/src/Networks.ts": ["apps/gateway/test/Networks.test.ts"],
     "apps/gateway/src/PageDiscovery.ts": ["apps/gateway/test/PageDiscovery.test.ts"],
+    "apps/gateway/src/PageModbusScan.ts": ["apps/gateway/test/PageModbusScan.test.ts"],
     "apps/gateway/src/Report.ts": ["apps/gateway/test/Report.test.ts"],
     "apps/gateway/src/Simulate.ts": ["apps/gateway/test/Simulate.test.ts"],
     "apps/gateway/src/SimulateModbus.ts": ["apps/gateway/test/SimulateModbus.test.ts"],

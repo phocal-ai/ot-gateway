@@ -383,6 +383,9 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       config: configArgument,
       address: flagText("BACnet: ask only the device at this ip or ip:port instead of a broadcast"),
       interface: flagText("BACnet: ask only the network of this interface of this machine (eth0.20, en7)"),
+      bbmd: flagText(
+        "BACnet: register with the BBMD at this ip or ip:port as a foreign device, when this machine's subnet has none"
+      ),
       wait: Schema.optionalKey(count("BACnet: listen for answers at least this many seconds (default 3)", 1, 30)),
       range: optionalText(
         "Modbus: the addresses to scan, as 192.168.1.20, 192.168.1.20:1502 or 192.168.1.0/24; default each network of this machine"
@@ -396,11 +399,11 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    argv: ({ save, protocol, config, address, interface: iface, wait, range, port, profile, dryRun }) => {
+    argv: ({ save, protocol, config, address, interface: iface, bbmd, wait, range, port, profile, dryRun }) => {
       // An input of the other protocol would be dropped without a word, and the scan would ask somewhere else.
       const other =
         protocol === "modbus"
-          ? Object.entries({ address, interface: iface, wait })
+          ? Object.entries({ address, interface: iface, bbmd, wait })
           : Object.entries({ range, port, profile })
       const given = other.filter(([, value]) => value !== undefined).map(([key]) => key)
       if (given.length > 0) {
@@ -425,6 +428,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
             flag("save", save),
             flag("address", address),
             flag("interface", iface),
+            flag("bbmd", bbmd),
             flag("wait", wait),
             flag("dry-run", dryRun ?? true)
           ]
@@ -582,13 +586,16 @@ export const mcpTools: ReadonlyArray<McpTool> = [
         })
       ),
       unset: Schema.optionalKey(Schema.Boolean.annotate({ description: "Take the key out instead of setting it" })),
+      with: flagText(
+        "A second key of the same edit, as key=value, for two keys the config only takes together: devices.vav.mac=12 beside devices.vav.network"
+      ),
       config: configArgument,
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({ description: "Only check and return what would change (default true)" })
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    argv: ({ key, value, unset, config, dryRun }) =>
+    argv: ({ key, value, unset, with: also, config, dryRun }) =>
       unset === true
         ? ["config", "unset", key, flag("config", config), flag("dry-run", dryRun ?? true)]
         : [
@@ -597,6 +604,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
             key,
             // Always as JSON, so the text "5000" stays a text and is not read as a number; left out, the command asks for it.
             flag("value", value === undefined ? undefined : JSON.stringify(value)),
+            flag("with", also),
             flag("config", config),
             flag("dry-run", dryRun ?? true)
           ]

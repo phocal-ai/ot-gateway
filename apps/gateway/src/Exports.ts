@@ -53,6 +53,8 @@ export const deviceColumns: ReadonlyArray<string> = [
   "unit_id",
   "device_instance",
   "address",
+  "network",
+  "mac",
   "cov",
   "interval_s",
   "publish",
@@ -70,6 +72,8 @@ const whereColumns = (device: Device): Record<string, string | number> => {
       return {
         device_instance: device.deviceInstance,
         ...(device.address === undefined ? {} : { address: device.address }),
+        ...(device.network === undefined ? {} : { network: device.network }),
+        ...(device.mac === undefined ? {} : { mac: device.mac }),
         cov: device.cov ? "yes" : "no"
       }
     case "simulator":
@@ -122,15 +126,19 @@ const contractColumns = (message: ContractMessage): Record<string, string | numb
 }
 
 /**
- * What a point's value is on the wire: true or false, or a number. Undefined for a BACnet property other than the
+ * What a point's value is on the wire: true or false, a number, or text (a character string object). Undefined for a BACnet property other than the
  * present value, which the device's answer types (a BOOLEAN such as out-of-service is published as true or false).
  */
-export const valueKind = (device: Device, point: Device["points"][number]): "boolean" | "number" | undefined => {
+export const valueKind = (
+  device: Device,
+  point: Device["points"][number]
+): "boolean" | "number" | "text" | undefined => {
   if (device.protocol === "modbus-tcp" && "dataType" in point) {
     return point.dataType === "bool" || point.table === "coil" || point.table === "discrete" ? "boolean" : "number"
   }
   if (device.protocol === "bacnet-ip" && "objectType" in point) {
     if (!isPresentValue(point)) return undefined
+    if (point.objectType === "characterstring-value") return "text"
     return bacnetValueKind(point) === "binary" ? "boolean" : "number"
   }
   return "number"

@@ -275,7 +275,7 @@ const runBacnetSimulator = Effect.fn("runBacnetSimulator")(function* (
   yield* serveSimulatedDevice(socket, simulated)
   yield* Console.log(`BACnet simulator for ${device.id} (device ${device.deviceInstance}) on ${host}:${port}`)
   // The subscriptions it holds, logged when their number changes, so a verification run sees the gateway subscribe
-  // again after the device restarted (.claude/skills/verify-ot-gateway, the device outage).
+  // again after the device restarted (.claude/skills/verify, the device outage).
   let held = 0
   yield* Effect.suspend(() => {
     const line = covSubscriptionsLine(device.id, held, simulated.subscriptions.size)

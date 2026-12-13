@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Two device lines merge into one that leaves to the right: field protocols in, MQTT out. -->
+  <style>
+    .tile { fill: #0a0a0a }
+    .line { stroke: #fafafa }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #fafafa }
+      .line { stroke: #0a0a0a }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="7" />
+  <g class="line" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 10h4.5c3 0 4.5 1.5 4.5 6M7 22h4.5c3 0 4.5-1.5 4.5-6" />
+    <path d="M16 16h9M21.5 12l4 4-4 4" />
+  </g>
+</svg>

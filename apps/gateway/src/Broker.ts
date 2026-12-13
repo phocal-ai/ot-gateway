@@ -14,10 +14,9 @@ import {
   type MqttClientOptions,
   MqttConnectionError,
   type MqttRejected,
-  parseBrokerUrl,
+  brokerSocket,
   readBrokerPassword
 } from "@ot-gateway/mqtt"
-import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import { Deferred, Effect, Option, Random, Result, Schema } from "effect"
 import { plural } from "./Words.ts"
 
@@ -31,7 +30,9 @@ const ROUND_TRIP_TIMEOUT = "5 seconds"
  * (`broker-unreachable`), something did but not in time (`broker-timeout`), the broker turned the login away
  * (`broker-login-refused`) or the connection (`broker-refused`), the round trip's message did not come back
  * (`no-round-trip`), the broker went away during a `watch` (`broker-lost`), or the password variable the config
- * names is not set (`password-unset`), so nothing was sent.
+ * names is not set (`password-unset`) or a file of `mqtt.tls` cannot be used (`tls-file-unusable`), so nothing was
+ * sent. Over TLS, the broker's certificate did not pass (`broker-certificate`), or the broker asked for a client
+ * certificate and did not get one it accepts (`client-certificate`).
  */
 export const BrokerFailureCode = Schema.Literals([
   "broker-unreachable",
@@ -41,6 +42,9 @@ export const BrokerFailureCode = Schema.Literals([
   "no-round-trip",
   "broker-lost",
   "password-unset",
+  "tls-file-unusable",
+  "broker-certificate",
+  "client-certificate",
   "usage"
 ])
 export type BrokerFailureCode = typeof BrokerFailureCode.Type
@@ -66,7 +70,6 @@ export const brokerClient = Effect.fn("brokerClient")(function* (
   /** Connect through this network instead of Node's (a simulation); TLS is then the network's business. */
   network?: Pick<Network, "tcp">
 ) {
-  const address = yield* parseBrokerUrl(settings.url)
   const password = yield* readBrokerPassword(settings).pipe(
     // The message already says where the password goes, for the status page, which shows only the message.
     Effect.catchTag("MqttSettingsError", (error) =>
@@ -79,12 +82,19 @@ export const brokerClient = Effect.fn("brokerClient")(function* (
       )
     )
   )
-  const openTimeout = "10 seconds"
-  const socket = network
-    ? yield* network.tcp({ host: address.host, port: address.port, openTimeout })
-    : address.tls
-      ? yield* NodeSocket.makeTls({ host: address.host, port: address.port, servername: address.host, openTimeout })
-      : yield* NodeSocket.makeNet({ host: address.host, port: address.port, openTimeout })
+  const socket = yield* brokerSocket(settings, { network, openTimeout: "10 seconds" }).pipe(
+    Effect.catchTag("MqttSettingsError", (error) =>
+      Effect.fail(
+        error.setting === "tls"
+          ? new BrokerCommandError({
+              message: error.message,
+              code: "tls-file-unusable",
+              hint: "mqtt.tls names PEM files: caFile the CA certificate, certFile and keyFile the client certificate and its key, next to the config"
+            })
+          : error
+      )
+    )
+  )
   return yield* makeMqttClient(socket, {
     ...options,
     clientId: `ot-gateway-${role}-${yield* randomSuffix}`,
@@ -103,7 +113,26 @@ const passwordSource = (settings: Pick<MqttSettings, "username" | "passwordEnv">
     ? "the config sets no mqtt.passwordEnv, so no password is sent"
     : `the password is read from ${settings.passwordEnv}`
 
-type BrokerLogin = Pick<MqttSettings, "url" | "username" | "passwordEnv">
+type BrokerLogin = Pick<MqttSettings, "url" | "username" | "passwordEnv" | "tls">
+
+/** The broker's certificate did not pass: which of `mqtt.tls` settles it. */
+const brokerCertificateHint = (reason: string, settings: BrokerLogin) => {
+  if (/for another name/.test(reason)) {
+    return "use a name the certificate is for in mqtt.url, or keep the address there and name it in mqtt.tls.serverName"
+  }
+  if (/expired|not valid yet/.test(reason)) {
+    return "check this machine's clock first (date): one that is off makes a valid certificate look expired. Otherwise the broker needs a new certificate"
+  }
+  return settings.tls?.caFile === undefined
+    ? "a broker with a certificate from a private CA needs that CA's certificate here: put the PEM file next to the config and name it in mqtt.tls.caFile"
+    : `${settings.tls.caFile} is not the CA that signed the broker's certificate: mqtt.tls.caFile takes the CA certificate (the root, with any intermediate the broker does not send), in PEM`
+}
+
+/** The broker turned the TLS connection away with an alert about the client's certificate. */
+const clientCertificateHint = (settings: BrokerLogin) =>
+  settings.tls?.certFile === undefined
+    ? "the broker asks for a client certificate: put it and its key next to the config and name them in mqtt.tls.certFile and mqtt.tls.keyFile"
+    : `the broker does not accept ${settings.tls.certFile}: it must be signed by a CA the broker trusts for clients, and not be expired`
 
 /** A connection the broker turned away (CONNACK 0x80 or above), as a code and a hint. */
 export const refusalFailure = (error: MqttRejected, settings: BrokerLogin) =>
@@ -128,10 +157,51 @@ export const connectionFailure = (error: MqttConnectionError, settings: BrokerLo
   if (/^host name .* not found/.test(reason)) {
     return { code: "broker-unreachable" as const, hint: `check the host name in mqtt.url (${settings.url})` }
   }
+  if (reason.startsWith("the server's certificate ")) {
+    return { code: "broker-certificate" as const, hint: brokerCertificateHint(reason, settings) }
+  }
+  // An alert about the handshake's certificates (RFC 8446 §6.2); any other alert is the broker's own business.
+  if (/the server refused the TLS connection: .*(certificate|unknown ca|access denied)/.test(error.message)) {
+    return { code: "client-certificate" as const, hint: clientCertificateHint(settings) }
+  }
+  // Alert 40 says only that the handshake failed. Under TLS 1.2 it is what a broker that requires a client
+  // certificate answers to none (RFC 5246 §7.4.6); it is also what no shared protocol version or cipher gives.
+  if (/the server refused the TLS connection: handshake failure/.test(error.message)) {
+    return settings.tls?.certFile === undefined
+      ? {
+          code: "client-certificate" as const,
+          hint: `${clientCertificateHint(settings)}. A broker that shares no TLS version or cipher with the gateway answers the same`
+        }
+      : {
+          code: "broker-unreachable" as const,
+          hint: "the broker refused the TLS handshake without a reason: it shares no TLS version or cipher with the gateway (TLS 1.2 and 1.3 are offered), or it does not take the client certificate; its log says which"
+        }
+  }
+  if (/the server does not speak TLS on this port/.test(reason)) {
+    return {
+      code: "broker-unreachable" as const,
+      hint: `mqtt.url (${settings.url}) asks for TLS and the broker answers without it there: its TLS port is usually 8883, or use mqtt:// for a broker without TLS`
+    }
+  }
   if (/^(no answer|no CONNACK|timed out)/.test(reason)) {
     return {
       code: "broker-timeout" as const,
       hint: "something is in the way or answers other than MQTT: a firewall, the wrong port, or TLS on one side only (mqtts:// for TLS, usually port 8883)"
+    }
+  }
+  // Neither side said why: a port without TLS resets a handshake it cannot read, and a broker that checks client
+  // certificates after the handshake closes on one it does not accept.
+  if (
+    /^connection closed|ECONNRESET|ended the connection during the TLS handshake/.test(error.message) &&
+    URL.parse(settings.url)?.protocol === "mqtts:"
+  ) {
+    return {
+      code: "broker-unreachable" as const,
+      hint: `the broker ended the connection during the TLS handshake or right after it. Its port may be one without TLS (mqtt://, or its TLS port, usually 8883); or it asks for client certificates and ${
+        settings.tls?.certFile === undefined
+          ? "got none (mqtt.tls.certFile, mqtt.tls.keyFile)"
+          : `does not accept ${settings.tls.certFile}`
+      }`
     }
   }
   return {
@@ -321,7 +391,10 @@ export const publishOnce = Effect.fn("publishOnce")(function* (
 /** A point read once, as `read --publish` sends it: the topic and the value with its unit. */
 export interface ReadingToSend {
   readonly topic: string
-  readonly value: number | boolean
+  readonly value: number | boolean | string
+  /** A multi-state point's state by name, and what the device says is off about the value, as the gateway sends them. */
+  readonly text?: string
+  readonly quality?: ReadonlyArray<string>
   readonly unit?: string
 }
 
@@ -343,7 +416,13 @@ export const publishReadings = Effect.fn("publishReadings")(function* (
       client
         .publish(
           reading.topic,
-          JSON.stringify({ value: reading.value, ...(reading.unit === undefined ? {} : { unit: reading.unit }), ts }),
+          JSON.stringify({
+            value: reading.value,
+            ...(reading.text === undefined ? {} : { text: reading.text }),
+            ...(reading.quality === undefined ? {} : { quality: reading.quality }),
+            ...(reading.unit === undefined ? {} : { unit: reading.unit }),
+            ts
+          }),
           { qos: 1, retain: false }
         )
         .pipe(

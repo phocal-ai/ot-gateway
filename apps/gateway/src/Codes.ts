@@ -167,6 +167,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway config set mqtt.passwordEnv MQTT_PASSWORD"
   },
   {
+    code: "page-password-too-short",
+    area: "gateway",
+    reportedBy: ["secret set"],
+    meaning: "The status page's password must be eight characters or more. Nothing was written.",
+    fix: "Choose a longer one: a few words are easier to type on a phone than a short jumble.",
+    next: "ot-gateway secret set page-password"
+  },
+  {
     code: "secret-empty",
     area: "broker",
     reportedBy: ["secret set"],
@@ -199,6 +207,32 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: brokerCommands,
     meaning: "Something at mqtt.url took the connection but did not answer as an MQTT broker in time.",
     fix: "A firewall, the wrong port, or TLS on one side only: mqtts:// for TLS, usually port 8883.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "tls-file-unusable",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning:
+      "A file mqtt.tls names is missing, may not be read, is not PEM, or the key is encrypted or not the certificate's, so nothing was sent to the broker.",
+    fix: "Put the CA certificate (caFile) and the client certificate with its key (certFile, keyFile) next to the config as PEM files the gateway's user may read; a relative path starts at the config's folder.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "broker-certificate",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning:
+      "The broker's certificate did not pass: no trusted CA signed it, it is for another name than mqtt.url has, or it has expired.",
+    fix: "For a private CA, name its certificate in mqtt.tls.caFile; for another name, use it in mqtt.url or mqtt.tls.serverName; for an expired one, check this machine's clock, then the broker's certificate.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "client-certificate",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning: "The broker asks for a client certificate (mutual TLS) and got none, or does not accept the one it got.",
+    fix: "Name the gateway's certificate and its key in mqtt.tls.certFile and mqtt.tls.keyFile; the broker must trust the CA that signed it, and it must not be expired.",
     next: "ot-gateway broker"
   },
   {
@@ -253,6 +287,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "No gateway answered at the status page's address: it is not running, or its page listens on another address or port.",
     fix: "Start it (ot-gateway up in its folder, which runs Docker Compose, or ot-gateway run), name its config, or pass --url for a page elsewhere.",
     next: "ot-gateway up"
+  },
+  {
+    code: "page-login-required",
+    area: "gateway",
+    reportedBy: gatewayCommands,
+    meaning:
+      "The status page listens on the network and answers another machine only after a sign-in: this command ran elsewhere than on the gateway, without the page's password.",
+    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command (in its folder's ot-gateway.env, or the environment), or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
+    next: "ot-gateway secret list"
   },
   {
     code: "gateway-unreadable",
@@ -751,6 +794,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "Another program on this machine holds the BACnet/IP port (UDP 47808 unless bacnet.port says otherwise). When doctor finds a read or discover at work there, or this config's gateway, it is a warning.",
     fix: "Another ot-gateway command gives the port back when it finishes: run doctor again then. Otherwise stop the program (a second gateway, the demo or a BACnet tool), or set bacnet.port to a free port; devices that answer a broadcast on 47808 then need a fixed address. doctor network sends no Who-Is while the port is held: ask a running gateway with status.",
     next: "ss -ulpn"
+  },
+  {
+    code: "bbmd-refused",
+    area: "device",
+    reportedBy: ["doctor", "discover", "logs"],
+    meaning:
+      "The gateway asked the BBMD at bacnet.bbmdAddress (or discover --bbmd) to register it as a foreign device, and the BBMD answered no. Its broadcasts then reach no other subnet, so devices without an address are not found.",
+    fix: "Allow foreign devices in the BBMD's settings; its foreign device table may also be full. Or do without the registration: give each device its address, which needs no broadcast.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "bbmd-no-answer",
+    area: "device",
+    reportedBy: ["doctor", "discover", "logs"],
+    meaning:
+      "The gateway registers as a foreign device (bacnet.foreignDevice, or discover --bbmd), and nothing answered at the BBMD's address. Devices without an address on other subnets are not found until it does; the gateway keeps trying.",
+    fix: "Check that bacnet.bbmdAddress is a BBMD and not just a device, its port (47808 unless it says), that this machine has a route to it, and that no firewall drops UDP to it or its answer.",
+    next: "ot-gateway doctor"
   },
   {
     code: "bacnet-port-unavailable",

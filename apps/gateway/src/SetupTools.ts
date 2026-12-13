@@ -14,6 +14,8 @@ import {
   type ConfigIssue,
   type DiscoveredDevices,
   type DiscoveredObjects,
+  type ScannedModbus,
+  type WriteTest,
   type DiscoveryFailed,
   type ImportApplied,
   type ImportCheck,
@@ -42,15 +44,19 @@ import {
 } from "@ot-gateway/core"
 import { endpointOf, endpointText, makeModbusClient, makeModbusDriverFromClient } from "@ot-gateway/modbus"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { Duration, Effect, type FileSystem, Option, type Path, Result, Schema, Semaphore } from "effect"
+import { ConfigProvider, Duration, Effect, type FileSystem, Option, type Path, Result, Schema, Semaphore } from "effect"
 import { dirname } from "node:path"
 import { checkBroker } from "./Broker.ts"
-import { type ConfigEditor, pageIssues } from "./ConfigEditor.ts"
+import { type ConfigEditor, pageIssues, passwordIssue } from "./ConfigEditor.ts"
+import { resolveTlsPaths } from "./LoadConfig.ts"
 import { checkConfigText } from "./ConfigStore.ts"
 import { pointsListFromText } from "./Import.ts"
 import { checkPointsListByDevice, type PointsListDevice, profileNames } from "./PointsList.ts"
 import { makePageDiscovery } from "./PageDiscovery.ts"
-import { type Profile, resolveProfile } from "./Profile.ts"
+import { makePageModbusScan } from "./PageModbusScan.ts"
+import { makePageWrite } from "./PageWrite.ts"
+import type { CommandRouting } from "./Commands.ts"
+import { libraryProfiles, type Profile, resolveProfile } from "./Profile.ts"
 
 /** How long a device test may take in all: connecting, finding a BACnet device, reading every point asked for. */
 const READ_TEST_TIMEOUT = Duration.seconds(12)
@@ -63,7 +69,8 @@ const MODBUS_CONNECT_TIMEOUT = Duration.seconds(3)
 const MODBUS_REQUEST_TIMEOUT = Duration.seconds(2)
 
 export interface SetupTools {
-  readonly testBroker: (text: string) => Effect.Effect<BrokerTest, TestBusy | TestInvalid>
+  /** `password`: typed into the form and not saved; the test logs in with it instead of the variable's value. */
+  readonly testBroker: (text: string, password?: string) => Effect.Effect<BrokerTest, TestBusy | TestInvalid>
   readonly testRead: (
     text: string,
     device: number,
@@ -90,6 +97,13 @@ export interface SetupTools {
     instance: number,
     address: string
   ) => Effect.Effect<DiscoveredObjects, TestBusy | TestInvalid | DiscoveryFailed>
+  /** The Modbus units that answer on a range, each drafted as a device to add (PageModbusScan.ts). */
+  readonly discoverModbus: (
+    range: string | undefined,
+    unitIds: string | undefined
+  ) => Effect.Effect<ScannedModbus, TestBusy | TestInvalid | DiscoveryFailed>
+  /** One value to one writable point, through the command guard (PageWrite.ts). */
+  readonly testWrite: (device: string, point: string, value: number | boolean) => Effect.Effect<WriteTest, TestBusy>
 }
 type ConfigUnreadableOf = Effect.Error<ConfigEditor["file"]>
 
@@ -138,6 +152,9 @@ const failureOf = (error: DriverError): ReadFailure => ({ reason: error.reason, 
 
 /** A reading as the gateway would publish it: scaled, with the device's own value next to it when that differs. */
 const pointResult = (point: Device["points"][number], reading: Reading): PointTest => {
+  if (reading.unusable !== undefined) {
+    return { id: point.id, name: point.name, error: { reason: "invalid-response", message: reading.unusable } }
+  }
   const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
   if (typeof value === "number" && !Number.isFinite(value)) {
     return {
@@ -150,7 +167,10 @@ const pointResult = (point: Device["points"][number], reading: Reading): PointTe
     id: point.id,
     name: point.name,
     value,
-    ...(value === reading.value ? {} : { raw: reading.value }),
+    ...(reading.text === undefined || typeof value === "string" ? {} : { text: reading.text }),
+    ...(reading.quality === undefined || reading.quality.length === 0 ? {} : { quality: reading.quality }),
+    // Only a number is scaled, so only a number has a raw value beside it.
+    ...(value === reading.value || typeof reading.value === "string" ? {} : { raw: reading.value }),
     ...(point.unit === undefined ? {} : { unit: point.unit })
   }
 }
@@ -261,13 +281,17 @@ const testBacnet = Effect.fnUntraced(function* (
   return { read, onOwnPort }
 }, Effect.scoped)
 
+/** ` (network 2001, mac 12)` for a device behind a BACnet router, whose address is the router's. */
+const routedText = (device: { readonly network?: number | undefined; readonly mac?: string | undefined }) =>
+  device.network === undefined ? "" : ` (network ${device.network}, mac ${device.mac ?? "?"})`
+
 /** Where a device is asked, in the page's words. */
 export const targetOf = (device: Device) => {
   switch (device.protocol) {
     case "modbus-tcp":
       return `${endpointText(device)}, unit ${device.unitId}`
     case "bacnet-ip":
-      return `device ${device.deviceInstance}${device.address === undefined ? " (found by broadcast)" : ` at ${device.address}`}`
+      return `device ${device.deviceInstance}${device.address === undefined ? " (found by broadcast)" : ` at ${device.address}${routedText(device)}`}`
     case "simulator":
       return "simulated"
   }
@@ -357,26 +381,42 @@ const empty = (format: ImportCheck["format"], notes: ReadonlyArray<string>, erro
 const listedAddress = (device: PointsListDevice) =>
   device.protocol === "modbus-tcp"
     ? `${device.host}${device.port === undefined ? "" : `:${device.port}`}, unit ${device.unitId ?? 1}`
-    : `device ${device.deviceInstance}${device.address === undefined ? "" : ` at ${device.address}`}`
+    : `device ${device.deviceInstance}${device.address === undefined ? "" : ` at ${device.address}${routedText(device)}`}`
 
 export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
   readonly editor: ConfigEditor
   /** The config file, for the profiles a points list names. */
   readonly configPath: string
   readonly running: () => GatewayConfig
+  /** The running config's command routing, for the test write; none while no point takes commands. */
+  readonly routing?: () => Pick<CommandRouting, "submit"> | undefined
   readonly network?: Network
 }) {
   const gate = yield* makeTestGate()
   // Profiles are read from the gateway's library on disk.
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
 
-  const testBroker = Effect.fn("Setup.testBroker")(function* (text: string) {
-    const config = yield* candidateBroker(text)
-    const refused = pageIssues(config, deps.running())
+  const testBroker = Effect.fn("Setup.testBroker")(function* (text: string, password?: string) {
+    const candidate = yield* candidateBroker(text)
+    // The certificate files are found from the config's folder, as when the gateway starts.
+    const config = { ...candidate, mqtt: resolveTlsPaths(candidate.mqtt, dirname(deps.configPath)) }
+    const typed = password === undefined ? undefined : passwordIssue(password)
+    const refused = [
+      ...pageIssues(config, deps.running(), password !== undefined),
+      ...(typed === undefined ? [] : [typed])
+    ]
     if (refused.length > 0) return yield* new TestInvalid({ message: "Fix the fields marked first.", issues: refused })
+    const variable = config.mqtt.passwordEnv
+    // The typed password, for this test only: read where the variable's value would be, kept nowhere.
+    const provider = yield* ConfigProvider.ConfigProvider
+    const withTyped =
+      password === undefined || variable === undefined
+        ? provider
+        : ConfigProvider.orElse(ConfigProvider.fromEnvRecord({ [variable]: password }), provider)
     return yield* gate(
       `the broker at ${config.mqtt.url}`,
       checkBroker(config, deps.network).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, withTyped),
         Effect.map((report): BrokerTest => ({
           ok: report.ok,
           broker: report.broker,
@@ -648,8 +688,39 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
     network: deps.network
   })
 
-  return { testBroker, testRead, importCheck, importApply, discoverDevices, discoverObjects } satisfies SetupTools
+  const { discoverModbus } = makePageModbusScan({
+    gate,
+    running: deps.running,
+    network: deps.network,
+    // A library that does not read recognizes nothing: the scan still lists what answers.
+    profiles: libraryProfiles().pipe(
+      Effect.provideContext(files),
+      Effect.catchTags({
+        PlatformError: (error) => noProfiles(error.message),
+        ProfileError: (error) => noProfiles(error.message)
+      })
+    )
+  })
+
+  const { testWrite } = makePageWrite({ gate, running: deps.running, routing: deps.routing ?? (() => undefined) })
+
+  return {
+    testWrite,
+    testBroker,
+    testRead,
+    importCheck,
+    importApply,
+    discoverDevices,
+    discoverObjects,
+    discoverModbus
+  } satisfies SetupTools
 })
+
+const noProfiles = (error: string) =>
+  Effect.logWarning("the profile library could not be read for a Modbus scan").pipe(
+    Effect.annotateLogs({ error }),
+    Effect.map((): ReadonlyArray<Profile> => [])
+  )
 
 const brokerFailed = (config: GatewayConfig, error: string): BrokerTest => ({
   ok: false,

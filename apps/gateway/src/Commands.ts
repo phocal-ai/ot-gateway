@@ -7,14 +7,17 @@
  * the guard refuses a command that waited too long instead of applying it
  * late (`maxAge` in `makeCommandGuard`).
  *
+ * The status page's test write (`submit`, PageWrite.ts) takes the same way: into the inbox, through its device's
+ * queue and the guard, with the outcome handed back to the request that waits for it.
+ *
  * Every queue drops what does not fit. A dropped command is counted in
  * `ot_gateway_commands{outcome="dropped"}` and logged when dropping starts and
  * when it stops, not once per message: a flood must not flood the logs too.
  */
-import { commands, type InboundCommand, monotonicMillis } from "@ot-gateway/core"
+import { type CommandOutcome, commands, type InboundCommand, monotonicMillis } from "@ot-gateway/core"
 import type { GatewayConfig, Publisher } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
-import { Effect, Metric, Queue } from "effect"
+import { Deferred, Effect, Metric, Queue } from "effect"
 
 /** Commands received and not yet dispatched. */
 const INBOX = 64
@@ -43,32 +46,56 @@ const makeDropTracker = (queue: string) => {
     })
 }
 
+/**
+ * What became of a command from this process: the guard's outcome; `dropped`, too many commands were waiting;
+ * or `stopped`, the routing ended (the gateway applies another config, or stops) before the guard had an outcome.
+ * `taken` then says whether a worker had it already, so whether a device may have seen it.
+ */
+export type Submitted =
+  | { readonly _tag: "outcome"; readonly outcome: CommandOutcome }
+  | { readonly _tag: "dropped" }
+  | { readonly _tag: "stopped"; readonly taken: boolean }
+
+/** A command on its way to the guard, and who waits for what became of it (a test write from the status page). */
+interface Queued {
+  readonly command: InboundCommand
+  readonly reply?: Deferred.Deferred<Submitted>
+}
+
 export interface CommandRouting {
   /** For the MQTT client: called on its read loop, never blocks. */
   readonly onMessage: (message: InboundMessage) => Effect.Effect<void>
+  /**
+   * A command from this process (the status page's test write), queued like one from MQTT. It always gets an
+   * answer: also when it is dropped, and when the routing is not running or stops while it waits.
+   */
+  readonly submit: (command: InboundCommand) => Effect.Effect<Submitted>
   /** The dispatcher and the per-device workers; runs until interrupted. */
   readonly run: Effect.Effect<void, never, Publisher>
 }
 
 export const makeCommandRouting = Effect.fnUntraced(function* (
   config: GatewayConfig,
-  handle: (command: InboundCommand) => Effect.Effect<void, never, Publisher>
+  handle: (
+    command: InboundCommand,
+    decided?: (outcome: CommandOutcome) => Effect.Effect<void>
+  ) => Effect.Effect<void, never, Publisher>
 ) {
-  const inbox = yield* Queue.dropping<InboundCommand>(INBOX)
+  const inbox = yield* Queue.dropping<Queued>(INBOX)
   const inboxDrops = makeDropTracker("inbox")
   // A queue per device with something to write; everything else is refused at once, so one queue serves it.
   const writable = config.devices.filter((device) => device.points.some((point) => point.writable))
   const queues = new Map<
     string,
-    { readonly queue: Queue.Queue<InboundCommand>; readonly drops: ReturnType<typeof makeDropTracker> }
+    { readonly queue: Queue.Queue<Queued>; readonly drops: ReturnType<typeof makeDropTracker> }
   >()
   for (const device of writable) {
     queues.set(device.id, {
-      queue: yield* Queue.dropping<InboundCommand>(PER_DEVICE),
+      queue: yield* Queue.dropping<Queued>(PER_DEVICE),
       drops: makeDropTracker(device.id)
     })
   }
-  const other = { queue: yield* Queue.dropping<InboundCommand>(PER_DEVICE), drops: makeDropTracker("other") }
+  const other = { queue: yield* Queue.dropping<Queued>(PER_DEVICE), drops: makeDropTracker("other") }
   const prefix = `${config.site}/${config.building}/`
 
   const onMessage = (message: InboundMessage) =>
@@ -81,20 +108,73 @@ export const makeCommandRouting = Effect.fnUntraced(function* (
         ...(message.messageExpirySeconds === undefined ? {} : { expirySeconds: message.messageExpirySeconds }),
         ...(message.correlationData === undefined ? {} : { correlationData: message.correlationData })
       }
-      yield* inboxDrops(yield* Queue.offer(inbox, command))
+      yield* inboxDrops(yield* Queue.offer(inbox, { command }))
+    })
+
+  // Who waits for an answer, and whether a worker has taken their command: told when the routing stops.
+  const waiting = new Map<Deferred.Deferred<Submitted>, { taken: boolean }>()
+  let runs = false
+  const answer = (reply: Deferred.Deferred<Submitted>, submitted: Submitted) =>
+    Effect.suspend(() => {
+      waiting.delete(reply)
+      return Deferred.succeed(reply, submitted)
+    })
+
+  /** Whoever waits for a command that was dropped learns it at once. */
+  const offer = (queue: Queue.Queue<Queued>, drops: (accepted: boolean) => Effect.Effect<void>, queued: Queued) =>
+    Effect.gen(function* () {
+      const accepted = yield* Queue.offer(queue, queued)
+      yield* drops(accepted)
+      if (!accepted && queued.reply !== undefined) yield* answer(queued.reply, { _tag: "dropped" })
+    })
+
+  const submit = (command: InboundCommand) =>
+    Effect.gen(function* () {
+      // Nobody reads the queues of a routing that is not running: its config was replaced, or has not started.
+      if (!runs) return { _tag: "stopped", taken: false } satisfies Submitted
+      const reply = yield* Deferred.make<Submitted>()
+      waiting.set(reply, { taken: false })
+      yield* offer(inbox, inboxDrops, { command, reply })
+      return yield* Deferred.await(reply)
     })
 
   const dispatch = Effect.gen(function* () {
-    const command = yield* Queue.take(inbox)
+    const queued = yield* Queue.take(inbox)
+    const { command } = queued
     const deviceId = command.topic.startsWith(prefix) ? command.topic.slice(prefix.length).split("/", 1)[0] : undefined
     const target = (deviceId === undefined ? undefined : queues.get(deviceId)) ?? other
-    yield* target.drops(yield* Queue.offer(target.queue, command))
+    yield* offer(target.queue, target.drops, queued)
   })
-  const worker = (queue: Queue.Queue<InboundCommand>) => Effect.forever(Effect.flatMap(Queue.take(queue), handle))
+  const worker = (queue: Queue.Queue<Queued>) =>
+    Effect.forever(
+      Effect.gen(function* () {
+        const { command, reply } = yield* Queue.take(queue)
+        if (reply === undefined) return yield* handle(command)
+        const state = waiting.get(reply)
+        if (state !== undefined) state.taken = true
+        // Answered as soon as the guard has decided, before the result goes to the broker.
+        yield* handle(command, (outcome) => answer(reply, { _tag: "outcome", outcome }))
+      })
+    )
 
-  const run = Effect.all(
-    [Effect.forever(dispatch), worker(other.queue), ...[...queues.values()].map(({ queue }) => worker(queue))],
-    { concurrency: "unbounded", discard: true }
+  const run = Effect.suspend(() => {
+    runs = true
+    return Effect.all(
+      [Effect.forever(dispatch), worker(other.queue), ...[...queues.values()].map(({ queue }) => worker(queue))],
+      { concurrency: "unbounded", discard: true }
+    )
+  }).pipe(
+    // Stopped for another config, or by a defect: whoever still waits learns it now, not at their own deadline.
+    Effect.ensuring(
+      Effect.suspend(() => {
+        runs = false
+        const left = [...waiting]
+        waiting.clear()
+        return Effect.forEach(left, ([reply, { taken }]) => Deferred.succeed(reply, { _tag: "stopped", taken }), {
+          discard: true
+        })
+      })
+    )
   )
-  return { onMessage, run } satisfies CommandRouting
+  return { onMessage, submit, run } satisfies CommandRouting
 })

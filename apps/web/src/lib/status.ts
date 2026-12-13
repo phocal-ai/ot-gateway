@@ -8,6 +8,7 @@ import {
   type EventLog,
   type GatewayStatus,
   isDeviceLate,
+  type LogPage,
   type Messages,
   OtGatewayApi,
   type PointCatalog,
@@ -147,6 +148,17 @@ export const fetchEvents = (after: number | undefined): Effect.Effect<EventLog, 
     withinThreeSeconds
   )
 
+/**
+ * The gateway's log lines (`/api/logs`): all it keeps, or only those after the line id `after`, which is what the
+ * Logs tab asks for each time, so it is usually an empty list.
+ */
+export const fetchLogs = (after: number | undefined): Effect.Effect<LogPage, StatusUnavailable> =>
+  gateway.pipe(
+    Effect.flatMap((client) => client.logs.logs({ query: after === undefined ? {} : { after } })),
+    Effect.provide(FetchHttpClient.layer),
+    withinThreeSeconds
+  )
+
 /** The running config without its points, for the Settings tab; it changes only when the gateway restarts. */
 export const fetchConfig: Effect.Effect<ConfigView, StatusUnavailable> = gateway.pipe(
   Effect.flatMap((client) => client.status.config()),
@@ -164,13 +176,18 @@ export const protocolName: Readonly<Record<string, string>> = {
 /** QUDT unit names as people write them: shared with `ot-gateway history`. */
 export { unitLabel, unitSymbols } from "@ot-gateway/api"
 
+/** The characters of a text value a list shows; the rest is cut with an ellipsis. */
+const MAX_TEXT = 40
+
 /**
  * A point's value for people: whole numbers and values from 1000 grouped with up to three decimals (1,500; 1,234.5),
- * smaller fractions with exactly two (1.50), always in `formatNumber`'s `en-US` convention.
+ * smaller fractions with exactly two (1.50), always in `formatNumber`'s `en-US` convention. Text stays text.
  */
-export const formatValue = (value: number | boolean | undefined) => {
+export const formatValue = (value: number | boolean | string | undefined) => {
   if (value === undefined) return "–"
   if (typeof value === "boolean") return value ? "on" : "off"
+  // Text as the device sent it (a BACnet character string), cut where a table cell would no longer hold it.
+  if (typeof value === "string") return value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT - 1)}…` : value
   return Math.abs(value) >= 1000 || Number.isInteger(value) ? formatNumber(value) : formatNumber(value, 2)
 }
 

@@ -18,6 +18,7 @@ import { fetchConfigFile, fetchEditStatus } from "@/lib/editor-api"
 import { firstRunView, firstValuePoints, rememberGuide } from "@/lib/first-run"
 import { pointKey } from "@/lib/points"
 import { type Outcome, testBroker } from "@/lib/setup-api"
+import { BrokerChecklist, useBrokerContext } from "@/components/broker-checklist"
 import { formatValue, settle, unitLabel } from "@/lib/status"
 
 const Command = ({ children }: { readonly children: string }) => (
@@ -78,6 +79,7 @@ const useEdit = () => {
 /** The broker step: connected, or a test with the settings in the file and a link to change them. */
 const BrokerStep = ({ status, edit }: { readonly status: GatewayStatus; readonly edit: EditStatus | undefined }) => {
   const [test, setTest] = useState<"running" | Outcome<BrokerTest> | undefined>(undefined)
+  const { context } = useBrokerContext(status.broker.url)
   if (status.broker.connected)
     return <p className="text-sm text-muted-foreground break-words">Connected to {status.broker.url}.</p>
   const run = () => {
@@ -112,6 +114,10 @@ const BrokerStep = ({ status, edit }: { readonly status: GatewayStatus; readonly
         <p className="break-words text-destructive" role="status">
           {test.message}
         </p>
+      )}
+      {/* What the last attempt (the test's, or else the gateway's own) means and what to check. */}
+      {test === "running" || (test?._tag === "ok" && test.value.ok) ? null : (
+        <BrokerChecklist context={context} error={test?._tag === "ok" ? test.value.error : status.broker.lastError} />
       )}
     </div>
   )
@@ -223,6 +229,9 @@ export const FirstRun = ({ status, onClose }: { readonly status: GatewayStatus; 
               <div className="flex flex-wrap gap-2">
                 <Link className={action} href="/settings/?add=modbus-tcp">
                   Add Modbus device
+                </Link>
+                <Link className={action} href="/settings/?find=modbus">
+                  Find Modbus devices
                 </Link>
                 <Link className={action} href="/settings/?find=1">
                   Find BACnet devices

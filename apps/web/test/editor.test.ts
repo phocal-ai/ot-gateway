@@ -3,7 +3,21 @@
  * touching anything else, issues put under their field, and the headers every write carries.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { isChanged, issuesByField, savedMessage, valuesFrom, withValues } from "../src/lib/editor.ts"
+import {
+  isChanged,
+  isOff,
+  issuesByField,
+  passwordProblem,
+  passwordTravelsInClear,
+  savedMessage,
+  splitPasswordIssues,
+  undoneMessage,
+  valuesFrom,
+  withoutBlock,
+  withoutPasswordVariable,
+  withPasswordVariable,
+  withValues
+} from "../src/lib/editor.ts"
 import { writeHeaders } from "../src/lib/editor-api.ts"
 
 const file = `${JSON.stringify(
@@ -81,6 +95,8 @@ const bacnet = (values: Record<string, string>) => ({
   port: "",
   broadcastAddress: "",
   bbmdAddress: "",
+  foreignDevice: "",
+  foreignDeviceTtlSeconds: "",
   bindAddress: "",
   requestTimeoutMs: "",
   retries: "",
@@ -101,6 +117,33 @@ describe("the BACnet/IP card", () => {
     expect(valuesFrom(withBlock, "bacnet")).toEqual(bacnet({ retries: "3" }))
     expect(JSON.parse(withValues(withBlock, "bacnet", bacnet({})) ?? "")).not.toHaveProperty("bacnet")
     expect(isChanged(withBlock, "bacnet", bacnet({ retries: "3" }))).toBe(false)
+  })
+
+  it("turns the foreign device registration on as true, and off by taking the key out", () => {
+    const on = withValues(file, "bacnet", bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" })) ?? ""
+    expect(JSON.parse(on).bacnet).toEqual({ bbmdAddress: "10.20.0.5", foreignDevice: true })
+    expect(valuesFrom(on, "bacnet")).toEqual(bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" }))
+    expect(isChanged(on, "bacnet", bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" }))).toBe(false)
+    const off = withValues(on, "bacnet", bacnet({ bbmdAddress: "10.20.0.5" })) ?? ""
+    expect(JSON.parse(off).bacnet).toEqual({ bbmdAddress: "10.20.0.5" })
+    // Written as false in the file by hand: off in the form.
+    const byHand = withValues(file, "bacnet", bacnet({ retries: "3" }))?.replace(
+      '"retries": 3',
+      '"foreignDevice": false'
+    )
+    expect(valuesFrom(byHand ?? "", "bacnet")?.["foreignDevice"]).toBe("")
+  })
+
+  it("leaves a foreign device value that is no boolean in the file, so the check names it", () => {
+    const wrong = withValues(file, "bacnet", bacnet({ retries: "3" }))?.replace(
+      '"retries": 3',
+      '"foreignDevice": "true"'
+    )
+    const saved = withValues(wrong ?? "", "bacnet", bacnet({ bbmdAddress: "10.20.0.5" })) ?? ""
+    expect(JSON.parse(saved).bacnet).toEqual({ foreignDevice: "true", bbmdAddress: "10.20.0.5" })
+    // Turning the switch on writes the boolean over it.
+    const on = withValues(wrong ?? "", "bacnet", bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" })) ?? ""
+    expect(JSON.parse(on).bacnet).toEqual({ foreignDevice: true, bbmdAddress: "10.20.0.5" })
   })
 
   it("puts the check's issues under the BACnet field", () => {
@@ -138,6 +181,112 @@ describe("writes", () => {
     )
     expect(savedMessage({ summary: "nothing to apply", changes: [], restartNeeded: [] })).toBe(
       "Saved. Nothing changed, so nothing had to be applied."
+    )
+  })
+})
+
+describe("the broker password", () => {
+  it("names the usual variable when the file names none, and keeps the file's own", () => {
+    expect(withPasswordVariable(file)).toBe(file)
+    const without = `${JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h" }, devices: [] }, null, 2)}\n`
+    const named = withPasswordVariable(without)
+    expect(JSON.parse(named ?? "{}")).toEqual({
+      site: "s",
+      building: "b",
+      mqtt: { url: "mqtt://h", passwordEnv: "MQTT_PASSWORD" },
+      devices: []
+    })
+    expect(withPasswordVariable("{ broken")).toBeUndefined()
+  })
+
+  it("drops the variable with a login that is removed, and nothing else", () => {
+    const without = withoutPasswordVariable(file)
+    expect(JSON.parse(without ?? "{}").mqtt).toEqual({ url: "mqtt://localhost:1883", clientId: "gw" })
+    expect(withoutPasswordVariable(without ?? "")).toBe(without)
+  })
+
+  it("refuses what the env file cannot hold before it is sent", () => {
+    expect(passwordProblem('pa$$ word "x"')).toBeUndefined()
+    expect(passwordProblem("it's")).toMatch(/single quote/)
+    expect(passwordProblem("two\nlines")).toMatch(/line break/)
+    expect(passwordProblem("x".repeat(1025))).toMatch(/Longer than 1024/)
+  })
+
+  it("puts the gateway's issues about the password under its field, the rest where they were", () => {
+    const split = splitPasswordIssues([
+      { path: ["mqtt", "password"], message: "the password is empty" },
+      { path: ["mqtt", "url"], message: "not a URL" }
+    ])
+    expect(split.password).toEqual(["the password is empty"])
+    expect(split.rest).toEqual([{ path: ["mqtt", "url"], message: "not a URL" }])
+  })
+
+  it("warns only when the page is open over the network without TLS", () => {
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "192.168.1.20" })).toBe(true)
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "gateway.local" })).toBe(true)
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "localhost" })).toBe(false)
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "127.0.0.1" })).toBe(false)
+    expect(passwordTravelsInClear({ protocol: "https:", hostname: "192.168.1.20" })).toBe(false)
+  })
+})
+
+describe("the buffer and history blocks", () => {
+  const off = `${JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h:1883" }, devices: [] }, null, 2)}\n`
+  const on = withValues(off, "buffer", valuesFrom(off, "buffer") ?? {}) ?? ""
+
+  it("a block the file leaves out is off, and its form starts with the file init gives it", () => {
+    expect(isOff(off, "buffer")).toBe(true)
+    expect(isOff(off, "mqtt")).toBe(false)
+    expect(valuesFrom(off, "buffer")).toEqual({ path: "./ot-gateway-buffer.sqlite", maxRows: "" })
+    expect(valuesFrom(off, "history")).toEqual({ path: "./ot-gateway-history.sqlite", retentionDays: "" })
+  })
+
+  it("saving the form as it opens turns the block on, with the defaults left to the gateway", () => {
+    expect(isChanged(off, "buffer", valuesFrom(off, "buffer") ?? {})).toBe(true)
+    expect(JSON.parse(on)).toMatchObject({ buffer: { path: "./ot-gateway-buffer.sqlite" } })
+    expect(JSON.parse(on).buffer).not.toHaveProperty("maxRows")
+    expect(isOff(on, "buffer")).toBe(false)
+    expect(isChanged(on, "buffer", valuesFrom(on, "buffer") ?? {})).toBe(false)
+  })
+
+  it("writes a number as a number and keeps the rest of the file", () => {
+    const text = withValues(on, "buffer", { path: "/var/lib/ot-gateway/buffer.sqlite", maxRows: "50000" }) ?? ""
+    expect(JSON.parse(text)).toEqual({
+      ...JSON.parse(off),
+      buffer: { path: "/var/lib/ot-gateway/buffer.sqlite", maxRows: 50000 }
+    })
+    const history = withValues(text, "history", { path: "./h.sqlite", retentionDays: "14" }) ?? ""
+    expect(JSON.parse(history).history).toEqual({ path: "./h.sqlite", retentionDays: 14 })
+    expect(JSON.parse(history).buffer).toEqual(JSON.parse(text).buffer)
+  })
+
+  it("turning a block off takes only that block out", () => {
+    expect(withoutBlock(on, "buffer")).toBe(off)
+    expect(withoutBlock("not json", "buffer")).toBeUndefined()
+  })
+
+  it("puts the gateway's issues under the block's fields", () => {
+    const { byField, elsewhere } = issuesByField(
+      [
+        { path: ["history", "retentionDays"], message: "Expected a value between 1 and 30, got 99" },
+        { path: ["devices", 0, "id"], message: "bad id" }
+      ],
+      "history"
+    )
+    expect(byField).toEqual({ retentionDays: ["Expected a value between 1 and 30, got 99"] })
+    expect(elsewhere).toEqual(["devices.0.id: bad id"])
+  })
+})
+
+describe("undoneMessage", () => {
+  it("says what going back changed, and that a second undo brings it back", () => {
+    expect(
+      undoneMessage({ summary: "device meter removed", changes: ["device meter removed"], restartNeeded: [] }, "13:27")
+    ).toBe(
+      "Went back to the config from before the last change at 13:27: device meter removed. Undo again brings the change back."
+    )
+    expect(undoneMessage({ summary: "nothing to apply", changes: [], restartNeeded: [] })).toContain(
+      "Nothing had to be applied"
     )
   })
 })

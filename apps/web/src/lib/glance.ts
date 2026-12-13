@@ -26,11 +26,11 @@ export const alarmWhen = (point: AlarmFields): AlarmPolarity | undefined => effe
 export const isAlarm = (point: AlarmFields) => effectiveAlarmWhen(point) !== undefined
 
 /** Whether an alarm point's value says the alarm is active (`isAlarmActive`), never before its first read. */
-export const alarmOn = (value: number | boolean | undefined, when: AlarmPolarity = "on") =>
-  value !== undefined && isAlarmActive(when, value)
+export const alarmOn = (value: number | boolean | string | undefined, when: AlarmPolarity = "on") =>
+  value !== undefined && typeof value !== "string" && isAlarmActive(when, value)
 
 /** An alarm point that is active. */
-export const alarmActive = (point: AlarmFields, value: number | boolean | undefined) => {
+export const alarmActive = (point: AlarmFields, value: number | boolean | string | undefined) => {
   const when = effectiveAlarmWhen(point)
   return when !== undefined && alarmOn(value, when)
 }

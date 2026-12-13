@@ -90,6 +90,14 @@ export const scriptedClient = () => {
     instance: 2001,
     /** ReadProperty requests for a device object's identifier (which device this is), not in `rp`. */
     identify: 0,
+    /** ReadProperty requests for an object's status flags, not in `rp`. */
+    flags: 0,
+    /** The status flags every object answers with: in alarm, fault, overridden, out of service. */
+    statusFlags: [false, false, false, false] as ReadonlyArray<boolean>,
+    /** How a ReadProperty for an object's status flags goes: answered, refused as an unknown property, or dropped. */
+    flagsAnswer: "ok" as "ok" | "refuse" | "timeout",
+    /** How a ReadPropertyMultiple that names status flags goes: answered, or dropped without a word. */
+    rpmWithFlags: "ok" as "ok" | "timeout",
     locate: 0,
     /** How SubscribeCOV goes; succeeds by default, after the mode allowed the request. */
     subscribe: (_request: SubscribeCovRequest): Effect.Effect<void, BacnetRequestError> => Effect.void,
@@ -102,6 +110,12 @@ export const scriptedClient = () => {
     errorClass: ErrorClass.object,
     code: ErrorCode["unknown-object"],
     message: "object: unknown-object"
+  })
+  const unknownProperty = new BacnetDeviceError({
+    kind: "error",
+    errorClass: ErrorClass.property,
+    code: ErrorCode["unknown-property"],
+    message: "property: unknown-property"
   })
   const refusal = (): Effect.Effect<never, BacnetRequestError> | undefined => {
     switch (state.mode) {
@@ -116,6 +130,7 @@ export const scriptedClient = () => {
     }
   }
   const client: BacnetClient = {
+    foreignDevice: Effect.succeed({ _tag: "Off" }),
     confirmed: () => Effect.die("not scripted"),
     writeProperty: () => Effect.die("not scripted"),
     readProperty: (_target, request) =>
@@ -123,7 +138,9 @@ export const scriptedClient = () => {
         // The driver asking which device is at a fixed address: counted apart from point reads.
         const identifying =
           request.object.objectType === ObjectType.device && request.property === PropertyId["object-identifier"]
+        const flags = request.property === PropertyId["status-flags"]
         if (identifying) state.identify++
+        else if (flags) state.flags++
         else state.rp++
         const refused = refusal()
         if (refused !== undefined) return refused
@@ -135,6 +152,9 @@ export const scriptedClient = () => {
           ])
         }
         if (state.missing.has(request.object.instance)) return Effect.fail(unknownObject)
+        if (flags && state.flagsAnswer === "timeout") return Effect.fail(timeout)
+        if (flags && state.flagsAnswer === "refuse") return Effect.fail(unknownProperty)
+        if (flags) return Effect.succeed([{ type: "bit-string" as const, value: state.statusFlags }])
         if (request.property === PropertyId["max-apdu-length-accepted"]) {
           if (!state.answersMaxApdu) return Effect.fail(timeout)
           return Effect.succeed([{ type: "unsigned" as const, value: state.maxApdu }])
@@ -155,6 +175,10 @@ export const scriptedClient = () => {
             })
           )
         }
+        const namesFlags = specifications.some((spec) =>
+          spec.properties.some(({ property }) => property === PropertyId["status-flags"])
+        )
+        if (namesFlags && state.rpmWithFlags === "timeout") return Effect.fail(timeout)
         if (state.mode === "error-rpm" || specifications.some((spec) => state.missing.has(spec.object.instance))) {
           return Effect.fail(unknownObject)
         }
@@ -164,7 +188,11 @@ export const scriptedClient = () => {
             results: specification.properties.map(({ property }) => ({
               property,
               _tag: "Value" as const,
-              values: [{ type: "real" as const, value: state.value }]
+              values: [
+                property === PropertyId["status-flags"]
+                  ? { type: "bit-string" as const, value: state.statusFlags }
+                  : { type: "real" as const, value: state.value }
+              ]
             }))
           }))
         )

@@ -637,8 +637,9 @@ export const reorderRegisters = (registers: ReadonlyArray<number>, byteOrder: By
 /**
  * Decode a value from registers sent in `byteOrder` (default big-endian,
  * high word first). A float32 is the shortest decimal that is the same
- * single-precision number (`shortestFloat32`). A 64-bit integer beyond ±2^53 loses precision as a
- * JavaScript number; no meter counts that far.
+ * single-precision number (`shortestFloat32`). A 64-bit integer beyond ±2^53 is rounded to the nearest
+ * number a float64 holds, so a caller that publishes it asks `exceedsSafeInteger` first (the driver does, and
+ * leaves such a value out; `probe` flags it).
  */
 export const decodeValue = (
   registers: ReadonlyArray<number>,
@@ -669,6 +670,26 @@ export const decodeValue = (
     case "float64":
       return view.getFloat64(0)
   }
+}
+
+/**
+ * The 64-bit integer the registers hold, digit for digit, when a JavaScript number cannot: beyond ±(2^53 - 1) a
+ * float64 has no whole numbers left between its neighbours, so `decodeValue` would give 18446744073709552000 for a
+ * register full of ones. Undefined for every value a number holds exactly, and for the other data types. In the
+ * field such a value is a "not available" marker (all bits set), a serial number or bit mask read as a counter, or
+ * a wrong byte order; no meter counts that far in its own unit.
+ */
+export const exceedsSafeInteger = (
+  registers: ReadonlyArray<number>,
+  dataType: DataType,
+  byteOrder: ByteOrder = "ABCD"
+): bigint | undefined => {
+  if (dataType !== "uint64" && dataType !== "int64") return undefined
+  const ordered = reorderRegisters(registers.slice(0, registerWidth(dataType)), byteOrder)
+  const view = new DataView(new ArrayBuffer(8))
+  ordered.forEach((register, index) => view.setUint16(index * 2, register))
+  const exact = dataType === "uint64" ? view.getBigUint64(0) : view.getBigInt64(0)
+  return exact > BigInt(Number.MAX_SAFE_INTEGER) || exact < BigInt(Number.MIN_SAFE_INTEGER) ? exact : undefined
 }
 
 /**

@@ -8,10 +8,29 @@ import type { Effect, Stream } from "effect"
 import type { DriverError } from "./Errors.ts"
 import type { AnyPoint } from "./Point.ts"
 
-export type PointValue = number | boolean
+/**
+ * What a point reads as: a number, true or false, or text (a BACnet character string: a mode's name, a message, a
+ * serial number). Text is published as it is: it has no scaling, no deadband but "it changed" and no average.
+ */
+export type PointValue = number | boolean | string
 
 /** A value to write: in the device's units (the core has undone the point's scaling), or `null` to release it. */
-export type WriteValue = PointValue | null
+export type WriteValue = number | boolean | null
+
+/**
+ * What a device says is off about a value it still delivers, from the BACnet status flags (clause 12, Status_Flags):
+ *
+ * - `fault`: the object or its sensor reports a fault (its reliability is not "no fault detected"), so the value
+ *   is not to be trusted;
+ * - `overridden`: someone holds the value at the device (a hand switch, a local override), so it does not follow
+ *   the process or the commands sent to it;
+ * - `out-of-service`: the object is decoupled from its input or output (commissioning, a test), so the value is
+ *   whatever was written to it last.
+ *
+ * The fourth flag, in alarm, is not here: it says the value crossed a limit, not that it is wrong.
+ */
+export const qualityFlags = ["fault", "overridden", "out-of-service"] as const
+export type QualityFlag = (typeof qualityFlags)[number]
 
 /** One raw value read from a device, before scaling. */
 export interface Reading {
@@ -25,6 +44,19 @@ export interface Reading {
    * when it is handled. Without it, when it is handled.
    */
   readonly receivedAt?: bigint
+  /**
+   * What the device says is off about the value, in the order of `qualityFlags`; absent or empty when it says
+   * nothing is, or has no way to say (Modbus, a BACnet object without status flags).
+   */
+  readonly quality?: ReadonlyArray<QualityFlag>
+  /** What a number stands for, in the device's words: the name of a multi-state point's state ("Auto"). */
+  readonly text?: string
+  /**
+   * The device answered, but with something the driver will not pass on as a value (a 64-bit integer a number does
+   * not hold exactly): why, for a person. `value` is then `NaN`, nothing is published, and what the point's window
+   * holds ends, so later windows do not report the last good value as if it held. The driver counts and logs it.
+   */
+  readonly unusable?: string
 }
 
 export interface Driver {

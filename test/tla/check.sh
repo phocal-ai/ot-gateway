@@ -48,6 +48,7 @@ config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
 config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite
 config-save ConfigSave config-save-mutation-blind-restore NoSilentOverwrite
 config-save ConfigSave config-save-mutation-bak-after-file PreviousInBak
+config-save ConfigSave config-save-mutation-bak-not-restored RolledBackKeepsBak
 config-save ConfigSave config-save-mutation-no-restore FileSaysWhatRuns
 config-save ConfigSave config-save-mutation-no-temp FileIsWhole
 config-save ConfigSave config-save-mutation-no-permit OneApplyAtATime
@@ -81,6 +82,10 @@ invoke-id InvokeId invoke-id-mutation-fresh-id NoMisdelivery
 invoke-id InvokeId invoke-id-mutation-answer-twice OneAnswer
 invoke-id InvokeId invoke-id-mutation-deadline-at-permit EndsByDeadline
 invoke-id InvokeId invoke-id-mutation-keep-pending IdsReturned
+foreign-device ForeignDevice foreign-device -
+foreign-device ForeignDevice foreign-device-mutation-renew-at-expiry ClaimedIsHeld
+foreign-device ForeignDevice foreign-device-mutation-wait-long ClaimedIsHeld
+foreign-device ForeignDevice foreign-device-mutation-keep-claim RestartNoticed
 '
 
 quick=false

@@ -30,7 +30,19 @@
  *   not publish that read: each value goes out once per notification.
  *
  * Binary objects' present values (`inactive`/`active`) are published as
- * booleans; every other numeric value as a number.
+ * booleans, a character string as text, every other numeric value as a number.
+ *
+ * - **Quality**: an object's status flags (clause 12, Status_Flags) are read
+ *   in the same request as its present value, and come with every
+ *   change-of-value notification. A value whose object is in fault,
+ *   overridden or out of service says so (`Reading.quality`). An object
+ *   without status flags, or a device that refuses a request because of
+ *   them, is not asked for them again for an hour. A device read point by
+ *   point is asked for each object's flags once a minute, not every cycle.
+ * - **State names**: a multi-state object's states are named by its
+ *   State_Text (clause 12.18.11), read once per object and again every hour,
+ *   a few objects per cycle. A value read before then goes out without its
+ *   name (`Reading.text`).
  */
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import {
@@ -42,7 +54,7 @@ import {
   pushedPoints,
   takesChangeOfValue
 } from "@ot-gateway/core"
-import type { BacnetPoint, Driver, Network, PointValue, Reading, WriteValue } from "@ot-gateway/core"
+import type { BacnetPoint, Driver, Network, PointValue, QualityFlag, Reading, WriteValue } from "@ot-gateway/core"
 import { Clock, Duration, Effect, Equal, Metric, Option, Queue, Result, Schedule, Schema, Stream } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { AbortReason, MAX_APDU_IP, RejectReason } from "./Apdu.ts"
@@ -56,7 +68,13 @@ import {
 } from "./Client.ts"
 import type { BacnetValue, ObjectId } from "./Encoding.ts"
 import { ErrorClass, ErrorCode, nameOf, ObjectType, objectTypeNumber, PropertyId, propertyNumber } from "./Enums.ts"
-import type { CovNotification, PropertyResult, ReadAccessResult, ReadAccessSpecification } from "./Services.ts"
+import type {
+  CovNotification,
+  PropertyResult,
+  ReadAccessResult,
+  ReadAccessSpecification,
+  ReadPropertyRequest
+} from "./Services.ts"
 
 /** The BACnet/IP port, `0xBAC0` (Annex J.1). */
 export const BACNET_PORT = 47_808
@@ -131,6 +149,42 @@ export const parseDeviceAddress = (text: string): Result.Result<NetAddress.InetA
   return Result.mapError(address, () => `invalid address "${text}"`)
 }
 
+const macBytes = (text: string): ReadonlyArray<number> => {
+  if (/^\d{1,3}$/.test(text)) return [Number(text)]
+  if (!text.includes(":")) return [NaN]
+  if (!text.includes("."))
+    return text.split(":").map((byte) => (/^[0-9a-fA-F]{2}$/.test(byte) ? parseInt(byte, 16) : NaN))
+  // A device on another BACnet/IP network: its four address bytes and its port (Annex J.1.2).
+  const [host = "", port = ""] = text.split(":")
+  const octets = host.split(".")
+  const portNumber = /^\d{1,5}$/.test(port) ? Number(port) : NaN
+  if (octets.length !== 4 || !(portNumber >= 1 && portNumber <= 65_535)) return [NaN]
+  return [...octets.map((octet) => (/^\d{1,3}$/.test(octet) ? Number(octet) : NaN)), portNumber >> 8, portNumber & 0xff]
+}
+
+/**
+ * A device's MAC address on a BACnet network behind a router, from config (`mac`): `12` is one byte in decimal (an
+ * MS/TP station), `00:1a:2b:3c:4d:5e` two to seven bytes in hex, `192.168.5.20:47808` a device on another BACnet/IP
+ * network (six bytes).
+ */
+export const parseMac = (text: string): Result.Result<Uint8Array, string> => {
+  const bytes = macBytes(text.trim())
+  return bytes.length >= 1 &&
+    bytes.length <= 7 &&
+    bytes.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    ? Result.succeed(Uint8Array.from(bytes))
+    : Result.fail(`invalid mac "${text}": one byte in decimal (12), hex bytes with colons (00:1a:2b), or ip:port`)
+}
+
+/** A MAC address as config takes it: one byte in decimal, more in hex with colons. */
+export const formatMac = (mac: Uint8Array): string =>
+  mac.length === 1 ? String(mac[0]) : Array.from(mac, (byte) => byte.toString(16).padStart(2, "0")).join(":")
+
+/** Where a device is, as logs and errors say it: its address, and its network and MAC behind a router. */
+export const formatDeviceAddress = (target: DeviceAddress): string =>
+  NetAddress.formatInet(target.address) +
+  (target.network === undefined ? "" : ` (network ${target.network.network}, mac ${formatMac(target.network.address)})`)
+
 /** The point's value from the property's values, or why it has none OT Gateway can publish. */
 export const toPointValue = (
   resolved: Pick<ResolvedPoint, "binary">,
@@ -151,28 +205,91 @@ export const toPointValue = (
     case "enumerated":
       return Result.succeed(resolved.binary ? value.value !== 0 : value.value)
     case "boolean":
+    case "character-string":
       return Result.succeed(value.value)
     case "null":
       return Result.fail("the property has no value (null)")
     case "octet-string":
-    case "character-string":
     case "bit-string":
     case "date":
     case "time":
     case "object-identifier":
     case "context":
     case "constructed":
-      return Result.fail(`a ${value.type} is not a number or boolean`)
+      return Result.fail(`a ${value.type} is not a number, boolean or text`)
   }
 }
 
 /**
- * Properties per ReadPropertyMultiple so the answer fits in `maxApdu` bytes
+ * What an object's Status_Flags say is off about its present value (BACnetStatusFlags, clause 21: the bits are
+ * in-alarm, fault, overridden, out-of-service, in that order). In alarm is left out: the value is right, it only
+ * crossed a limit. Undefined when the property's value is not those four bits.
+ */
+export const qualityOf = (values: ReadonlyArray<BacnetValue>): ReadonlyArray<QualityFlag> | undefined => {
+  const [value] = values
+  if (value?.type !== "bit-string" || values.length > 1 || value.value.length < 4) return undefined
+  const [, fault, overridden, outOfService] = value.value
+  return [
+    ...(fault === true ? (["fault"] as const) : []),
+    ...(overridden === true ? (["overridden"] as const) : []),
+    ...(outOfService === true ? (["out-of-service"] as const) : [])
+  ]
+}
+
+/**
+ * The names of a multi-state object's states from its State_Text (clause 12.18.11: an array of character strings,
+ * element 1 names state 1), or undefined when the property holds anything else.
+ */
+export const stateTextsOf = (values: ReadonlyArray<BacnetValue>): ReadonlyArray<string> | undefined => {
+  const texts: Array<string> = []
+  for (const value of values) {
+    if (value.type !== "character-string") return undefined
+    texts.push(value.value)
+  }
+  return texts
+}
+
+/**
+ * Points per ReadPropertyMultiple so the answer fits in `maxApdu` bytes
  * (at most what BACnet/IP carries): the worst case per point is its object
  * identifier (5), the list tags (2), the property identifier (3), the value
- * tags (2) and a double or 8-byte integer with its extended length (10).
+ * tags (2) and a double or 8-byte integer with its extended length (10); and
+ * for its object's status flags the property identifier (2), the value tags
+ * (2) and four bits (3). A character string can be longer than any of that:
+ * an answer that does not fit is aborted, and the batch shrinks.
  */
-export const batchSizeFor = (maxApdu: number) => Math.max(1, Math.floor((Math.min(maxApdu, MAX_APDU_IP) - 3) / 22))
+export const batchSizeFor = (maxApdu: number) => Math.max(1, Math.floor((Math.min(maxApdu, MAX_APDU_IP) - 3) / 29))
+
+/** How long an object's status flags read one at a time (a device without ReadPropertyMultiple) count as current. */
+const QUALITY_REFRESH_MS = 60_000
+
+/**
+ * Status flags older than this many polling cycles and this long are not published with a value any more: a fault
+ * that may have cleared, or come, since is not said either way. Flags that come with the values are as old as the
+ * values; the ones read one at a time are read again well within this (`flagsBudgetFor`).
+ */
+const QUALITY_MAX_AGE = { cycles: 6, ms: 5 * 60_000 }
+
+/**
+ * Requests a cycle may spend on status flags read one at a time: these, or a quarter of the objects waiting when
+ * that is more, so that every object's flags are read again within four cycles however many there are. A device
+ * read point by point then gets a quarter more requests at most.
+ */
+const FLAGS_BUDGET = 8
+const flagsBudgetFor = (waiting: number) => Math.max(FLAGS_BUDGET, Math.ceil(waiting / 4))
+
+/** Requests a cycle may spend on state names, beside the status flags; the rest wait their turn. */
+const TEXTS_BUDGET = 8
+
+/**
+ * How long an object is left alone after a request beside the values (its status flags, its state names) that the
+ * device did not answer, or answered with something unreadable: each such request waits out the client's whole
+ * deadline, and the cycle's values wait with it.
+ */
+const EXTRA_BACKOFF_MS = 600_000
+
+/** State names kept per object when they are read one by one: a state above this goes out without its name. */
+const MAX_STATES = 256
 
 /** Assumed for a device at a fixed address that does not answer Who-Is: the size most IP devices accept. */
 const ASSUMED_MAX_APDU = 480
@@ -243,16 +360,32 @@ class DeviceBusy extends Schema.TaggedError<DeviceBusy>()("DeviceBusy", {
 const keyOf = (object: ObjectId, property: number, arrayIndex?: number) =>
   `${object.objectType}:${object.instance}:${property}:${arrayIndex ?? ""}`
 
-/** One request per run of points on the same object, in order. */
-const specificationsOf = (points: ReadonlyArray<ResolvedPoint>): ReadonlyArray<ReadAccessSpecification> => {
-  const specifications: Array<{ object: ObjectId; properties: Array<{ property: number }> }> = []
-  for (const { object, property } of points) {
+const objectKeyOf = (object: ObjectId) => `${object.objectType}:${object.instance}`
+
+/**
+ * One request per run of points on the same object, in order. An object `withFlags` says yes to is also asked for
+ * its status flags, once, after its points: the flags then belong to the values read with them.
+ */
+const specificationsOf = (
+  points: ReadonlyArray<ResolvedPoint>,
+  withFlags: (point: ResolvedPoint) => boolean = () => false
+): ReadonlyArray<ReadAccessSpecification> => {
+  const specifications: Array<{ object: ObjectId; properties: Array<{ property: number }>; flags: boolean }> = []
+  for (const point of points) {
+    const { object, property } = point
     const last = specifications.at(-1)
     if (last?.object.objectType === object.objectType && last.object.instance === object.instance) {
       last.properties.push({ property })
-    } else specifications.push({ object, properties: [{ property }] })
+      last.flags ||= withFlags(point)
+    } else specifications.push({ object, properties: [{ property }], flags: withFlags(point) })
   }
-  return specifications
+  return specifications.map(({ object, properties, flags }) => ({
+    object,
+    properties:
+      flags && properties.every((reference) => reference.property !== PropertyId["status-flags"])
+        ? [...properties, { property: PropertyId["status-flags"] }]
+        : properties
+  }))
 }
 
 type PointOutcome =
@@ -289,6 +422,39 @@ type Identity =
 const identityConfirmed: Identity = { _tag: "Confirmed" }
 const identityUnknown: Identity = { _tag: "Unknown" }
 const identityMismatch = (message: string): Identity => ({ _tag: "Mismatch", message })
+
+/** An object's status flags as the driver keeps them. */
+type FlagsEntry =
+  | {
+      readonly _tag: "Known"
+      readonly quality: ReadonlyArray<QualityFlag>
+      /** When they were read or notified (monotonic), and in which polling cycle. */
+      readonly at: number
+      readonly cycle: number
+    }
+  | { readonly _tag: "None"; readonly until: number }
+
+/** A multi-state object's state names as the driver keeps them, until they are read again (`until`, monotonic). */
+interface StateTexts {
+  /** Every name, element 0 for state 1, when the device gave them in one answer (empty: it has none). */
+  readonly all?: ReadonlyArray<string>
+  /** Without `all` (too many names for one answer): the names read one by one, by state; "" for one without a name. */
+  readonly byState: Map<number, string>
+  readonly until: number
+}
+
+/** States waiting for their name at most; a notification for another is published without one until there is room. */
+const MAX_WANTED_TEXTS = 1024
+
+/** What a request beside the cycle's values gave (`readExtra`). */
+type Extra =
+  | { readonly _tag: "Values"; readonly values: ReadonlyArray<BacnetValue> }
+  | { readonly _tag: "Refused"; readonly tooLarge: boolean }
+  /** Something the gateway cannot read, or no answer within the client's deadline: not asked again for a while. */
+  | { readonly _tag: "Unreadable" }
+  | { readonly _tag: "TimedOut" }
+  /** The device is busy or the socket failed: nothing learned about the object. */
+  | { readonly _tag: "Stop" }
 
 /** Where the device is, and the largest APDU it takes. */
 interface Location extends DeviceAddress {
@@ -425,6 +591,12 @@ const makeCovSubscriptions = (deps: {
   /** Whether the polling cycle last found the device answering and not busy; otherwise nothing is subscribed. */
   readonly reachable: (now: number) => boolean
   readonly timing: CovTiming
+  /** A notification's status flags, for the polling cycle to use while it does not read them itself. */
+  readonly noteQuality: (object: ObjectId, quality: ReadonlyArray<QualityFlag>, now: number) => void
+  /** The object's status flags as last read or notified, for a notification without them. */
+  readonly qualityFor: (object: ObjectId) => ReadonlyArray<QualityFlag> | undefined
+  /** The name of a multi-state point's state, once read; asked for when it is not. */
+  readonly textFor: (point: ResolvedPoint, value: PointValue, now: number) => string | undefined
 }) => {
   const { client, timing } = deps
   const byObject = new Map<string, CovObject>()
@@ -590,6 +762,13 @@ const makeCovSubscriptions = (deps: {
       (value) => value.property === PropertyId["present-value"] && value.arrayIndex === undefined
     )
     if (presentValue === undefined) return "without a present value"
+    // A notification carries the object's status flags with its value (clause 13.1, Table 13-1).
+    const statusFlags = notification.values.find(
+      (value) => value.property === PropertyId["status-flags"] && value.arrayIndex === undefined
+    )
+    const notified = statusFlags === undefined ? undefined : qualityOf(statusFlags.values)
+    if (notified !== undefined) deps.noteQuality(notification.object, notified, now)
+    const quality = notified ?? deps.qualityFor(notification.object)
     const readings: Array<Reading> = []
     for (const point of entry.points) {
       const value = toPointValue(point, presentValue.values)
@@ -598,7 +777,15 @@ const makeCovSubscriptions = (deps: {
         entry.heardAt = undefined
         return `unusable value (${value.failure})`
       }
-      readings.push({ pointId: point.point.id, value: value.success, timestamp, receivedAt })
+      const text = deps.textFor(point, value.success, now)
+      readings.push({
+        pointId: point.point.id,
+        value: value.success,
+        timestamp,
+        receivedAt,
+        ...(quality === undefined || quality.length === 0 ? {} : { quality }),
+        ...(text === undefined ? {} : { text })
+      })
     }
     entry.heardAt = now
     return readings
@@ -737,7 +924,15 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
   if (parsedAddress !== undefined && Result.isFailure(parsedAddress)) {
     return yield* configurationError(parsedAddress.failure)
   }
-  const fixedAddress = parsedAddress?.success
+  const parsedMac = device.mac === undefined ? undefined : parseMac(device.mac)
+  if (parsedMac !== undefined && Result.isFailure(parsedMac)) return yield* configurationError(parsedMac.failure)
+  /** Where a device with an `address` is asked: there, or through the router there on its `network` at its `mac`. */
+  const fixedTarget: DeviceAddress | undefined =
+    parsedAddress === undefined
+      ? undefined
+      : device.network === undefined || parsedMac === undefined
+        ? { address: parsedAddress.success }
+        : { address: parsedAddress.success, network: { network: device.network, address: parsedMac.success } }
 
   // State of this device's one polling fiber; nothing else touches it.
   let location: Location | undefined
@@ -775,6 +970,75 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
   let isolatedUntil = 0
   /** Where reading the isolated points starts this cycle, so a budget smaller than them reaches all in turn. */
   let isolatedOffset = 0
+  /**
+   * Each object's status flags, by `objectKeyOf`: as last read or notified (`at`, monotonic), or that the object has
+   * none to ask for (no such property, or a device that refuses a request naming it) until `until`.
+   */
+  const flags = new Map<string, FlagsEntry>()
+  /** The device refused a request because of the status flags in it; said once until it is found again. */
+  let flagsRefusalLogged = false
+  /**
+   * Objects whose flags are not asked for with the values, by `objectKeyOf`, until when (monotonic): a batch they
+   * were in was refused with the flags and answered without. Their flags are read one at a time meanwhile, which
+   * finds the object that has none.
+   */
+  const flagsAlone = new Map<string, number>()
+  /**
+   * Objects whose flags the device did not answer for, or not readably, by `objectKeyOf`: not asked alone again
+   * until then (monotonic). What was read before stays, until it is too old to publish.
+   */
+  const flagsWait = new Map<string, number>()
+  /** Until when no batch asks for flags: the device did not answer one that did, and answered it without. */
+  let batchFlagsOffUntil = 0
+  /**
+   * Whether a batch with flags that times out is asked once more without them. Not again until the device has
+   * answered a batch, so a device that is off costs one more deadline once, not every cycle.
+   */
+  let timeoutRetryAllowed = true
+  /**
+   * This cycle: when it started (monotonic), its number, whether its requests leave the flags out, and requests
+   * beside the batches.
+   */
+  const cycle = { now: 0, number: 0, flagsOff: false, extraRequests: 0 }
+  /** Each multi-state object's state names, by `objectKeyOf`. */
+  const stateTexts = new Map<string, StateTexts>()
+  /** States whose name was asked for and is not read yet, by object and state: read a few per cycle. */
+  const wantedTexts = new Map<string, { readonly object: ObjectId; readonly state: number }>()
+
+  /** Whether a request for `point` also asks for its object's status flags. */
+  const wantsFlags = (point: ResolvedPoint) => {
+    if (cycle.flagsOff || cycle.now < batchFlagsOffUntil || point.property !== PropertyId["present-value"]) {
+      return false
+    }
+    const key = objectKeyOf(point.object)
+    if (cycle.now < (flagsAlone.get(key) ?? 0)) return false
+    const entry = flags.get(key)
+    return entry?._tag !== "None" || cycle.now >= entry.until
+  }
+
+  /** What the object's flags said, unless that is too long ago to say with a value read now. */
+  const qualityFor = (object: ObjectId) => {
+    const entry = flags.get(objectKeyOf(object))
+    if (entry?._tag !== "Known") return undefined
+    const old = cycle.number - entry.cycle > QUALITY_MAX_AGE.cycles && cycle.now - entry.at > QUALITY_MAX_AGE.ms
+    return old ? undefined : entry.quality
+  }
+
+  /**
+   * The name of the state a multi-state point's value is, if it was read. One that was not, or whose names are due
+   * to be read again, is put on the list the polling cycle reads from.
+   */
+  const textFor = (point: ResolvedPoint, value: PointValue, now: number) => {
+    if (!point.multiState || typeof value !== "number" || !Number.isInteger(value) || value < 1) return undefined
+    const key = objectKeyOf(point.object)
+    const entry = stateTexts.get(key)
+    const name = entry?.all?.[value - 1] ?? entry?.byState.get(value)
+    const missing = entry === undefined || (entry.all === undefined && !entry.byState.has(value) && value <= MAX_STATES)
+    if ((missing || now >= entry.until) && wantedTexts.size < MAX_WANTED_TEXTS) {
+      wantedTexts.set(`${key}#${value}`, { object: point.object, state: value })
+    }
+    return name === undefined || name === "" ? undefined : name
+  }
 
   const remember = (found: Location, how: string) =>
     Effect.suspend(() => {
@@ -792,12 +1056,23 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       broadcastBackoffMs = LOCATE_BACKOFF.firstMs
       isolated.clear()
       isolatedUntil = 0
+      // Another device may answer here now, or this one with other objects: its flags and names are read again.
+      flags.clear()
+      flagsAlone.clear()
+      flagsWait.clear()
+      batchFlagsOffUntil = 0
+      timeoutRetryAllowed = true
+      flagsRefusalLogged = false
+      stateTexts.clear()
+      wantedTexts.clear()
       return Effect.log(how).pipe(
         Effect.annotateLogs({
           instance: device.deviceInstance,
           address: NetAddress.formatInet(found.address),
           maxApdu: found.maxApdu,
-          ...(found.network === undefined ? {} : { network: found.network.network })
+          ...(found.network === undefined
+            ? {}
+            : { network: found.network.network, mac: formatMac(found.network.address) })
         })
       )
     })
@@ -875,7 +1150,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * one that says nothing either way lets the reads go ahead.
    */
   const identify = Effect.fnUntraced(function* (target: DeviceAddress) {
-    const at = NetAddress.formatInet(target.address)
+    const at = formatDeviceAddress(target)
     const configured = device.deviceInstance
     const any = yield* readDeviceInstance(target, WILDCARD_DEVICE)
     if (any._tag === "Instance") {
@@ -906,11 +1181,10 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * hour while the device answers (every 10 minutes while the size is only
    * assumed), so one missed Who-Is does not cost it forever.
    */
-  const locateFixed = Effect.fnUntraced(function* (address: NetAddress.InetAddress) {
+  const locateFixed = Effect.fnUntraced(function* (target: DeviceAddress) {
     const now = yield* monotonicMillis
     // While the device does not answer, asking costs only more waiting.
     if (location !== undefined && (now < recheckAt || lostCycles > 0)) return location
-    const target = { address }
     // A device found before that misses the hourly question is read on; one never found is not read unasked.
     const identity = yield* identify(target).pipe(
       Effect.catchTag("BacnetTimeout", (error) =>
@@ -952,7 +1226,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * only after several cycles timed out.
    */
   const locate: Effect.Effect<Location, BacnetTimeout | BacnetSocketError | DriverError> = Effect.gen(function* () {
-    if (fixedAddress !== undefined) return yield* locateFixed(fixedAddress)
+    if (fixedTarget !== undefined) return yield* locateFixed(fixedTarget)
     if (location === undefined || lostCycles >= LOST_AFTER_CYCLES) {
       const found = yield* broadcastLocate
       if (found !== undefined) {
@@ -1025,8 +1299,8 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
   }
 
   /** One ReadPropertyMultiple, its failures as data so the caller decides per kind. */
-  const readBatch = (target: DeviceAddress, batch: ReadonlyArray<ResolvedPoint>) =>
-    client.readPropertyMultiple(target, specificationsOf(batch)).pipe(
+  const requestBatch = (target: DeviceAddress, batch: ReadonlyArray<ResolvedPoint>, withFlags: boolean) =>
+    client.readPropertyMultiple(target, specificationsOf(batch, withFlags ? wantsFlags : undefined)).pipe(
       Effect.map((results) => ({ _tag: "Results" as const, results })),
       Effect.catchTags({
         BacnetDeviceError: (error) => Effect.succeed({ _tag: "Refused" as const, error }),
@@ -1035,6 +1309,155 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
         BacnetTimeout: (error) => Effect.succeed({ _tag: "TimedOut" as const, error })
       })
     )
+
+  /**
+   * One batch, with the status flags of its objects. A device that answers a batch with an error for the whole
+   * request, or with something unreadable, may do so because of the flags (a strict device answers an object
+   * without them with an error for that property only, clause 15.7.1.3.1; some refuse the request). So such a batch
+   * is asked once more without them, and the rest of the cycle leaves them out, so that finding the point at fault
+   * costs what it did before. If the values come that way, the batch's objects are asked for their flags one at a
+   * time for an hour (`readExtras`), which tells the object without flags from the ones beside it.
+   *
+   * A device may also drop such a request without a word. A batch with flags that times out is asked once more
+   * without them; if the values come, no batch asks for flags for an hour.
+   */
+  const readBatch = Effect.fnUntraced(function* (target: DeviceAddress, batch: ReadonlyArray<ResolvedPoint>) {
+    const asked = batch.some(wantsFlags)
+    const first = yield* requestBatch(target, batch, asked)
+    if (first._tag === "Results") timeoutRetryAllowed = true
+    if (!asked) return first
+    const refused = first._tag === "Unreadable" || (first._tag === "Refused" && refusalOf(first.error) === "refused")
+    const silent = first._tag === "TimedOut" && timeoutRetryAllowed
+    if (!refused && !silent) return first
+    if (silent) timeoutRetryAllowed = false
+    cycle.flagsOff = true
+    cycle.extraRequests++
+    const second = yield* requestBatch(target, batch, false)
+    if (second._tag !== "Results") return second
+    timeoutRetryAllowed = true
+    if (silent) batchFlagsOffUntil = cycle.now + RECHECK_MS
+    else {
+      for (const point of batch) {
+        if (point.property !== PropertyId["present-value"]) continue
+        flagsAlone.set(objectKeyOf(point.object), cycle.now + RECHECK_MS)
+      }
+    }
+    if (!flagsRefusalLogged) {
+      flagsRefusalLogged = true
+      yield* Effect.logWarning(
+        silent
+          ? "device does not answer a request that asks for status flags, reading them one object at a time"
+          : "device refuses a request that asks for status flags, reading them one object at a time"
+      ).pipe(
+        Effect.annotateLogs({
+          reason:
+            first._tag === "Refused" ? first.error.message : first._tag === "Unreadable" ? first.message : "timeout",
+          askingAgainInSeconds: RECHECK_MS / 1000
+        })
+      )
+    }
+    return second
+  })
+
+  /**
+   * One ReadProperty beside the cycle's values (an object's status flags, a state's name): what it gave, that the
+   * device refused it, or that the device went silent or busy, which ends the cycle's extra requests. It never
+   * fails the cycle: the values are read already.
+   */
+  const readExtra = (target: DeviceAddress, request: ReadPropertyRequest) =>
+    client.readProperty(target, request).pipe(
+      Effect.map((values): Extra => ({ _tag: "Values", values })),
+      Effect.catchTags({
+        BacnetDeviceError: (error) =>
+          Effect.succeed<Extra>(
+            refusalOf(error) === "busy"
+              ? { _tag: "Stop" }
+              : { _tag: "Refused", tooLarge: refusalOf(error) === "too-large" }
+          ),
+        BacnetCodecError: () => Effect.succeed<Extra>({ _tag: "Unreadable" }),
+        BacnetEncodeError: () => Effect.succeed<Extra>({ _tag: "Unreadable" }),
+        BacnetTimeout: () => Effect.succeed<Extra>({ _tag: "TimedOut" }),
+        BacnetSocketError: () => Effect.succeed<Extra>({ _tag: "Stop" })
+      })
+    )
+
+  /**
+   * After the values: the status flags no batch brought (a device read point by point, a point read alone, a batch
+   * refused with them), for the objects whose flags are the oldest, each at most once a minute; and the state names
+   * asked for. Each has a budget of its own, so many objects waiting for flags do not keep the names from being
+   * read. A request the device does not answer ends the cycle's extra requests, and its object is left alone for a
+   * while: each one waits out the client's deadline. Returns how many requests it sent.
+   */
+  const readExtras = Effect.fnUntraced(function* (target: DeviceAddress, outcomes: ReadonlyArray<PointOutcome>) {
+    const now = cycle.now
+    let sent = 0
+    const stale = new Map<string, { readonly object: ObjectId; readonly at: number }>()
+    for (const outcome of outcomes) {
+      if (outcome._tag !== "Value" || outcome.point.property !== PropertyId["present-value"]) continue
+      const key = objectKeyOf(outcome.point.object)
+      const entry = flags.get(key)
+      if (now < (flagsWait.get(key) ?? 0)) continue
+      if (entry?._tag === "None" ? now < entry.until : entry !== undefined && now - entry.at < QUALITY_REFRESH_MS) {
+        continue
+      }
+      stale.set(key, { object: outcome.point.object, at: entry?._tag === "Known" ? entry.at : -1 })
+    }
+    let flagsBudget = flagsBudgetFor(stale.size)
+    for (const [key, { object }] of [...stale].toSorted(([, left], [, right]) => left.at - right.at)) {
+      if (flagsBudget <= 0) break
+      flagsBudget--
+      sent++
+      const answer = yield* readExtra(target, { object, property: PropertyId["status-flags"] })
+      if (answer._tag === "Stop") return sent
+      const quality = answer._tag === "Values" ? qualityOf(answer.values) : undefined
+      if (quality !== undefined) flags.set(key, { _tag: "Known", quality, at: now, cycle: cycle.number })
+      else if (answer._tag === "TimedOut" || answer._tag === "Unreadable") flagsWait.set(key, now + EXTRA_BACKOFF_MS)
+      else flags.set(key, { _tag: "None", until: now + RECHECK_MS })
+      if (answer._tag === "TimedOut") return sent
+    }
+    let textsBudget = TEXTS_BUDGET
+    for (const [wanted, { object, state }] of wantedTexts) {
+      if (textsBudget <= 0) break
+      const key = objectKeyOf(object)
+      let entry = stateTexts.get(key)
+      if (entry === undefined || now >= entry.until) {
+        textsBudget--
+        sent++
+        const answer = yield* readExtra(target, { object, property: PropertyId["state-text"] })
+        if (answer._tag === "Stop") break
+        const all = answer._tag === "Values" ? stateTextsOf(answer.values) : undefined
+        // Too many names for one answer: read the ones that come up, one at a time. A refusal: no names for an
+        // hour. No answer, or an unreadable one: no names for a while, then asked again.
+        const tooLarge = answer._tag === "Refused" && answer.tooLarge
+        const failed = answer._tag === "TimedOut" || answer._tag === "Unreadable"
+        entry = {
+          ...(tooLarge ? {} : { all: all ?? [] }),
+          byState: new Map(),
+          until: now + (failed ? EXTRA_BACKOFF_MS : RECHECK_MS)
+        }
+        stateTexts.set(key, entry)
+        if (answer._tag === "TimedOut") {
+          wantedTexts.delete(wanted)
+          break
+        }
+      }
+      if (entry.all === undefined && !entry.byState.has(state) && state <= MAX_STATES) {
+        if (textsBudget <= 0) break
+        textsBudget--
+        sent++
+        const answer = yield* readExtra(target, { object, property: PropertyId["state-text"], arrayIndex: state })
+        if (answer._tag === "Stop") break
+        const [name] = answer._tag === "Values" ? (stateTextsOf(answer.values) ?? []) : []
+        entry.byState.set(state, name ?? "")
+        if (answer._tag === "TimedOut") {
+          wantedTexts.delete(wanted)
+          break
+        }
+      }
+      wantedTexts.delete(wanted)
+    }
+    return sent
+  })
 
   /**
    * Read `toRead`, in batches with ReadPropertyMultiple while the device
@@ -1096,6 +1519,19 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       outcomes.push(
         ...batch.map((point) => outcomeOf(point, byKey.get(keyOf(point.object, point.property)), timestamp))
       )
+      // The status flags that came with the values. An object that answers with an error has none.
+      for (const point of batch) {
+        if (!wantsFlags(point)) continue
+        // An answer that leaves the flags out counts as one that has none, so the object is not asked every cycle.
+        const answered = byKey.get(keyOf(point.object, PropertyId["status-flags"]))
+        const quality = answered?._tag === "Value" ? qualityOf(answered.values) : undefined
+        flags.set(
+          objectKeyOf(point.object),
+          quality === undefined
+            ? { _tag: "None", until: cycle.now + RECHECK_MS }
+            : { _tag: "Known", quality, at: cycle.now, cycle: cycle.number }
+        )
+      }
     })
 
     /**
@@ -1168,6 +1604,10 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       })
 
     const now = yield* monotonicMillis
+    cycle.now = now
+    cycle.number++
+    cycle.flagsOff = false
+    cycle.extraRequests = 0
     if (!multiple && now >= multipleRecheckAt) {
       multiple = true
       reprobing = true
@@ -1253,7 +1693,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
     const budgetBefore = budget
     yield* readEach(turn, true)
     isolatedOffset = start + (budgetBefore - budget)
-    return { outcomes, requests, shrunk, ...stop }
+    return { outcomes, requests: requests + cycle.extraRequests, shrunk, ...stop }
   })
 
   /**
@@ -1353,7 +1793,12 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
         points: points.filter((point) => takesChangeOfValue(device.publish, point.point)),
         location: () => location,
         reachable: (now) => lostCycles === 0 && now >= busyUntil,
-        timing: { ...defaultCovTiming, ...options.cov }
+        timing: { ...defaultCovTiming, ...options.cov },
+        noteQuality: (object, quality, now) => {
+          flags.set(objectKeyOf(object), { _tag: "Known", quality, at: now, cycle: cycle.number })
+        },
+        qualityFor,
+        textFor
       })
     : undefined
 
@@ -1398,14 +1843,33 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       // tla:cov end
       const { outcomes, requests, shrunk, timedOut, busy } = yield* readPoints(target, polled)
       yield* report(outcomes)
-      const readings = outcomes.flatMap((outcome): ReadonlyArray<Reading> =>
-        outcome._tag === "Value"
-          ? [{ pointId: outcome.point.point.id, value: outcome.value, timestamp: outcome.timestamp }]
-          : []
-      )
+      // Names first asked for here are read now, so a point's first value already goes out with its state's name.
+      for (const outcome of outcomes) {
+        if (outcome._tag === "Value") textFor(outcome.point, outcome.value, cycle.now)
+      }
+      // A device that went silent or busy during the values is not asked for more.
+      const extras = timedOut === undefined && busy === undefined ? yield* readExtras(target, outcomes) : 0
+      const readings = outcomes.flatMap((outcome): ReadonlyArray<Reading> => {
+        if (outcome._tag !== "Value") return []
+        const quality =
+          outcome.point.property === PropertyId["present-value"] ? qualityFor(outcome.point.object) : undefined
+        const text = textFor(outcome.point, outcome.value, cycle.now)
+        return [
+          {
+            pointId: outcome.point.point.id,
+            value: outcome.value,
+            timestamp: outcome.timestamp,
+            ...(quality === undefined || quality.length === 0 ? {} : { quality }),
+            ...(text === undefined ? {} : { text })
+          }
+        ]
+      })
       const failedPoints = outcomes.filter((outcome) => outcome._tag === "Failed").length
       const notReadPoints = outcomes.filter((outcome) => outcome._tag === "NotRead").length
-      yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": requests, "ot_gateway.failed_points": failedPoints })
+      yield* Effect.annotateCurrentSpan({
+        "ot_gateway.requests": requests + extras,
+        "ot_gateway.failed_points": failedPoints
+      })
       yield* countPointFailures("refused", failedPoints)
       if (busy === undefined) yield* notBusy
       const waitSeconds = busy === undefined ? 0 : yield* backOff(busy)
@@ -1509,6 +1973,9 @@ export const makeBacnetNetwork = Effect.fn("makeBacnetNetwork")(function* (
     broadcastAddress,
     requestTimeout: Duration.millis(settings.requestTimeoutMs),
     retries: settings.retries,
-    ...(bbmdAddress === undefined ? {} : { bbmdAddress })
+    ...(bbmdAddress === undefined ? {} : { bbmdAddress }),
+    ...(settings.foreignDevice && bbmdAddress !== undefined
+      ? { foreignDevice: { ttlSeconds: settings.foreignDeviceTtlSeconds } }
+      : {})
   })
 })
