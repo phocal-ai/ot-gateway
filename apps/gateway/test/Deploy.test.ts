@@ -5,7 +5,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import type { DeviceStatus } from "@ot-gateway/api"
-import { Deferred, Duration, Effect, Exit, FileSystem, Fiber, Layer, Option, PlatformError, Scope } from "effect"
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Fiber,
+  Layer,
+  Option,
+  PlatformError,
+  Schema,
+  Scope
+} from "effect"
 import { TestClock } from "effect/testing"
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -32,6 +44,7 @@ import {
   waitForValues,
   withComposeTag
 } from "../src/Deploy.ts"
+import { DEPLOY_FILE, DeployRecord } from "../src/DeployRecord.ts"
 import { composeTemplatePath } from "../src/Folder.ts"
 import { GatewayUnreachable } from "../src/StatusReport.ts"
 
@@ -177,6 +190,14 @@ const stepClock = (done: () => boolean) =>
 
 const expected = { path: "ot-gateway.json", site: "s", building: "b", id: "main" }
 const context = { cli: "ot-gateway", platform: "linux", timeout: "30 seconds" } as const
+
+/** What the last upgrade, rollback or recovery wrote for the release it started, or undefined. */
+const deployRecord = (directory: string) => {
+  const file = join(directory, DEPLOY_FILE)
+  return existsSync(file)
+    ? Schema.decodeUnknownSync(Schema.fromJsonString(DeployRecord))(readFileSync(file, "utf8"))
+    : undefined
+}
 
 describe("compose.yaml's release", () => {
   it("is read and written in the image line, not the comment that explains it", () => {
@@ -538,6 +559,8 @@ describe("upgrade", () => {
         `run --rm --network none -v ${directory}:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.16.0 check /etc/ot-gateway/ot-gateway.json`,
         `compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`
       ])
+      // The new release tells it in its started event.
+      expect(deployRecord(directory)).toMatchObject({ by: "upgrade", from: "v0.15.0", to: "v0.16.0" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -561,7 +584,16 @@ describe("upgrade", () => {
   it.effect("goes back to the old release when the new one brings no values", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
-      const docker = scriptedDocker((args) => (args.includes("logs") ? ok("boom\n") : ok()))
+      // The gateway's log as Effect's logger writes it: an entry's annotations take lines of their own.
+      const log = [
+        "[07:40:01.002] INFO (#1): ot-gateway started",
+        "[07:40:02.113] ERROR (#14): broker unreachable {",
+        "  url: 'mqtt://127.0.0.1:1883',",
+        "  error: 'connect ECONNREFUSED'",
+        "}",
+        ""
+      ].join("\n")
+      const docker = scriptedDocker((args) => (args.includes("logs") ? ok(log) : ok()))
       // The old release has values, before and after; the new one never answers.
       const fetchSnapshot: FetchSnapshot = (url) =>
         Effect.suspend(() =>
@@ -577,9 +609,13 @@ describe("upgrade", () => {
       const error = yield* driveClock(fiber)
       expect(error).toMatchObject({ code: "upgrade-rolled-back" })
       expect(error.message).toContain("v0.16.0 failed, so v0.15.0 runs again")
-      expect(error.message).toContain("Its log ended with: boom")
+      expect(error.message).toContain(
+        "Its log ended with: ERROR: broker unreachable { url: 'mqtt://127.0.0.1:1883', error: 'connect ECONNREFUSED' }"
+      )
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
       expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      expect(deployRecord(directory)).toMatchObject({ by: "rollback", from: "v0.16.0", to: "v0.15.0" })
+      expect(deployRecord(directory)?.reason).toBeDefined()
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -683,6 +719,7 @@ describe("upgrade", () => {
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
       expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
       expect(existsSync(lockPath(directory))).toBe(false)
+      expect(deployRecord(directory)).toMatchObject({ by: "recovery", from: "v0.16.0", to: "v0.15.0" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -728,6 +765,8 @@ describe("upgrade", () => {
       }).pipe(Effect.provide(docker.layer))
       expect(report).toMatchObject({ action: "upgrade", from: "v0.15.0", to: "v0.16.0", recovered: "v0.15.0" })
       expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      // The recovery's record was written first; the upgrade after it wrote its own over it.
+      expect(deployRecord(directory)).toMatchObject({ by: "upgrade", from: "v0.15.0", to: "v0.16.0" })
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
       expect(existsSync(lockPath(directory))).toBe(false)
     }).pipe(Effect.provide(NodeServices.layer))

@@ -45,6 +45,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
 import { folderConfigName, composeTemplatePath } from "./Folder.ts"
 import { gatewayVersionOf, parseRelease, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
@@ -164,6 +165,37 @@ export const dockerLayer = Layer.effect(
     return Docker.of({ run })
   })
 )
+
+/** What started the release about to start, for its `gateway-started` event (DeployRecord.ts). Best effort. */
+const recordDeploy = (paths: DeployPaths, record: Omit<DeployRecord, "at">) =>
+  Effect.flatMap(Clock.currentTimeMillis, (at) => writeDeployRecord(join(paths.folder, DEPLOY_FILE), { ...record, at }))
+
+/** A gateway log entry's first line: `[08:13:22.123] ERROR (#12): …`, as Effect's default logger writes it. */
+const LOG_ENTRY_START = /^\[[^\]]*\] (TRACE|DEBUG|INFO|WARN|ERROR|FATAL) \(#\d+\)/
+
+/**
+ * The gateway's last words in its log's tail: the last warning or error entry (else the last entry), with the
+ * lines its annotations take joined into one, at most 300 characters. A log of other lines gives its last line
+ * that says something, not a lone brace.
+ */
+export const lastLogEntry = (log: string): string | undefined => {
+  // Colors, where the log went to a terminal, are not words.
+  // oxlint-disable-next-line no-control-regex
+  const lines = log.replace(/\u001b\[[0-9;]*m/g, "").split("\n")
+  const starts = lines.flatMap((line, index) => (LOG_ENTRY_START.test(line) ? [index] : []))
+  const loud = starts.findLast((index) => /\] (WARN|ERROR|FATAL) /.test(lines[index] ?? ""))
+  const start = loud ?? starts.at(-1)
+  const entry =
+    start === undefined
+      ? lines.findLast((line) => /[\p{L}\p{N}]/u.test(line))
+      : lines
+          .slice(start, starts.find((index) => index > start) ?? lines.length)
+          .join(" ")
+          .replace(LOG_ENTRY_START, "$1")
+  const text = entry?.replace(/\s+/g, " ").trim()
+  if (text === undefined || text === "") return undefined
+  return text.length > 300 ? `${text.slice(0, 299)}…` : text
+}
 
 /** The last line Docker wrote on stderr (else stdout): its reason, in its words. */
 export const lastLine = (result: DockerResult) =>
@@ -1081,7 +1113,10 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
   )
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      if (tag !== from) yield* replaceFile(paths.compose, withComposeTag(text, from))
+      if (tag !== from) {
+        yield* replaceFile(paths.compose, withComposeTag(text, from))
+        yield* recordDeploy(paths, { by: "recovery", from: to ?? tag ?? from, to: from })
+      }
       yield* composeUp(paths, options, false)
     })
   )
@@ -1419,10 +1454,8 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
         })
       )
       const lastWords =
-        logs._tag === "Success" &&
-        logs.success.exitCode === 0 &&
-        `${logs.success.stdout}${logs.success.stderr}`.trim() !== ""
-          ? lastLine(logs.success)
+        logs._tag === "Success" && logs.success.exitCode === 0
+          ? lastLogEntry(`${logs.success.stdout}\n${logs.success.stderr}`)
           : undefined
       yield* Console.log(`… going back to ${versionName(current)}`)
       // compose.yaml back first: without it, the next boot starts the failed release again.
@@ -1437,6 +1470,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
             })
         )
       )
+      yield* recordDeploy(paths, { by: "rollback", from: release.tag, to: current, reason: why.message })
       // With no values to compare to (the gateway did not answer before), the old release answering is enough.
       const back = yield* Effect.result(
         Effect.andThen(
@@ -1463,6 +1497,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
   const values = yield* Effect.gen(function* () {
     // Inside onInterrupt's scope and uninterruptible: a Ctrl-C during the write lands after it, and puts it back.
     yield* Effect.uninterruptible(replaceFile(paths.compose, withComposeTag(text, release.tag)))
+    yield* recordDeploy(paths, { by: "upgrade", from: current, to: release.tag })
     yield* composeUp(paths, options, false)
     yield* Console.log(`✓ started ${newImage}`)
     return yield* valuesFor(paths, config, options, { version: release.tag, required })
@@ -1470,9 +1505,11 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
     Effect.catchTag("DeployFailed", rollback),
     // Stopped halfway (Ctrl-C): compose.yaml and the running gateway go back to the release they had.
     Effect.onInterrupt(() =>
-      Effect.andThen(replaceFile(paths.compose, text), composeUp(paths, options, false)).pipe(
-        Effect.catch((error) => Console.error(`could not go back to ${versionName(current)}: ${error.message}`))
-      )
+      Effect.gen(function* () {
+        yield* replaceFile(paths.compose, text)
+        yield* recordDeploy(paths, { by: "recovery", from: release.tag, to: current })
+        yield* composeUp(paths, options, false)
+      }).pipe(Effect.catch((error) => Console.error(`could not go back to ${versionName(current)}: ${error.message}`)))
     )
   )
   return {
