@@ -49,7 +49,7 @@ Ask only what the request left open, all at once:
 
 `otg init . --yes --site site-1 --building building-a --broker <url> [--username <name>] --devices none` writes `ot-gateway.json`, `ot-gateway.env` (the password variable, empty, owner-readable only) and on Linux `compose.yaml`; it never replaces the last two, and replaces a config only with `--force`, which needs the user's yes. Without a terminal it asks nothing and fails with `missing-answers` naming the flags it needs. Use `--points <file>` instead of `--devices none` when a checked points list is in hand (step 5), `--devices simulated` for "none yet", `--status-port` when 8080 is taken, and `--broadcast <address>` only for BACnet devices without an address on a machine with several networks (`otg doctor network` lists them). Tell the user each of `init`'s `notes`.
 
-Then `otg broker --json`, the cheapest test of the whole chain. Fix the broker before any points work: its `code` and `hint` say which part failed, and `password-unset` means asking the user to run `otg secret set broker-password` in the folder.
+Then `otg broker --json`, the cheapest test of the whole chain. Fix the broker before any points work: its `code` and `hint` say which part failed, and `password-unset` means asking the user to run `otg secret set broker-password` in the folder. `broker-certificate` (a private CA) and `client-certificate` (the broker asks for one) mean asking the user for those PEM files: they go in the folder, then `otg config set mqtt.tls.caFile ca.pem` (and `mqtt.tls.certFile`, then `mqtt.tls.keyFile`).
 
 ## 5. Points: everything becomes the standard points list
 

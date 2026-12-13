@@ -210,6 +210,32 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway broker"
   },
   {
+    code: "tls-file-unusable",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning:
+      "A file mqtt.tls names is missing, may not be read, is not PEM, or the key is encrypted or not the certificate's, so nothing was sent to the broker.",
+    fix: "Put the CA certificate (caFile) and the client certificate with its key (certFile, keyFile) next to the config as PEM files the gateway's user may read; a relative path starts at the config's folder.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "broker-certificate",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning:
+      "The broker's certificate did not pass: no trusted CA signed it, it is for another name than mqtt.url has, or it has expired.",
+    fix: "For a private CA, name its certificate in mqtt.tls.caFile; for another name, use it in mqtt.url or mqtt.tls.serverName; for an expired one, check this machine's clock, then the broker's certificate.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "client-certificate",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning: "The broker asks for a client certificate (mutual TLS) and got none, or does not accept the one it got.",
+    fix: "Name the gateway's certificate and its key in mqtt.tls.certFile and mqtt.tls.keyFile; the broker must trust the CA that signed it, and it must not be expired.",
+    next: "ot-gateway broker"
+  },
+  {
     code: "broker-login-refused",
     area: "broker",
     reportedBy: brokerCommands,

@@ -310,6 +310,49 @@ describe("mqtt.url", () => {
   )
 })
 
+/** The decode error for a config with this `mqtt` block, or "accepted". */
+const mqttRejection = (mqtt: object) =>
+  parseConfig(JSON.stringify({ ...minimal, mqtt })).pipe(
+    Effect.as("accepted"),
+    Effect.catchTag("SchemaError", (error) => Effect.succeed(String(error)))
+  )
+
+describe("mqtt.tls", () => {
+  const url = "mqtts://broker.local:8883"
+
+  it.effect("takes a private CA, a client certificate with its key, and the name to check", () =>
+    Effect.gen(function* () {
+      const tls = { caFile: "certs/ca.pem", certFile: "certs/client.pem", keyFile: "certs/client.key" }
+      const config = yield* parseConfig(JSON.stringify({ ...minimal, mqtt: { url, tls } }))
+      expect(config.mqtt.tls).toEqual(tls)
+      expect(yield* mqttRejection({ url, tls: { caFile: "ca.pem" } })).toBe("accepted")
+      expect(yield* mqttRejection({ url, tls: { serverName: "broker.example.com" } })).toBe("accepted")
+      // One file with the certificate and its key.
+      expect(yield* mqttRejection({ url, tls: { certFile: "client.pem" } })).toBe("accepted")
+      expect(yield* mqttRejection({ url, tls: {} })).toBe("accepted")
+    })
+  )
+
+  it.effect("refuses a key without its certificate, inline PEM under another key, and a name that is none", () =>
+    Effect.gen(function* () {
+      expect(yield* mqttRejection({ url, tls: { keyFile: "client.key" } })).toContain("needs certFile")
+      expect(yield* mqttRejection({ url, tls: { ca: "-----BEGIN CERTIFICATE-----" } })).not.toBe("accepted")
+      expect(yield* mqttRejection({ url, tls: { caFile: " ca.pem" } })).toContain("whitespace")
+      expect(yield* mqttRejection({ url, tls: { caFile: "" } })).not.toBe("accepted")
+      expect(yield* mqttRejection({ url, tls: { serverName: "mqtts://broker" } })).toContain("must be a host name")
+      expect(yield* mqttRejection({ url, tls: { serverName: "10.0.0.5" } })).toContain("must be a host name")
+    })
+  )
+
+  it.effect("refuses certificates for an mqtt:// broker, which would never use them", () =>
+    Effect.gen(function* () {
+      const rejection = yield* mqttRejection({ url: "mqtt://broker.local:1883", tls: { caFile: "ca.pem" } })
+      expect(rejection).toContain("needs an mqtts:// url")
+      expect(rejection).toContain(`["mqtt"]["tls"]`)
+    })
+  )
+})
+
 describe("mqttPasswordWarning", () => {
   it("warns about a password over mqtt:// to a remote broker", () => {
     for (const url of ["mqtt://broker.local:1883", "mqtt://192.168.1.10", "mqtt://[fd00::1]:1883", "MQTT://broker"]) {

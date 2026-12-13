@@ -42,6 +42,7 @@ The top level of the document.
 | `username`    | string, ≤ 1024             | none                    | Broker username.                                                                                                                        |
 | `passwordEnv` | string                     | none                    | Name of the environment variable holding the password (`/etc/ot-gateway/gateway.env` under systemd). Never put the password here.       |
 | `version`     | `"auto"`, `"5"`, `"3.1.1"` | `"auto"`                | The MQTT spoken. `auto` uses MQTT 5 and falls back to 3.1.1 when the broker refuses 5; see below for what 3.1.1 leaves out.             |
+| `tls`         | object                     | none                    | A private CA and a client certificate for an `mqtts://` broker; see [tls](#tls).                                                        |
 
 A public test broker (`broker.hivemq.com`, `broker.emqx.io`, `test.mosquitto.org`, `mqtt.eclipseprojects.io`) lets anyone read and write every topic, so a config that names one may only have devices on this machine, which are simulated: a device in a building on one is refused, by `check` and at start-up. `ot-gateway demo --public` uses one this way.
 
@@ -50,6 +51,34 @@ Under MQTT 3.1.1 everything works, with less help from the broker: it announces 
 A password over `mqtt://` is sent in clear text, so unless the broker is on the same machine (`localhost`, `127.0.0.0/8`, `::1`) the gateway warns about it at start-up and in `--check`: use `mqtts://`.
 
 The session is clean: nothing sent while the gateway was offline is delivered later, commands included.
+
+## tls
+
+`mqtt.tls`, for an `mqtts://` broker. Without it, the broker's certificate is checked against the CAs the system trusts and the host name in `mqtt.url`, and no client certificate is sent. That is right for a broker with a public certificate.
+
+| Key          | Type   | Default | Meaning                                                                                                                                                |
+| ------------ | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `caFile`     | string | none    | PEM file with the CA certificate that signed the broker's certificate, for a private CA. With it, only this CA is trusted, not the system's.           |
+| `certFile`   | string | none    | PEM file with the gateway's client certificate, for a broker that asks for one (mutual TLS). Any intermediate certificates follow it in the same file. |
+| `keyFile`    | string | none    | PEM file with the client certificate's private key, without a passphrase. Left out, the key is read from `certFile`. Needs `certFile`.                 |
+| `serverName` | string | none    | The name the broker's certificate is checked against, when `mqtt.url` has another: an IP address, for a certificate made out to a name.                |
+
+```json
+"mqtt": {
+  "url": "mqtts://broker.example:8883",
+  "tls": { "caFile": "certs/ca.pem", "certFile": "certs/gateway.pem", "keyFile": "certs/gateway.key" }
+}
+```
+
+Or one key at a time, each checked before it is written: `ot-gateway config set mqtt.tls.caFile certs/ca.pem`, then `certFile`, then `keyFile`. `ot-gateway broker` then says whether the broker takes the connection.
+
+- **Where the files go.** A relative path starts at the config's folder, so put the files in the gateway's folder next to `ot-gateway.json`. Docker Compose mounts that folder into the container, and the gateway finds them there under the same relative path; an absolute path must exist inside the container.
+- **Who may read them.** The key is a secret: `chmod 600` it, owned by the user the gateway runs as (user 1000 in the container, the first user of a Raspberry Pi). It is a file, never text in the config, so it is not printed, saved or sent with it, and `ot-gateway support` does not read it.
+- **No passphrase on the key.** An unattended gateway has nobody to type one, and a passphrase stored next to the key protects nothing. `openssl pkey -in gateway.key -out gateway-plain.key` removes it.
+- **Renewing.** The files are read when the gateway starts. After replacing a certificate, `ot-gateway restart`.
+- **Only with `mqtts://`.** A `tls` block next to an `mqtt://` URL is refused: the certificates would never be used.
+
+The certificate is always checked; there is no setting to skip that. When it does not pass, `ot-gateway broker` and `ot-gateway doctor` say which side to fix: `broker-certificate` (the gateway does not trust the broker's certificate: `caFile`, `serverName`, or this machine's clock), `client-certificate` (the broker does not take the gateway's: `certFile`, `keyFile`) or `tls-file-unusable` (a file is missing, unreadable or not PEM). See [Codes](troubleshooting.md#codes).
 
 ## buffer
 
