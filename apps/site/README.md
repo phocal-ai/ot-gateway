@@ -35,7 +35,7 @@ Next's file conventions serve them from `src/app`:
 The site is the Vercel project `ot-gateway` (team `wimluks-projects`), live at https://ot-gateway.vercel.app. Vercel's GitHub integration builds it:
 
 - a push to `main` (a release) deploys production, so the public docs match the latest release;
-- a push to `dev` deploys a preview when the site, the lockfile or the Markdown it renders (`docs/`, the README) changed: the docs of the next release;
+- a push to `dev` deploys a preview when the site, the lockfile or the Markdown it renders (`docs/`, `CHANGELOG.md`, the setup guide) changed: the docs of the next release;
 - a push to a `site/...` branch deploys a preview when the site's code or build setup changed (`apps/site`, the root's `package.json`, workspace, `tsconfig.base.json` and `.nvmrc`);
 - a push to any other branch deploys nothing.
 

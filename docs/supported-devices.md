@@ -56,7 +56,7 @@ Any device that speaks BACnet/IP over UDP on the gateway's network works: a buil
 Limits worth knowing:
 
 - **Devices behind a BACnet router are read-only, and only where Who-Is finds them.** A device on an MS/TP trunk or on another BACnet network number has no IP address of its own. The gateway reads one when its Who-Is reaches the router and the device answers. The config cannot name such a device by a fixed address, and a writable point needs one, so it takes no commands.
-- **The gateway does not register with a BBMD.** It accepts messages a BBMD forwards, but it does not sign up as a foreign device. So discovery by broadcast finds devices on the gateway's own subnets only. A device on another subnet works once you give it a fixed `address`.
+- **The gateway does not register with a BBMD.** It accepts messages a BBMD forwards, but it does not sign up as a foreign device. So where no BBMD on the gateway's subnet passes broadcasts on, discovery finds devices on the gateway's own subnets only. A device on another subnet works once you give it a fixed `address`, and `bacnet.bbmdAddress` names the BBMD whose forwarded answers the gateway accepts.
 - **No segmentation.** An answer too large for one message makes the gateway ask for fewer properties at a time. It does not reassemble segmented answers.
 - **Text is not published.** A value that is a string, and the state text of a multi-state object, do not go to the broker. The state number does.
 - **Status flags are not published.** A value from an object that reports a fault or is out of service goes out like any other value.
@@ -87,13 +87,13 @@ Limits worth knowing:
 
 ## Where it runs
 
-| Machine                            | How                                                                       |
-| ---------------------------------- | ------------------------------------------------------------------------- |
-| Linux, amd64 or arm64, with Docker | the container image with Docker Compose. This is the recommended install  |
-| Raspberry Pi 4 or 5, 64-bit OS     | the same image. There is no 32-bit image                                  |
-| Linux without Docker               | a systemd service, with Node.js 22.18 or newer                            |
-| macOS                              | `ot-gateway start` runs it in the background, for a trial or a small site |
-| Windows                            | `ot-gateway run` in a terminal. `start` and `up` are not available        |
+| Machine                            | How                                                                                             |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Linux, amd64 or arm64, with Docker | the container image with Docker Compose. This is the recommended install                        |
+| Raspberry Pi 4 or 5, 64-bit OS     | the same image. There is no 32-bit image                                                        |
+| Linux without Docker               | a systemd service, with Node.js 22.18 or newer                                                  |
+| macOS                              | `ot-gateway start` runs it in the background, for a trial. It does not come back after a reboot |
+| Windows                            | `ot-gateway run` in a terminal. `start` and `up` are not available                              |
 
 On a test Raspberry Pi with a few devices the gateway uses about 130 MB of memory and a few percent of CPU. [Operations](operations.md) has each install in full.
 

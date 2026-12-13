@@ -40,11 +40,13 @@ The status page sends no commands. It can allow a point to take commands, which 
 
 The gateway accepts a command from anyone the broker lets publish on a `$set` topic. It cannot tell one MQTT client from another, so who may write is the broker's decision. Set the broker's access control list so that:
 
-| Client                     | May publish on                            | May subscribe to                                       |
-| -------------------------- | ----------------------------------------- | ------------------------------------------------------ |
-| The gateway                | `site/building/#`                         | `site/building/+/+/$set` and `site/building/+/+/$meta` |
-| Software that reads values | nothing                                   | `site/building/#`                                      |
-| Software that may write    | `site/building/+/+/$set`, or fewer points | `site/building/+/+/$set/result`                        |
+| Client                     | May publish on                            | May subscribe to  |
+| -------------------------- | ----------------------------------------- | ----------------- |
+| The gateway                | `site/building/#`                         | `site/building/#` |
+| Software that reads values | nothing                                   | `site/building/#` |
+| Software that may write    | `site/building/+/+/$set`, or fewer points | `site/building/#` |
+
+The gateway subscribes to more than commands. It reads the retained `$meta` of its own devices to clear what a removed point left behind, and the health of other gateways under `site/building/$gateway/` to notice a second gateway on its topics. `ot-gateway broker`, `doctor` and `write` send a test message to `site/building/$gateway/<id>/check/…` and wait for it to come back, so the user that runs them must be able to publish and subscribe there too.
 
 The gateway ignores a command's Response Topic. Answering wherever a sender asks would let that sender make the gateway publish on topics the sender may not publish on itself.
 
@@ -62,7 +64,7 @@ You can bind it to the LAN with `status.bindAddress: "0.0.0.0"` on a network you
 Changing the config from the page goes through the edit guard:
 
 - Every request that changes something must carry an `Origin` header that matches the address it went to, and the `X-OT-Gateway` header. A page on another site can send neither.
-- On loopback that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. `ot-gateway secret set edit-token --generate` writes one. The page asks for it once and keeps it until the browser tab closes.
+- On loopback, with no token set, that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. Once a token is set, every write needs it, on loopback too. `ot-gateway secret set edit-token --generate` writes one. The page asks for it once and keeps it until the browser tab closes.
 - The token protects writes only.
 
 A save writes the config through a temporary file, keeps the previous one as `.bak`, and rolls back when the new config does not start. [Editing in the status page](operations.md#editing-in-the-status-page) has the details.

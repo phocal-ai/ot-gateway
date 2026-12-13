@@ -44,7 +44,7 @@ Look for the register map in the device's manual. `ot-gateway probe <host> <regi
 
 ### How does it find BACnet devices?
 
-`ot-gateway discover` sends a Who-Is to every network of the machine and lists the devices and points that answer. You pick the points and it saves them. A device on another subnet needs its address: `discover --address <ip>`.
+`ot-gateway discover` sends a Who-Is to every network of the machine and lists the devices and points that answer. You pick the points and it saves them. A device on another subnet that no BBMD forwards to needs its address: `discover --address <ip>`.
 
 ### How many devices and points can one gateway read?
 
