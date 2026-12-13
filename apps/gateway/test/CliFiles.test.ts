@@ -7,11 +7,12 @@ import { describe, expect, it } from "@effect/vitest"
 import type { GatewayConfig } from "@ot-gateway/core"
 import { Effect, Exit, FileSystem, Stream } from "effect"
 import * as Stdio from "effect/Stdio"
+import { fileURLToPath } from "node:url"
 import { loadConfig } from "../src/LoadConfig.ts"
 import { cli, cliJson, cliJsonFailure, readJson, record, records, strings } from "./support/Cli.ts"
 
-const pointsCsv = new URL("../../../examples/points.csv", import.meta.url).pathname
-const edeFile = new URL("../../../examples/building.ede.csv", import.meta.url).pathname
+const pointsCsv = fileURLToPath(new URL("../../../examples/points.csv", import.meta.url))
+const edeFile = fileURLToPath(new URL("../../../examples/building.ede.csv", import.meta.url))
 
 /** A folder with an empty config of site s, building b; its path and the config's. */
 const folder = Effect.gen(function* () {

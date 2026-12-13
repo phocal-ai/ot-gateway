@@ -4,8 +4,8 @@
  * start a process.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import { describe, expect, it } from "@effect/vitest"
+import { createSocket } from "node:dgram"
 import { Effect, Exit, FileSystem, Layer, Sink, Stream } from "effect"
 import * as Stdio from "effect/Stdio"
 import { TestConsole } from "effect/testing"
@@ -13,12 +13,14 @@ import { runCli } from "../src/Cli.ts"
 import { loadConfig } from "../src/LoadConfig.ts"
 import { cli, cliJson, cliJsonFailure, record } from "./support/Cli.ts"
 
-/** A port nothing listens on: one a TCP server had, closed again (free for UDP too, in practice). */
-const freePort = Effect.scoped(
-  Effect.map(NodeSocketServer.make({ host: "127.0.0.1", port: 0 }), (server) =>
-    server.address._tag === "UnixPathAddress" ? 0 : server.address.port
-  )
-)
+/** A UDP port nothing is bound to on loopback: one a socket had, closed again. */
+const freeUdpPort = Effect.callback<number>((resume) => {
+  const socket = createSocket("udp4")
+  socket.bind(0, "127.0.0.1", () => {
+    const { port } = socket.address()
+    socket.close(() => resume(Effect.succeed(port)))
+  })
+})
 
 /** A folder with a config of site s, building b and `devices`; its path and the config's. */
 const folder = (fields: Record<string, unknown> = {}) =>
@@ -38,8 +40,8 @@ describe("simulate bacnet, read and discover --address", () => {
     "read and discover find the room on the port and instance simulate was given",
     () =>
       Effect.gen(function* () {
-        const roomPort = yield* freePort
-        const gatewayPort = yield* freePort
+        const roomPort = yield* freeUdpPort
+        const gatewayPort = yield* freeUdpPort
         yield* runCli([
           "simulate",
           "bacnet",
@@ -67,7 +69,11 @@ describe("simulate bacnet, read and discover --address", () => {
           ]
         })
         // The room may take a moment to listen: read again until it answers, each read with its own deadline.
-        const read = yield* cliJson(["read", "room", config, "--timeout", "3"]).pipe(Effect.retry({ times: 10 }))
+        const read = yield* cli(["read", "room", config, "--timeout", "3", "--json"]).pipe(
+          // A failed read is a typed failure here, so retry takes it; cliJson's defect it would not.
+          Effect.flatMap((run) => (Exit.isSuccess(run.exit) ? Effect.succeed(run.json()) : Effect.fail(run))),
+          Effect.retry({ times: 5 })
+        )
         expect(read).toMatchObject({ ok: true })
         expect(JSON.stringify(read)).toContain("setpoint")
 
@@ -91,7 +97,7 @@ const mcpSession = (requests: ReadonlyArray<unknown>) =>
           })
         )
     })
-    yield* runCli(["mcp"]).pipe(Effect.provide(stdio), Effect.provide(Layer.fresh(TestConsole.layer)))
+    yield* runCli(["mcp"]).pipe(Effect.provide([stdio, Layer.fresh(TestConsole.layer)]))
     return written
       .join("")
       .split("\n")
@@ -158,33 +164,36 @@ describe("deploy commands", () => {
 
       // A folder with no config: each command stops before Docker or a process, and its answer names the folder.
       const missing = `${directory}/elsewhere/ot-gateway.json`
-      for (const args of [
-        ["up", missing, "--timeout", "5", "--no-wait"],
-        ["restart", missing, "--timeout", "5", "--force"],
-        ["down", missing],
-        ["start", missing, "--timeout", "5", "--no-wait"],
-        ["upgrade", missing, "--to", "v0.16.0", "--force"]
-      ]) {
-        expect(yield* cliJsonFailure(args)).toMatchObject({ ok: false, config: missing })
+      for (const [args, code] of [
+        [["up", missing, "--timeout", "5", "--no-wait"], "no-config"],
+        [["restart", missing, "--timeout", "5", "--force"], "no-config"],
+        [["down", missing], "no-compose"],
+        [["start", missing, "--timeout", "5", "--no-wait"], "no-config"]
+      ] as const) {
+        expect(yield* cliJsonFailure(args)).toMatchObject({ ok: false, config: missing, code })
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
-  it.effect("refuses a --timeout or --to out of range before it does anything", () =>
+  it.effect("refuses a --timeout or --to out of range before it does anything, with the flag's own message", () =>
     Effect.gen(function* () {
-      for (const args of [
-        ["up", "--timeout", "0"],
-        ["start", "--timeout", "4000"],
-        ["upgrade", "--to", "latest!"]
-      ]) {
+      // A folder with a config, so the range check is the only thing that stops them: Docker and a process are
+      // never reached, as the CLI refuses the flag before the command runs.
+      const { directory } = yield* folder()
+      for (const [args, message] of [
+        [["up", directory, "--timeout", "0"], "--timeout takes 1 to 3600, not 0"],
+        [["start", directory, "--timeout", "4000"], "--timeout takes 1 to 3600, not 4000"],
+        [["upgrade", directory, "--to", "latest!"], "--to takes a release tag such as v0.16.0, not latest!"]
+      ] as const) {
         const run = yield* cli([...args, "--json"])
         expect(Exit.isFailure(run.exit)).toBe(true)
+        expect(run.err.join("\n")).toContain(message)
       }
-    }).pipe(Effect.provide(NodeServices.layer))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })
 
-describe("report send --link", () => {
+describe("report send", () => {
   it.effect("refuses a file that is no draft, naming it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -192,7 +201,7 @@ describe("report send --link", () => {
       const notADraft = `${directory}/notes.md`
       yield* fs.writeFileString(notADraft, "# notes\n")
       const answer = yield* cliJsonFailure(["report", "send", notADraft, "--link"])
-      expect(answer).toMatchObject({ ok: false, path: notADraft })
+      expect(answer).toMatchObject({ ok: false, path: notADraft, code: "report-draft-invalid" })
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })

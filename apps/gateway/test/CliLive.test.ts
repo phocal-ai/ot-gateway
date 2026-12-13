@@ -121,7 +121,8 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       expect(yield* cliJson(["status", "--url", statusUrl])).toMatchObject({ ok: byArgument["ok"] })
       // Nothing listens at another address: the answer names the one asked.
       const elsewhere = `http://127.0.0.1:${yield* freePort}`
-      expect(yield* cliJsonFailure(["status", "--url", elsewhere])).toMatchObject({ ok: false, url: elsewhere })
+      const away = yield* cliJsonFailure(["status", "--url", elsewhere])
+      expect(away).toMatchObject({ ok: false, url: elsewhere, code: "gateway-unreachable" })
     })
   )
 
@@ -133,7 +134,8 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       const one = yield* cliJson(["read", SETPOINT, "--config", config])
       expect(JSON.stringify(one)).toContain("temperature-setpoint")
       expect(JSON.stringify(one)).not.toContain("heating-energy")
-      expect(yield* cliJsonFailure(["read", "no-such-device", config])).toMatchObject({ ok: false })
+      const noDevice = yield* cliJsonFailure(["read", "no-such-device", config])
+      expect(noDevice).toMatchObject({ ok: false, code: "no-device" })
 
       const before = control.messages.length
       const published = yield* cliJson(["read", SETPOINT, config, "--publish"])
@@ -150,7 +152,7 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       const back = yield* cliJson(["read", SETPOINT, config])
       expect(JSON.stringify(back)).toContain("21.5")
       const refused = yield* cliJsonFailure(["write", SETPOINT, "45", "--config", config, "--timeout", "20"])
-      expect(refused).toMatchObject({ ok: false, point: SETPOINT, value: "45" })
+      expect(refused).toMatchObject({ ok: false, point: SETPOINT, value: "45", code: "out-of-range" })
     })
   )
 
@@ -161,6 +163,7 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       expect(JSON.stringify(events)).toContain("started")
       const forever = yield* cli(["events", config, "--since", "forever", "--json"])
       expect(Exit.isFailure(forever.exit)).toBe(true)
+      expect(forever.err.join("\n")).toContain("--since takes 30s, 10m, 2h, 1d or all, not forever")
 
       const history = yield* cliJson([
         "history",
@@ -176,9 +179,8 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
 
       const messages = yield* cliJson(["messages", DEVICE, config, "--since", "10m"])
       expect(JSON.stringify(messages)).toContain(`s/b/${DEVICE}/`)
-      expect(yield* cliJsonFailure(["messages", config, "--config", `${config}.other.json`])).toMatchObject({
-        ok: false
-      })
+      const twoConfigs = yield* cliJsonFailure(["messages", config, "--config", `${config}.other.json`])
+      expect(twoConfigs).toMatchObject({ ok: false, error: expect.stringContaining("two configs") })
 
       // The gateway logged its start at info: --level info shows it, --level error leaves it out.
       const logs = yield* cliJson(["logs", "--url", statusUrl, "--level", "info", "--since", "all"])
