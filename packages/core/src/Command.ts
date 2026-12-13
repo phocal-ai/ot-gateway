@@ -268,14 +268,18 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
   })
 
   /**
-   * Check, write, answer, log and count one command. Never fails: a command's problems are its result, which it
-   * returns too (undefined for a message that is no command of this gateway's).
+   * Check, write, answer, log and count one command. Never fails: a command's problems are its result. `decided`
+   * is told the outcome as soon as there is one, before it is logged and published: a sender in this process (the
+   * status page's test write) does not wait for the broker to learn it.
    */
-  const handle = Effect.fn("Command")(function* (command: InboundCommand) {
+  const handle = Effect.fn("Command")(function* (
+    command: InboundCommand,
+    decided?: (outcome: CommandOutcome) => Effect.Effect<void>
+  ) {
     const publisher = yield* Publisher
     const levels = command.topic.startsWith(prefix) ? command.topic.slice(prefix.length).split("/") : []
     const [deviceId = "", pointId = "", suffix] = levels
-    if (levels.length !== 3 || suffix !== "$set") return undefined
+    if (levels.length !== 3 || suffix !== "$set") return
     // The levels come from the topic, so from whoever sent it: bounded before they reach logs or spans.
     const ids = { device: label(deviceId), point: label(pointId) }
     yield* Effect.annotateCurrentSpan({ "ot_gateway.device": ids.device, "ot_gateway.point": ids.point })
@@ -287,6 +291,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       ? yield* decide(command, device, pointId)
       : rejected("unknown-point", "no such device or point")
     options.onOutcome?.(ids, outcome)
+    if (decided !== undefined) yield* decided(outcome)
     const annotations = { ...ids, payload: command.payload.slice(0, 200) }
     yield* Metric.update(
       Metric.withAttributes(commands, {
@@ -302,7 +307,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       const log = Effect.logWarning(`command ${outcome.status}`).pipe(Effect.annotateLogs(details))
       yield* outcome.status === "rejected" && THROTTLED.has(outcome.reason) ? logThrottled(log, details) : log
     }
-    if (!wellFormed) return outcome
+    if (!wellFormed) return
     const ts = yield* Clock.currentTimeMillis
     const result = outcome.status === "written" ? { status: "written", value: outcome.value } : outcome
     yield* publisher
@@ -315,7 +320,6 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
           Effect.logWarning("command result not delivered").pipe(Effect.annotateLogs({ error: error.message }))
         )
       )
-    return outcome
   })
 
   return { filter: commandFilter(options.site, options.building), handle }

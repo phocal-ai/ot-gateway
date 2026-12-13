@@ -285,7 +285,10 @@ export const WriteTest = Schema.Struct({
   status: Schema.Literals(["written", "rejected", "failed"]),
   /** What was written, in the point's unit. */
   value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.Null])),
-  /** The guard's reason (`not-writable`, `out-of-range`, …), the driver's (`timeout`, …), `busy` or `no-result`. */
+  /**
+   * The guard's reason (`not-writable`, `out-of-range`, …), the driver's (`timeout`, …), `busy` (too many commands
+   * wait), `restarting` (the gateway applies another config) or `no-result`.
+   */
   reason: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
   /** Whether the device applied it: false when nothing reached it or it refused, `unknown` when it may have. */

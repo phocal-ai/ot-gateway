@@ -44,7 +44,7 @@ export const makePageWrite = (deps: {
       }
       return refused
     }
-    const outcome = yield* deps.gate(
+    const submitted = yield* deps.gate(
       target,
       Effect.gen(function* () {
         yield* Effect.logInfo("command from the status page").pipe(Effect.annotateLogs({ device, point, value }))
@@ -53,42 +53,54 @@ export const makePageWrite = (deps: {
           .pipe(Effect.timeoutOption(WRITE_TEST_TIMEOUT))
       })
     )
-    const result: WriteTest = Option.isNone(outcome)
-      ? {
-          target,
-          topic,
-          status: "failed",
-          reason: "no-result",
-          message: `no result within ${Duration.format(WRITE_TEST_TIMEOUT)}; the device may have applied it`,
-          written: "unknown"
-        }
-      : Option.isNone(outcome.value)
-        ? {
-            target,
-            topic,
+    const answer = (fields: Omit<WriteTest, "target" | "topic">): WriteTest => ({ target, topic, ...fields })
+    if (Option.isNone(submitted)) {
+      return answer({
+        status: "failed",
+        reason: "no-result",
+        message: `no result within ${Duration.format(WRITE_TEST_TIMEOUT)}; the device may have applied it`,
+        written: "unknown"
+      })
+    }
+    const result = submitted.value
+    if (result._tag === "dropped") {
+      return answer({
+        status: "rejected",
+        reason: "busy",
+        message: "too many commands are waiting for this device; nothing was written",
+        written: false
+      })
+    }
+    if (result._tag === "stopped") {
+      return result.taken
+        ? answer({
+            status: "failed",
+            reason: "restarting",
+            message: "the gateway applied another config while it wrote; the device may have applied it",
+            written: "unknown"
+          })
+        : answer({
             status: "rejected",
-            reason: "busy",
-            message: "too many commands are waiting for this device; nothing was written",
+            reason: "restarting",
+            message: "the gateway is applying another config; nothing was written, try again in a moment",
             written: false
-          }
-        : outcome.value.value.status === "written"
-          ? { target, topic, status: "written", value: outcome.value.value.value, written: true }
-          : {
-              target,
-              topic,
-              status: outcome.value.value.status,
-              reason: outcome.value.value.reason,
-              message: outcome.value.value.message,
-              // As `ot-gateway write` tells it: a refusal by the guard or by the device itself changed nothing; a
-              // write that broke off or was not answered may have been applied.
-              written:
-                outcome.value.value.status === "failed" &&
-                !notSentReasons.has(outcome.value.value.reason) &&
-                !refusedByDevice(outcome.value.value.reason, outcome.value.value.message)
-                  ? "unknown"
-                  : false
-            }
-    return result
+          })
+    }
+    const { outcome } = result
+    if (outcome.status === "written") return answer({ status: "written", value: outcome.value, written: true })
+    return answer({
+      status: outcome.status,
+      reason: outcome.reason,
+      message: outcome.message,
+      // As `ot-gateway write` tells it: a refusal by the guard or by the device itself changed nothing; a write
+      // that broke off or was not answered may have been applied.
+      written:
+        outcome.status === "failed" &&
+        !notSentReasons.has(outcome.reason) &&
+        !refusedByDevice(outcome.reason, outcome.message)
+          ? "unknown"
+          : false
+    })
   })
   return { testWrite }
 }

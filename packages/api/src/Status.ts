@@ -579,6 +579,11 @@ export const PointInfo = Schema.Struct({
   /** How its values go out: `every read`, `on change ≥ 0.5`, `aggregate every 15 min`. */
   publish: Schema.String,
   limits: Schema.optionalKey(Schema.Struct({ min: Schema.Number, max: Schema.Number })),
+  /**
+   * What a command to a writable point carries, as the command guard takes it: true or false, a whole number from
+   * 1 (a multi-state object's state), or a number. Absent for a read-only point and from a gateway before v0.30.
+   */
+  writeKind: Schema.optionalKey(Schema.Literals(["binary", "multi-state", "number"])),
   scaling: Schema.optionalKey(Schema.Struct({ factor: Schema.Number, offset: Schema.Number })),
   brick: Schema.optionalKey(Schema.String),
   haystack: Schema.optionalKey(Schema.Array(Schema.String)),

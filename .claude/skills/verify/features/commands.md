@@ -33,5 +33,5 @@ Preconditions: the baseline. `scripts/config.mjs` adds `heat-pump/setpoint` to t
 
 - `$S cli` adds `--url`, which `write`, `publish`, `read` and `config` do not take: use `$S cfg`, which names the run's config.
 - `write` refuses locally what its config refuses, so it never reaches the guard: drive the guard with `publish` on the `$set` topic.
-- The status page has no command form: commands are the CLI's and MQTT's.
+- The status page's only command form is "Send a value" in the panel of a writable point (Points tab): one confirmed value through the same guard (`POST /api/test/write`). This journey drives the CLI and MQTT.
 - A point made writable with `points allow-commands` on a running run is not written by the bench as a writable point: it started from the config before. Drive the setpoint `config.mjs` adds.

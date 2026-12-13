@@ -175,6 +175,8 @@ export const PointSheet = ({
       }}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLInputElement) return
+        // A write being typed, confirmed or sent keeps its point: a stray j or arrow must not take it away.
+        if (event.target instanceof Element && event.target.closest("[data-keeps-point]") !== null) return
         const delta =
           event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0
         if (delta === 0) return
@@ -327,7 +329,8 @@ export const PointSheet = ({
           <WriteTest
             key={`${point.device}/${point.id}`}
             point={point}
-            onOff={typeof value?.value === "boolean" || /^(coil|binary)/.test(point.source)}
+            // What the guard takes; a gateway that does not say yet: on or off where the point reads so.
+            kind={point.writeKind ?? (typeof value?.value === "boolean" ? "binary" : "number")}
           />
         ) : null}
 

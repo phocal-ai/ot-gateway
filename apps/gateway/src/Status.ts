@@ -2,8 +2,9 @@
  * The local status page: `GET /api/status` (the `OtGatewayApi` contract from
  * `@ot-gateway/api`) and the built web app (`apps/web/out`), served by the
  * gateway itself on `status.bindAddress:status.port`. Commands reach devices
- * only through MQTT and the command guard; the one thing the page can change
- * is the config file (ConfigEditor.ts), and every write passes the edit guard.
+ * only through the command guard, from MQTT or the page's test write
+ * (PageWrite.ts); the page can change the config file (ConfigEditor.ts), and
+ * every request that is not a GET passes the edit guard.
  */
 import { messagesOf, type PageRequest, type TopicRow } from "./MessagesPage.ts"
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"

@@ -10,15 +10,25 @@ export interface Limits {
   readonly max: number
 }
 
-/** The number typed, or why it cannot be sent: not a number, or outside the point's limits. */
+export type WriteKind = "binary" | "multi-state" | "number"
+
+/**
+ * The number typed, or why it cannot be sent: not a plain decimal (no exponent, no comma, nothing that could be read
+ * as another number than was meant), not a state (a whole number from 1) for a multi-state point, or outside the
+ * point's limits.
+ */
 export const typedValue = (
   text: string,
+  kind: WriteKind,
   limits: Limits | undefined
 ): { readonly value: number } | { readonly error: string } => {
-  const trimmed = text.trim().replace(",", ".")
+  const trimmed = text.trim()
   if (trimmed === "") return { error: "Enter a value." }
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return { error: "Enter a number, with a point for decimals." }
   const value = Number(trimmed)
-  if (!Number.isFinite(value)) return { error: "Enter a number." }
+  if (kind === "multi-state" && (!Number.isInteger(value) || value < 1)) {
+    return { error: "Enter a whole number from 1: the state." }
+  }
   if (limits !== undefined && (value < limits.min || value > limits.max)) {
     return { error: `Outside this point's limits: ${limits.min} to ${limits.max}.` }
   }
@@ -43,7 +53,11 @@ export const writeResultText = (
     }
   }
   const why = `${result.reason ?? result.status}${result.message === undefined ? "" : `: ${result.message}`}`
+  const silent = result.reason === "timeout" || result.reason === "no-result"
   return result.written === "unknown"
-    ? { ok: false, text: `No answer (${why}). The device may have applied it: check the value it reads next.` }
+    ? {
+        ok: false,
+        text: `${silent ? "No answer" : "The write failed"} (${why}). The device may have applied it: check the value it reads next.`
+      }
     : { ok: false, text: `Not written (${why}). Nothing changed on the device.` }
 }
