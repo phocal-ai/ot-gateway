@@ -1,0 +1,152 @@
+/**
+ * Who may read a status page bound to the network: this machine, a browser that signed in, a script with the
+ * password. The server's side of it (the routes, the cookie) is in StatusLogin.test.ts.
+ */
+import { describe, expect, it } from "@effect/vitest"
+import { Option, Redacted } from "effect"
+import {
+  FREE_ATTEMPTS,
+  isLocalRequest,
+  issueSession,
+  isValidSession,
+  lockMsAfter,
+  makeLoginThrottle,
+  matchingSecret,
+  pageAccess,
+  readRefusal,
+  SESSION_MS,
+  sessionState
+} from "../src/PageLogin.ts"
+
+const none = Option.none<Redacted.Redacted>()
+const password = Redacted.make("a-page-password")
+const token = Redacted.make("an-edit-token")
+const now = 1_800_000_000_000
+
+describe("pageAccess", () => {
+  it("is open on loopback, asks for a secret on the network, and is closed there without one", () => {
+    expect(pageAccess("127.0.0.1", none, none)).toEqual({ _tag: "open" })
+    expect(pageAccess("127.0.0.1", Option.some(password), none)).toEqual({ _tag: "open" })
+    expect(pageAccess("0.0.0.0", Option.some(password), none)).toEqual({ _tag: "login", secrets: [password] })
+    expect(pageAccess("192.168.1.20", none, Option.some(token))).toEqual({ _tag: "login", secrets: [token] })
+    expect(pageAccess("0.0.0.0", Option.some(password), Option.some(token))).toEqual({
+      _tag: "login",
+      secrets: [password, token]
+    })
+    const closed = pageAccess("0.0.0.0", none, none)
+    expect(closed).toMatchObject({ _tag: "closed", message: expect.stringContaining("secret set page-password") })
+  })
+})
+
+describe("isLocalRequest", () => {
+  it("takes a loopback peer that no proxy forwarded, and nothing else", () => {
+    expect(isLocalRequest("127.0.0.1", {})).toBe(true)
+    expect(isLocalRequest("127.3.2.1", {})).toBe(true)
+    expect(isLocalRequest("::1", {})).toBe(true)
+    expect(isLocalRequest("::ffff:127.0.0.1", {})).toBe(true)
+    expect(isLocalRequest("192.168.1.7", {})).toBe(false)
+    expect(isLocalRequest("172.17.0.1", {})).toBe(false)
+    expect(isLocalRequest("127.0.0.1.example", {})).toBe(false)
+    expect(isLocalRequest(undefined, {})).toBe(false)
+    // A reverse proxy on the gateway connects from loopback for every client.
+    expect(isLocalRequest("127.0.0.1", { "x-forwarded-for": "192.168.1.7" })).toBe(false)
+    expect(isLocalRequest("127.0.0.1", { forwarded: "for=192.168.1.7" })).toBe(false)
+    expect(isLocalRequest("::1", { "x-real-ip": "192.168.1.7" })).toBe(false)
+  })
+})
+
+describe("sessions", () => {
+  it("lasts 30 days, for the secret that signed it", () => {
+    const session = issueSession(password, now)
+    expect(isValidSession(session, [password], now)).toBe(true)
+    expect(isValidSession(session, [token, password], now + SESSION_MS - 1)).toBe(true)
+    expect(isValidSession(session, [password], now + SESSION_MS)).toBe(false)
+    // A changed password ends every session.
+    expect(isValidSession(session, [Redacted.make("another-password")], now)).toBe(false)
+    expect(isValidSession(session, [], now)).toBe(false)
+  })
+
+  it("refuses a cookie that was changed or is no session", () => {
+    const session = issueSession(password, now)
+    const [expiresAt = "", signed = ""] = session.split(".")
+    expect(isValidSession(`${Number(expiresAt) + 1}.${signed}`, [password], now)).toBe(false)
+    expect(
+      isValidSession(`${expiresAt}.${signed.replace(/.$/, (last) => (last === "0" ? "1" : "0"))}`, [password], now)
+    ).toBe(false)
+    for (const cookie of [undefined, "", ".", expiresAt, `${expiresAt}.`, `.${signed}`, "a.b", `1e99.${signed}`]) {
+      expect([cookie, isValidSession(cookie, [password], now)]).toEqual([cookie, false])
+    }
+  })
+})
+
+describe("readRefusal", () => {
+  const login = pageAccess("0.0.0.0", Option.some(password), Option.some(token))
+  const closed = pageAccess("0.0.0.0", none, none)
+  const remote = { local: false }
+
+  it("lets this machine read, whatever the page asks of the others", () => {
+    expect(readRefusal(login, { local: true }, now)).toBeUndefined()
+    expect(readRefusal(closed, { local: true }, now)).toBeUndefined()
+    expect(sessionState(login, { local: true }, now)).toBe("open")
+  })
+
+  it("asks another machine to sign in, and takes its session or the password as a bearer", () => {
+    expect(readRefusal(login, remote, now)).toMatchObject({ _tag: "LoginRequired" })
+    expect(sessionState(login, remote, now)).toBe("login")
+    const session = issueSession(password, now)
+    expect(readRefusal(login, { ...remote, session }, now)).toBeUndefined()
+    expect(sessionState(login, { ...remote, session }, now)).toBe("signed-in")
+    expect(readRefusal(login, { ...remote, session }, now + SESSION_MS)).toMatchObject({ _tag: "LoginRequired" })
+    expect(readRefusal(login, { ...remote, authorization: "Bearer a-page-password" }, now)).toBeUndefined()
+    expect(readRefusal(login, { ...remote, authorization: "Bearer an-edit-token" }, now)).toBeUndefined()
+    expect(readRefusal(login, { ...remote, authorization: "Bearer wrong" }, now)).toMatchObject({
+      _tag: "LoginRequired"
+    })
+    expect(readRefusal(login, { ...remote, authorization: "a-page-password" }, now)).toMatchObject({
+      _tag: "LoginRequired"
+    })
+  })
+
+  it("serves nothing to another machine while the gateway has no secret", () => {
+    expect(readRefusal(closed, remote, now)).toMatchObject({ _tag: "PageClosed" })
+    expect(sessionState(closed, remote, now)).toBe("closed")
+    expect(readRefusal(closed, { ...remote, authorization: "Bearer " }, now)).toMatchObject({ _tag: "PageClosed" })
+  })
+
+  it("never refuses on an open page", () => {
+    expect(readRefusal({ _tag: "open" }, remote, now)).toBeUndefined()
+    expect(sessionState({ _tag: "open" }, remote, now)).toBe("open")
+  })
+})
+
+describe("matchingSecret", () => {
+  it("finds the secret a text equals, and none for an empty or wrong one", () => {
+    expect(matchingSecret("an-edit-token", [password, token])).toBe(token)
+    expect(matchingSecret("a-page-password", [password, token])).toBe(password)
+    expect(matchingSecret("", [password, token])).toBeUndefined()
+    expect(matchingSecret("a-page-passwor", [password])).toBeUndefined()
+  })
+})
+
+describe("the sign-in's throttle", () => {
+  it("lets five wrong passwords through, then waits 1 s doubling to a minute", () => {
+    expect(Array.from({ length: 13 }, (_, index) => lockMsAfter(index + 1))).toEqual([
+      0, 0, 0, 0, 1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000
+    ])
+    expect(lockMsAfter(5000)).toBe(60_000)
+  })
+
+  it("waits from the last wrong password, and forgets them after a right one", () => {
+    const throttle = makeLoginThrottle()
+    for (let attempt = 1; attempt < FREE_ATTEMPTS; attempt++) expect(throttle.failed(100)).toBe(0)
+    expect(throttle.waitMs(100)).toBe(0)
+    expect(throttle.failed(100)).toBe(1000)
+    expect(throttle.waitMs(600)).toBe(500)
+    expect(throttle.waitMs(1100)).toBe(0)
+    expect(throttle.failed(1100)).toBe(2000)
+    expect(throttle.waitMs(1100)).toBe(2000)
+    throttle.succeeded()
+    expect(throttle.waitMs(1100)).toBe(0)
+    expect(throttle.failed(1200)).toBe(0)
+  })
+})

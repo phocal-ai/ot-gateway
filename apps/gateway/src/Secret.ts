@@ -13,6 +13,7 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { randomBytes } from "node:crypto"
 import { parseEnv } from "node:util"
 import { EDIT_TOKEN_VARIABLE, isLoopbackAddress } from "./EditGuard.ts"
+import { MIN_PAGE_PASSWORD_LENGTH, PAGE_PASSWORD_VARIABLE } from "./PageLogin.ts"
 import { envFileName } from "./EnvFile.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
@@ -29,7 +30,7 @@ const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
  * The variable a secret's name stands for: `broker-password` is the one the config's `mqtt.passwordEnv` names,
- * `edit-token` the status page's, and a variable's own name is itself.
+ * `page-password` and `edit-token` the status page's, and a variable's own name is itself.
  */
 export const secretVariable = (name: string, config: GatewayConfig, cli = "ot-gateway"): string | SecretFailed => {
   if (name === "broker-password") {
@@ -51,11 +52,12 @@ export const secretVariable = (name: string, config: GatewayConfig, cli = "ot-ga
           hint: `${cli} config set mqtt.passwordEnv MQTT_PASSWORD, then this again`
         })
   }
+  if (name === "page-password") return PAGE_PASSWORD_VARIABLE
   if (name === "edit-token") return EDIT_TOKEN_VARIABLE
   return VARIABLE.test(name)
     ? name
     : new SecretFailed({
-        message: `${name} is not broker-password, edit-token or a variable's name (letters, digits and _)`,
+        message: `${name} is not broker-password, page-password, edit-token or a variable's name (letters, digits and _)`,
         code: "usage",
         hint: `${cli} secret set broker-password`
       })
@@ -112,7 +114,7 @@ export const envFileOf = Effect.fn("envFileOf")(function* (configPath: string) {
 
 export interface SecretSetReport {
   readonly ok: true
-  /** The name as asked: broker-password, edit-token or a variable. */
+  /** The name as asked: broker-password, page-password, edit-token or a variable. */
   readonly secret: string
   readonly variable: string
   readonly file: string
@@ -149,6 +151,14 @@ export const setSecret = Effect.fn("setSecret")(function* (
       message: `no value for ${variable}: nothing was written`,
       code: "secret-empty",
       hint: `the person who has it runs ${cli} secret set ${name} in a terminal and types it there (an agent does not ask for it), or a script pipes it in: printf %s "$VALUE" | ${cli} secret set ${name}`
+    })
+  }
+  // The gateway takes no shorter page password: said here, not by a page that stays closed after the restart.
+  if (variable === PAGE_PASSWORD_VARIABLE && secret.length < MIN_PAGE_PASSWORD_LENGTH) {
+    return yield* new SecretFailed({
+      message: `the page password must be ${MIN_PAGE_PASSWORD_LENGTH} characters or more: nothing was written`,
+      code: "page-password-too-short",
+      hint: `a few words are easier to type on a phone than a short jumble: ${cli} secret set ${name} again`
     })
   }
   const written = envValue(secret)
@@ -235,6 +245,13 @@ export const secretStatuses = (
     ...(passwordEnv === undefined
       ? []
       : [{ secret: "broker-password", variable: passwordEnv, what: "the MQTT broker password", needed: true }]),
+    {
+      secret: "page-password",
+      variable: PAGE_PASSWORD_VARIABLE,
+      what: "the password the status page asks another machine (a phone, a laptop) for",
+      // The edit token signs in too: with it the page opens without a password of its own.
+      needed: lan && !isSet(EDIT_TOKEN_VARIABLE)
+    },
     {
       secret: "edit-token",
       variable: EDIT_TOKEN_VARIABLE,

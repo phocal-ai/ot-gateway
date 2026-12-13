@@ -167,6 +167,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway config set mqtt.passwordEnv MQTT_PASSWORD"
   },
   {
+    code: "page-password-too-short",
+    area: "gateway",
+    reportedBy: ["secret set"],
+    meaning: "The status page's password must be eight characters or more. Nothing was written.",
+    fix: "Choose a longer one: a few words are easier to type on a phone than a short jumble.",
+    next: "ot-gateway secret set page-password"
+  },
+  {
     code: "secret-empty",
     area: "broker",
     reportedBy: ["secret set"],
@@ -253,6 +261,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "No gateway answered at the status page's address: it is not running, or its page listens on another address or port.",
     fix: "Start it (ot-gateway up in its folder, which runs Docker Compose, or ot-gateway run), name its config, or pass --url for a page elsewhere.",
     next: "ot-gateway up"
+  },
+  {
+    code: "page-login-required",
+    area: "gateway",
+    reportedBy: gatewayCommands,
+    meaning:
+      "The status page listens on the network and answers another machine only after a sign-in: this command ran elsewhere than on the gateway, without the page's password.",
+    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command (in its folder's ot-gateway.env, or the environment), or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
+    next: "ot-gateway secret list"
   },
   {
     code: "gateway-unreadable",

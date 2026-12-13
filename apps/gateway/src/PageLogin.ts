@@ -1,0 +1,222 @@
+/**
+ * Who may read the status page and its API. On loopback (the default) the page is reached on the machine or through
+ * an SSH tunnel, and it is open. Bound to the network (`status.bindAddress: "0.0.0.0"`, to open it from a phone),
+ * it answers nothing but the sign-in to another machine:
+ *
+ * - **A page password**, `OT_GATEWAY_PAGE_PASSWORD` in `ot-gateway.env` (`ot-gateway secret set page-password`).
+ *   The page asks for it once and gets a session cookie for 30 days. The edit token signs in too: whoever may
+ *   change the gateway may read it.
+ * - **No secret, no page.** Without a password or an edit token the page is closed to the network and says how to
+ *   set one: values, topics and device addresses are never open to every machine on a building's network.
+ * - **This machine stays in.** A request from a loopback address that no proxy forwarded (the CLI, `curl`, an SSH
+ *   tunnel) needs no sign-in, as on a loopback page.
+ * - **Scripts** send the password as `Authorization: Bearer <password>`, as the CLI does with `--url`.
+ * - **Slow guessing.** After five wrong passwords in a row the sign-in waits, 1 s doubling to 60 s, for everyone.
+ *
+ * The login protects reading. A change still goes through the edit guard (EditGuard.ts) and needs the edit token.
+ * The page is plain HTTP: the password and the cookie cross the network unencrypted, as the page's data does.
+ *
+ * The session is the cookie itself: when it ends and an HMAC of that under a key made from the secret. The gateway
+ * keeps no list of sessions, so they survive a restart, and changing the secret ends every one of them. Its end is
+ * wall-clock time, the only kind that survives a restart: a clock that steps forward ends a session early, and the
+ * page asks again.
+ */
+import { Config, Option, Redacted } from "effect"
+import { createHash, createHmac, timingSafeEqual } from "node:crypto"
+import { EDIT_TOKEN_VARIABLE, isLoopbackAddress } from "./EditGuard.ts"
+
+/** The variable that holds the status page's password. */
+export const PAGE_PASSWORD_VARIABLE = "OT_GATEWAY_PAGE_PASSWORD"
+
+/** The shortest page password the gateway takes: a shorter one counts as not set. */
+export const MIN_PAGE_PASSWORD_LENGTH = 8
+
+/** `OT_GATEWAY_PAGE_PASSWORD` as it is set, when it is not empty. */
+export const pagePasswordAsSet = Config.Redacted(PAGE_PASSWORD_VARIABLE).pipe(
+  Config.option,
+  Config.map(Option.filter((password) => Redacted.value(password) !== ""))
+)
+
+/** Whether a password as set is long enough to be one. */
+export const isUsablePassword = (password: Redacted.Redacted) =>
+  Redacted.value(password).length >= MIN_PAGE_PASSWORD_LENGTH
+
+/** `OT_GATEWAY_PAGE_PASSWORD`, when it is set and long enough. */
+export const pagePassword = pagePasswordAsSet.pipe(Config.map(Option.filter(isUsablePassword)))
+
+/** How the page answers a machine that is not this one. */
+export type PageAccess =
+  /** A loopback page, or the demo (simulated values, no config): no sign-in. */
+  | { readonly _tag: "open" }
+  /** Bound to the network with a secret: sign in with one of them. */
+  | { readonly _tag: "login"; readonly secrets: ReadonlyArray<Redacted.Redacted> }
+  /** Bound to the network without a secret: nothing is served to it. */
+  | { readonly _tag: "closed"; readonly message: string }
+
+export const closedMessage = (bindAddress: string) =>
+  `The status page listens on ${bindAddress} and has no password, so it is closed to other machines. ` +
+  `On the gateway, run ot-gateway secret set page-password and restart it (or set ${PAGE_PASSWORD_VARIABLE} in ` +
+  `ot-gateway.env, ${MIN_PAGE_PASSWORD_LENGTH} characters or more); the page then asks for it once.`
+
+export const pageAccess = (
+  bindAddress: string,
+  password: Option.Option<Redacted.Redacted>,
+  editToken: Option.Option<Redacted.Redacted>
+): PageAccess => {
+  if (isLoopbackAddress(bindAddress)) return { _tag: "open" }
+  const secrets = [...Option.toArray(password), ...Option.toArray(editToken)]
+  return secrets.length === 0 ? { _tag: "closed", message: closedMessage(bindAddress) } : { _tag: "login", secrets }
+}
+
+/** A peer address of this machine itself: `127.x.x.x`, `::1`, or the first as an IPv4-mapped IPv6 address. */
+export const isLoopbackPeer = (address: string) => {
+  const peer = address.toLowerCase().replace(/^::ffff:/, "")
+  return peer === "::1" || /^127(\.\d{1,3}){3}$/.test(peer)
+}
+
+/** The headers a reverse proxy adds: a request that carries one came from elsewhere, whatever its peer address. */
+const FORWARDED_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"] as const
+
+/**
+ * Whether a request comes from this machine itself: a loopback peer, and no proxy's header. A reverse proxy on the
+ * gateway connects from loopback for every client, so what it forwards is never local.
+ */
+export const isLocalRequest = (remoteAddress: string | undefined, headers: Readonly<Record<string, unknown>>) =>
+  remoteAddress !== undefined &&
+  isLoopbackPeer(remoteAddress) &&
+  FORWARDED_HEADERS.every((name) => headers[name] === undefined)
+
+/** The session cookie's name. */
+export const SESSION_COOKIE = "ot_gateway_session"
+
+/** How long a sign-in lasts: 30 days. */
+export const SESSION_MS = 30 * 24 * 3_600_000
+
+const digest = (text: string) => createHash("sha256").update(text).digest()
+
+/** Equal texts, compared in constant time (over their hashes, so the length does not show either). */
+const sameText = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
+
+/** The secret `given` equals, if any. Every secret is compared, so the time does not say which one is set. */
+export const matchingSecret = (given: string, secrets: ReadonlyArray<Redacted.Redacted>) => {
+  let found: Redacted.Redacted | undefined
+  for (const secret of secrets) {
+    if (sameText(given, Redacted.value(secret)) && found === undefined) found = secret
+  }
+  return found
+}
+
+const signature = (secret: Redacted.Redacted, expiresAt: string) => {
+  const key = createHmac("sha256", Redacted.value(secret)).update("ot-gateway status page session v1").digest()
+  return createHmac("sha256", key).update(expiresAt).digest("hex")
+}
+
+/** A session cookie's value for a sign-in with `secret` at `nowMs` (Unix ms): `<expires at>.<signature>`. */
+export const issueSession = (secret: Redacted.Redacted, nowMs: number) => {
+  const expiresAt = String(Math.floor(nowMs) + SESSION_MS)
+  return `${expiresAt}.${signature(secret, expiresAt)}`
+}
+
+/** Whether a session cookie was issued for one of `secrets` and has not ended. */
+export const isValidSession = (
+  cookie: string | undefined,
+  secrets: ReadonlyArray<Redacted.Redacted>,
+  nowMs: number
+) => {
+  if (cookie === undefined) return false
+  const dot = cookie.indexOf(".")
+  const expiresAt = cookie.slice(0, Math.max(dot, 0))
+  const signed = cookie.slice(dot + 1)
+  if (!/^\d{1,16}$/.test(expiresAt) || !/^[0-9a-f]{64}$/.test(signed)) return false
+  let valid = false
+  for (const secret of secrets) {
+    if (sameText(signed, signature(secret, expiresAt))) valid = true
+  }
+  return valid && Number(expiresAt) > nowMs
+}
+
+/** The password a script sent as `Authorization: Bearer <password>`. */
+const bearerOf = (authorization: string | undefined) =>
+  authorization?.startsWith("Bearer ") === true ? authorization.slice("Bearer ".length) : undefined
+
+/** What a read is judged by. */
+export interface ReadRequest {
+  /** From this machine itself (`isLocalRequest`). */
+  readonly local: boolean
+  /** The session cookie's value, when the request has one. */
+  readonly session?: string | undefined
+  readonly authorization?: string | undefined
+}
+
+/** A machine that may not read yet, and what the page shows it. */
+export type ReadRefusal =
+  | { readonly _tag: "LoginRequired"; readonly message: string }
+  | { readonly _tag: "PageClosed"; readonly message: string }
+
+export const LOGIN_REQUIRED_MESSAGE =
+  "Sign in to read this gateway: open the status page and enter the page password, or send it as " +
+  "Authorization: Bearer <password>."
+
+/** Why a read of the API is refused, or undefined when it may go on. */
+export const readRefusal = (access: PageAccess, request: ReadRequest, nowMs: number): ReadRefusal | undefined => {
+  if (access._tag === "open" || request.local) return undefined
+  if (access._tag === "closed") return { _tag: "PageClosed", message: access.message }
+  if (isValidSession(request.session, access.secrets, nowMs)) return undefined
+  const bearer = bearerOf(request.authorization)
+  if (bearer !== undefined && matchingSecret(bearer, access.secrets) !== undefined) return undefined
+  return { _tag: "LoginRequired", message: LOGIN_REQUIRED_MESSAGE }
+}
+
+/** What `GET /api/session` tells the page before it asks for anything else. */
+export type SessionState = "open" | "signed-in" | "login" | "closed"
+
+export const sessionState = (access: PageAccess, request: ReadRequest, nowMs: number): SessionState => {
+  if (access._tag === "open") return "open"
+  const refusal = readRefusal(access, request, nowMs)
+  // This machine itself reads without a session: nothing to sign in to or out of.
+  if (refusal === undefined) return request.local ? "open" : "signed-in"
+  return refusal._tag === "PageClosed" ? "closed" : "login"
+}
+
+/** Wrong passwords in a row that cost nothing: a person's typos. */
+export const FREE_ATTEMPTS = 5
+
+/** The longest the sign-in waits after a wrong password. */
+export const MAX_LOCK_MS = 60_000
+
+/** How long the sign-in waits after the `failures`th wrong password in a row: 0 for the first five, then 1 s doubling. */
+export const lockMsAfter = (failures: number) =>
+  failures < FREE_ATTEMPTS ? 0 : Math.min(MAX_LOCK_MS, 1000 * 2 ** Math.min(failures - FREE_ATTEMPTS, 10))
+
+/**
+ * Wrong passwords in a row, for everyone at once: an address is free to choose on a LAN, so counting per address
+ * would slow nobody. Times are monotonic milliseconds.
+ */
+export interface LoginThrottle {
+  /** Milliseconds until the next try is looked at; 0 when one may be made now. */
+  readonly waitMs: (nowMs: number) => number
+  /** A wrong password at `nowMs`; returns how long the sign-in now waits. */
+  readonly failed: (nowMs: number) => number
+  readonly succeeded: () => void
+}
+
+export const makeLoginThrottle = (): LoginThrottle => {
+  let failures = 0
+  let lockedUntil = 0
+  return {
+    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
+    failed: (nowMs) => {
+      failures += 1
+      const lockMs = lockMsAfter(failures)
+      lockedUntil = nowMs + lockMs
+      return lockMs
+    },
+    succeeded: () => {
+      failures = 0
+      lockedUntil = 0
+    }
+  }
+}
+
+/** The variables whose values sign in, for the messages that name them. */
+export const LOGIN_VARIABLES = [PAGE_PASSWORD_VARIABLE, EDIT_TOKEN_VARIABLE] as const
