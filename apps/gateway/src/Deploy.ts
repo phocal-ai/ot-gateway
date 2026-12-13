@@ -34,6 +34,7 @@ import {
   type PlatformError,
   Clock,
   Ref,
+  Result,
   Schedule,
   Schema,
   type Scope,
@@ -695,17 +696,19 @@ export const down = Effect.fn("down")(function* (target: string, options: Pick<D
  *
  * The lock appears whole or not at all: the record is written to a file of its own, then hard-linked to the lock's
  * name, which fails when a lock is there (a folder that takes no hard links gets an exclusive create instead). Its
- * holder rewrites it every few seconds (`beat`). A lock that has not beaten for `STALE_AFTER` belongs to a CLI that
- * is gone, also one that ran in another container (the Docker wrapper), where its pid says nothing. Two clocks say
- * how long ago: the kernel's monotonic clock, which every process and container on one Linux kernel shares and NTP
- * does not step, when the lock was written under the same boot (`/proc/sys/kernel/random/boot_id`); otherwise (a
- * lock from before a reboot, another kernel such as a Docker Desktop VM next to its host, or macOS without a boot id)
- * the wall clock, either way round. A stale lock is taken over by renaming it aside and checking that what was moved is the stale lock read
- * before; anything else goes back and this CLI stops. The holder records `from` (the tag compose.yaml named before it
+ * holder rewrites it every few seconds (`beat`); when the rewrite cannot be written (a full disk), it sets the lock
+ * file's modification time instead, which takes no space. A lock is stale, its CLI gone, only when neither its
+ * record nor its file has changed for `STALE_AFTER`, also one that ran in another container (the Docker wrapper),
+ * where its pid says nothing. Two clocks say how long ago the record beat: the kernel's monotonic clock, which every
+ * process and container on one Linux kernel shares and NTP does not step, when the lock was written under the same
+ * boot (`/proc/sys/kernel/random/boot_id`); otherwise (a lock from before a reboot, another kernel such as a Docker
+ * Desktop VM next to its host, or macOS without a boot id) the wall clock, either way round, as for the file's
+ * time. A stale lock is taken over by renaming it aside and checking that what was moved is the stale lock read
+ * before, and still unchanged since `STALE_AFTER`; anything else goes back and this CLI stops. The holder records `from` (the tag compose.yaml named before it
  * changed anything) and `to` before it changes anything, and stops when that record cannot be written. The lock goes
  * away when the scope that holds it closes; a killed CLI leaves it.
  */
-// tla:upgrade begin (Lock: created when absent, a live one refused, a stale one taken over with its tags)
+// tla:upgrade begin (Lock: created when absent, a live one refused, a stale one taken over with its tags; Beat, FillDisk: a sign of life that needs no space)
 export const upgradeLockName = ".ot-gateway-upgrade.json"
 
 /** How often the holder rewrites the lock. */
@@ -759,6 +762,22 @@ const bootId = Effect.gen(function* () {
 })
 
 const ago = (ms: number) => `${Math.max(0, Math.round(ms / 1000))} s ago`
+
+/**
+ * How long ago the lock last showed a sign of life: the younger of its record's beat and its file's modification
+ * time (wall clock, either way round), which a holder that cannot write its record on a full disk still sets.
+ */
+export const lockSignOfLife = (
+  record: LockRecord,
+  modified: Option.Option<Date>,
+  now: { readonly boot: string; readonly monotonic: number; readonly wall: number }
+): number => {
+  const age = lockAge(record, now)
+  return Option.match(modified, {
+    onNone: () => age,
+    onSome: (date) => Math.min(age, Math.abs(now.wall - date.getTime()))
+  })
+}
 
 /**
  * Takes the folder's lock for the life of the scope: a fresh one, or a stale one taken over (`stale`). A lock whose
@@ -816,7 +835,19 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
               fs.writeFileString(path, text, { flag: "wx", mode: 0o644 }).pipe(
                 Effect.as(true),
                 Effect.catchTag("PlatformError", (inner) =>
-                  inner.reason._tag === "AlreadyExists" ? Effect.succeed(false) : Effect.fail(failed("written", inner))
+                  inner.reason._tag === "AlreadyExists"
+                    ? Effect.succeed(false)
+                    : // Created and then cut off (a full disk): the part this CLI wrote goes, so it does not sit
+                      // where a stale lock is put back.
+                      Effect.andThen(
+                        fs.readFileString(path).pipe(
+                          Effect.flatMap((found) =>
+                            found.length < text.length && text.startsWith(found) ? fs.remove(path) : Effect.void
+                          ),
+                          Effect.ignore
+                        ),
+                        Effect.fail(failed("written", inner))
+                      )
                 )
               )
         )
@@ -834,10 +865,10 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
         // Unreadable (cut off on a folder without hard links): stale only once its file is old.
         return Option.match(modified, {
           onNone: () => true,
-          onSome: (date) => now.wall - date.getTime() > Duration.toMillis(STALE_AFTER)
+          onSome: (date) => Math.abs(now.wall - date.getTime()) > Duration.toMillis(STALE_AFTER)
         })
       }
-      const age = lockAge(found.value, now)
+      const age = lockSignOfLife(found.value, modified, now)
       if (age <= Duration.toMillis(STALE_AFTER)) {
         const holder = found.value
         return yield* running(
@@ -846,6 +877,22 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       }
       return true
     })
+
+  /**
+   * A lock moved aside back to its name, without replacing a lock made meanwhile: a link, or a rename where the name
+   * is still free. When neither works the moved copy stays, so the other command's lock is not lost with it.
+   */
+  const putBack = (aside: string) =>
+    fs.link(aside, path).pipe(
+      Effect.as(true),
+      Effect.catchTag("PlatformError", (error) =>
+        error.reason._tag === "AlreadyExists"
+          ? Effect.succeed(false)
+          : Effect.flatMap(fs.exists(path), (taken) =>
+              taken ? Effect.succeed(false) : Effect.as(fs.rename(aside, path), true)
+            ).pipe(Effect.orElseSucceed(() => false))
+      )
+    )
 
   let stale = Option.none<LockRecord>()
   for (let attempt = 0; ; attempt += 1) {
@@ -873,21 +920,24 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
     )
     if (!moved) continue
     const movedText = yield* fs.readFileString(aside).pipe(Effect.option)
-    if (Option.getOrUndefined(movedText) !== text.value) {
-      // Put back without replacing a lock made meanwhile: a link, or a rename where the name is still free. When
-      // neither works the moved copy stays, so the other command's lock is not lost with it.
-      const back = yield* fs.link(aside, path).pipe(
-        Effect.as(true),
-        Effect.catchTag("PlatformError", (error) =>
-          error.reason._tag === "AlreadyExists"
-            ? Effect.succeed(false)
-            : Effect.flatMap(fs.exists(path), (taken) =>
-                taken ? Effect.succeed(false) : Effect.as(fs.rename(aside, path), true)
-              ).pipe(Effect.orElseSucceed(() => false))
-        )
-      )
+    // Its holder may have shown a sign of life between the read and the rename (the file's time, on a full disk).
+    const movedInfo = yield* fs.stat(aside).pipe(Effect.option)
+    const movedAt = (yield* clocks).wall
+    const stillStale = Option.match(
+      Option.flatMap(movedInfo, (each) => each.mtime),
+      {
+        onNone: () => true,
+        onSome: (date) => Math.abs(movedAt - date.getTime()) > Duration.toMillis(STALE_AFTER)
+      }
+    )
+    if (Option.getOrUndefined(movedText) !== text.value || !stillStale) {
+      const back = yield* putBack(aside)
       if (back) yield* fs.remove(aside).pipe(Effect.ignore)
-      return yield* running(`another command took this folder's upgrade lock (${path}) at the same moment`)
+      return yield* running(
+        stillStale
+          ? `another command took this folder's upgrade lock (${path}) at the same moment`
+          : `the command holding this folder's upgrade lock (${path}) showed a sign of life as it was taken over`
+      )
     }
     const found = decodeLock(text.value)
     // The stale record's tags carry over: until this CLI records its own, a kill still leaves them to put back.
@@ -899,18 +949,29 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
         ...(to === undefined ? {} : { to })
       }))
     }
-    const created = yield* tryCreate
-    yield* fs.remove(aside).pipe(Effect.ignore)
+    // A lock of its own that cannot be written (a full disk): the stale one goes back, with what it recorded to put
+    // back, so the next command still recovers.
+    const created = yield* tryCreate.pipe(
+      Effect.tapError(() =>
+        Effect.flatMap(putBack(aside), (back) => (back ? fs.remove(aside).pipe(Effect.ignore) : Effect.void))
+      )
+    )
     if (created) {
+      yield* fs.remove(aside).pipe(Effect.ignore)
       stale = found
       break
     }
+    // Another command made a fresh lock while the name was free: the stale one goes back where it can, so what it
+    // recorded is not lost, and the loop reads the lock again.
+    if (yield* putBack(aside)) yield* fs.remove(aside).pipe(Effect.ignore)
   }
 
   // One write at a time, each whole (its own file renamed over the lock), and only while the lock is still this
   // CLI's: a lock another command took over is left alone, and said once.
   const writes = yield* Semaphore.make(1)
   const lost = yield* Ref.make(false)
+  // The beat is shown by the file's time only (its record could not be written): logged once per stretch.
+  const touching = yield* Ref.make(false)
   const rewrite = (strict: boolean) =>
     writes.withPermits(1)(
       Effect.gen(function* () {
@@ -934,11 +995,22 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
           return
         }
         const temporary = temporaryName()
-        yield* fs.writeFileString(temporary, encodeLock(record), { mode: 0o644 }).pipe(
+        const written = fs.writeFileString(temporary, encodeLock(record), { mode: 0o644 }).pipe(
           Effect.andThen(fs.rename(temporary, path)),
           Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)),
           Effect.mapError((error) => failed("rewritten", error))
         )
+        if (strict) return yield* written
+        // A beat that cannot be written (a full disk) still shows a sign of life: the file's time, which takes no
+        // space, so others do not take a live lock for a stale one.
+        const outcome = yield* Effect.result(written)
+        if (Result.isSuccess(outcome)) return yield* Ref.set(touching, false)
+        yield* fs.utimes(path, new Date(now.wall), new Date(now.wall)).pipe(Effect.mapError(() => outcome.failure))
+        if (!(yield* Ref.getAndSet(touching, true))) {
+          yield* Effect.logWarning(
+            `${outcome.failure.message}; the lock file's time shows this command is alive until the record can be written again`
+          )
+        }
       }).pipe(Effect.uninterruptible)
     )
 
@@ -960,7 +1032,8 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
   )
   yield* Effect.forkScoped(
     rewrite(false).pipe(
-      // A beat that cannot be written (a full disk) is logged; 30 s of them make the lock look stale to others.
+      // A beat that can be neither written nor shown by the file's time (a read-only folder) is logged; 30 s of
+      // them make the lock look stale to others.
       Effect.catchTag("DeployFailed", (error) => Effect.logError(error.message)),
       Effect.repeat(Schedule.spaced(BEAT)),
       Effect.delay(BEAT)
