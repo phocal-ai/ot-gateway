@@ -12,10 +12,8 @@
 //
 // Playwright is not a dependency of this repository: a cloud session has it installed globally (NODE_PATH), and
 // PLAYWRIGHT_MODULE names one installed anywhere else; on a laptop install it once with `pnpm add -g playwright && pnpm dlx playwright install chromium`. Exit 1 when a step fails.
-import { createRequire } from "node:module"
-import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { readFileSync, writeFileSync } from "node:fs"
+import { loadPlaywright } from "./playwright.mjs"
 
 const [url, prefix, ...rest] = process.argv.slice(2)
 if (url === undefined || prefix === undefined) {
@@ -30,58 +28,9 @@ const config = JSON.parse(
 )
 const deviceIds = config.devices.map((device) => device.id)
 const pointIds = config.devices.flatMap((device) => device.points.map((point) => point.id))
+const points = config.devices.flatMap((device) => device.points.map((point) => ({ id: point.id, device: device.id })))
 const topicPrefix = `${config.site}/${config.building}`
 const health = `${topicPrefix}/$gateway/${config.id ?? "main"}/health`
-/** Playwright as Node resolves it from beside `base`; undefined only when it is not there, any other error thrown. */
-const from = (base) => {
-  try {
-    return createRequire(base)("playwright")
-  } catch (error) {
-    if (error?.code === "MODULE_NOT_FOUND" && /Cannot find module 'playwright'/.test(String(error.message)))
-      return undefined
-    throw error
-  }
-}
-/**
- * Playwright from PLAYWRIGHT_MODULE (its folder; when set, that one or none), NODE_PATH (a cloud session), or
- * pnpm's global packages (`pnpm add -g playwright`): `pnpm root -g` itself on pnpm 10, one folder per package
- * beneath it on pnpm 11+.
- */
-const loadPlaywright = () => {
-  const module = process.env.PLAYWRIGHT_MODULE
-  if (module !== undefined && module !== "") {
-    const chosen = from(resolve(module, "..", "noop.js"))
-    if (chosen !== undefined) return chosen
-    process.stderr.write(`PLAYWRIGHT_MODULE=${module}: no Playwright there (a …/node_modules/playwright folder)\n`)
-    process.exit(1)
-  }
-  const onPath = from(import.meta.url)
-  if (onPath !== undefined) return onPath
-  try {
-    const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm"
-    const root = execFileSync(pnpm, ["root", "-g"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      shell: process.platform === "win32"
-    }).trim()
-    const global = from(join(root, "noop.js"))
-    if (global !== undefined) return global
-    // A folder or a link to one: whichever pnpm makes, it holds node_modules/playwright.
-    for (const entry of readdirSync(root)) {
-      if (!existsSync(join(root, entry, "node_modules", "playwright", "package.json"))) continue
-      const found = from(join(root, entry, "node_modules", "noop.js"))
-      if (found !== undefined) return found
-    }
-  } catch (error) {
-    // No pnpm on PATH or no global folder yet; a Playwright that is there but does not load says why.
-    if (error?.code !== "ENOENT" && error?.status === undefined) throw error
-  }
-  process.stderr.write(
-    "Playwright is not installed: pnpm add -g playwright && pnpm dlx playwright install chromium\n" +
-      "(installed somewhere else: PLAYWRIGHT_MODULE=<its folder, …/node_modules/playwright>)\n"
-  )
-  process.exit(1)
-}
 const playwright = loadPlaywright()
 
 const results = []
@@ -150,7 +99,13 @@ try {
   const dialog = page.getByRole("dialog", { name: opening.id })
   const opened = await visible(dialog)
   const answering = opened && (await visible(dialog.getByText("Answering")))
-  const pointLinks = opened ? await dialog.getByRole("listitem").count() : 0
+  // The point links only: after an outage the dialog lists recent events too.
+  const pointLinks = opened
+    ? await dialog
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("link") })
+        .count()
+    : 0
   step(
     "device dialog",
     answering && pointLinks === opening.points.length,
@@ -170,8 +125,9 @@ try {
   // 3. Points
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Points" }).click()
   await page.getByRole("searchbox", { name: "Search points" }).waitFor({ timeout: 10_000 })
+  // A row's name has the point's id, then its Brick class after " · " or, without one, its device.
   const rows = await Promise.all(
-    pointIds.map((id) => visible(page.getByRole("row").filter({ hasText: new RegExp(`\\b${id} ·`) })))
+    points.map(({ id, device }) => visible(page.getByRole("row", { name: new RegExp(`\\s${id} (· |${device} )`) })))
   )
   const missingPoints = pointIds.filter((_, index) => !rows[index])
   step(
@@ -185,13 +141,18 @@ try {
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Messages" }).click()
   await page.getByRole("searchbox", { name: "Search messages" }).waitFor({ timeout: 10_000 })
   const healthListed = await visible(page.getByRole("button", { name: `Earlier messages on ${health}` }))
-  const metas = await page.getByRole("button", { name: /^Earlier messages on .*\/\$meta$/ }).count()
+  // Only the rows on screen are drawn: searched for $meta, every metadata topic fits.
+  await capture("4-messages")
+  await page.getByRole("searchbox", { name: "Search messages" }).fill("$meta")
+  const metaButtons = page.getByRole("button", { name: /^Earlier messages on .*\/\$meta$/ })
+  await visible(metaButtons.nth(pointIds.length - 1))
+  const metas = await metaButtons.count()
   step(
     "messages table",
     healthListed && metas === pointIds.length,
     `health topic ${healthListed ? "listed" : "missing"}, ${metas} $meta topic(s)`
   )
-  await capture("4-messages")
+  await capture("4-messages-meta")
 } catch (error) {
   step("drive", false, String(error))
   await page.screenshot({ path: `${prefix}-failed.png`, fullPage: true }).catch(() => undefined)

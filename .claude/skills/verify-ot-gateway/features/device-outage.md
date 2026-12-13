@@ -8,8 +8,8 @@ The Modbus and BACnet devices go away and come back, as when a controller loses 
 
 - `devices-failing`: `device-failing` for `energy-meter` (connection refused) and `heat-pump` (no reply within 3 s), with a shared-cause hint; `pv-inverter` stays ok.
 - `devices-recovered`: `device-recovered` for both, every device ok.
-- `cov-resubscribed`: the restarted BACnet device holds its COV subscription again.
-- `cov-cancelled`: `$S cleanup` stops the gateway first and waits up to 3 s for the device to log `0 COV subscription(s) held (was 1)`: the gateway cancelled it (`evidence/cleanup-cov.txt`, and a journal line).
+- `cov-resubscribed`: the restarted BACnet device holds its COV subscriptions again.
+- `cov-cancelled`: `$S cleanup` stops the gateway first and waits up to 3 s for the device to log `0 COV subscription(s) held (was 2)`: the gateway cancelled it (`evidence/cleanup-cov.txt`, and a journal line).
 
 ## How to get to it (user POV)
 
@@ -22,7 +22,7 @@ Preconditions: the baseline.
 - **The journey:** `$S journey device-outage` (about a minute).
 - **Stop the devices:** journal `fault: stop devices`, then `the gateway reports the Modbus and BACnet devices failing`; the `status --all` transcript shows both failing and `[exit 1]`.
 - **Start them:** journal `fault over: start devices`, then `every device is ok again`.
-- **COV again:** journal `COV resubscribed: BACnet simulator for heat-pump: 1 COV subscription(s) held (was 0)` (one: `compressor-running` is the only point that takes change of value; the aggregated temperatures are polled); `evidence/device-outage-cov.txt` has every subscription count the bench logged.
+- **COV again:** journal `COV resubscribed: BACnet simulator for heat-pump: 2 COV subscription(s) held (was 0)` (two: `compressor-running` and the run's `setpoint` publish on change, so they take change of value; the aggregated temperatures are polled); `evidence/device-outage-cov.txt` has every subscription count the bench logged.
 - **After:** `check device-outage-after --caused devices --since <fault>` all ok.
 
 ## Gotchas

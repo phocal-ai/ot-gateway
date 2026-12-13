@@ -6,10 +6,13 @@
 #   control.sh check [label]          # status, messages and events, as the CLI shows them, with their verdicts
 #   control.sh page [label]           # the status page driven with Playwright: screenshots and ARIA snapshots
 #   control.sh cli <args…>            # any ot-gateway command against this run's gateway, transcript kept
+#   control.sh cfg <args…>            # any ot-gateway command that takes a config, with this run's (write, config set…)
 #   control.sh stop broker|devices    # a fault: stop one of this run's processes by its recorded PID
 #   control.sh start broker|devices   # and start it again
 #   control.sh journey broker-outage  # the broker goes away and comes back: outbox fills, drains, nothing lost
 #   control.sh journey device-outage  # the devices go away and come back: reads fail, recover, COV resubscribes
+#   control.sh journey command        # a guarded command: written, refused by the CLI, refused by the gateway
+#   control.sh journey config-save    # Settings page saves, a conflict with config set, config undo, a rollback
 #   control.sh cleanup                # stop this run's processes and remove its data; the evidence stays
 #
 # A run lives in .verify/<run-id>/ (gitignored): run.env (ports and PIDs), gateway.json, logs/, evidence/ and
@@ -143,18 +146,31 @@ cmd_doctor() {
   return $failed
 }
 
-cmd_cli() {
-  load_run
-  local name
+# One ot-gateway command with the flags it is given last, its transcript kept in evidence/cli-<time>-<args>.txt.
+run_cli() {
+  local -a flags=()
+  while [[ ${1:-} != -- ]]; do
+    flags+=("$1")
+    shift
+  done
+  shift
+  local name file status=0
   name=$(printf '%s' "$*" | tr -c 'a-zA-Z0-9-' '-' | cut -c1-60)
-  local file
   file=$RUN_DIR/evidence/cli-$(date +%H%M%S)-$name.txt
-  local status=0
-  echo "\$ pnpm -s ot-gateway $* --url $URL" >"$file"
-  node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$@" --url "$URL" >>"$file" 2>&1 || status=$?
+  echo "\$ pnpm -s ot-gateway $* ${flags[*]}" >"$file"
+  node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$@" "${flags[@]}" >>"$file" 2>&1 || status=$?
   echo "[exit $status]" >>"$file"
   cat "$file"
   return $status
+}
+cmd_cli() {
+  load_run
+  run_cli --url "$URL" -- "$@"
+}
+# For the commands that read or edit the config rather than ask the gateway: write, publish, config set|undo, read.
+cmd_cfg() {
+  load_run
+  run_cli --config "$RUN_DIR/gateway.json" -- "$@"
 }
 
 # check [label] [--caused broker,devices] [--since <unix-ms>]
@@ -261,12 +277,124 @@ journey_device_outage() {
   note "device-outage passed"
 }
 
+# A line of the broker's log (every message it received, "topic payload") after line $1 that starts with $2.
+broker_saw() {
+  local after=$1 prefix=$2
+  tail -n +$((after + 1)) "$RUN_DIR/logs/broker.log" | grep -F -- "$prefix" | head -n 1
+}
+# Wait up to $3 seconds for broker_saw; the line, or a failure.
+wait_broker() {
+  local after=$1 prefix=$2 timeout=$3 line deadline=$(($(date +%s) + $3))
+  until line=$(broker_saw "$after" "$prefix") && [[ -n $line ]]; do
+    (($(date +%s) < deadline)) || return 1
+    sleep 0.5
+  done
+  echo "$line"
+}
+
+# A guarded command (the setpoint config.mjs makes writable, 15 to 25 °C) the way a consumer sends one: `write` waits
+# for the result, a raw message on the $set topic is what any MQTT client sends. The guard refuses what is out of
+# range or not writable before a device sees it; the device's value shows what reached it.
+journey_command() {
+  node "$scripts/api.mjs" "$URL" wait ready || die "not ready before the journey: control.sh doctor"
+  local prefix setpoint flow failed=0 logged line
+  prefix=$(node -p 'const c = require(process.argv[1]); `${c.site}/${c.building}`' "$RUN_DIR/gateway.json")
+  setpoint=$prefix/heat-pump/setpoint
+  flow=$prefix/heat-pump/flow-temp
+  # A value the device does not hold yet: the setpoint publishes on change, so writing the same one sends nothing.
+  local value held
+  held=$(cmd_cfg read heat-pump/setpoint | grep -oE "setpoint +[0-9.]+" | grep -oE "[0-9.]+$" || true)
+  value=$((16 + RANDOM % 9)).5
+  [[ $value == "$held" ]] && value=$((16 + (${value%.5} - 15) % 9)).5
+  logged=$(wc -l <"$RUN_DIR/logs/broker.log")
+  note "command: write heat-pump/setpoint $value"
+  if cmd_cfg write heat-pump/setpoint "$value"; then :; else failed=1; fi
+  if line=$(wait_broker "$logged" "$setpoint/\$set/result {\"status\":\"written\",\"value\":$value" 5); then
+    echo "ok    the broker received the result: $line"
+  else
+    echo "FAIL  no written result for $value on $setpoint/\$set/result in logs/broker.log"
+    failed=1
+  fi
+  if line=$(wait_broker "$logged" "$setpoint {\"value\":$value," 15); then
+    echo "ok    the broker received the new value: $line"
+  else
+    echo "FAIL  the broker received no value $value on $setpoint within 15 s"
+    failed=1
+  fi
+  cmd_cfg read heat-pump/setpoint | grep -qE "setpoint +$value " && echo "ok    the device holds $value (read)" ||
+    { echo "FAIL  the device does not hold $value"; failed=1; }
+
+  note "command: refused by the CLI (out of range, not writable)"
+  if cmd_cfg write heat-pump/setpoint 30; then echo "FAIL  write 30 exited 0"; failed=1; else echo "ok    write 30 refused"; fi
+  if cmd_cfg write heat-pump/flow-temp 30; then echo "FAIL  write flow-temp exited 0"; failed=1; else echo "ok    write flow-temp refused"; fi
+
+  note "command: refused by the gateway's guard (raw messages on the \$set topics)"
+  logged=$(wc -l <"$RUN_DIR/logs/broker.log")
+  cmd_cfg publish "$setpoint/\$set" '{"value":30}' >/dev/null || failed=1
+  cmd_cfg publish "$flow/\$set" '{"value":30}' >/dev/null || failed=1
+  for expected in "$setpoint/\$set/result {\"status\":\"rejected\",\"reason\":\"out-of-range\"" \
+    "$flow/\$set/result {\"status\":\"rejected\",\"reason\":\"not-writable\""; do
+    if line=$(wait_broker "$logged" "$expected" 10); then
+      echo "ok    the gateway refused: $line"
+    else
+      echo "FAIL  no result in logs/broker.log starting: $expected"
+      failed=1
+    fi
+  done
+  cmd_cfg read heat-pump/setpoint | grep -qE "setpoint +$value " && echo "ok    the device still holds $value" ||
+    { echo "FAIL  the device no longer holds $value after the refused writes"; failed=1; }
+  cmd_cli events --since 10m >/dev/null || true
+  grep -A20 "^commands" "$(ls -t "$RUN_DIR"/evidence/cli-*-events-* | head -n 1)" >"$RUN_DIR/evidence/command-events.txt" || true
+  grep -qE "heat-pump/setpoint +rejected: out-of-range" "$RUN_DIR/evidence/command-events.txt" &&
+    grep -qE "heat-pump/flow-temp +rejected: not-writable" "$RUN_DIR/evidence/command-events.txt" &&
+    echo "ok    events lists the commands (evidence/command-events.txt)" ||
+    { echo "FAIL  events does not list the refused commands"; failed=1; }
+  ((failed == 0)) || die "command: a step failed (see above and $RUN_DIR/evidence)"
+  note "command passed"
+}
+
+# Config saves through both doors: the Settings page saves and applies; config set saves for a restart; a page save
+# over a file it had not read is refused; config undo brings the .bak back; a save that cannot start rolls back.
+journey_config_save() {
+  node "$scripts/api.mjs" "$URL" wait ready || die "not ready before the journey: control.sh doctor"
+  local failed=0 config=$RUN_DIR/gateway.json file runs from from_last
+  from=$(now_ms)
+  # The saves apply configs and one fails to: events the check after it allows (check.mjs --caused config).
+  [[ ,${CAUSED:-}, == *,config,* ]] || set_env CAUSED "${CAUSED:+$CAUSED,}config"
+  note "config-save: a save from the Settings page, then one over an edit by config set"
+  node "$scripts/settings.mjs" "$URL" "$RUN_DIR/evidence/config-save" --config "$config" save conflict || failed=1
+  runs=$(node "$scripts/api.mjs" "$URL" get /api/config | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const x of JSON.parse(s).sections)for(const e of x.entries)if(x.key==="gateway"&&e.key==="healthIntervalMs")console.log(e.value)})') || failed=1
+  echo "      the gateway runs healthIntervalMs $runs; config set's 45000 waits for a restart"
+  note "config-save: config undo"
+  cmd_cfg config undo || failed=1
+  file=$(node -p 'require(process.argv[1]).healthIntervalMs' "$config") || failed=1
+  if [[ -n $runs && $file == "$runs" ]]; then
+    echo "ok    config undo: the file holds healthIntervalMs $file again, what the gateway runs"
+  else
+    echo "FAIL  config undo: the file holds $file, the gateway runs $runs"
+    failed=1
+  fi
+  note "config-save: a save the gateway cannot start (a port the BACnet device holds)"
+  node "$scripts/settings.mjs" "$URL" "$RUN_DIR/evidence/config-save" --config "$config" --taken-port "$BACNET_DEVICE_PORT" rollback || failed=1
+  # The rollback applies the previous config again, which starts the publish windows again too.
+  from_last=$(now_ms)
+  cmd_doctor >/dev/null && echo "ok    doctor: the gateway runs on, every device ok" || { echo "FAIL  doctor after the rollback"; failed=1; }
+  # An applied config starts the devices' publish windows again: the aggregated values come a minute later.
+  local wait=$((65 - ($(now_ms) - from_last) / 1000))
+  ((wait > 0)) && echo "waiting $wait s for a minute of values after the saves" && sleep "$wait"
+  cmd_check config-save-after --caused config --since "$from" || failed=1
+  ((failed == 0)) || die "config-save: a step failed (see above and $RUN_DIR/evidence)"
+  note "config-save passed"
+}
+
 cmd_journey() {
   load_run
   case ${1:-} in
     broker-outage) journey_broker_outage ;;
     device-outage) journey_device_outage ;;
-    *) die "journey broker-outage|device-outage" ;;
+    command) journey_command ;;
+    config-save) journey_config_save ;;
+    *) die "journey broker-outage|device-outage|command|config-save" ;;
   esac
 }
 
@@ -306,9 +434,9 @@ cmd_cleanup() {
 command=${1:-}
 shift || true
 case $command in
-  launch | doctor | check | page | cli | stop | start | journey | cleanup) "cmd_$command" "$@" ;;
+  launch | doctor | check | page | cli | cfg | stop | start | journey | cleanup) "cmd_$command" "$@" ;;
   *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
