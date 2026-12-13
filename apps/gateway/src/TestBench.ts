@@ -274,8 +274,20 @@ const runBacnetSimulator = Effect.fn("runBacnetSimulator")(function* (
   const socket = yield* NodeDatagramSocket.make({ bind: { address: host, port } })
   yield* serveSimulatedDevice(socket, simulated)
   yield* Console.log(`BACnet simulator for ${device.id} (device ${device.deviceInstance}) on ${host}:${port}`)
+  // The subscriptions it holds, logged when their number changes, so a verification run sees the gateway subscribe
+  // again after the device restarted (.claude/skills/verify-ot-gateway, the device outage).
+  let held = 0
+  yield* Effect.suspend(() => {
+    const line = covSubscriptionsLine(device.id, held, simulated.subscriptions.size)
+    held = simulated.subscriptions.size
+    return line === undefined ? Effect.void : Console.log(line)
+  }).pipe(Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped)
   return yield* Effect.never
 })
+
+/** What the bench logs when a simulated BACnet device holds a different number of COV subscriptions, if it does. */
+export const covSubscriptionsLine = (deviceId: string, before: number, after: number): string | undefined =>
+  before === after ? undefined : `BACnet simulator for ${deviceId}: ${after} COV subscription(s) held (was ${before})`
 
 /** The localhost address and port of a BACnet device the bench should simulate, if any. */
 const simulatedBacnetAt = (config: GatewayConfig, device: BacnetDevice) => {

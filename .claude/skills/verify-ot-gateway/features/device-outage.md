@@ -1,0 +1,31 @@
+# Device outage
+
+The Modbus and BACnet devices go away and come back, as when a controller loses power. The gateway notices within a cycle, says which devices fail, why and what to check (and that both stopped together on one host), keeps the others running, and when the devices answer again reads them and subscribes to change of value on the BACnet device anew.
+
+**TLA+ rules:** `Cov.tla` `PolledOrPushed`, `StopClears`, `BacksOff`; `InvokeId.tla` `EndsByDeadline`, `IdsReturned` (see the [map](./README.md#invariants)).
+
+## Sub-features
+
+- `devices-failing`: `device-failing` for `energy-meter` (connection refused) and `heat-pump` (no reply within 3 s), with a shared-cause hint; `pv-inverter` stays ok.
+- `devices-recovered`: `device-recovered` for both, every device ok.
+- `cov-resubscribed`: the restarted BACnet device holds its COV subscription again.
+- `cov-cancelled`: `$S cleanup` stops the gateway first and waits up to 3 s for the device to log `0 COV subscription(s) held (was 1)`: the gateway cancelled it (`evidence/cleanup-cov.txt`, and a journal line).
+
+## How to get to it (user POV)
+
+- A device that loses power, a cable pulled, a switch that reboots: `ot-gateway status`, `ot-gateway events` and the status page's device cards.
+
+## Driving it with control.sh
+
+Preconditions: the baseline.
+
+- **The journey:** `$S journey device-outage` (about a minute).
+- **Stop the devices:** journal `fault: stop devices`, then `the gateway reports the Modbus and BACnet devices failing`; the `status --all` transcript shows both failing and `[exit 1]`.
+- **Start them:** journal `fault over: start devices`, then `every device is ok again`.
+- **COV again:** journal `COV resubscribed: BACnet simulator for heat-pump: 1 COV subscription(s) held (was 0)` (one: `compressor-running` is the only point that takes change of value; the aggregated temperatures are polled); `evidence/device-outage-cov.txt` has every subscription count the bench logged.
+- **After:** `check device-outage-after --caused devices --since <fault>` all ok.
+
+## Gotchas
+
+- The simulator device runs inside the gateway, so it never fails here; a failure of `pv-inverter` is real.
+- Values keep flowing after recovery whether or not COV subscribed again (a point without a live subscription is polled), so values are no proof of COV: the device's log is.
