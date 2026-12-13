@@ -2,7 +2,7 @@
 
 The project and docs site: a landing page and the docs, built with [Fumadocs](https://fumadocs.dev) on Next.js as a static export. It runs no server.
 
-The docs pages are not written here. `scripts/content.ts` generates them into `content/docs/` (git-ignored) from the repository's `docs/*.md`, the README's quick-start sections and `CHANGELOG.md`. It also rewrites links: a link to another docs page goes to its site URL, and a link to any other repository file goes to GitHub. To change a page, edit the Markdown in `docs/` or the README; `src/content/docs.ts` lists the pages, their order and descriptions. `test/docs.test.ts` fails when a listed file or README section is missing, or a relative link is left unrewritten.
+The docs pages are not written here. `scripts/content.ts` generates them into `content/docs/` (git-ignored) from the repository's `docs/*.md`, `CHANGELOG.md` and the setup guide. The docs index is `docs/getting-started.md`. It also rewrites links: a link to another docs page goes to its site URL, and a link to any other repository file goes to GitHub. To change a page, edit the Markdown in `docs/`; `src/content/docs.ts` lists the pages, their order and descriptions, and a new page needs an entry there. `test/docs.test.ts` fails when a listed file or a section it names is missing, or a relative link is left unrewritten.
 
 A ` ```mermaid ` block in that Markdown is a diagram, which GitHub draws. When its first line is the Mermaid comment `%% site: <name>`, the site draws the React component of that name instead (`src/components/docs/diagrams.tsx`, in the home page's design), and `test/docs.test.ts` fails for a name without one. Keep the block and its component saying the same.
 
@@ -15,6 +15,20 @@ python3 -m http.server 3001 -d apps/site/out   # preview the export (add .html t
 Each docs page also exists as Markdown. The build writes it to `/llms.mdx/docs/<page>/content.md`, and `vercel.json` serves it at the page's URL plus `.md`. `/llms.txt` indexes the pages and `/llms-full.txt` holds all of them in one file. Search uses a static index that the browser downloads from `/api/search`.
 
 Every docs page opens with "Explore with an AI agent": prompts to copy into any agent that can read a web page (a TL;DR and one about the reader's own site), each pointing at the page's `.md` twin on the production address (also in a local build, since an agent cannot read localhost), so a reader gets the page explained and keeps asking in their own chat. The prompts are in `src/content/explore.ts`, the block in `src/components/docs/explore-prompt.tsx`.
+
+## Icon, social image and sitemap
+
+Next's file conventions serve them from `src/app`:
+
+- `icon.svg` is the favicon. It swaps its colors in a dark browser.
+- `apple-icon.png` and `opengraph-image.png` are rendered from `scripts/social-image.html`. After changing it, render both again with any headless browser at these sizes:
+
+  ```bash
+  npx playwright screenshot --viewport-size=1200,630 apps/site/scripts/social-image.html apps/site/src/app/opengraph-image.png
+  npx playwright screenshot --viewport-size=180,180 "file://$PWD/apps/site/scripts/social-image.html?icon" apps/site/src/app/apple-icon.png
+  ```
+
+- `sitemap.ts` writes `/sitemap.xml` from the pages of `src/content/docs.ts`, and `robots.ts` writes `/robots.txt`, which names it. Both use the production address.
 
 ## Vercel
 
