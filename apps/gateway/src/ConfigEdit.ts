@@ -138,7 +138,7 @@ const whereDeviceIs = (device: AnyDevice): unknown => {
     case "modbus-tcp":
       return [device.protocol, device.host, device.port, device.unitId]
     case "bacnet-ip":
-      return [device.protocol, device.deviceInstance, device.address]
+      return [device.protocol, device.deviceInstance, device.address, device.network, device.mac]
     case "simulator":
       return [device.protocol]
   }

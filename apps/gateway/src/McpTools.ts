@@ -383,6 +383,9 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       config: configArgument,
       address: flagText("BACnet: ask only the device at this ip or ip:port instead of a broadcast"),
       interface: flagText("BACnet: ask only the network of this interface of this machine (eth0.20, en7)"),
+      bbmd: flagText(
+        "BACnet: register with the BBMD at this ip or ip:port as a foreign device, when this machine's subnet has none"
+      ),
       wait: Schema.optionalKey(count("BACnet: listen for answers at least this many seconds (default 3)", 1, 30)),
       range: optionalText(
         "Modbus: the addresses to scan, as 192.168.1.20, 192.168.1.20:1502 or 192.168.1.0/24; default each network of this machine"
@@ -396,11 +399,11 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    argv: ({ save, protocol, config, address, interface: iface, wait, range, port, profile, dryRun }) => {
+    argv: ({ save, protocol, config, address, interface: iface, bbmd, wait, range, port, profile, dryRun }) => {
       // An input of the other protocol would be dropped without a word, and the scan would ask somewhere else.
       const other =
         protocol === "modbus"
-          ? Object.entries({ address, interface: iface, wait })
+          ? Object.entries({ address, interface: iface, bbmd, wait })
           : Object.entries({ range, port, profile })
       const given = other.filter(([, value]) => value !== undefined).map(([key]) => key)
       if (given.length > 0) {
@@ -425,6 +428,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
             flag("save", save),
             flag("address", address),
             flag("interface", iface),
+            flag("bbmd", bbmd),
             flag("wait", wait),
             flag("dry-run", dryRun ?? true)
           ]

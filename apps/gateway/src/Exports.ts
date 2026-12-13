@@ -53,6 +53,8 @@ export const deviceColumns: ReadonlyArray<string> = [
   "unit_id",
   "device_instance",
   "address",
+  "network",
+  "mac",
   "cov",
   "interval_s",
   "publish",
@@ -70,6 +72,8 @@ const whereColumns = (device: Device): Record<string, string | number> => {
       return {
         device_instance: device.deviceInstance,
         ...(device.address === undefined ? {} : { address: device.address }),
+        ...(device.network === undefined ? {} : { network: device.network }),
+        ...(device.mac === undefined ? {} : { mac: device.mac }),
         cov: device.cov ? "yes" : "no"
       }
     case "simulator":

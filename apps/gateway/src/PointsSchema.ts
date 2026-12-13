@@ -140,7 +140,22 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
     name: "address",
     scope: "bacnet-ip",
     required: false,
-    description: "The device's fixed IP address (ip or ip:port), when discovery cannot find it"
+    description:
+      "The device's fixed IP address (ip or ip:port), when discovery cannot find it; for a device behind a BACnet router, the router's"
+  },
+  {
+    name: "network",
+    scope: "bacnet-ip",
+    required: false,
+    description:
+      "Only for a device behind a BACnet router (an MS/TP controller): the number of its network, 1 to 65534, with mac and the router's address"
+  },
+  {
+    name: "mac",
+    scope: "bacnet-ip",
+    required: false,
+    description:
+      "With network: the device's MAC address there, 12 for MS/TP station 12 (decimal), hex bytes with colons (00:1a:2b), or ip:port"
   },
   {
     name: "object_type",
@@ -174,6 +189,7 @@ const numberColumns: ReadonlySet<string> = new Set([
   "unit_id",
   "register",
   "device_instance",
+  "network",
   "object_instance"
 ])
 

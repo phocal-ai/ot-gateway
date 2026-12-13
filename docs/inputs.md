@@ -92,12 +92,13 @@ Don't know a device's address or unit id? `ot-gateway discover modbus 192.168.1.
 }
 ```
 
-| Field             | Needed | What it is                                                                                  |
-| ----------------- | ------ | ------------------------------------------------------------------------------------------- |
-| `device_instance` | yes    | the device's number on the BACnet network. A row with one is a BACnet row                   |
-| `object_type`     | yes    | the kind of object: `analog-input`, `binary-value`, `multi-state-input`, …                  |
-| `object_instance` | yes    | the object's number within its type                                                         |
-| `address`         | no     | the device's IP address (`ip` or `ip:port`), only when the gateway cannot find it by itself |
+| Field             | Needed | What it is                                                                                                                                                                                         |
+| ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `device_instance` | yes    | the device's number on the BACnet network. A row with one is a BACnet row                                                                                                                          |
+| `object_type`     | yes    | the kind of object: `analog-input`, `binary-value`, `multi-state-input`, …                                                                                                                         |
+| `object_instance` | yes    | the object's number within its type                                                                                                                                                                |
+| `address`         | no     | the device's IP address (`ip` or `ip:port`), only when the gateway cannot find it by itself                                                                                                        |
+| `network`, `mac`  | no     | only for a device behind a BACnet router, such as an MS/TP controller: the number of its network and its address there (`12`), with the router's IP address as `address`. `discover` fills them in |
 
 You rarely write BACnet rows by hand. BACnet devices describe themselves, so the gateway finds them and drafts their rows, with names and units: "Find BACnet devices" in the status page, or `ot-gateway discover --points-list points.csv`. An EDE file from an engineering tool is read as a points list as it is.
 
@@ -178,19 +179,20 @@ A list uploaded in the status page is applied at once. After `ot-gateway import`
 
 The points list, the status page and the config file describe the same settings, each in the words that fit its form. When you move between them, this is the map:
 
-| Points list column                 | Status page field                      | Config key (`ot-gateway.json`)                     |
-| ---------------------------------- | -------------------------------------- | -------------------------------------------------- |
-| `device`                           | Id                                     | `id` of the device                                 |
-| `point`, `name`                    | Id, Name                               | `id`, `name` of the point                          |
-| `host`, `port`, `unit_id`          | Host, Port, Unit id                    | `host`, `port`, `unitId`                           |
-| `register`                         | Address                                | `address` of the point                             |
-| `table`, `type`, `byte_order`      | Table, Data type, Word order           | `table`, `dataType`, `byteOrder`                   |
-| `device_instance`                  | Device instance                        | `deviceInstance`                                   |
-| `address` (the device's IP)        | Address                                | `address` of the device                            |
-| `object_type`, `object_instance`   | Object type, Instance                  | `objectType`, `instance`                           |
-| `interval_s` (seconds)             | Read every (seconds)                   | `pollIntervalMs` (milliseconds)                    |
-| `publish`, `publish_s`, `deadband` | Send, Every (seconds), Smallest change | `publish`: `mode`, `intervalMs`; `deadband`        |
-| `unit`, `scale`, `offset`, `alarm` | Unit, Multiply by, Then add, Alarm     | `unit`, `scaling`: `factor`, `offset`; `alarmWhen` |
+| Points list column                 | Status page field                      | Config key (`ot-gateway.json`)                      |
+| ---------------------------------- | -------------------------------------- | --------------------------------------------------- |
+| `device`                           | Id                                     | `id` of the device                                  |
+| `point`, `name`                    | Id, Name                               | `id`, `name` of the point                           |
+| `host`, `port`, `unit_id`          | Host, Port, Unit id                    | `host`, `port`, `unitId`                            |
+| `register`                         | Address                                | `address` of the point                              |
+| `table`, `type`, `byte_order`      | Table, Data type, Word order           | `table`, `dataType`, `byteOrder`                    |
+| `device_instance`                  | Device instance                        | `deviceInstance`                                    |
+| `address` (the device's IP)        | Address                                | `address` of the device                             |
+| `network`, `mac`                   | not in the form; kept as they are      | `network`, `mac` of a device behind a BACnet router |
+| `object_type`, `object_instance`   | Object type, Instance                  | `objectType`, `instance`                            |
+| `interval_s` (seconds)             | Read every (seconds)                   | `pollIntervalMs` (milliseconds)                     |
+| `publish`, `publish_s`, `deadband` | Send, Every (seconds), Smallest change | `publish`: `mode`, `intervalMs`; `deadband`         |
+| `unit`, `scale`, `offset`, `alarm` | Unit, Multiply by, Then add, Alarm     | `unit`, `scaling`: `factor`, `offset`; `alarmWhen`  |
 
 The status page shows the first column too: each field of the device form has its points list column on the right, in grey.
 

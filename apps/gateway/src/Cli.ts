@@ -30,6 +30,7 @@
  *   ot-gateway read [device[/point]] [config]  read every configured point (or the ones named) once, without a running gateway
  *   ot-gateway probe <host[:port]> <register>  read Modbus registers once and show every type and byte order they read as
  *   ot-gateway simulate bacnet      a simulated BACnet/IP device (a room, five objects) on the LAN, to try against
+ *                                   (--network, --mac: behind a BACnet router; --bbmd: a BBMD for foreign devices)
  *   ot-gateway simulate modbus      the same room as a Modbus TCP device (--points-list <ip>: its points list)
  *   ot-gateway mcp                  these commands as MCP tools over stdio, for agents without a shell (McpTools.ts)
  *
@@ -287,7 +288,7 @@ const whereOf = (device: Device) =>
   device.protocol === "modbus-tcp"
     ? `${device.host}:${device.port} unit ${device.unitId}`
     : device.protocol === "bacnet-ip"
-      ? `device ${device.deviceInstance}${device.address === undefined ? ", found by broadcast" : ` at ${device.address}`}`
+      ? `device ${device.deviceInstance}${device.address === undefined ? ", found by broadcast" : ` at ${device.address}`}${device.network === undefined ? "" : ` (network ${device.network}, mac ${device.mac ?? ""})`}`
       : "simulated"
 
 /** A device in a few words: `bacnet-ip device 1001 at 192.168.0.171, 3 points, COV, else every 5 s`. */
@@ -982,6 +983,7 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   options: {
     readonly address: string | undefined
     readonly interface: string | undefined
+    readonly bbmd: string | undefined
     readonly wait: number | undefined
     readonly lans: ReadonlyArray<LanInterface>
     readonly whoIs?: boolean
@@ -999,6 +1001,7 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
     wait: options.wait,
     lans: options.lans,
     interface: options.interface,
+    bbmd: options.bbmd,
     configPath: path,
     command: cli
   })
@@ -1057,6 +1060,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   options: {
     readonly address: string | undefined
     readonly interface: string | undefined
+    readonly bbmd: string | undefined
     readonly wait: number | undefined
     readonly dryRun: boolean
     readonly json: boolean
@@ -1075,6 +1079,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   const found = yield* discoverFound(config, undefined, {
     address: options.address,
     interface: options.interface,
+    bbmd: options.bbmd,
     wait: options.wait,
     configPath: path,
     lans: options.lans,
@@ -1225,6 +1230,13 @@ const discoverFlags = {
     Flag.optional,
     Flag.map(Option.getOrUndefined)
   ),
+  bbmd: Flag.String("bbmd").pipe(
+    Flag.withDescription(
+      "Register with the BBMD at this ip or ip:port as a foreign device for this discovery, so its networks hear the Who-Is: for a machine on a subnet without a BBMD (an isolated VLAN, a VPN)"
+    ),
+    Flag.optional,
+    Flag.map(Option.getOrUndefined)
+  ),
   wait: Flag.Int("wait").pipe(
     Flag.withDescription(
       `Listen for BACnet devices at least this many seconds (default ${LISTEN_SECONDS}); longer while new ones still answer, at most 30`
@@ -1248,7 +1260,7 @@ const makeDiscover = (name: string) =>
   Command.make(
     name,
     discoverFlags,
-    ({ config, pointsList, append, address, interface: iface, wait, save, dryRun, json }) =>
+    ({ config, pointsList, append, address, interface: iface, bbmd, wait, save, dryRun, json }) =>
       Effect.gen(function* () {
         if (append && Option.isNone(pointsList)) {
           return yield* new DiscoverError({ message: "--append adds to the file --points-list names; give both" })
@@ -1278,6 +1290,7 @@ const makeDiscover = (name: string) =>
           return yield* discoverSaveSelected(config, save, {
             address: Option.getOrUndefined(address),
             interface: iface,
+            bbmd,
             wait,
             dryRun,
             json,
@@ -1296,7 +1309,7 @@ const makeDiscover = (name: string) =>
             return yield* discoverAndSave(
               config,
               // discover bacnet names its protocol: it asks the network at once, as init's --devices discover does.
-              { address: Option.getOrUndefined(address), interface: iface, wait, lans, whoIs: name === "bacnet" },
+              { address: Option.getOrUndefined(address), interface: iface, bbmd, wait, lans, whoIs: name === "bacnet" },
               ui
             ).pipe(inColumn(ui))
           }
@@ -1309,6 +1322,7 @@ const makeDiscover = (name: string) =>
         const options = {
           address: Option.getOrUndefined(address),
           interface: iface,
+          bbmd,
           wait,
           append,
           lans,
@@ -3539,10 +3553,38 @@ const simulateBacnetCommand = Command.make(
         "Answer like an older device: ReadProperty and WriteProperty only, ReadPropertyMultiple and SubscribeCOV rejected"
       ),
       Flag.withDefault(false)
+    ),
+    network: Flag.Int("network").pipe(
+      Flag.withDescription(
+        "Answer as a device behind a BACnet router: the number of its network, 1 to 65534, with --mac (this machine is the router)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    mac: Flag.String("mac").pipe(
+      Flag.withDescription(
+        "With --network: the device's MAC address there, 12 for MS/TP station 12, or hex bytes with colons"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    bbmd: Flag.Boolean("bbmd").pipe(
+      Flag.withDescription(
+        "Also be a BBMD that takes foreign devices, to try discover --bbmd and bacnet.foreignDevice from another subnet"
+      ),
+      Flag.withDefault(false)
     )
   },
-  ({ instance, port, listen, readPropertyOnly }) =>
+  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd }) =>
     Effect.gen(function* () {
+      if ((network === undefined) !== (mac === undefined)) {
+        return yield* new SimulateError({
+          message: "--network and --mac go together: a device behind a router has both (--network 2001 --mac 12)"
+        })
+      }
+      if (network !== undefined && (!Number.isInteger(network) || network < 1 || network > 65_534)) {
+        return yield* new SimulateError({ message: `--network takes 1 to 65534, not ${network}` })
+      }
       if (!Number.isInteger(instance) || instance < 0 || instance > 4_194_302) {
         return yield* new SimulateError({ message: `--instance takes 0 to 4194302, not ${instance}` })
       }
@@ -3554,7 +3596,14 @@ const simulateBacnetCommand = Command.make(
           message: `--listen takes an IPv4 address (BACnet/IP is IPv4 only), not ${listen}`
         })
       }
-      return yield* simulateBacnet({ instance, port, listen, readPropertyOnly })
+      return yield* simulateBacnet({
+        instance,
+        port,
+        listen,
+        readPropertyOnly,
+        bbmd,
+        ...(network === undefined || mac === undefined ? {} : { behindRouter: { network, mac } })
+      })
     }).pipe(
       Effect.scoped,
       // Nothing has run yet: one plain line, like a one-shot command's answer, not a log line.
@@ -3575,6 +3624,14 @@ const simulateBacnetCommand = Command.make(
     {
       command: "ot-gateway simulate bacnet --read-property-only",
       description: "An older device: the gateway reads it point by point with ReadProperty and polls every value"
+    },
+    {
+      command: "ot-gateway simulate bacnet --network 2001 --mac 12",
+      description: "As an MS/TP controller behind a router: discover writes its network and mac beside the address"
+    },
+    {
+      command: "ot-gateway simulate bacnet --bbmd",
+      description: "Also a BBMD that takes foreign devices: find it from another subnet with discover --bbmd <ip>"
     }
   ])
 )

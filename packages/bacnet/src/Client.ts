@@ -44,6 +44,14 @@ import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { AbortReason, type Apdu, ConfirmedService, MAX_APDU_IP, RejectReason, UnconfirmedService } from "./Apdu.ts"
 import { BacnetCodecError, type BacnetEncodeError, type BacnetValue, type ObjectId, tryEncode } from "./Encoding.ts"
 import { ErrorClass, ErrorCode, nameOf, ObjectType, PropertyId } from "./Enums.ts"
+import {
+  BvlcFunction,
+  BvlcResultCode,
+  decodeBvlc,
+  decodeBvlcResult,
+  encodeRegisterForeignDevice,
+  MAX_FOREIGN_DEVICE_TTL_SECONDS
+} from "./Bvlc.ts"
 import { decodeFrame, encodeFrame } from "./Frame.ts"
 import type { NetworkAddress } from "./Npdu.ts"
 import {
@@ -152,13 +160,39 @@ export interface BacnetClientOptions {
    * it names, i.e. from a device that is its own BBMD.
    */
   readonly bbmdAddress?: NetAddress.InetAddress
+  /**
+   * Register with `bbmdAddress` as a foreign device (Annex J.5.2) and keep the registration: for a client on a
+   * subnet without a BBMD. Its Who-Is broadcasts then also go through the BBMD (Distribute-Broadcast-To-Network).
+   * Without a `bbmdAddress` there is no one to register with, and this does nothing.
+   */
+  readonly foreignDevice?: {
+    /** How long the BBMD is asked to keep each registration; it is renewed at half of this. */
+    readonly ttlSeconds: number
+  }
 }
+
+/** Where a client's foreign device registration stands, after its last attempt. */
+export type ForeignDeviceState =
+  /** The client does not register. */
+  | { readonly _tag: "Off" }
+  /** The BBMD accepted the last registration. */
+  | { readonly _tag: "Registered"; readonly bbmd: string; readonly ttlSeconds: number }
+  /** The BBMD answered with a NAK: it takes no foreign devices, or its table is full. */
+  | { readonly _tag: "Refused"; readonly bbmd: string; readonly code: number }
+  /** Nothing came back from the BBMD's address, or the registration could not be sent (`error`). */
+  | { readonly _tag: "NoAnswer"; readonly bbmd: string; readonly error?: string }
 
 export interface DiscoverOptions {
   /** Only devices in this instance range. */
   readonly range?: NonNullable<WhoIs["range"]>
   /** Ask one address instead of broadcasting. */
   readonly target?: DeviceAddress
+  /**
+   * With a `target`: address the Who-Is sent there to every network (clause 6.2.2), so a router at that address
+   * passes it on to the networks behind it, and take the answers of every device that answers through that address,
+   * on whatever network. A device that is no router answers it as it answers any Who-Is.
+   */
+  readonly everyNetworkBehind?: boolean
   /**
    * Broadcast the same Who-Is to each of these instead of the client's `broadcastAddress`: the directed broadcast of
    * every network a machine is on, since one to 255.255.255.255 leaves through the default route's network only.
@@ -224,6 +258,8 @@ export interface BacnetClient {
   ) => Effect.Effect<void, BacnetRequestError>
   /** A random subscriber process identifier that no other caller of this client gets. */
   readonly newProcessId: Effect.Effect<number>
+  /** Where the foreign device registration stands, once its first attempt has ended. */
+  readonly foreignDevice: Effect.Effect<ForeignDeviceState>
   /** Hand every COV notification for `processId` to `listener`, until the scope closes. */
   readonly onCovNotification: (
     processId: number,
@@ -250,6 +286,9 @@ const socketError = (error: DatagramSocket.DatagramSocketError) =>
       ? { addressInUse: true }
       : {})
   })
+
+/** A registration the BBMD did not accept is tried again after this long, then less often. */
+const FOREIGN_DEVICE_RETRY = { firstMs: 5_000, maxMs: 60_000 } as const
 
 /** Every BACnet network: routers pass a global broadcast on to all of theirs (clause 6.2.2). */
 const GLOBAL_BROADCAST: NetworkAddress = { network: 0xffff, address: new Uint8Array(0) }
@@ -531,7 +570,48 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
   const clientScope = yield* Effect.scope
   const writer = yield* socket.writer
 
+  // tla:foreign-device begin (ForeignDevice.tla: the gateway's claim, the answer it waits for, and Refresh)
+  const foreign =
+    options.foreignDevice === undefined || options.bbmdAddress === undefined
+      ? undefined
+      : {
+          bbmd: options.bbmdAddress,
+          ttlSeconds: Math.max(
+            1,
+            Math.min(MAX_FOREIGN_DEVICE_TTL_SECONDS, Math.trunc(options.foreignDevice.ttlSeconds))
+          )
+        }
+  let foreignState: ForeignDeviceState = { _tag: "Off" }
+  /** Done when the first registration attempt has ended, however: a broadcast waits for it, not for a success. */
+  const firstRegistration = Deferred.makeUnsafe<void>()
+  /** The registration waiting for the BBMD's BVLC-Result, which names no request: there is one at a time. */
+  let registering: Deferred.Deferred<number> | undefined
+  /** Completed to register again now: the BBMD refused a broadcast, so it no longer knows this client. */
+  let registerNow = Deferred.makeUnsafe<void>()
+
+  /** A BVLC-Result (Annex J.2.1). Only the BBMD's count, and only for what this client asks of it. */
+  const onBvlcResult = (payload: Uint8Array, from: string): Effect.Effect<void> => {
+    if (foreign === undefined || from !== bbmd) return Effect.void
+    const code = decodeBvlcResult(payload)
+    if (typeof code !== "number") return Effect.void
+    if (code === BvlcResultCode.Success || code === BvlcResultCode.RegisterForeignDeviceNak) {
+      return registering === undefined ? Effect.void : Deferred.succeed(registering, code)
+    }
+    if (code === BvlcResultCode.DistributeBroadcastToNetworkNak) {
+      return Deferred.succeed(registerNow, undefined).pipe(
+        Effect.andThen(Effect.logDebug("the BBMD refused a broadcast; registering as a foreign device again")),
+        Effect.annotateLogs({ bbmd: from })
+      )
+    }
+    return Effect.void
+  }
+  // tla:foreign-device end
+
   const onDatagram = (datagram: DatagramSocket.Datagram): Effect.Effect<void> => {
+    const bvlc = decodeBvlc(datagram.payload)
+    if (!(bvlc instanceof Error) && bvlc.fn === BvlcFunction.Result) {
+      return onBvlcResult(bvlc.payload, keyOf(datagram.address))
+    }
     const decoded = decodeFrame(datagram.payload)
     if (Result.isFailure(decoded)) {
       return Effect.logDebug("ignored an unreadable BACnet datagram").pipe(
@@ -1076,6 +1156,124 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     )
   // tla:invoke-id end
 
+  // tla:foreign-device begin (ForeignDevice.tla: Register, Answered, Unanswered and the wait before the next)
+  if (foreign !== undefined) {
+    const at = keyOf(foreign.bbmd)
+    const ttlMillis = foreign.ttlSeconds * 1000
+    // The BBMD drops the entry a time-to-live (and 30 s) after it heard the registration. Asked again at half of it,
+    // and the answer waited for at most a quarter, the claim to be registered ends before the entry does.
+    const renewAfter = Duration.millis(ttlMillis / 2)
+    const answerWithin = Duration.millis(Math.min(requestTimeoutMillis, ttlMillis / 4))
+    const describe = (state: ForeignDeviceState) =>
+      state._tag === "Refused" ? `${state._tag}:${state.code}` : state._tag
+    const attempt = Effect.fn("Bacnet.registerForeignDevice")(function* () {
+      const answer = Deferred.makeUnsafe<number>()
+      registering = answer
+      const code = yield* send(encodeRegisterForeignDevice(foreign.ttlSeconds), foreign.bbmd).pipe(
+        Effect.andThen(Deferred.await(answer)),
+        Effect.timeoutOption(answerWithin),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (registering === answer) registering = undefined
+          })
+        )
+      )
+      return Option.match(code, {
+        onNone: (): ForeignDeviceState => ({ _tag: "NoAnswer", bbmd: at }),
+        onSome: (result): ForeignDeviceState =>
+          result === BvlcResultCode.Success
+            ? { _tag: "Registered", bbmd: at, ttlSeconds: foreign.ttlSeconds }
+            : { _tag: "Refused", bbmd: at, code: result }
+      })
+    })
+    const report = (before: ForeignDeviceState, now: ForeignDeviceState) => {
+      // Transitions only: a registration renewed every few minutes for years says so once.
+      if (describe(before) === describe(now)) return Effect.void
+      const annotations = { bbmd: at, ttlSeconds: foreign.ttlSeconds }
+      switch (now._tag) {
+        case "Registered":
+          return Effect.log("registered with the BBMD as a foreign device").pipe(Effect.annotateLogs(annotations))
+        case "Refused":
+          return Effect.logWarning(
+            "the BBMD refused the foreign device registration: it takes no foreign devices, or its table is full"
+          ).pipe(Effect.annotateLogs({ ...annotations, code: now.code }))
+        case "NoAnswer":
+          return Effect.logWarning(
+            now.error === undefined
+              ? "the BBMD did not answer the foreign device registration; is bacnet.bbmdAddress a BBMD, and reachable?"
+              : "could not send the foreign device registration to the BBMD"
+          ).pipe(Effect.annotateLogs(now.error === undefined ? annotations : { ...annotations, error: now.error }))
+        case "Off":
+          return Effect.void
+      }
+    }
+    const keepRegistered = Effect.gen(function* () {
+      let retryMillis: number = FOREIGN_DEVICE_RETRY.firstMs
+      while (true) {
+        const wake = Deferred.makeUnsafe<void>()
+        registerNow = wake
+        const now = yield* attempt().pipe(
+          Effect.catchTag("BacnetSocketError", (error) =>
+            Effect.succeed<ForeignDeviceState>({ _tag: "NoAnswer", bbmd: at, error: error.message })
+          )
+        )
+        const before = foreignState
+        foreignState = now
+        // Counted like a connection, under the device name `$bacnet-bbmd`: `ok` when a registration is accepted after
+        // none was (a renewal is not a new connection), `failed` for each attempt that is not.
+        if (now._tag !== "Registered" || before._tag !== "Registered") {
+          yield* Metric.update(
+            Metric.withAttributes(driverConnects, {
+              device: "$bacnet-bbmd",
+              outcome: now._tag === "Registered" ? "ok" : "failed"
+            }),
+            1
+          )
+        }
+        yield* report(before, now)
+        yield* Deferred.succeed(firstRegistration, undefined)
+        const registered = now._tag === "Registered"
+        const pause = registered ? renewAfter : Duration.millis(Math.min(retryMillis, ttlMillis / 2))
+        retryMillis = registered ? FOREIGN_DEVICE_RETRY.firstMs : Math.min(FOREIGN_DEVICE_RETRY.maxMs, retryMillis * 2)
+        yield* Effect.race(Effect.sleep(pause), Deferred.await(wake))
+      }
+    })
+    yield* keepRegistered.pipe(Effect.forkIn(clientScope))
+  }
+  // tla:foreign-device end
+
+  /**
+   * A broadcast Who-Is: sent as `local` sends it, and, for a foreign device, also to the BBMD to pass on to its
+   * networks (Distribute-Broadcast-To-Network), once the first registration attempt has ended. One of the two that
+   * cannot be sent does not keep the other from being asked; it fails only when neither went out.
+   */
+  const alsoThroughBbmd = (whoIs: WhoIs, local: Effect.Effect<void, BacnetSocketError>) => {
+    if (foreign === undefined) return local
+    const distributed = Deferred.await(firstRegistration).pipe(
+      Effect.andThen(
+        send(
+          encodeFrame(
+            { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+            { distribute: true, destination: GLOBAL_BROADCAST }
+          ),
+          foreign.bbmd
+        )
+      )
+    )
+    return Effect.gen(function* () {
+      const [here, there] = yield* Effect.all([Effect.result(local), Effect.result(distributed)])
+      if (Result.isFailure(here) && Result.isFailure(there)) return yield* there.failure
+      const failed = Result.isFailure(here) ? here.failure : Result.isFailure(there) ? there.failure : undefined
+      if (failed !== undefined) {
+        yield* Effect.logDebug(
+          Result.isFailure(here)
+            ? "could not broadcast Who-Is on this network; it went to the BBMD"
+            : "could not send Who-Is to the BBMD; it was broadcast on this network"
+        ).pipe(Effect.annotateLogs({ error: failed.message }))
+      }
+    })
+  }
+
   const sendWhoIs = (
     whoIs: WhoIs,
     target: DeviceAddress | undefined,
@@ -1099,11 +1297,12 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     target: DeviceAddress | undefined,
     broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
   ): Effect.Effect<void, BacnetSocketError> => {
-    if (target === undefined && broadcasts !== undefined && broadcasts.length === 0) return Effect.void
-    if (target !== undefined || broadcasts === undefined || broadcasts.length <= 1) {
-      return sendWhoIs(whoIs, target, broadcasts?.[0])
+    if (target !== undefined) return sendWhoIs(whoIs, target)
+    if (broadcasts !== undefined && broadcasts.length === 0) return alsoThroughBbmd(whoIs, Effect.void)
+    if (broadcasts === undefined || broadcasts.length <= 1) {
+      return alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined, broadcasts?.[0]))
     }
-    return Effect.gen(function* () {
+    const toEach = Effect.gen(function* () {
       const sent = yield* Effect.forEach(broadcasts, (broadcast) =>
         Effect.result(sendWhoIs(whoIs, undefined, broadcast))
       )
@@ -1122,6 +1321,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         { discard: true }
       )
     })
+    return alsoThroughBbmd(whoIs, toEach)
   }
 
   /** Run `use` while `listener` sees every I-Am that arrives. */
@@ -1191,16 +1391,26 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
               Effect.andThen(Effect.suspend(() => (answers() === before ? Effect.void : settle(waited + step))))
             )
           })
+        const behind = target !== undefined && discoverOptions.everyNetworkBehind === true
         return listening(
           (device) => {
             // Asked one address: an I-Am from anywhere else answers someone else's Who-Is.
-            if (target !== undefined && !sameDevice(device, target)) return
+            if (target !== undefined) {
+              const fromTarget = behind ? keyOf(device.address) === keyOf(target.address) : sameDevice(device, target)
+              if (!fromTarget) return
+            }
             if (whoIsMatches(whoIs, device.instance)) found.add(device)
           },
-          sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses).pipe(
-            Effect.andThen(Effect.sleep(Duration.millis(within))),
-            Effect.andThen(settle(within))
-          )
+          (behind
+            ? send(
+                encodeFrame(
+                  { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+                  { destination: GLOBAL_BROADCAST }
+                ),
+                target.address
+              )
+            : sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses)
+          ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
         ).pipe(Effect.map(found.devices))
       }),
     writeProperty: (target, writeRequest) =>
@@ -1232,6 +1442,9 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       issuedProcessIds.add(processId)
       return processId
     }),
+    foreignDevice: Effect.as(foreign === undefined ? Effect.void : Deferred.await(firstRegistration), undefined).pipe(
+      Effect.map(() => foreignState)
+    ),
     onCovNotification: (processId, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => covListeners.set(processId, listener)),
@@ -1240,7 +1453,12 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     locate: (instance, locateOptions = {}) =>
       Effect.suspend(() => {
         const found = Deferred.makeUnsafe<DiscoveredDevice>()
-        const attempt = sendWhoIs({ range: { low: instance, high: instance } }, locateOptions.target).pipe(
+        const whoIs: WhoIs = { range: { low: instance, high: instance } }
+        const attempt = (
+          locateOptions.target === undefined
+            ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
+            : sendWhoIs(whoIs, locateOptions.target)
+        ).pipe(
           Effect.andThen(Deferred.await(found)),
           Effect.timeoutOrElse({
             duration: requestTimeout,

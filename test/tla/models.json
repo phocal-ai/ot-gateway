@@ -262,6 +262,30 @@
           "checkedInCode": ["packages/bacnet/test/Client.test.ts"]
         }
       ]
+    },
+    {
+      "name": "foreign-device",
+      "folder": "test/tla/foreign-device",
+      "spec": "ForeignDevice.tla",
+      "guarantee": "A gateway that registers with a BBMD as a foreign device says it is registered only while the BBMD holds its entry, through registrations and answers lost or late, and no longer than one renewal after a BBMD restart.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Client.ts",
+          "sourcesHash": "1640f32bf4e4dcfbc02f2c5ab3b372a8b317440e2901f6246a09e4d179777d86"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "ClaimedIsHeld",
+          "rule": "While the BBMD has not restarted, the gateway says it is registered only while the BBMD holds its entry: it registers again at half the time-to-live, waits for the answer at most a quarter of it, and drops the claim when a registration goes unanswered.",
+          "checkedInCode": ["packages/bacnet/test/Routing.test.ts"]
+        },
+        {
+          "name": "RestartNoticed",
+          "rule": "After a BBMD restart the gateway says it is registered without an entry only until its next registration has ended.",
+          "checkedInCode": ["packages/bacnet/test/Routing.test.ts"]
+        }
+      ]
     }
   ]
 }

@@ -185,6 +185,27 @@ npx ot-gateway discover --address 100.101.102.103 --points-list points.csv
 
 `discover` writes that address into the device's entry, so `read`, `run` and `write` go there too. For a gateway that runs on a site's own machine and is operated from a laptop over a VPN, run the CLI on that machine instead: [A gateway on two networks](operations.md#a-gateway-on-two-networks-operated-over-a-vpn). A config made on the LAN reads over the VPN once the device's `address` is its VPN address: an `address` takes an IPv4 address, not a host name. This reaches a device on the VPN host itself, such as this simulator. A device elsewhere on that LAN needs the host to route for the subnet (a Tailscale subnet router, `--advertise-routes=192.168.1.0/24`), and is still found only by its address.
 
+## Behind a router, and from another subnet
+
+Two more things a building has can be tried with the same simulator.
+
+**A controller behind a BACnet router.** MS/TP controllers sit behind a router and have a network number and a MAC address there, beside the router's IP address. The simulator answers as one:
+
+```bash
+npx ot-gateway simulate bacnet --network 2001 --mac 12
+```
+
+`discover` finds it as before and writes `"network": 2001` and `"mac": "12"` beside its `address`; reads, change of value and writes then go through the "router". Change the `mac` in the config to `13` and the device stops answering, as a wrong station address does on site.
+
+**A subnet without a BBMD.** A broadcast stops at an IP router, so a gateway in its own VLAN finds nothing unless a BBMD on the devices' subnet passes its Who-Is on. With `--bbmd` the simulator is also a BBMD that takes foreign devices:
+
+```bash
+npx ot-gateway simulate bacnet --bbmd                 # on the device's machine
+npx ot-gateway discover --bbmd 192.168.1.20           # on the laptop: that machine's address
+```
+
+`discover` says `registered with the BBMD at 192.168.1.20:47808 as a foreign device`. For a running gateway the same is `"bacnet": { "bbmdAddress": "192.168.1.20", "foreignDevice": true }` ([Devices on other subnets and behind routers](configuration.md#devices-on-other-subnets-and-behind-routers)).
+
 ## When it does not work
 
 | Symptom                                                         | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

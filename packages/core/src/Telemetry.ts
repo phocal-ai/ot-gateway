@@ -163,7 +163,8 @@ export const driverRefusals = Metric.counter("ot_gateway_driver_refusals", {
 /**
  * Connection attempts to a device, by `outcome`: `ok` or `failed`. A rising `ok` count means the link keeps
  * dropping. Devices behind one Modbus gateway share a connection; it is counted under the device whose request
- * opened it.
+ * opened it. `$bacnet` is the BACnet/IP socket every BACnet device shares, and `$bacnet-bbmd` the foreign device
+ * registration with a BBMD: `ok` when one is accepted after none was, `failed` for each attempt that is not.
  */
 export const driverConnects = Metric.counter("ot_gateway_driver_connects", {
   description: "Connection attempts to field devices, by outcome",

@@ -371,6 +371,8 @@ export const readColumns: ReadonlyArray<string> = [
   "byte_order",
   "device_instance",
   "address",
+  "network",
+  "mac",
   "object_type",
   "object_instance"
 ]
@@ -779,7 +781,9 @@ const deviceColumns: Readonly<Record<string, string>> = {
   unitId: "unit_id",
   pollIntervalMs: "interval_s",
   deviceInstance: "device_instance",
-  address: "address"
+  address: "address",
+  network: "network",
+  mac: "mac"
 }
 
 /** The column a point field comes from, for a schema issue at `points[j].<field>` (`publish.intervalMs`: two keys). */
@@ -923,12 +927,17 @@ const toDevice = Effect.fnUntraced(function* (
   const deviceInstance = yield* deviceNumber(name, rows, "device_instance")
   if (deviceInstance !== undefined) {
     const address = yield* deviceField(name, rows, "address")
+    // Behind a BACnet router: the number of its network and its MAC address there, beside the router's address.
+    const network = yield* deviceNumber(name, rows, "network")
+    const mac = yield* deviceField(name, rows, "mac")
     const { made, errors } = yield* pointsOf((point) => bacnetPoint(point.row, point.pointId, point.pointName))
     const device = {
       protocol: "bacnet-ip" as const,
       id,
       deviceInstance,
       ...(address === undefined ? {} : { address }),
+      ...(network === undefined ? {} : { network }),
+      ...(mac === undefined ? {} : { mac }),
       ...pollIntervalMs,
       points: made.map(({ point }) => point)
     }

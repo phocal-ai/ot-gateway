@@ -104,7 +104,7 @@ const configuredAhu = (device: object) =>
   )
 
 describe("draftDevices", () => {
-  it("keeps ids unique, falls back to type and instance, and gives addresses only on this network", () => {
+  it("keeps ids unique, falls back to type and instance, and gives a routed device its network and mac", () => {
     const draft = draftDevices(
       [
         found(2001, "10.0.0.5", {
@@ -176,8 +176,17 @@ describe("draftDevices", () => {
           }
         ]
       },
-      // Behind a router: found by Who-Is, so no address.
-      { protocol: "bacnet-ip", id: "device-3001", deviceInstance: 3001, pollIntervalMs: 10_000, points: [] }
+      // Behind a router: the router's address, with the device's network and MAC address there.
+      {
+        protocol: "bacnet-ip",
+        id: "device-3001",
+        deviceInstance: 3001,
+        address: "10.0.0.1",
+        network: 5,
+        mac: "7",
+        pollIntervalMs: 10_000,
+        points: []
+      }
     ])
   })
 
@@ -819,6 +828,35 @@ describe("discover --address", () => {
 })
 
 describe("draftPointsList", () => {
+  it("writes a routed device's network and mac, which import reads back, and only then has the two columns", () =>
+    Effect.gen(function* () {
+      const objects = [{ objectType: "analog-input" as const, instance: 1, name: "Room temperature" }]
+      const drafts = draftDevices([
+        found(3001, "10.0.0.1", { name: "VAV 12", listed: 1, objects }, { routed: true }),
+        found(2001, "10.0.0.5", { name: "Boiler", listed: 1, objects })
+      ])
+      const list = draftPointsList(drafts)
+      expect(list.split("\n")[0]).toBe(
+        "device,point,unit,interval_s,publish,publish_s,device_instance,address,network,mac,object_type,object_instance"
+      )
+      expect(list).toContain("3001,10.0.0.1,5,7,analog-input,1")
+      expect(list).toContain("2001,10.0.0.5,,,analog-input,1")
+      const [routed, plain] = yield* devicesFromPointsList(list)
+      expect(routed?.protocol === "bacnet-ip" && [routed.address, routed.network, routed.mac]).toEqual([
+        "10.0.0.1",
+        5,
+        "7"
+      ])
+      expect(plain?.protocol === "bacnet-ip" && [plain.address, plain.network, plain.mac]).toEqual([
+        "10.0.0.5",
+        undefined,
+        undefined
+      ])
+      // A network without its mac is refused with the column to fill in.
+      const broken = yield* Effect.flip(devicesFromPointsList(list.replace(",5,7,", ",5,,")))
+      expect(broken.message).toContain("mac")
+    }).pipe(Effect.runSync))
+
   it("writes one row per object that import turns back into the same devices and point ids", () =>
     Effect.gen(function* () {
       const drafts = draftDevices([
