@@ -340,6 +340,7 @@ describe("mqtt.tls", () => {
       expect(yield* mqttRejection({ url, tls: { caFile: " ca.pem" } })).toContain("whitespace")
       expect(yield* mqttRejection({ url, tls: { caFile: "" } })).not.toBe("accepted")
       expect(yield* mqttRejection({ url, tls: { serverName: "mqtts://broker" } })).toContain("must be a host name")
+      expect(yield* mqttRejection({ url, tls: { serverName: "10.0.0.5" } })).toContain("must be a host name")
     })
   )
 

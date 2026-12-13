@@ -245,7 +245,12 @@ export const MqttTls = Schema.Struct({
     Schema.NonEmptyString.pipe(
       Schema.check(
         Schema.isMaxLength(253),
-        Schema.makeFilter((name) => /^[A-Za-z0-9.-]+$/.test(name) || "must be a host name, such as broker.example.com")
+        // A name, not an address: an address is never sent as the server name (RFC 6066 §3) and needs no override.
+        Schema.makeFilter(
+          (name) =>
+            (/^[A-Za-z0-9.-]+$/.test(name) && !/^[0-9.]+$/.test(name)) ||
+            "must be a host name, such as broker.example.com"
+        )
       )
     )
   )

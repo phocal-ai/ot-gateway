@@ -102,11 +102,16 @@ const tlsErrorText = (error: Error): string | undefined => {
   if (code === "ERR_TLS_CERT_ALTNAME_INVALID") {
     // `Hostname/IP does not match certificate's altnames: Host: a.test. is not in the cert's altnames: DNS:b.test`
     const names = /is not in the cert's (?:altnames|list): (.*)$/.exec(error.message)?.[1]
-    return `the server's certificate is for another name${names === undefined ? "" : ` (${names})`}`
+    return `the server's certificate is for another name${names === undefined || names.trim() === "" ? "" : ` (${names})`}`
   }
-  const alert = /:(?:tlsv1\d*|sslv3) alert ([a-z ]+):/.exec(error.message)?.[1]
+  // OpenSSL 3.2 and later say `ssl/tls alert` where earlier ones said `sslv3 alert`.
+  const alert = /:(?:tlsv1\d*|sslv3|ssl\/tls) alert ([a-z ]+):/.exec(error.message)?.[1]
   if (alert !== undefined) return `the server refused the TLS connection: ${alert}`
   if (code === "ERR_SSL_WRONG_VERSION_NUMBER") return "the server does not speak TLS on this port"
+  // Node's own text for a close before `secureConnect`; ECONNRESET is only its code.
+  if (/disconnected before secure TLS connection was established/.test(error.message)) {
+    return "the server ended the connection during the TLS handshake"
+  }
   return undefined
 }
 

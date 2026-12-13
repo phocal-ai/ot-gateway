@@ -78,6 +78,27 @@ describe("describeSocketError", () => {
     expect(describeSocketError(new SocketError({ reason: new SocketReadError({ cause: alert }) }))).toBe(
       "read failed: the server refused the TLS connection: certificate required"
     )
+    // OpenSSL 3.2 and later (Node 24).
+    const handshake = system(
+      "40C2:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:../deps/openssl/openssl/ssl/record/rec_layer_s3.c:916:SSL alert number 40\n",
+      { code: "ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE" }
+    )
+    expect(open(handshake)).toBe("could not connect: the server refused the TLS connection: handshake failure")
+    expect(
+      open(
+        system("Client network socket disconnected before secure TLS connection was established", {
+          code: "ECONNRESET"
+        })
+      )
+    ).toBe("could not connect: the server ended the connection during the TLS handshake")
+    // An address in the URL and a certificate with names only: Node's list is empty.
+    expect(
+      open(
+        system("Hostname/IP does not match certificate's altnames: IP: 10.0.0.5 is not in the cert's list: ", {
+          code: "ERR_TLS_CERT_ALTNAME_INVALID"
+        })
+      )
+    ).toBe("could not connect: the server's certificate is for another name")
     const unknownCa = system(
       "0A000418:SSL routines:ssl3_read_bytes:tlsv1 alert unknown ca:x.c:1:SSL alert number 48",
       {}

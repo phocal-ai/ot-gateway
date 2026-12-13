@@ -189,7 +189,9 @@ export const readBrokerTls = Effect.fn("readBrokerTls")(function* (settings: Pic
         setting: "tls",
         message:
           tls.certFile !== undefined && /key values mismatch/.test(text)
-            ? `mqtt.tls.keyFile: ${tls.keyFile ?? tls.certFile} does not hold the key of the certificate in ${tls.certFile}`
+            ? tls.keyFile === undefined
+              ? `mqtt.tls.certFile: the key in ${tls.certFile} is not the key of the certificate there`
+              : `mqtt.tls.keyFile: ${tls.keyFile} does not hold the key of the certificate in ${tls.certFile}`
             : `mqtt.tls: ${files} cannot be used (${text})`
       })
     }

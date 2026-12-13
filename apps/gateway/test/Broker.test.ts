@@ -175,12 +175,26 @@ describe("ot-gateway broker", () => {
       code: "client-certificate",
       hint: expect.stringContaining("the broker does not accept /site/client.pem")
     })
+    // TLS 1.2: a broker that requires a certificate answers none with a bare handshake failure.
+    const handshake = "could not connect: the server refused the TLS connection: handshake failure"
+    expect(failure(handshake)).toEqual({
+      code: "client-certificate",
+      hint: expect.stringMatching(/mqtt\.tls\.certFile and mqtt\.tls\.keyFile.*no TLS version or cipher/)
+    })
+    expect(failure(handshake, { certFile: "/site/client.pem" })).toEqual({
+      code: "broker-unreachable",
+      hint: expect.stringContaining("no TLS version or cipher")
+    })
     // An alert that is not about certificates stays what it was.
     expect(failure("read failed: the server refused the TLS connection: internal error")).toMatchObject({
       code: "broker-unreachable"
     })
     // No reason from either side: the port has no TLS, or the certificate was turned away without an alert.
-    for (const message of ["connection closed by the peer", "read failed: read ECONNRESET"]) {
+    for (const message of [
+      "connection closed by the peer",
+      "read failed: read ECONNRESET",
+      "could not connect: the server ended the connection during the TLS handshake"
+    ]) {
       expect(failure(message)).toEqual({
         code: "broker-unreachable",
         hint: expect.stringMatching(/port may be one without TLS.*asks for client certificates/)

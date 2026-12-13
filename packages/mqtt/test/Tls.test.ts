@@ -186,6 +186,11 @@ describe("the files of mqtt.tls", () => {
         `mqtt.tls.keyFile: ${file("stranger.key")} does not hold the key of the certificate in ${file("client.pem")}`
       )
 
+      yield* fs.writeFileString(`${folder}/mixed.pem`, pem("client.pem") + pem("stranger.key"))
+      expect((yield* problem({ certFile: `${folder}/mixed.pem` })).message).toBe(
+        `mqtt.tls.certFile: the key in ${folder}/mixed.pem is not the key of the certificate there`
+      )
+
       // A key behind a passphrase: nobody is there to type it.
       const encrypted = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
         type: "pkcs8",

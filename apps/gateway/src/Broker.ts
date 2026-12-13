@@ -164,6 +164,19 @@ export const connectionFailure = (error: MqttConnectionError, settings: BrokerLo
   if (/the server refused the TLS connection: .*(certificate|unknown ca|access denied)/.test(error.message)) {
     return { code: "client-certificate" as const, hint: clientCertificateHint(settings) }
   }
+  // Alert 40 says only that the handshake failed. Under TLS 1.2 it is what a broker that requires a client
+  // certificate answers to none (RFC 5246 §7.4.6); it is also what no shared protocol version or cipher gives.
+  if (/the server refused the TLS connection: handshake failure/.test(error.message)) {
+    return settings.tls?.certFile === undefined
+      ? {
+          code: "client-certificate" as const,
+          hint: `${clientCertificateHint(settings)}. A broker that shares no TLS version or cipher with the gateway answers the same`
+        }
+      : {
+          code: "broker-unreachable" as const,
+          hint: "the broker refused the TLS handshake without a reason: it shares no TLS version or cipher with the gateway (TLS 1.2 and 1.3 are offered), or it does not take the client certificate; its log says which"
+        }
+  }
   if (/the server does not speak TLS on this port/.test(reason)) {
     return {
       code: "broker-unreachable" as const,
@@ -178,7 +191,10 @@ export const connectionFailure = (error: MqttConnectionError, settings: BrokerLo
   }
   // Neither side said why: a port without TLS resets a handshake it cannot read, and a broker that checks client
   // certificates after the handshake closes on one it does not accept.
-  if (/^connection closed|ECONNRESET/.test(error.message) && URL.parse(settings.url)?.protocol === "mqtts:") {
+  if (
+    /^connection closed|ECONNRESET|ended the connection during the TLS handshake/.test(error.message) &&
+    URL.parse(settings.url)?.protocol === "mqtts:"
+  ) {
     return {
       code: "broker-unreachable" as const,
       hint: `the broker ended the connection during the TLS handshake or right after it. Its port may be one without TLS (mqtt://, or its TLS port, usually 8883); or it asks for client certificates and ${
