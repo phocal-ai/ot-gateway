@@ -1,5 +1,5 @@
 /**
- * The config editor's requests (`/api/config/edit`, `/api/config/file`, `/api/config/check`), through the typed
+ * The config editor's requests (`/api/config/edit`, `/api/config/file`, `/api/config/previous`, `/api/config/check`), through the typed
  * client for `OtGatewayApi`. Every write carries the `X-OT-Gateway` header the gateway asks for, and the edit
  * token when the gateway is guarded by one; the browser adds the `Origin` it checks against its address.
  *
@@ -10,6 +10,7 @@ import {
   type ConfigCheck,
   type ConfigFile,
   type ConfigIssue,
+  type ConfigPrevious,
   type ConfigSaved,
   EDIT_HEADER,
   EDIT_HEADER_VALUE,
@@ -76,6 +77,13 @@ export const fetchEditStatus: Effect.Effect<EditStatus, StatusUnavailable> = edi
 
 export const fetchConfigFile: Effect.Effect<ConfigFile, StatusUnavailable> = editor(undefined).pipe(
   Effect.flatMap((client) => client.file()),
+  Effect.provide(FetchHttpClient.layer),
+  (request) => within(request, "3 seconds")
+)
+
+/** The config from before the last save, and what going back to it changes: what Undo saves. */
+export const fetchPrevious: Effect.Effect<ConfigPrevious, StatusUnavailable> = editor(undefined).pipe(
+  Effect.flatMap((client) => client.previous()),
   Effect.provide(FetchHttpClient.layer),
   (request) => within(request, "3 seconds")
 )

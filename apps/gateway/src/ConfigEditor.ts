@@ -14,6 +14,7 @@ import {
   type ConfigFile,
   ConfigInvalid,
   type ConfigIssue,
+  type ConfigPrevious,
   type ConfigSaved,
   type ConfigUnreadable,
   ConfigWriteFailed,
@@ -22,6 +23,7 @@ import {
 } from "@ot-gateway/api"
 import type { GatewayConfig } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
+import { describeConfigChange } from "./ConfigChange.ts"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { type EditAccess, editAccess, editToken } from "./EditGuard.ts"
 import { type HeldSecret, MAX_PASSWORD_LENGTH, type PageSecretsShape } from "./PageSecrets.ts"
@@ -73,15 +75,16 @@ export const pageIssues = (
           }
         ]
   }
-  return variable === undefined || variable === running.mqtt.passwordEnv
+  // Without a password the save only reads. The usual variable may come back by name (Undo after a login was
+  // removed): its password is still in ot-gateway.env, and a save whose broker refuses it is rolled back. Any
+  // other name would send that variable's value to whatever broker the same save names.
+  const kept = running.mqtt.passwordEnv
+  return variable === undefined || variable === kept || (kept === undefined && variable === PAGE_PASSWORD_VARIABLE)
     ? []
     : [
         {
           path: ["mqtt", "passwordEnv"],
-          message:
-            running.mqtt.passwordEnv === undefined && variable === PAGE_PASSWORD_VARIABLE
-              ? `${PAGE_PASSWORD_VARIABLE} needs its password in the same save: type it into the Password field`
-              : `the page keeps ${running.mqtt.passwordEnv ?? "no password variable"} here: to read the password from another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
+          message: `the page keeps ${kept ?? "no password variable"} here: to read the password from another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
         }
       ]
 }
@@ -99,6 +102,9 @@ export const passwordIssue = (password: string): ConfigIssue | undefined => {
   return written instanceof SecretFailed ? { path: PASSWORD_ISSUE_PATH, message: written.message } : undefined
 }
 
+/** No config to go back to, and why. */
+const none = (reason: string): ConfigPrevious => ({ available: false, reason, changes: [] })
+
 /** The file the running config came from, and how its relative paths were resolved at start. */
 export interface ConfigFileSource {
   readonly path: string
@@ -112,6 +118,8 @@ export interface ConfigEditor {
   readonly token: Option.Option<Redacted.Redacted>
   readonly status: Effect.Effect<EditStatus>
   readonly file: Effect.Effect<ConfigFile, ConfigUnreadable>
+  /** The config from before the last save and what going back to it changes; the page's Undo saves its text. */
+  readonly previous: Effect.Effect<ConfigPrevious, ConfigUnreadable>
   /** `withPassword`: the save will carry a broker password, so the config may name its variable. */
   readonly check: (text: string, withPassword?: boolean) => Effect.Effect<ConfigCheck>
   /**
@@ -188,6 +196,41 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
         return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues }
       })
     )
+
+  /**
+   * What Undo would go back to. It only reads: going back is a save of this text like any other, so the ETag check,
+   * the `.bak`, the apply and the rollback are the save's.
+   */
+  const previous = Effect.gen(function* () {
+    const backup = `${store.path}.bak`
+    const file = yield* store.read
+    const kept = yield* store.previous
+    if (Option.isNone(kept)) {
+      return none(`Nothing to undo yet: a save keeps the config from before it as ${backup}, and there is none.`)
+    }
+    if (kept.value === file.text) return none(`Nothing to undo: ${backup} holds the same config as the file.`)
+    const restored = yield* store.check(kept.value)
+    if (Result.isFailure(restored)) {
+      return none(
+        `${backup} is not a config this release reads, so the page does not go back to it: ${describeIssues(restored.failure).slice(0, 3).join("; ")}`
+      )
+    }
+    const refused = pageIssues(restored.success, deps.running())
+    if (refused.length > 0)
+      return none(
+        `The config from before reads the broker password from another variable; ${describeIssues(refused).join("; ")}`
+      )
+    // A file that is not valid now (a hand edit) is the one most in need of the previous one: it only cannot be compared.
+    const current = yield* store.check(file.text)
+    const change = Result.isSuccess(current) ? describeConfigChange(current.success, restored.success) : undefined
+    return {
+      available: true,
+      text: kept.value,
+      etag: file.etag,
+      changes: change?.changes ?? [`${store.path} is not a valid config now`],
+      restartNeeded: change?.restartNeeded ?? []
+    } satisfies ConfigPrevious
+  }).pipe(Effect.withSpan("ConfigEditor.previous"))
 
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: a page save, Save to Restore; the timeout is not a step)
   const saveAndApply = Effect.fn("ConfigEditor.saveAndApply")(function* (
@@ -287,6 +330,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     token,
     status,
     file: store.read,
+    previous,
     check,
     save
   } satisfies ConfigEditor

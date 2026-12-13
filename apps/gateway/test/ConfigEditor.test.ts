@@ -9,7 +9,7 @@ import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Fiber, Queue } from "effect"
 import { TestClock } from "effect/testing"
 import { etagOf } from "../src/ConfigStore.ts"
-import { makeConfigEditor } from "../src/ConfigEditor.ts"
+import { makeConfigEditor, pageIssues } from "../src/ConfigEditor.ts"
 import { makePageSecrets } from "../src/PageSecrets.ts"
 
 const configText = (site: string) =>
@@ -144,5 +144,22 @@ describe("ConfigEditor.save", () => {
       expect(yield* Queue.take(steps)).toBe("later ended")
       expect(applies).toEqual({ now: 0, most: 1, sites: ["new", "later"] })
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
+
+const mqttConfig = (mqtt: Record<string, unknown>) =>
+  parseConfig(JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h:1883", ...mqtt }, devices: [] }))
+
+describe("pageIssues without a password", () => {
+  it.effect("lets the usual variable come back by name (Undo), and no other", () =>
+    Effect.gen(function* () {
+      const without = yield* mqttConfig({})
+      const usual = yield* mqttConfig({ username: "u", passwordEnv: "MQTT_PASSWORD" })
+      const other = yield* mqttConfig({ username: "u", passwordEnv: "OT_GATEWAY_EDIT_TOKEN" })
+      expect(pageIssues(usual, without)).toEqual([])
+      expect(pageIssues(without, usual)).toEqual([])
+      expect(pageIssues(other, without)[0]?.message).toMatch(/no password variable/)
+      expect(pageIssues(usual, other)[0]?.message).toMatch(/OT_GATEWAY_EDIT_TOKEN/)
+    })
   )
 })

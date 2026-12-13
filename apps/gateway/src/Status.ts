@@ -633,11 +633,13 @@ export const serveStatus = (
             ? handlers
                 .handle("editStatus", () => Effect.succeed(noEditorStatus))
                 .handle("file", () => Effect.fail(new ConfigUnreadable({ message: noEditor.reason })))
+                .handle("previous", () => Effect.succeed({ available: false, reason: noEditor.reason, changes: [] }))
                 .handle("check", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
                 .handle("save", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
             : handlers
                 .handle("editStatus", () => editor.status)
                 .handle("file", () => editor.file)
+                .handle("previous", () => editor.previous)
                 .handle("check", ({ payload }) => editor.check(payload.text, payload.withPassword))
                 .handle("save", ({ payload }) => editor.save(payload.text, payload.etag, payload.password))
         )
