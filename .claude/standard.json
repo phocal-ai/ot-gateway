@@ -2,8 +2,11 @@
   "profiles": ["base", "effect", "node"],
   "gate": "pnpm check",
   "hooks": {
+    "installOnStart": true,
     "formatOnEdit": true,
-    "checkOnStop": true
+    "checkOnStop": true,
+    "proofOnStop": true,
+    "stampCommits": "observe"
   },
   "overrides": [],
   "additions": [
@@ -12,5 +15,5 @@
       "reason": "The @effect/platform-node barrel costs the gateway about 30 MB of memory"
     }
   ],
-  "standard": "2.2.0"
+  "standard": "2.4.2"
 }

@@ -4,6 +4,8 @@ The config changes through two doors. The status page's Settings tab saves the f
 
 **TLA+ rules:** `ConfigSave.tla` `NoSilentOverwrite`, `PreviousInBak`, `FileSaysWhatRuns`, `PreviousRunsAgain` (see the [map](./README.md#invariants)).
 
+**Budget:** 78 s (`$S journey config-save`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+
 ## Sub-features
 
 - `save-applied`: the Gateway card's form saves "Health message every (s)": the page says saved and applied, the card shows it, the file holds it, `.bak` the text before, `/api/config` runs it.

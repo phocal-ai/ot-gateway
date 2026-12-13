@@ -4,6 +4,8 @@ A consumer sets a writable point: `ot-gateway write`, or any MQTT client with `{
 
 **TLA+ rules:** none (the guard is RULES.md R6.1, checked by the command tests in `packages/core` and `apps/gateway/test`).
 
+**Budget:** 10 s (`$S journey command`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+
 ## Sub-features
 
 - `command-written`: `write heat-pump/setpoint <value>` exits 0; the broker receives `$set/result` `written` and then the new value on the point's topic; `read` finds the device holding it.

@@ -4,6 +4,8 @@ The Modbus and BACnet devices go away and come back, as when a controller loses 
 
 **TLA+ rules:** `Cov.tla` `PolledOrPushed`, `StopClears`, `BacksOff`; `InvokeId.tla` `EndsByDeadline`, `IdsReturned` (see the [map](./README.md#invariants)).
 
+**Budget:** 29 s (`$S journey device-outage`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+
 ## Sub-features
 
 - `devices-failing`: `device-failing` for `energy-meter` (connection refused) and `heat-pump` (no reply within 3 s), with a shared-cause hint; `pv-inverter` stays ok.
@@ -19,7 +21,7 @@ The Modbus and BACnet devices go away and come back, as when a controller loses 
 
 Preconditions: the baseline.
 
-- **The journey:** `$S journey device-outage` (about a minute).
+- **The journey:** `$S journey device-outage` (about 30 s).
 - **Stop the devices:** journal `fault: stop devices`, then `the gateway reports the Modbus and BACnet devices failing`; the `status --all` transcript shows both failing and `[exit 1]`.
 - **Start them:** journal `fault over: start devices`, then `every device is ok again`.
 - **COV again:** journal `COV resubscribed: BACnet simulator for heat-pump: 2 COV subscription(s) held (was 0)` (two: `compressor-running` and the run's `setpoint` publish on change, so they take change of value; the aggregated temperatures are polled); `evidence/device-outage-cov.txt` has every subscription count the bench logged.

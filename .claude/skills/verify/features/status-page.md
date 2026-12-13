@@ -4,11 +4,13 @@ A person opens the gateway's status page: the Status tab with a card each for th
 
 **TLA+ rules:** none directly; during a broker outage the Broker and Buffer cards show `Outbox.tla`'s outbox from the user's side.
 
+**Budget:** 3 s (`$S page`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+
 ## Sub-features
 
 - `page-cards`: `button "Broker: connected, …"`, `button "Devices: 3/3, devices answering…"`, `button "Buffer: …"`.
 - `page-device-cards`: one `button "<device> … ok …"` per device.
-- `page-device-dialog`: `dialog "heat-pump"`, Answering, three point links, Esc closes it.
+- `page-device-dialog`: `dialog "heat-pump"`, Answering, four point links (the run config adds a writable `setpoint`), Esc closes it.
 - `page-points`: `searchbox "Search points"`, one row per point (`<point> · …`).
 - `page-messages`: `searchbox "Search messages"`, the health topic and every `$meta`.
 
