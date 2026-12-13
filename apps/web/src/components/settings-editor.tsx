@@ -1,11 +1,12 @@
 "use client"
 /**
- * The Gateway, Broker and BACnet/IP settings' form on the Settings tab, in a dialog over the page, so the cards
+ * The Gateway, Broker, BACnet/IP, Buffer and History settings' form on the Settings tab, in a dialog over the page, so the cards
  * behind it never move. Edit reads the config file as it is on disk (with
  * its ETag), the form changes only that card's settings, every change is checked by the gateway while typing (the
  * same check as `ot-gateway check`, issues under their field), and Save writes the file and applies it without a
  * restart. A save the gateway cannot start is rolled back there and the page says why; a file that changed in the
- * meantime is never overwritten: the page offers to load it again.
+ * meantime is never overwritten: the page offers to load it again. The buffer and the history are blocks a config
+ * can leave out: their form turns one on (Save, with the file `ot-gateway init` would give it) and off again.
  */
 import type { BrokerTest, ConfigIssue, EditStatus } from "@ot-gateway/api"
 import { Effect } from "effect"
@@ -20,9 +21,13 @@ import {
   type EditValues,
   hourMinute,
   isChanged,
+  isOff,
+  isOptionalCard,
   issuesByField,
   savedMessage,
+  turnOffQuestion,
   valuesFrom,
+  withoutBlock,
   withValues
 } from "@/lib/editor"
 import { checkConfig, fetchConfigFile, readToken, type SaveOutcome, saveConfig, storeToken } from "@/lib/editor-api"
@@ -193,15 +198,22 @@ const EditForm = ({
   const changed = isChanged(form.text, card, form.values)
   const setValue = (key: string, value: string) => setForm({ ...form, values: { ...form.values, [key]: value } })
 
-  const save = () => {
-    if (candidate === undefined) return
+  const off = isOff(form.text, card)
+  const write = (text: string | undefined) => {
+    if (text === undefined) return
     if (edit.auth === "token") storeToken(token)
     setSaving({ _tag: "saving" })
-    void Effect.runPromise(saveConfig(candidate, form.etag)).then((outcome) => {
+    void Effect.runPromise(saveConfig(text, form.etag)).then((outcome) => {
       if (outcome._tag === "saved") return onDone(savedMessage(outcome.saved.applied, hourMinute(Date.now())))
       if (outcome._tag === "invalid") setIssues(outcome.issues)
       setSaving({ _tag: "done", outcome })
     })
+  }
+  const save = () => write(candidate)
+  /** The block out of the file, after a confirmation that says what that costs. */
+  const turnOff = () => {
+    if (!isOptionalCard(card) || !window.confirm(turnOffQuestion[card])) return
+    write(withoutBlock(form.text, card))
   }
 
   const runBrokerTest = () => {
@@ -295,6 +307,20 @@ const EditForm = ({
           (another program holds it), nothing changes and this form says why.
         </p>
       ) : null}
+      {card === "buffer" ? (
+        <p className="text-xs text-muted-foreground">
+          {off
+            ? "The buffer is off: values read while the broker is away are lost. Save turns it on, and the gateway keeps them in this file until the broker takes them."
+            : "Save applies at once, without a restart: the gateway opens the file, and if it cannot, nothing changes and this form says why."}
+        </p>
+      ) : null}
+      {card === "history" ? (
+        <p className="text-xs text-muted-foreground">
+          {off ? "The history is off: the point panel shows no history. Save turns it on. " : ""}
+          The gateway opens the history when it starts, so a change here is saved now and takes effect at its next
+          restart.
+        </p>
+      ) : null}
       {card === "mqtt" ? (
         <div className="grid gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -360,11 +386,16 @@ const EditForm = ({
       )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" disabled={busy || !changed || issues.length > 0}>
-          {busy ? "Saving and applying…" : "Save and apply"}
+          {busy ? "Saving and applying…" : off ? "Turn on and apply" : "Save and apply"}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => onDone(undefined)} disabled={busy}>
           Cancel
         </Button>
+        {isOptionalCard(card) && !off ? (
+          <Button size="sm" variant="outline" className="ml-auto" onClick={turnOff} disabled={busy}>
+            Turn off
+          </Button>
+        ) : null}
       </div>
     </form>
   )

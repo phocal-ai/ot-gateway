@@ -167,6 +167,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway config set mqtt.passwordEnv MQTT_PASSWORD"
   },
   {
+    code: "page-password-too-short",
+    area: "gateway",
+    reportedBy: ["secret set"],
+    meaning: "The status page's password must be eight characters or more. Nothing was written.",
+    fix: "Choose a longer one: a few words are easier to type on a phone than a short jumble.",
+    next: "ot-gateway secret set page-password"
+  },
+  {
     code: "secret-empty",
     area: "broker",
     reportedBy: ["secret set"],
@@ -199,6 +207,32 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: brokerCommands,
     meaning: "Something at mqtt.url took the connection but did not answer as an MQTT broker in time.",
     fix: "A firewall, the wrong port, or TLS on one side only: mqtts:// for TLS, usually port 8883.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "tls-file-unusable",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning:
+      "A file mqtt.tls names is missing, may not be read, is not PEM, or the key is encrypted or not the certificate's, so nothing was sent to the broker.",
+    fix: "Put the CA certificate (caFile) and the client certificate with its key (certFile, keyFile) next to the config as PEM files the gateway's user may read; a relative path starts at the config's folder.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "broker-certificate",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning:
+      "The broker's certificate did not pass: no trusted CA signed it, it is for another name than mqtt.url has, or it has expired.",
+    fix: "For a private CA, name its certificate in mqtt.tls.caFile; for another name, use it in mqtt.url or mqtt.tls.serverName; for an expired one, check this machine's clock, then the broker's certificate.",
+    next: "ot-gateway broker"
+  },
+  {
+    code: "client-certificate",
+    area: "broker",
+    reportedBy: brokerCommands,
+    meaning: "The broker asks for a client certificate (mutual TLS) and got none, or does not accept the one it got.",
+    fix: "Name the gateway's certificate and its key in mqtt.tls.certFile and mqtt.tls.keyFile; the broker must trust the CA that signed it, and it must not be expired.",
     next: "ot-gateway broker"
   },
   {
@@ -253,6 +287,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "No gateway answered at the status page's address: it is not running, or its page listens on another address or port.",
     fix: "Start it (ot-gateway up in its folder, which runs Docker Compose, or ot-gateway run), name its config, or pass --url for a page elsewhere.",
     next: "ot-gateway up"
+  },
+  {
+    code: "page-login-required",
+    area: "gateway",
+    reportedBy: gatewayCommands,
+    meaning:
+      "The status page listens on the network and answers another machine only after a sign-in: this command ran elsewhere than on the gateway, without the page's password.",
+    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command (in its folder's ot-gateway.env, or the environment), or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
+    next: "ot-gateway secret list"
   },
   {
     code: "gateway-unreadable",

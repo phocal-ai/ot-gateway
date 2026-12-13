@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import { generatePage, headingAnchor, meta, pages, repository, rewriteLink, sectionsOf } from "../src/content/docs.ts"
 import type { PageSource } from "../src/content/docs.ts"
 import { siteDiagram } from "../src/content/diagrams.ts"
+import { sitemapUrls } from "../src/content/sitemap.ts"
 
 const root = join(import.meta.dirname, "..", "..", "..")
 const context = { ref: "dev" }
@@ -146,6 +147,16 @@ describe("the repository's docs", () => {
     expect(headingAnchor("Set it up with AI")).toBe("set-it-up-with-ai")
     expect(headingAnchor("Moving from Plenum")).toBe("moving-from-plenum")
     expect(sectionsOf("## A\n\nx\n\n## B\n\ny").get("B")).toBe("## B\n\ny")
+  })
+})
+
+describe("the sitemap", () => {
+  it("names the home page and every docs page once, at the origin given", () => {
+    const urls = sitemapUrls("https://example.com")
+    expect(urls.slice(0, 2)).toEqual(["https://example.com/", "https://example.com/docs"])
+    expect(urls).toContain("https://example.com/docs/security")
+    expect(urls.length).toBe(pages.length + 1)
+    expect(new Set(urls).size).toBe(urls.length)
   })
 })
 

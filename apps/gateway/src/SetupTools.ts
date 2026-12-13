@@ -46,6 +46,7 @@ import { Duration, Effect, type FileSystem, Option, type Path, Result, Schema, S
 import { dirname } from "node:path"
 import { checkBroker } from "./Broker.ts"
 import { type ConfigEditor, pageIssues } from "./ConfigEditor.ts"
+import { resolveTlsPaths } from "./LoadConfig.ts"
 import { checkConfigText } from "./ConfigStore.ts"
 import { pointsListFromText } from "./Import.ts"
 import { checkPointsListByDevice, type PointsListDevice, profileNames } from "./PointsList.ts"
@@ -375,7 +376,9 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
 
   const testBroker = Effect.fn("Setup.testBroker")(function* (text: string) {
-    const config = yield* candidateBroker(text)
+    const candidate = yield* candidateBroker(text)
+    // The certificate files are found from the config's folder, as when the gateway starts.
+    const config = { ...candidate, mqtt: resolveTlsPaths(candidate.mqtt, dirname(deps.configPath)) }
     const refused = pageIssues(config, deps.running())
     if (refused.length > 0) return yield* new TestInvalid({ message: "Fix the fields marked first.", issues: refused })
     return yield* gate(

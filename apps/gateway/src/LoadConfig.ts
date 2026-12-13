@@ -6,9 +6,10 @@
  * Relative file paths in the config (`buffer.path`, `history.path`) are resolved here, once: against the folder
  * the config file is in, so `ot-gateway run /home/pi/site-1/ot-gateway.json` keeps its outbox in that folder
  * wherever it is started from. `OT_GATEWAY_DATA_DIR` names another base: the container image sets it to its data
- * volume, so the outbox and the history outlive the container and stay out of the folder Compose mounts.
+ * volume, so the outbox and the history outlive the container and stay out of the folder Compose mounts. The
+ * certificate files of `mqtt.tls` always start at the config's folder, where a person puts them.
  */
-import { type GatewayConfig, parseConfig } from "@ot-gateway/core"
+import { type GatewayConfig, type MqttSettings, parseConfig } from "@ot-gateway/core"
 import { Config, Effect, FileSystem, Option, Schema } from "effect"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { configIssues } from "./ConfigStore.ts"
@@ -46,9 +47,31 @@ const notAFile = (path: string) => path === ":memory:" || path.startsWith("file:
 
 const resolvePath = (base: string, path: string) => (isAbsolute(path) || notAFile(path) ? path : resolve(base, path))
 
-/** `config` with its relative file paths (`buffer.path`, `history.path`) resolved against the folder `base`. */
-export const resolveConfigPaths = (config: GatewayConfig, base: string): GatewayConfig => ({
+/**
+ * `mqtt` with the files of its `tls` block resolved against `folder`, the config's own: certificates are put next
+ * to the config by a person, so `OT_GATEWAY_DATA_DIR` does not move them as it moves the outbox.
+ */
+export const resolveTlsPaths = (mqtt: MqttSettings, folder: string): MqttSettings => {
+  const tls = mqtt.tls
+  if (tls === undefined) return mqtt
+  return {
+    ...mqtt,
+    tls: {
+      ...tls,
+      ...(tls.caFile === undefined ? {} : { caFile: resolve(folder, tls.caFile) }),
+      ...(tls.certFile === undefined ? {} : { certFile: resolve(folder, tls.certFile) }),
+      ...(tls.keyFile === undefined ? {} : { keyFile: resolve(folder, tls.keyFile) })
+    }
+  }
+}
+
+/**
+ * `config` with its relative file paths resolved: `buffer.path` and `history.path` against the folder `base`,
+ * the files of `mqtt.tls` against `folder`, the config's own (`base` when none is given).
+ */
+export const resolveConfigPaths = (config: GatewayConfig, base: string, folder: string = base): GatewayConfig => ({
   ...config,
+  mqtt: resolveTlsPaths(config.mqtt, folder),
   ...(config.buffer === undefined ? {} : { buffer: { ...config.buffer, path: resolvePath(base, config.buffer.path) } }),
   ...(config.history === undefined
     ? {}
@@ -133,6 +156,7 @@ export const loadFolderEnv = (path: string) => {
  */
 export const configFileSource = Effect.fn("configFileSource")(function* (path: string) {
   const absolute = resolve(path)
-  const base = Option.getOrElse(yield* dataDirectory, () => dirname(absolute))
-  return { path: absolute, resolve: (config: GatewayConfig) => resolveConfigPaths(config, base) }
+  const folder = dirname(absolute)
+  const base = Option.getOrElse(yield* dataDirectory, () => folder)
+  return { path: absolute, resolve: (config: GatewayConfig) => resolveConfigPaths(config, base, folder) }
 })

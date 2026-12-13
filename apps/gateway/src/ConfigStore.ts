@@ -176,6 +176,8 @@ export interface ConfigStoreShape {
   readonly restore: (previous: string, saved: string) => Effect.Effect<Restored, ConfigWriteFailed>
   /** `.pending` goes once the save of `saved` has ended (its config runs), unless another save's took its place. */
   readonly clearPending: (saved: string) => Effect.Effect<void>
+  /** `<file>.bak`'s text, what the last save replaced; none while no save has kept one. */
+  readonly previous: Effect.Effect<Option.Option<string>, ConfigUnreadable>
   /** At the start, before the config is read: a page save cut off before it ended gets its previous text back. */
   readonly recoverPending: Effect.Effect<Option.Option<Recovered>>
   readonly editability: Effect.Effect<Editability>
@@ -484,9 +486,20 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   )
   // tla:config-save end
 
+  const backupPath = `${path}.bak`
+  const previous = fs.readFileString(backupPath).pipe(
+    Effect.map(Option.some),
+    Effect.catchTag("PlatformError", (error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed(Option.none<string>())
+        : Effect.fail(new ConfigUnreadable({ message: `could not read ${backupPath}: ${error.message}` }))
+    )
+  )
+
   return ConfigStore.of({
     path,
     read,
+    previous,
     check: checkConfigText,
     save,
     restore,

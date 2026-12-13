@@ -837,6 +837,17 @@ const gatewayCheck = Effect.fnUntraced(function* (
   const error = outcome.failure
   switch (error._tag) {
     case "GatewayUnreachable": {
+      if (error.code === "page-login-required") {
+        const finding: Finding = {
+          check: "gateway",
+          status: "warn",
+          message: `${error.message}: the devices are asked directly`,
+          code: error.code,
+          hint: error.hint,
+          next: command("secret list")
+        }
+        return { finding, status: undefined, mode: "unknown" as GatewayMode }
+      }
       const compose = join(dirname(resolve(path)), "compose.yaml")
       const hasCompose = yield* fs.exists(compose).pipe(Effect.orElseSucceed(() => false))
       const finding: Finding = {

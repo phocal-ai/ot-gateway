@@ -1,7 +1,7 @@
 /**
  * Editing the config from the status page: whether the gateway lets this page edit, the config file as it is on
- * disk with its ETag, a check of a candidate (the same `parseConfig` as `ot-gateway check`) and a save that applies
- * the config without a restart. The file stays the source of truth: a save writes it, keeps the previous version
+ * disk with its ETag, the one from before the last save (to undo it), a check of a candidate (the same `parseConfig`
+ * as `ot-gateway check`) and a save that applies the config without a restart. The file stays the source of truth: a save writes it, keeps the previous version
  * next to it and is refused when the file changed since it was read.
  *
  * Every request that is not a GET (check and save) must come from the page itself: an `Origin` that matches the
@@ -59,6 +59,26 @@ export type ConfigChange = typeof ConfigChange.Type
 export const ConfigSaved = Schema.Struct({ etag: Schema.String, applied: ConfigChange })
 export type ConfigSaved = typeof ConfigSaved.Type
 
+/**
+ * The config from before the last save (`<file>.bak`), for the page's Undo: what going back to it changes, and the
+ * file's ETag now, so the save that goes back is refused when the file changed since. Going back is an ordinary
+ * save of `text` (`PUT /api/config/file`): checked, written, applied, and rolled back when it does not start. The
+ * config it replaces becomes the `.bak`, so a second undo brings the change back, as `ot-gateway config undo` does.
+ */
+export const ConfigPrevious = Schema.Struct({
+  /** Whether there is a config to go back to; when not, `reason` says why. */
+  available: Schema.Boolean,
+  reason: Schema.optionalKey(Schema.String),
+  /** The previous config's text, and the ETag of the file as it is now. */
+  text: Schema.optionalKey(Schema.String),
+  etag: Schema.optionalKey(Schema.String),
+  /** What going back changes, part by part, as a save reports it. */
+  changes: Schema.Array(Schema.String),
+  /** The sections among them that are saved but take effect only when the gateway restarts (the history). */
+  restartNeeded: Schema.optionalKey(Schema.Array(Schema.String))
+})
+export type ConfigPrevious = typeof ConfigPrevious.Type
+
 /** This page may not edit: the reason and the fix are in the message (and in `GET /api/config/edit`). */
 export class EditingDisabled extends Schema.TaggedError<EditingDisabled>()(
   "EditingDisabled",
@@ -107,6 +127,7 @@ export class ConfigApplyFailed extends Schema.TaggedError<ConfigApplyFailed>()(
 export class ConfigEditGroup extends HttpApiGroup.make("editor")
   .add(HttpApiEndpoint.get("editStatus", "/api/config/edit", { success: EditStatus }))
   .add(HttpApiEndpoint.get("file", "/api/config/file", { success: ConfigFile, error: ConfigUnreadable }))
+  .add(HttpApiEndpoint.get("previous", "/api/config/previous", { success: ConfigPrevious, error: ConfigUnreadable }))
   .add(
     HttpApiEndpoint.post("check", "/api/config/check", {
       payload: Schema.Struct({ text: Schema.String }),

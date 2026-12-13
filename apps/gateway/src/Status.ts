@@ -14,12 +14,16 @@ import {
   ConfigUnreadable,
   type ConfigView,
   EDIT_HEADER,
+  EDIT_HEADER_VALUE,
   type DeviceStatus,
   EditingDisabled,
   type EditStatus,
   type GatewayStatus,
   HistoryQueryInvalid,
   HistoryUnavailable,
+  LOGIN_PATH,
+  LoginRequest,
+  LOGOUT_PATH,
   MAX_IMPORT_BYTES,
   MAX_VALUES_PER_REQUEST,
   MESSAGE_WINDOW_MINUTES,
@@ -29,6 +33,9 @@ import {
   OtGatewayApi,
   type PointCatalog,
   type PointReadings,
+  SESSION_PATH,
+  type SessionAnswer,
+  type SessionRefusal,
   ValuesQueryInvalid
 } from "@ot-gateway/api"
 import type { History } from "@ot-gateway/history"
@@ -38,7 +45,20 @@ import type { ConfigEditor } from "./ConfigEditor.ts"
 import type { SetupTools } from "./SetupTools.ts"
 import { configView } from "./ConfigView.ts"
 import { webAssets } from "./WebAssets.ts"
-import { isLoopbackAddress, isReadOnlyMethod, writeRefusal } from "./EditGuard.ts"
+import { isLoopbackAddress, isReadOnlyMethod, isSameOrigin, writeRefusal } from "./EditGuard.ts"
+import {
+  bearerOf,
+  isLocalRequest,
+  issueSession,
+  type LoginThrottle,
+  makeLoginThrottle,
+  type PageAccess,
+  readRefusal,
+  type ReadRequest,
+  SESSION_COOKIE,
+  SESSION_MS,
+  sessionState
+} from "./PageLogin.ts"
 import { GatewayEvents } from "./Events.ts"
 import { GatewayLogs, makeGatewayLogs } from "./LogRing.ts"
 import type { HostSnapshot } from "./Host.ts"
@@ -60,13 +80,15 @@ import {
   type HealthRegistry,
   healthTopic,
   type HistorySink,
+  monotonicMillis,
   mqttConnected,
   mqttConnects,
+  pageLogins,
   publishFailures,
   type StatusSettings,
   valuesPublished
 } from "@ot-gateway/core"
-import { ByteSize, Clock, Effect, FileSystem, Layer, Metric, Option, Schema } from "effect"
+import { ByteSize, Clock, Duration, Effect, FileSystem, Layer, Metric, Option, Schema } from "effect"
 import { HttpIncomingMessage, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { createServer } from "node:http"
@@ -598,7 +620,9 @@ export const serveStatus = (
   history: (request: HistoryRequest) => Effect.Effect<HistorySeriesOf, HistoryUnavailable | HistoryQueryInvalid> = () =>
     Effect.fail(new HistoryUnavailable({ message: "this server keeps no history" })),
   editor?: ConfigEditor,
-  setup?: SetupTools
+  setup?: SetupTools,
+  /** Who may read the page from another machine (PageLogin.ts): open unless the caller says otherwise. */
+  page: PageAccess = { _tag: "open" }
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -633,11 +657,13 @@ export const serveStatus = (
             ? handlers
                 .handle("editStatus", () => Effect.succeed(noEditorStatus))
                 .handle("file", () => Effect.fail(new ConfigUnreadable({ message: noEditor.reason })))
+                .handle("previous", () => Effect.succeed({ available: false, reason: noEditor.reason, changes: [] }))
                 .handle("check", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
                 .handle("save", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
             : handlers
                 .handle("editStatus", () => editor.status)
                 .handle("file", () => editor.file)
+                .handle("previous", () => editor.previous)
                 .handle("check", ({ payload }) => editor.check(payload.text))
                 .handle("save", ({ payload }) => editor.save(payload.text, payload.etag))
         )
@@ -676,7 +702,10 @@ export const serveStatus = (
           )
         )
     // An open page asks every two seconds: neither a log line nor a trace per request (the edge log budget).
-    const server = HttpRouter.serve(Layer.mergeAll(api, web, hostCheck(settings), writeGuard(editor)), {
+    // One throttle for a password typed into the page and one sent as a bearer: both are guesses.
+    const login: PageLogin = { page, throttle: makeLoginThrottle(), bindAddress: settings.bindAddress }
+    const guards = Layer.mergeAll(hostCheck(settings), pageGate(login), writeGuard(editor))
+    const server = HttpRouter.serve(Layer.mergeAll(api, web, sessionRoutes(login), guards), {
       disableLogger: true,
       disableListenLog: true
     }).pipe(
@@ -731,7 +760,8 @@ const writeGuard = (editor: ConfigEditor | undefined) =>
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        if (isReadOnlyMethod(request.method)) return yield* httpEffect
+        // Signing in and out change nothing on the gateway: their own handlers check where they come from.
+        if (isReadOnlyMethod(request.method) || isSessionPath(pathOf(request.url))) return yield* httpEffect
         const refusal =
           editor === undefined
             ? `${noEditor.reason} ${noEditor.fix}`
@@ -752,6 +782,178 @@ const writeGuard = (editor: ConfigEditor | undefined) =>
       }),
     { global: true }
   )
+
+/** A request's path, without its query. */
+const pathOf = (url: string) => {
+  const query = url.indexOf("?")
+  return query < 0 ? url : url.slice(0, query)
+}
+
+/** The paths a machine that has not signed in may ask: whether it must, signing in and signing out. */
+const isSessionPath = (path: string) => path === SESSION_PATH || path === LOGIN_PATH || path === LOGOUT_PATH
+
+/** The page's access, the throttle its sign-ins share, and the address it listens on. */
+interface PageLogin {
+  readonly page: PageAccess
+  readonly throttle: LoginThrottle
+  readonly bindAddress: string
+}
+
+/** What the page gate and the session routes judge a request by. */
+const readRequestOf = (request: HttpServerRequest.HttpServerRequest, bindAddress: string): ReadRequest => ({
+  local: isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress),
+  session: request.cookies[SESSION_COOKIE]
+})
+
+/**
+ * Whether a request's path is one the router serves from the API. The router matches without regard to case,
+ * collapses repeated slashes and decodes percent-escapes, so `/API/status`, `//api/status` and `/%61pi/status` all
+ * reach `/api/status`: the gate reads the path the same way. A path that does not decode counts as the API's.
+ */
+export const isApiPath = (path: string) => {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(path)
+  } catch {
+    return true
+  }
+  const normal = decoded.toLowerCase().replace(/[/\\]+/g, "/")
+  return normal === "/api" || normal.startsWith("/api/")
+}
+
+const throttledAnswer = (waitMs: number) => {
+  const seconds = Math.ceil(waitMs / 1000)
+  return sessionAnswer(
+    { _tag: "LoginThrottled", message: `Too many wrong passwords. Try again in ${seconds} s.`, seconds },
+    429
+  ).pipe(HttpServerResponse.setHeader("retry-after", String(seconds)))
+}
+
+/**
+ * One try at the password, counted, with one warning when the waiting starts or grows (at most one a second, then
+ * one a minute): the rest is in the metric.
+ */
+const attemptLogin = Effect.fnUntraced(function* (
+  login: PageLogin & { readonly page: { readonly _tag: "login" } },
+  given: string
+) {
+  const attempt = login.throttle.attempt(given, login.page.secrets, yield* monotonicMillis)
+  yield* countLogin(attempt._tag === "right" ? "signed-in" : attempt._tag)
+  if (attempt._tag === "wrong" && attempt.lockMs > 0) {
+    yield* Effect.logWarning("wrong status page passwords in a row: the sign-in waits before the next try").pipe(
+      Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000 })
+    )
+  }
+  return attempt
+})
+
+/**
+ * On a page bound to the network, the API answers another machine only once it has signed in (PageLogin.ts): 401
+ * `LoginRequired`, or 403 `PageClosed` when the gateway has no password to sign in with. The web app's own files
+ * hold no data of the gateway and are served as they are, so the page can show its sign-in.
+ */
+const pageGate = (login: PageLogin) =>
+  HttpRouter.middleware(
+    (httpEffect) =>
+      Effect.gen(function* () {
+        const { page } = login
+        if (page._tag === "open") return yield* httpEffect
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const path = pathOf(request.url)
+        // The session paths are let through only as they are written: any other spelling of them is the API's.
+        if (!isApiPath(path) || isSessionPath(path)) return yield* httpEffect
+        const refusal = readRefusal(page, readRequestOf(request, login.bindAddress), yield* Clock.currentTimeMillis)
+        if (refusal === undefined) return yield* httpEffect
+        const bearer = bearerOf(request.headers["authorization"])
+        if (page._tag === "login" && bearer !== undefined) {
+          // A script's password, with every request: counted only when it is wrong or made to wait.
+          const attempt = login.throttle.attempt(bearer, page.secrets, yield* monotonicMillis)
+          if (attempt._tag === "right") return yield* httpEffect
+          yield* countLogin(attempt._tag)
+          if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
+          if (attempt.lockMs > 0) {
+            yield* Effect.logWarning(
+              "wrong status page passwords in a row: the sign-in waits before the next try"
+            ).pipe(Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000 }))
+          }
+        }
+        return sessionAnswer(refusal, refusal._tag === "PageClosed" ? 403 : 401)
+      }),
+    { global: true }
+  )
+
+/** A sign-in's body is a password: a few hundred bytes at most. */
+const MAX_LOGIN_BODY = ByteSize.bytes(4096)
+
+const sessionAnswer = (body: SessionAnswer | SessionRefusal, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } })
+
+const countLogin = (outcome: "signed-in" | "wrong" | "throttled") =>
+  Metric.update(Metric.withAttributes(pageLogins, { outcome }), 1)
+
+/** Whether a sign-in or sign-out comes from the page itself: same origin and the page's header, as a change does. */
+const fromPage = (request: HttpServerRequest.HttpServerRequest) =>
+  isSameOrigin(request.headers["origin"], request.headers["host"]) && request.headers[EDIT_HEADER] === EDIT_HEADER_VALUE
+
+const notFromPage = sessionAnswer(
+  {
+    _tag: "LoginRefused",
+    message: `Refused: a sign-in must come from the status page itself (its Origin, and the header ${EDIT_HEADER}: ${EDIT_HEADER_VALUE}).`
+  },
+  403
+)
+
+/**
+ * `GET /api/session` (must this browser sign in?), `POST /api/login` and `POST /api/logout`. A sign-in must come
+ * from the page itself, as a change must (same origin, the `X-OT-Gateway` header), and wrong passwords slow the
+ * next try down for everyone (`LoginThrottle`).
+ */
+const sessionRoutes = (login: PageLogin) => {
+  const { page } = login
+  const session = HttpRouter.add("GET", SESSION_PATH, (request) =>
+    Effect.gen(function* () {
+      const asked = readRequestOf(request, login.bindAddress)
+      const state = sessionState(page, asked, yield* Clock.currentTimeMillis)
+      return sessionAnswer({ state, ...(page._tag === "closed" ? { message: page.message } : {}) })
+    })
+  )
+  const signIn = HttpRouter.add("POST", LOGIN_PATH, (request) =>
+    Effect.gen(function* () {
+      if (!fromPage(request)) return notFromPage
+      if (page._tag === "open") return sessionAnswer({ state: "open" })
+      if (page._tag === "closed") return sessionAnswer({ _tag: "PageClosed", message: page.message }, 403)
+      // The body first: the try is then judged and counted in one step, however slowly its body came.
+      const body = yield* request.json.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_LOGIN_BODY),
+        Effect.flatMap(Schema.decodeUnknownEffect(LoginRequest)),
+        Effect.option
+      )
+      if (Option.isNone(body)) {
+        return sessionAnswer({ _tag: "LoginRefused", message: 'A sign-in is {"password": "…"} as JSON.' }, 400)
+      }
+      const attempt = yield* attemptLogin({ ...login, page }, body.value.password)
+      if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
+      if (attempt._tag === "wrong") return sessionAnswer({ _tag: "LoginFailed", message: "Wrong password." }, 401)
+      return sessionAnswer({ state: "signed-in" }).pipe(
+        HttpServerResponse.setCookieUnsafe(
+          SESSION_COOKIE,
+          issueSession(attempt.secret, yield* Clock.currentTimeMillis),
+          { httpOnly: true, sameSite: "strict", path: "/", maxAge: Duration.millis(SESSION_MS) }
+        )
+      )
+    })
+  )
+  const logout = HttpRouter.add("POST", LOGOUT_PATH, (request) =>
+    Effect.sync(() =>
+      fromPage(request)
+        ? sessionAnswer({ state: page._tag === "open" ? "open" : "login" }).pipe(
+            HttpServerResponse.expireCookieUnsafe(SESSION_COOKIE, { httpOnly: true, sameSite: "strict", path: "/" })
+          )
+        : notFromPage
+    )
+  )
+  return Layer.mergeAll(session, signIn, logout)
+}
 
 /** An IPv4 address in 127.0.0.0/8, written as four decimal octets. */
 const isLoopbackIpv4 = (name: string) => {

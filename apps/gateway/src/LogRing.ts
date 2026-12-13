@@ -17,6 +17,7 @@ import type { GatewayConfig } from "@ot-gateway/core"
 import { readBrokerPassword } from "@ot-gateway/mqtt"
 import { Clock, Context, Effect, Layer, Logger, type LogLevel, Option, Redacted } from "effect"
 import { editToken } from "./EditGuard.ts"
+import { pagePasswordAsSet } from "./PageLogin.ts"
 
 /** What one ring keeps at most. */
 export interface RingLimits {
@@ -236,11 +237,12 @@ export const gatewayLogsLayer = (limits: LogLimits = LOG_LIMITS) =>
 
 /**
  * The secrets a gateway running `config` knows: the broker password its `mqtt.passwordEnv` names and
- * `OT_GATEWAY_EDIT_TOKEN`, each when set. One that cannot be read is not known to the gateway either.
+ * `OT_GATEWAY_EDIT_TOKEN` and `OT_GATEWAY_PAGE_PASSWORD`, each when set. One that cannot be read is not known to the gateway either.
  */
 export const knownSecrets = (config: GatewayConfig) =>
   Effect.gen(function* () {
     const password = yield* readBrokerPassword(config.mqtt).pipe(Effect.orElseSucceed(() => undefined))
     const token = yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
-    return [...(password === undefined ? [] : [password]), ...Option.toArray(token)]
+    const page = yield* Effect.orElseSucceed(pagePasswordAsSet, () => Option.none<Redacted.Redacted>())
+    return [...(password === undefined ? [] : [password]), ...Option.toArray(token), ...Option.toArray(page)]
   })

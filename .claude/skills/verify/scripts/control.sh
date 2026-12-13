@@ -381,6 +381,8 @@ journey_config_save() {
     echo "FAIL  config undo: the file holds $file, the gateway runs $runs"
     failed=1
   fi
+  note "config-save: the buffer's size, the history turned off, and the page's Undo"
+  node "$scripts/settings.mjs" "$URL" "$RUN_DIR/evidence/config-save" --config "$config" blocks undo || failed=1
   note "config-save: a save the gateway cannot start (a port the BACnet device holds)"
   node "$scripts/settings.mjs" "$URL" "$RUN_DIR/evidence/config-save" --config "$config" --taken-port "$BACNET_DEVICE_PORT" rollback || failed=1
   # The rollback applies the previous config again, which starts the publish windows again too.

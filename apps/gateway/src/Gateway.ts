@@ -50,6 +50,7 @@ import {
   Option,
   Path,
   Queue,
+  type Redacted,
   Result,
   Schedule,
   Schema,
@@ -57,6 +58,16 @@ import {
 } from "effect"
 import { describeConfigChange } from "./ConfigChange.ts"
 import { type ConfigFileSource, makeConfigEditor } from "./ConfigEditor.ts"
+import { editToken } from "./EditGuard.ts"
+import {
+  isUsablePassword,
+  MIN_PAGE_PASSWORD_LENGTH,
+  PAGE_PASSWORD_VARIABLE,
+  type PageAccess,
+  pageAccess,
+  pagePassword,
+  pagePasswordAsSet
+} from "./PageLogin.ts"
 import { type CommandRouting, makeCommandRouting } from "./Commands.ts"
 import { type AlarmTracker, makeAlarmTracker } from "./Alarms.ts"
 import { type CounterTracker, makeCounterTracker } from "./Counters.ts"
@@ -713,12 +724,15 @@ export const runGateway = Effect.fn("Gateway")(
     }
     const logs = yield* GatewayLogs
     logs.addSecrets(yield* knownSecrets(config))
+    /** The running config's buffer file, set once the config runs (below); the start config's until then. */
+    let bufferPath = (): string | undefined => config.buffer?.path
     const host =
       options.host === undefined
         ? undefined
         : yield* makeHostMonitor(options.host, {
             version: options.version ?? "unknown",
-            ...(config.buffer === undefined ? {} : { bufferPath: config.buffer.path })
+            // The config running now: one applied from the status page may have turned the buffer on or moved it.
+            bufferPath: () => bufferPath()
           })
     // Open before the devices start, so their first reads are kept; closed after they stop, writing what waits.
     const history = config.history === undefined ? undefined : yield* openHistory(config.history)
@@ -741,6 +755,7 @@ export const runGateway = Effect.fn("Gateway")(
       awaitBacnet: false
     })
     const status = running.status === undefined ? undefined : switchableStatus(running.status)
+    bufferPath = () => running.config.buffer?.path
     if (host !== undefined) yield* keepRunning("host monitor", host.run).pipe(Effect.forkScoped)
 
     // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)
@@ -825,12 +840,35 @@ export const runGateway = Effect.fn("Gateway")(
               running: () => running.config,
               ...(options.network === undefined ? {} : { network: options.network })
             })
+      // Without a config file (the demo) the page shows simulated values only, and stays open on any address.
+      const page: PageAccess =
+        options.configFile === undefined
+          ? { _tag: "open" }
+          : pageAccess(
+              config.status.bindAddress,
+              yield* Effect.orElseSucceed(pagePassword, () => Option.none<Redacted.Redacted>()),
+              yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
+            )
+      if (page._tag === "closed") {
+        yield* Effect.logWarning("the status page is closed to other machines until it has a password").pipe(
+          Effect.annotateLogs({ bindAddress: config.status.bindAddress, fix: page.message })
+        )
+      }
+      if (page._tag !== "open") {
+        const set = yield* Effect.orElseSucceed(pagePasswordAsSet, () => Option.none<Redacted.Redacted>())
+        if (Option.isSome(set) && !isUsablePassword(set.value)) {
+          yield* Effect.logWarning(
+            `${PAGE_PASSWORD_VARIABLE} is shorter than ${MIN_PAGE_PASSWORD_LENGTH} characters and is not used as the status page's password`
+          )
+        }
+      }
       yield* serveStatus(
         config.status,
         status.state,
         historyHandler(() => running.config, history),
         editor,
-        setup
+        setup,
+        page
       ).pipe(Effect.forkScoped)
     }
     if (options.watch !== undefined) {
