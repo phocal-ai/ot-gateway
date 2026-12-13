@@ -128,6 +128,15 @@ describe("startBanner", () => {
   })
 })
 
+describe("startBanner of a ReadProperty-only device", () => {
+  it("says it answers like an older device", () => {
+    expect(startBanner({ ...options, readPropertyOnly: true }, lans).join("\n")).toContain(
+      "It answers like an older device: ReadProperty and WriteProperty only"
+    )
+    expect(startBanner(options, lans).join("\n")).not.toContain("older device")
+  })
+})
+
 describe("takeWrites", () => {
   it("is a line per write since the last call, with the object's name", () => {
     const device = makeRoomDevice(1001)
@@ -211,6 +220,35 @@ describe("simulateBacnet", () => {
                 objectType: "analog-input",
                 instance: 3
               }
+            ]
+          }
+        ]
+      })
+    }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
+  )
+
+  it.effect("is found and its five objects listed as an older, ReadProperty-only device too", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      yield* simulateBacnet({ ...options, readPropertyOnly: true }, network.host("10.0.2.1"), () => lans).pipe(
+        Effect.forkScoped
+      )
+      yield* TestClock.adjust("1 second")
+      const running = yield* discover(yield* gatewayConfig, network.host("10.0.0.1")).pipe(Effect.forkChild)
+      yield* TestClock.adjust("10 seconds")
+      yield* Fiber.join(running)
+      const draft: unknown = JSON.parse(String((yield* TestConsole.logLines).at(-1)))
+      expect(draft).toMatchObject({
+        devices: [
+          {
+            id: "demo-room",
+            deviceInstance: 1001,
+            points: [
+              { name: "Room temperature", unit: "unit:DEG_C", objectType: "analog-input", instance: 1 },
+              { name: "Temperature setpoint", unit: "unit:DEG_C", objectType: "analog-value", instance: 1 },
+              { name: "Heating", objectType: "binary-input", instance: 1 },
+              { name: "Heating power", unit: "unit:KiloW", objectType: "analog-input", instance: 2 },
+              { name: "Heating energy", unit: "unit:KiloW-HR", objectType: "analog-input", instance: 3 }
             ]
           }
         ]

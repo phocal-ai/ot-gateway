@@ -16,6 +16,8 @@ The demo runs everything on one machine. To try BACnet/IP the way it works in a 
 
 Left alone, the heating runs for about a minute and a half and rests for about three, as a thermostat does: an event, which the gateway gets by change of value within a second, as it gets a new setpoint. The setpoint moves on its own too, as a building's schedule moves it: 21, 22 and 20 °C in turn, every 7 minutes. Write a higher setpoint and within a second the heating switches on and the temperature starts climbing towards it. Temperature, power and energy are measurements, read every 10 s and sent once a minute: the temperature and the power as the minute's average, minimum and maximum, the energy counter as its reading at the minute ([step 4](#4-run-it)). The device answers Who-Is, ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty, and prints every write it takes.
 
+`--read-property-only` makes it an older device, as many controllers in existing buildings are: it answers Who-Is, ReadProperty and WriteProperty, and rejects ReadPropertyMultiple and SubscribeCOV as services it does not know. The gateway then logs once that the device does not support ReadPropertyMultiple and reads its points one at a time. It warns once for each change-of-value point (the setpoint and the heating) that the device refused the subscription, and polls those too, so a written setpoint and the heating's switch show at the next poll (every 10 s by default), not within a second. It asks again after an hour. `discover` finds and lists the device the same way.
+
 ## 1. Start the device
 
 On the machine that plays the device (the Pi), with Docker:
