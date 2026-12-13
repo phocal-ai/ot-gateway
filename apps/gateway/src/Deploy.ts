@@ -460,7 +460,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
         hint:
           last.late.length > 0
             ? `${listed(last.late.map((device) => device.id))} answer slowly: a polling cycle is stuck, or its interval is long`
-            : "A point may not exist on its device, or its device answers slowly: status shows each device",
+            : "A point may not exist on its device, its device answers slowly, or it reads something that is not published (the log names it, such as a 64-bit value beyond 2^53): status shows each device",
         next: `${options.cli} status`
       })
     }

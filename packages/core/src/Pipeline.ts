@@ -394,6 +394,12 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       if (arrived > (pushedAt.get(point.id) ?? -1n)) pushedAt.set(point.id, arrived)
     } else if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
     // tla:cov end
+    // Not a value, says the driver, which counted and logged it: as below, it ends what the window holds.
+    if (reading.unusable !== undefined) {
+      const window = windows.get(point.id)
+      if (window !== undefined) windows.set(point.id, interruptWindow(window, yield* monotonicMillis))
+      return nothing
+    }
     const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
     // NaN or ±Infinity (a float register holding NaN, or scaling that overflows) is not a reading:
     // JSON has no such number, and NaN as the deadband reference would never compare as changed again.

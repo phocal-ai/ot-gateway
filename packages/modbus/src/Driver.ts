@@ -58,6 +58,10 @@ interface BlockRead {
   readonly inexact: ReadonlyArray<Inexact>
 }
 
+/** What a person reads about a 64-bit value that is left out. */
+const inexactMessage = (point: ModbusPoint, exact: bigint) =>
+  `the registers read as ${exact} (${point.dataType}, byte order ${point.byteOrder}), beyond what a number holds exactly (2^53): not a counter value, or the wrong byteOrder (ot-gateway probe shows each)`
+
 /** Read one block and pick its points' values out of the result. */
 const readBlock = Effect.fnUntraced(function* (client: ModbusClient, block: ReadBlock) {
   const { address, quantity, points } = block
@@ -86,7 +90,10 @@ const readBlock = Effect.fnUntraced(function* (client: ModbusClient, block: Read
             : undefined
         if (exact === undefined) {
           readings.push({ pointId: point.id, value: valueFromRegisters(point, address, registers), timestamp })
-        } else inexact.push({ point, exact })
+        } else {
+          inexact.push({ point, exact })
+          readings.push({ pointId: point.id, value: Number.NaN, timestamp, unusable: inexactMessage(point, exact) })
+        }
       }
       const read: BlockRead = { readings, inexact }
       return read
@@ -161,7 +168,7 @@ export const makeModbusDriverFromClient = (
     }
     if (inexactPoints.size === 0) return
     for (const reading of read.readings) {
-      if (!inexactPoints.delete(reading.pointId)) continue
+      if (reading.unusable !== undefined || !inexactPoints.delete(reading.pointId)) continue
       yield* Effect.logInfo("point reads a value a number holds exactly again").pipe(
         Effect.annotateLogs({ point: reading.pointId })
       )

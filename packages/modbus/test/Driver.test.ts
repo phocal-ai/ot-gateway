@@ -153,13 +153,18 @@ describe("Modbus driver over TCP", () => {
         bank.holding.set(address, register)
       }
       const driver = yield* makeModbusDriver(deviceOn(port, [counter, beside]))
+      // A left-out value is still a reading, so the pipeline ends what the point's window holds: NaN, with the reason.
       const valuesOf = Effect.map(driver.readAll, (readings) =>
-        Object.fromEntries(readings.map((reading) => [reading.pointId, reading.value]))
+        Object.fromEntries(
+          readings.map((reading) => [reading.pointId, reading.unusable === undefined ? reading.value : "unusable"])
+        )
       )
       const failures = Metric.value(Metric.withAttributes(pointReadFailures, { reason: "not_exact" }))
       const before = (yield* failures).count
-      expect(yield* valuesOf).toEqual({ beside: 7 })
-      expect(yield* valuesOf).toEqual({ beside: 7 })
+      expect(yield* valuesOf).toEqual({ counter: "unusable", beside: 7 })
+      const left = (yield* driver.readAll).find((reading) => reading.pointId === "counter")
+      expect(left?.value).toBeNaN()
+      expect(left?.unusable).toContain("9007199254740993 (uint64, byte order")
       expect((yield* failures).count - before).toBe(2)
       // The largest whole number a float64 holds with both its neighbours is a reading again.
       for (const [address, register] of [

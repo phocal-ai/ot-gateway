@@ -24,6 +24,7 @@ import { endpointOf } from "@ot-gateway/modbus"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
 import { Clock, Duration, Effect, Schema } from "effect"
 import type { ReadingToSend } from "./Broker.ts"
+import { withoutControls } from "./Discover.ts"
 import { readPoints, targetOf, testModbus } from "./SetupTools.ts"
 import { closestMatch } from "./Suggest.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
@@ -391,10 +392,11 @@ const valueText = (point: PointRead) => {
   // What the device says is off about it comes last, in brackets: `21.5 °C [fault]`.
   const quality = point.quality === undefined || point.quality.length === 0 ? "" : ` [${point.quality.join(", ")}]`
   if (typeof point.value === "boolean") return `${point.value ? "on" : "off"}${quality}`
-  if (typeof point.value === "string") return `${JSON.stringify(point.value)}${quality}`
+  // Text is the device's: anyone on the LAN can answer with escape sequences in it, so none reach the terminal.
+  if (typeof point.value === "string") return `${JSON.stringify(withoutControls(point.value))}${quality}`
   const unit = unitLabel(point.unit)
   // A state by its name, as the device names it: `2 (Auto)`.
-  const state = point.text === undefined ? String(point.value) : `${point.value} (${point.text})`
+  const state = point.text === undefined ? String(point.value) : `${point.value} (${withoutControls(point.text)})`
   return `${unit === "" ? state : `${state} ${unit}`}${quality}`
 }
 

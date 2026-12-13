@@ -116,6 +116,9 @@ const setUp = Effect.fnUntraced(function* (
   return { client, config, requests, count: (service: number) => requests.get(service) ?? 0 }
 })
 
+/** The readings that say something is off about their value. */
+const qualities = (readings: ReadonlyArray<Reading>) => readings.filter((reading) => reading.quality !== undefined)
+
 const byPoint = (readings: ReadonlyArray<Reading>) =>
   Object.fromEntries(readings.map(({ pointId, timestamp: _timestamp, ...rest }) => [pointId, rest]))
 
@@ -223,6 +226,7 @@ describe("BACnet values with their quality and text", () => {
   it.live("keeps reading in batches a device that refuses a request because of the status flags in it", () =>
     Effect.gen(function* () {
       const simulated = makeSimulatedDevice({ instance: 2001, name: "plant", objects })
+      setStatusFlags(simulated, { objectType: "analog-input", instance: 1 }, { fault: true })
       const { layer, count: logged } = captureLogs()
       // Like a device that answers an unknown property with an error for the whole request.
       const { client, config, count } = yield* setUp([supplyTemp, fan], simulated, (device, request) => {
@@ -246,14 +250,16 @@ describe("BACnet values with their quality and text", () => {
       })
       yield* Effect.gen(function* () {
         const driver = yield* makeBacnetDriverFromClient(config, client)
-        const expected = { "supply-temp": { value: 21.5 }, fan: { value: true } }
+        // The flags still come, each object's read alone: a refused batch does not hide a fault in it.
+        const expected = { "supply-temp": { value: 21.5, quality: ["fault"] }, fan: { value: true } }
         for (let cycle = 0; cycle < 3; cycle++) expect(byPoint(yield* driver.readAll)).toEqual(expected)
         // Refused once with the flags, then one request per cycle without them; never point by point.
         expect(count(ConfirmedService.ReadPropertyMultiple)).toBe(1 + 3)
-        expect(count(ConfirmedService.ReadProperty)).toBe(1)
-        expect(
-          logged()["device refuses a request that asks for status flags, reading those objects without them"]
-        ).toBe(1)
+        // The identity check, and each object's flags once in these three cycles.
+        expect(count(ConfirmedService.ReadProperty)).toBe(1 + 2)
+        expect(logged()["device refuses a request that asks for status flags, reading them one object at a time"]).toBe(
+          1
+        )
         expect(logged()["device does not support ReadPropertyMultiple, reading points one at a time"]).toBeUndefined()
       }).pipe(Effect.provide(layer))
     })
@@ -426,4 +432,171 @@ describe("change of value with quality and text", () => {
       expect(byPoint(yield* driver.readAll)).toEqual({ "p-0": { value: 1, quality: ["overridden"] } })
     })
   )
+
+  describe("status flags read beside the values", () => {
+    const fixed = { address: "10.0.0.5" }
+    const fault = [false, true, false, false]
+
+    it.effect("reads them again after a minute, and an object that has none again after an hour", () =>
+      Effect.gen(function* () {
+        const { state, client } = scriptedClient()
+        state.mode = "reject-rpm"
+        state.statusFlags = fault
+        const driver = yield* makeBacnetDriverFromClient(scriptedConfig(scriptedPoints(2), fixed), client)
+        expect(qualities(yield* driver.readAll)).toHaveLength(2)
+        expect(state.flags).toBe(2)
+        yield* TestClock.adjust("30 seconds")
+        yield* driver.readAll
+        expect(state.flags).toBe(2)
+        // The fault clears: seen with the first read a minute after the flags were read.
+        state.statusFlags = [false, false, false, false]
+        yield* TestClock.adjust("31 seconds")
+        expect(qualities(yield* driver.readAll)).toHaveLength(0)
+        expect(state.flags).toBe(4)
+        // From now on the device has no such property: not asked again for an hour.
+        state.flagsAnswer = "refuse"
+        yield* TestClock.adjust("61 seconds")
+        yield* driver.readAll
+        expect(state.flags).toBe(6)
+        yield* TestClock.adjust("59 minutes")
+        yield* driver.readAll
+        expect(state.flags).toBe(6)
+        state.flagsAnswer = "ok"
+        state.statusFlags = fault
+        yield* TestClock.adjust("2 minutes")
+        expect(qualities(yield* driver.readAll)).toHaveLength(2)
+        expect(state.flags).toBe(8)
+      })
+    )
+
+    it.effect("reads the flags of many objects within four cycles, a quarter of them per cycle", () =>
+      Effect.gen(function* () {
+        const { state, client } = scriptedClient()
+        state.mode = "reject-rpm"
+        state.statusFlags = fault
+        const driver = yield* makeBacnetDriverFromClient(scriptedConfig(scriptedPoints(200), fixed), client)
+        expect(qualities(yield* driver.readAll)).toHaveLength(50)
+        for (let cycle = 0; cycle < 3; cycle++) {
+          yield* TestClock.adjust("5 seconds")
+          yield* driver.readAll
+        }
+        // 50, then a quarter of the 150 left (38), of the 112 (28), of the 84 (21).
+        expect(state.flags).toBe(50 + 38 + 28 + 21)
+      })
+    )
+
+    it.effect("leaves an object alone for ten minutes when the device does not answer for its flags", () =>
+      Effect.gen(function* () {
+        const { state, client } = scriptedClient()
+        state.mode = "reject-rpm"
+        state.flagsAnswer = "timeout"
+        const driver = yield* makeBacnetDriverFromClient(scriptedConfig(scriptedPoints(2), fixed), client)
+        // The values come all the same; one request without an answer ends the cycle's extra requests.
+        expect(yield* driver.readAll).toHaveLength(2)
+        expect(state.flags).toBe(1)
+        yield* TestClock.adjust("5 seconds")
+        expect(yield* driver.readAll).toHaveLength(2)
+        expect(state.flags).toBe(2)
+        for (let cycle = 0; cycle < 5; cycle++) {
+          yield* TestClock.adjust("1 minute")
+          yield* driver.readAll
+        }
+        expect(state.flags).toBe(2)
+        yield* TestClock.adjust("5 minutes")
+        yield* driver.readAll
+        expect(state.flags).toBe(3)
+      })
+    )
+
+    it.effect("stops publishing flags that could not be read again for six cycles and five minutes", () =>
+      Effect.gen(function* () {
+        const { state, client } = scriptedClient()
+        state.mode = "reject-rpm"
+        state.statusFlags = fault
+        const driver = yield* makeBacnetDriverFromClient(scriptedConfig(scriptedPoints(1), fixed), client)
+        expect(qualities(yield* driver.readAll)).toHaveLength(1)
+        state.flagsAnswer = "timeout"
+        for (let cycle = 0; cycle < 4; cycle++) {
+          yield* TestClock.adjust("1 minute")
+          expect(qualities(yield* driver.readAll)).toHaveLength(1)
+        }
+        for (let cycle = 0; cycle < 3; cycle++) {
+          yield* TestClock.adjust("1 minute")
+          yield* driver.readAll
+        }
+        // Seven cycles and seven minutes later: whether the fault still holds is not known, so it is not said.
+        expect(qualities(yield* driver.readAll)).toHaveLength(0)
+      })
+    )
+
+    it.effect("reads in batches without flags a device that drops a request naming them, and the flags alone", () =>
+      Effect.gen(function* () {
+        const { state, client } = scriptedClient()
+        const { layer, count: logged } = captureLogs()
+        state.rpmWithFlags = "timeout"
+        state.statusFlags = fault
+        yield* Effect.gen(function* () {
+          const driver = yield* makeBacnetDriverFromClient(scriptedConfig(scriptedPoints(4), fixed), client)
+          // Dropped once with the flags, answered without them; the flags come one object at a time.
+          const first = yield* driver.readAll
+          expect(first).toHaveLength(4)
+          expect(qualities(first)).toHaveLength(4)
+          expect(state.rpm).toBe(2)
+          expect(state.flags).toBe(4)
+          for (let cycle = 0; cycle < 3; cycle++) {
+            yield* TestClock.adjust("5 seconds")
+            expect(yield* driver.readAll).toHaveLength(4)
+          }
+          expect(state.rpm).toBe(2 + 3)
+          expect(
+            logged()["device does not answer a request that asks for status flags, reading them one object at a time"]
+          ).toBe(1)
+        }).pipe(Effect.provide(layer))
+      })
+    )
+
+    it.effect("asks a device that is off once more without flags, once, not every cycle", () =>
+      Effect.gen(function* () {
+        const { state, client } = scriptedClient()
+        const driver = yield* makeBacnetDriverFromClient(scriptedConfig(scriptedPoints(4), fixed), client)
+        expect(yield* driver.readAll).toHaveLength(4)
+        const before = state.rpm
+        state.mode = "timeout"
+        yield* TestClock.adjust("5 seconds")
+        yield* Effect.exit(driver.readAll)
+        expect(state.rpm - before).toBe(2)
+        yield* TestClock.adjust("5 seconds")
+        yield* Effect.exit(driver.readAll)
+        expect(state.rpm - before).toBe(3)
+      })
+    )
+  })
+
+  describe("state names beside many status flags", () => {
+    it.live("reads the names although more objects wait for their flags than a cycle reads", () =>
+      Effect.gen(function* () {
+        const many = Array.from({ length: 40 }, (_, index) => index + 10)
+        const simulated = makeSimulatedDevice({
+          instance: 2001,
+          name: "older",
+          readPropertyOnly: true,
+          objects: [
+            ...objects,
+            ...many.map((instance): SimulatedObjectConfig => ({
+              objectType: "analog-input",
+              instance,
+              name: `input-${instance}`,
+              presentValue: { type: "real", value: 1 }
+            }))
+          ]
+        })
+        const { client, config } = yield* setUp(
+          [...many.map((instance) => point(`input-${instance}`, "analog-input", instance)), mode],
+          simulated
+        )
+        const driver = yield* makeBacnetDriverFromClient(config, client)
+        expect(byPoint(yield* driver.readAll)).toMatchObject({ mode: { value: 2, text: "Auto" } })
+      })
+    )
+  })
 })

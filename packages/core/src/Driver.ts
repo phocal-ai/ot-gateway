@@ -51,6 +51,12 @@ export interface Reading {
   readonly quality?: ReadonlyArray<QualityFlag>
   /** What a number stands for, in the device's words: the name of a multi-state point's state ("Auto"). */
   readonly text?: string
+  /**
+   * The device answered, but with something the driver will not pass on as a value (a 64-bit integer a number does
+   * not hold exactly): why, for a person. `value` is then `NaN`, nothing is published, and what the point's window
+   * holds ends, so later windows do not report the last good value as if it held. The driver counts and logs it.
+   */
+  readonly unusable?: string
 }
 
 export interface Driver {

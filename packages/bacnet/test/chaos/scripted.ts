@@ -94,6 +94,10 @@ export const scriptedClient = () => {
     flags: 0,
     /** The status flags every object answers with: in alarm, fault, overridden, out of service. */
     statusFlags: [false, false, false, false] as ReadonlyArray<boolean>,
+    /** How a ReadProperty for an object's status flags goes: answered, refused as an unknown property, or dropped. */
+    flagsAnswer: "ok" as "ok" | "refuse" | "timeout",
+    /** How a ReadPropertyMultiple that names status flags goes: answered, or dropped without a word. */
+    rpmWithFlags: "ok" as "ok" | "timeout",
     locate: 0,
     /** How SubscribeCOV goes; succeeds by default, after the mode allowed the request. */
     subscribe: (_request: SubscribeCovRequest): Effect.Effect<void, BacnetRequestError> => Effect.void,
@@ -106,6 +110,12 @@ export const scriptedClient = () => {
     errorClass: ErrorClass.object,
     code: ErrorCode["unknown-object"],
     message: "object: unknown-object"
+  })
+  const unknownProperty = new BacnetDeviceError({
+    kind: "error",
+    errorClass: ErrorClass.property,
+    code: ErrorCode["unknown-property"],
+    message: "property: unknown-property"
   })
   const refusal = (): Effect.Effect<never, BacnetRequestError> | undefined => {
     switch (state.mode) {
@@ -141,6 +151,8 @@ export const scriptedClient = () => {
           ])
         }
         if (state.missing.has(request.object.instance)) return Effect.fail(unknownObject)
+        if (flags && state.flagsAnswer === "timeout") return Effect.fail(timeout)
+        if (flags && state.flagsAnswer === "refuse") return Effect.fail(unknownProperty)
         if (flags) return Effect.succeed([{ type: "bit-string" as const, value: state.statusFlags }])
         if (request.property === PropertyId["max-apdu-length-accepted"]) {
           if (!state.answersMaxApdu) return Effect.fail(timeout)
@@ -162,6 +174,10 @@ export const scriptedClient = () => {
             })
           )
         }
+        const namesFlags = specifications.some((spec) =>
+          spec.properties.some(({ property }) => property === PropertyId["status-flags"])
+        )
+        if (namesFlags && state.rpmWithFlags === "timeout") return Effect.fail(timeout)
         if (state.mode === "error-rpm" || specifications.some((spec) => state.missing.has(spec.object.instance))) {
           return Effect.fail(unknownObject)
         }

@@ -138,6 +138,9 @@ const failureOf = (error: DriverError): ReadFailure => ({ reason: error.reason, 
 
 /** A reading as the gateway would publish it: scaled, with the device's own value next to it when that differs. */
 const pointResult = (point: Device["points"][number], reading: Reading): PointTest => {
+  if (reading.unusable !== undefined) {
+    return { id: point.id, name: point.name, error: { reason: "invalid-response", message: reading.unusable } }
+  }
   const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
   if (typeof value === "number" && !Number.isFinite(value)) {
     return {

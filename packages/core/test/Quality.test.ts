@@ -182,4 +182,17 @@ describe("runDevice with quality and text", () => {
       expect((yield* failures).count).toBe(11)
     })
   )
+
+  it.effect("ends what a window holds when the driver says a read is not a value", () =>
+    Effect.gen(function* () {
+      const { values, offContract } = yield* publish(
+        { ...temperature, publish: { mode: "aggregate", intervalMs: 5000 } },
+        [{ value: 100 }, { value: 100 }, { value: 100 }, { value: Number.NaN, unusable: "beyond 2^53" }],
+        { seconds: 16 }
+      )
+      expect(offContract).toEqual([])
+      // Only the window with reads in it: the later ones do not report 100 as held while the device says otherwise.
+      expect(values).toMatchObject([{ to: 5000, count: 3, last: 100 }])
+    })
+  )
 })
