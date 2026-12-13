@@ -46,17 +46,28 @@ set_env() {
 }
 # Unix milliseconds (date +%s%3N is GNU only).
 now_ms() { node -p 'Date.now()'; }
-alive() { [[ -n ${1:-} ]] && kill -0 "$1" 2>/dev/null; }
+# A recorded PID counts only while it is still this run's process: its command line names this run's config.
+# A PID the system gave to another process since (a crash, a reboot, a cleanup days later) is never signalled.
+ours() {
+  local pid=${1:-} command
+  [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null || return 1
+  if [[ -r /proc/$pid/cmdline ]]; then command=$(tr '\0' ' ' <"/proc/$pid/cmdline"); else command=$(ps -o command= -p "$pid" 2>/dev/null || true); fi
+  [[ $command == *"$RUN_DIR/gateway.json"* ]]
+}
+alive() { ours "$@"; }
 stop_pid() {
   local pid=${1:-} signal=${2:-TERM}
-  alive "$pid" || return 0
+  ours "$pid" || return 0
   kill "-$signal" "$pid" 2>/dev/null || return 0
-  for _ in $(seq 40); do alive "$pid" || return 0; sleep 0.25; done
+  for _ in $(seq 40); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.25; done
   kill -KILL "$pid" 2>/dev/null || true
+  for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.25; done
 }
 
 start_part() {
-  local part=$1
+  local part=$1 key
+  key=$(printf '%s' "$part" | tr '[:lower:]' '[:upper:]')_PID
+  if alive "${!key:-}"; then die "$part already runs as ${!key}: control.sh stop $part first"; fi
   node "$repo/apps/gateway/src/bench.ts" --only "$part" "$RUN_DIR/gateway.json" >>"$RUN_DIR/logs/$part.log" 2>&1 &
   case $part in
     broker) set_env BROKER_PID $! ;;
@@ -117,12 +128,13 @@ cmd_launch() {
 cmd_doctor() {
   load_run
   local failed=0
-  for part in GATEWAY BROKER DEVICES; do
-    local key=${part}_PID
+  for part in gateway broker devices; do
+    local key
+    key=$(printf '%s' "$part" | tr '[:lower:]' '[:upper:]')_PID
     if alive "${!key:-}"; then
-      echo "ok    ${part,,} process ${!key}"
+      echo "ok    $part process ${!key}"
     else
-      echo "FAIL  ${part,,} process not running (${!key:-no PID})"
+      echo "FAIL  $part process not running (${!key:-no PID})"
       failed=1
     fi
   done
@@ -137,11 +149,10 @@ cmd_cli() {
   local file
   file=$RUN_DIR/evidence/cli-$(date +%H%M%S)-$name.txt
   local status=0
-  {
-    echo "\$ pnpm -s ot-gateway $* --url $URL"
-    node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$@" --url "$URL" 2>&1 || status=$?
-    echo "[exit $status]"
-  } | tee "$file"
+  echo "\$ pnpm -s ot-gateway $* --url $URL" >"$file"
+  node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$@" --url "$URL" >>"$file" 2>&1 || status=$?
+  echo "[exit $status]" >>"$file"
+  cat "$file"
   return $status
 }
 
@@ -158,7 +169,7 @@ cmd_page() {
   load_run
   local label=${1:-page}
   shift || true
-  node "$scripts/page.mjs" "$URL" "$RUN_DIR/evidence/$label" "$@"
+  node "$scripts/page.mjs" "$URL" "$RUN_DIR/evidence/$label" --config "$RUN_DIR/gateway.json" "$@"
 }
 
 cmd_stop() {
@@ -176,11 +187,21 @@ cmd_start() {
   note "fault over: start $1"
 }
 
+# The aggregated points publish once a minute: a check before the first minute counts their topics as missing.
+wait_first_minute() {
+  local wait=$((STARTED + 65 - $(date +%s)))
+  if ((wait > 0)); then
+    echo "waiting $wait s for the first minute of values"
+    sleep "$wait"
+  fi
+}
+
 # The broker goes away for longer than a publish interval (values are sent once a minute), so values queue in the
 # outbox; it comes back, the outbox drains, and every value the gateway queued reached the broker.
 journey_broker_outage() {
   local outage=${VERIFY_OUTAGE_SECONDS:-75}
   node "$scripts/api.mjs" "$URL" wait ready || die "not ready before the journey: control.sh doctor"
+  wait_first_minute
   cmd_check broker-outage-0-before
   node "$scripts/api.mjs" "$URL" get /api/status >"$RUN_DIR/evidence/broker-outage-1-status-before.json"
   # Taken before the stop: the gateway notices the broker going while stop_pid still waits for it to exit.
@@ -194,15 +215,19 @@ journey_broker_outage() {
   ((remaining > 0)) && sleep "$remaining"
   node "$scripts/api.mjs" "$URL" get /api/status >"$RUN_DIR/evidence/broker-outage-2-status-during.json"
   cmd_cli status --all >/dev/null || true
-  cmd_page broker-outage-2-page-during --expect broker-down
+  # A failure here must not leave the broker down: the rest runs, and the journey fails at its end.
+  local failed=0
+  cmd_page broker-outage-2-page-during --expect broker-down || failed=1
   note "outbox before the broker returns: $(node "$scripts/api.mjs" "$URL" get /api/status | node "$scripts/outbox.mjs" rows) row(s)"
   cmd_start broker
   wait_status drained 60 "the outbox drains"
   note "the broker is back and the outbox is empty"
   node "$scripts/api.mjs" "$URL" get /api/status >"$RUN_DIR/evidence/broker-outage-3-status-after.json"
-  node "$scripts/outbox.mjs" broker-outage "$URL" "$RUN_DIR" "$down_at"
-  cmd_check broker-outage-4-after --caused broker
-  cmd_page broker-outage-6-page-after
+  node "$scripts/outbox.mjs" broker-outage "$URL" "$RUN_DIR" "$down_at" || failed=1
+  cmd_check broker-outage-4-after --caused broker || failed=1
+  cmd_page broker-outage-6-page-after || failed=1
+  ((failed == 0)) || die "broker-outage: a step failed (see above and $RUN_DIR/evidence)"
+  note "broker-outage passed"
 }
 
 # The Modbus and BACnet devices go away: their reads fail, the gateway says so; they come back: reads recover and
@@ -230,6 +255,7 @@ journey_device_outage() {
   note "COV resubscribed: $(grep -E 'COV subscription' "$RUN_DIR/logs/devices.log" | tail -n 1)"
   grep -E "COV subscription|simulator for" "$RUN_DIR/logs/devices.log" >"$RUN_DIR/evidence/device-outage-cov.txt"
   cmd_check device-outage-after --caused devices --since "$from"
+  note "device-outage passed"
 }
 
 cmd_journey() {
@@ -243,14 +269,32 @@ cmd_journey() {
 
 cmd_cleanup() {
   load_run
+  local logged
+  logged=$(wc -l <"$RUN_DIR/logs/devices.log" 2>/dev/null || echo 0)
   stop_pid "${GATEWAY_PID:-}" INT
   set_env GATEWAY_PID ""
+  # A gateway that stops cancels its COV subscriptions (Cov.tla StopClears): the device logs 0 held within a second.
+  if alive "${DEVICES_PID:-}"; then
+    for _ in $(seq 12); do
+      tail -n +$((logged + 1)) "$RUN_DIR/logs/devices.log" | grep -q "0 COV subscription(s) held" && break
+      sleep 0.25
+    done
+    if tail -n +$((logged + 1)) "$RUN_DIR/logs/devices.log" | grep "0 COV subscription(s) held" >>"$RUN_DIR/evidence/cleanup-cov.txt"; then
+      note "gateway stopped, COV cleared: $(tail -n 1 "$RUN_DIR/evidence/cleanup-cov.txt")"
+    else
+      note "gateway stopped; the device logged no cleared COV subscription within 3 s"
+    fi
+  fi
   stop_part devices
   stop_part broker
   rm -rf "$RUN_DIR/data"
   local left=""
   for port in $MQTT_PORT $MODBUS_PORT $STATUS_PORT; do
-    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then left="$left $port"; fi
+    for _ in 1 2 3 4; do
+      (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || continue 2
+      sleep 0.5
+    done
+    left="$left $port"
   done
   [[ -z $left ]] || die "something still listens on this run's port(s):$left"
   echo "cleaned up; evidence kept in $RUN_DIR/evidence"

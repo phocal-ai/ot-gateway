@@ -43,21 +43,31 @@ const evidence = join(runDir, "evidence")
 const cli = (name, args) => {
   const command = ["apps/gateway/src/main.ts", ...args, "--url", url]
   let stdout = ""
+  let stderr = ""
   let exit = 0
   try {
     stdout = execFileSync("node", command, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
   } catch (error) {
-    stdout = `${error.stdout ?? ""}${error.stderr ?? ""}`
+    stdout = error.stdout ?? ""
+    stderr = error.stderr ?? ""
     exit = error.status ?? 1
   }
   const extension = args.includes("--json") ? "json" : "txt"
   writeFileSync(
     join(evidence, `${label}-${name}.${extension}`),
-    `$ pnpm -s ot-gateway ${[...args, "--url", url].join(" ")}\n${stdout}[exit ${exit}]\n`
+    `$ pnpm -s ot-gateway ${[...args, "--url", url].join(" ")}\n${stdout}${stderr}[exit ${exit}]\n`
   )
   return { stdout, exit }
 }
-const json = (result) => JSON.parse(result.stdout)
+/** A --json command's result, or undefined (and a FAIL) when it printed no JSON. */
+const json = (name, result) => {
+  try {
+    return JSON.parse(result.stdout)
+  } catch {
+    verdict(`${name} --json`, false, `no JSON (exit ${result.exit}): ${result.stdout.slice(0, 200)}`)
+    return undefined
+  }
+}
 
 const results = []
 const verdict = (check, ok, detail) => {
@@ -67,7 +77,7 @@ const verdict = (check, ok, detail) => {
 
 // status
 const statusText = cli("status", ["status", "--all"])
-const status = json(cli("status", ["status", "--json"]))
+const status = json("status", cli("status", ["status", "--json"])) ?? {}
 const ids = config.devices.map((device) => device.id)
 const notOk = ids.filter((id) => !new RegExp(`^\\s+${id}\\s+ok\\b`, "m").test(statusText.stdout))
 verdict("status exits 0", statusText.exit === 0, `exit ${statusText.exit}`)
@@ -85,7 +95,7 @@ const rows = status.buffer?.rows ?? 0
 verdict("buffer near empty", rows < 50, `${rows} waiting, ${status.buffer?.dropped ?? 0} dropped`)
 
 // messages
-const messages = json(cli("messages", ["messages", "--json"]))
+const messages = json("messages", cli("messages", ["messages", "--json"])) ?? { messages: [], totals: {} }
 cli("messages", ["messages"])
 const prefix = `${config.site}/${config.building}`
 const byTopic = new Map(messages.messages.map((message) => [message.topic, message]))
@@ -123,15 +133,20 @@ verdict(
 )
 
 // events
-const events = json(cli("events", ["events", "--json", "--since", "1h"]))
-cli("events", ["events", "--since", "1h"])
+// Back to the run's start (or --since), however long ago that is.
+const window = `${Math.ceil((Date.now() - since) / 60_000) + 1}m`
+const events = json("events", cli("events", ["events", "--json", "--since", window])) ?? { events: [] }
+cli("events", ["events", "--since", window])
+// The bench's breaker flips every 30 s: after 6 changes in 15 min its alarm is flapping, later settled.
 const expected = new Set([
   "gateway-started",
   "broker-connected",
   "buffer-drained",
   "device-recovered",
   "alarm-raised",
-  "alarm-cleared"
+  "alarm-cleared",
+  "alarm-flapping",
+  "alarm-settled"
 ])
 const ours = (event) =>
   (caused.has("broker") && event.type === "broker-disconnected") ||

@@ -19,7 +19,7 @@ The broker goes away for longer than a publish interval and comes back. The gate
 
 Preconditions: the baseline, at least a minute after launch.
 
-- **The journey:** `$S journey broker-outage` (about 2 minutes) runs every step below and stops at the first that fails.
+- **The journey:** `$S journey broker-outage` (about 2 minutes, plus a wait for the first minute of values after launch) runs every step below. A step that fails while the broker is down does not stop it: the broker is started again, the drain and the checks run, and the journey fails at its end.
 - **Before:** `check broker-outage-0-before` all ok; `evidence/broker-outage-1-status-before.json`.
 - **Stop the broker:** journal `fault: stop broker`, then `the gateway reports the broker disconnected` within 30 s.
 - **Values queue:** `/api/status` buffer rows above 0; after 75 s `evidence/broker-outage-2-status-during.json`, the `status --all` transcript with the broker not connected, and `$S page broker-outage-2-page-during --expect broker-down`: Broker card not connected, Buffer card waiting.

@@ -8,7 +8,7 @@ A person asks what broke: `ot-gateway events` lists what happened since the gate
 
 - `events-start`: `gateway-started`, `broker-connected`.
 - `events-failures`: `broker-disconnected`, `device-failing` (with `reason`, `error` and the hint), `buffer-drained`, `device-recovered`.
-- `events-alarms`: `alarm-raised`, `alarm-cleared` of the breaker point.
+- `events-alarms`: `alarm-raised`, `alarm-cleared`, then `alarm-flapping` and `alarm-settled` of the breaker point.
 - `events-since`: `--since 1h`, `--follow`.
 
 ## How to get to it (user POV)
@@ -25,5 +25,5 @@ Preconditions: the baseline.
 
 ## Gotchas
 
-- `alarm-raised` and `alarm-cleared` are the bench flipping the breaker every 30 s, not failures.
+- `alarm-raised` and `alarm-cleared` are the bench flipping the breaker every 30 s, not failures; after six changes in 15 minutes the gateway records `alarm-flapping` (and later `alarm-settled`), expected too.
 - The simulator device runs inside the gateway, so a device outage never fails `pv-inverter`; a `device-failing` for it is a real failure.

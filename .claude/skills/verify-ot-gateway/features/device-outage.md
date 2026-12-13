@@ -9,7 +9,7 @@ The Modbus and BACnet devices go away and come back, as when a controller loses 
 - `devices-failing`: `device-failing` for `energy-meter` (connection refused) and `heat-pump` (no reply within 3 s), with a shared-cause hint; `pv-inverter` stays ok.
 - `devices-recovered`: `device-recovered` for both, every device ok.
 - `cov-resubscribed`: the restarted BACnet device holds its COV subscription again.
-- `cov-cancelled`: when the gateway stops (cleanup), the device logs `0 COV subscription(s) held (was 1)`: the gateway cancelled it.
+- `cov-cancelled`: `$S cleanup` stops the gateway first and waits up to 3 s for the device to log `0 COV subscription(s) held (was 1)`: the gateway cancelled it (`evidence/cleanup-cov.txt`, and a journal line).
 
 ## How to get to it (user POV)
 

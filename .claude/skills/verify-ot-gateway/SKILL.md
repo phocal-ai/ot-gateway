@@ -39,9 +39,9 @@ It refuses to start while the run in `.verify/current` still has processes: run 
   - `messages` has every point's value topic and its retained `$meta`, plus the retained `$gateway/main/health`, with "reached the broker" equal to "sent". The aggregated points publish once a minute: a check in the first minute reports their topics as missing, which is the clock, not a failure;
   - `events` since the start shows no failure the run did not cause; `--caused` names the faults it caused.
 - `$S page [label] [--expect ok|broker-down]` drives the status page with Playwright (`scripts/page.mjs`): the Status cards (Broker, Devices, Buffer, one card per device), the heat-pump dialog, the Points table and the Messages table, by ARIA role and accessible name. Not the Chrome tools: a script any session can run.
-- `$S cli <command> [args…]` runs any `ot-gateway` command with `--url` set to this run's gateway and keeps the transcript: use it to exercise the change itself.
-- `$S stop broker|devices` and `$S start broker|devices` are the faults, by recorded PID only.
-- `$S journey broker-outage`: before (check), stop the broker, the gateway reports it gone, values wait in the outbox (status page shows it), start it, the outbox drains, then nothing lost: the rows the drain delivered equal the value messages stamped from the outage to the end of the drain that the broker's log received (`scripts/outbox.mjs`), and the check after it. About 2 minutes (`VERIFY_OUTAGE_SECONDS`, default 75: longer than the one-minute publish interval, so values queue).
+- `$S cli <command> [args…]` runs any `ot-gateway` command with `--url` set to this run's gateway, keeps the transcript and exits with the command's exit code: use it to exercise the change itself.
+- `$S stop broker|devices` and `$S start broker|devices` are the faults, by recorded PID only; `start` refuses while that process still runs.
+- `$S journey broker-outage`: waits for the first minute of values after launch, then before (check), stop the broker, the gateway reports it gone, values wait in the outbox (status page shows it), start it, the outbox drains, then nothing lost: the rows the drain delivered equal the value messages stamped from the outage to the end of the drain that the broker's log received (`scripts/outbox.mjs`), and the check after it. About 2 minutes (`VERIFY_OUTAGE_SECONDS`, default 75: longer than the one-minute publish interval, so values queue).
 - `$S journey device-outage`: stop the devices, the Modbus and BACnet devices go failing (the simulator runs inside the gateway and stays ok), start them, every device is ok again, the restarted BACnet device holds COV subscriptions again (the bench logs `COV subscription(s) held` in `logs/devices.log`), then the check. About a minute.
 
 Disk faults (a full disk under the buffer) are not driven here: they need a size-limited filesystem, which `SOAK_DISK_FAULT=1 scripts/soak.sh` sets up (a tmpfs with root on Linux, a disk image on macOS). Say so when a change touches the buffer's disk handling, and run that instead.
@@ -60,12 +60,12 @@ Proof standards: drive the real user path (the CLI, the page, the broker), never
 
 ## Cleanup
 
-`$S cleanup` stops the gateway (SIGINT, so it publishes offline and closes the buffer), then the devices and the broker, by the PIDs in `run.env`, removes `data/` and fails if anything still listens on the run's TCP ports. It never kills by name. Run it after every run, failed ones too.
+`$S cleanup` stops the gateway (SIGINT, so it publishes offline, cancels its COV subscriptions and closes the buffer), waits up to 3 s for the BACnet device to log its subscriptions cleared (`evidence/cleanup-cov.txt`), then stops the devices and the broker, removes `data/` and fails if anything still listens on the run's TCP ports. It never kills by name, and signals a recorded PID only while that process's command line still names this run's `gateway.json`, so a PID the system gave to another process since is left alone. Run it after every run, failed ones too.
 
 ## Gotchas
 
 - Free ports are taken from the kernel at launch and released before the processes bind them; another program can take one in between. The launch then times out with the bind error in `logs/`: clean up and launch again.
 - While the broker is down, health messages are published on their schedule and not buffered (the next one replaces them), so `messages` counts them as not sent; the check after a broker outage allows that for health only. Values and `$meta` are QoS 1 and must all arrive.
 - The test broker keeps no retained messages across its restart; the gateway publishes health again on reconnect.
-- The bench's breaker point flips every 30 s, so `alarm-raised` and `alarm-cleared` events are expected, not failures.
+- The bench's breaker point flips every 30 s, so `alarm-raised` and `alarm-cleared` events are expected, not failures, and so are `alarm-flapping` and `alarm-settled` once it changed six times in 15 minutes.
 - Playwright is not a dependency of this repository. A cloud session has it installed globally; on a laptop, `pnpm add -g playwright && pnpm dlx playwright install chromium` once (or set `PLAYWRIGHT_CHROMIUM` to a Chromium binary).

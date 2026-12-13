@@ -6,7 +6,7 @@
 //
 // 1. Status: the header names the gateway, the Broker card says connected (or, with --expect broker-down, not
 //    connected and values waiting in the Buffer card), the Devices card 3/3 answering, one card per device.
-// 2. A device: opening heat-pump shows its dialog, Answering, with its three points; Esc closes it.
+// 2. A device: opening the config's last device (heat-pump) shows its dialog, Answering, with its points; Esc closes it.
 // 3. Points: the nav link opens the points table with a row per point of the config.
 // 4. Messages: the nav link opens the topics table with the retained health topic and every $meta.
 //
@@ -14,7 +14,7 @@
 // laptop install it once with `pnpm add -g playwright && pnpm dlx playwright install chromium`. Exit 1 when a step fails.
 import { createRequire } from "node:module"
 import { execFileSync } from "node:child_process"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const [url, prefix, ...rest] = process.argv.slice(2)
@@ -22,7 +22,16 @@ if (url === undefined || prefix === undefined) {
   process.stderr.write("usage: node page.mjs <url> <evidence-prefix> [--expect ok|broker-down]\n")
   process.exit(2)
 }
-const expect = rest[rest.indexOf("--expect") + 1] ?? "ok"
+const option = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined)
+const expect = option("--expect") ?? "ok"
+// The devices, points and topic prefix of the run's config, or of examples/gateway.json.
+const config = JSON.parse(
+  readFileSync(option("--config") ?? new URL("../../../../examples/gateway.json", import.meta.url), "utf8")
+)
+const deviceIds = config.devices.map((device) => device.id)
+const pointIds = config.devices.flatMap((device) => device.points.map((point) => point.id))
+const topicPrefix = `${config.site}/${config.building}`
+const health = `${topicPrefix}/$gateway/${config.id ?? "main"}/health`
 /** Playwright from NODE_PATH (a cloud session) or from pnpm's global packages (`pnpm add -g playwright`). */
 const loadPlaywright = () => {
   try {
@@ -84,28 +93,30 @@ try {
       waiting ? "values waiting for the broker" : "the Buffer card says nothing waits"
     )
   }
-  const devices = await visible(page.getByRole("button", { name: /^Devices: 3\/3/ }))
-  step("status devices card", devices, devices ? "3/3 devices answering" : "the Devices card does not say 3/3")
-  const deviceIds = ["pv-inverter", "energy-meter", "heat-pump"]
+  const all = `${deviceIds.length}/${deviceIds.length}`
+  const devices = await visible(page.getByRole("button", { name: new RegExp(`^Devices: ${all}`) }))
+  step("status devices card", devices, devices ? `${all} devices answering` : `the Devices card does not say ${all}`)
   const shown = await Promise.all(
     deviceIds.map((id) => visible(page.getByRole("button", { name: new RegExp(`^${id} .* ok\\b`) })))
   )
   const cards = deviceIds.filter((_, index) => shown[index])
-  step("status device cards", cards.length === 3, `ok: ${cards.join(", ") || "none"}`)
+  step("status device cards", cards.length === deviceIds.length, `ok: ${cards.join(", ") || "none"}`)
   await capture("1-status")
 
   // 2. A device's dialog
-  await page.getByRole("button", { name: /^heat-pump / }).click()
-  const dialog = page.getByRole("dialog", { name: "heat-pump" })
+  // The last device of the config (heat-pump in examples/gateway.json).
+  const opening = config.devices.at(-1)
+  await page.getByRole("button", { name: new RegExp(`^${opening.id} `) }).click()
+  const dialog = page.getByRole("dialog", { name: opening.id })
   const opened = await visible(dialog)
   const answering = opened && (await visible(dialog.getByText("Answering")))
   const pointLinks = opened ? await dialog.getByRole("listitem").count() : 0
   step(
     "device dialog",
-    answering && pointLinks === 3,
-    `heat-pump dialog ${opened ? "opened" : "did not open"}, ${answering ? "Answering" : "not Answering"}, ${pointLinks} point(s)`
+    answering && pointLinks === opening.points.length,
+    `${opening.id} dialog ${opened ? "opened" : "did not open"}, ${answering ? "Answering" : "not Answering"}, ${pointLinks} point(s)`
   )
-  if (opened) await capture("2-device-heat-pump", dialog)
+  if (opened) await capture(`2-device-${opening.id}`, dialog)
   await page.keyboard.press("Escape")
   step(
     "device dialog closes",
@@ -119,16 +130,6 @@ try {
   // 3. Points
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Points" }).click()
   await page.getByRole("searchbox", { name: "Search points" }).waitFor({ timeout: 10_000 })
-  const pointIds = [
-    "ac-power",
-    "energy-today",
-    "active-power",
-    "energy",
-    "breaker-tripped",
-    "flow-temp",
-    "return-temp",
-    "compressor-running"
-  ]
   const rows = await Promise.all(
     pointIds.map((id) => visible(page.getByRole("row").filter({ hasText: new RegExp(`\\b${id} ·`) })))
   )
@@ -143,14 +144,12 @@ try {
   // 4. Messages
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Messages" }).click()
   await page.getByRole("searchbox", { name: "Search messages" }).waitFor({ timeout: 10_000 })
-  const health = await visible(
-    page.getByRole("button", { name: "Earlier messages on demo-site/building-a/$gateway/main/health" })
-  )
+  const healthListed = await visible(page.getByRole("button", { name: `Earlier messages on ${health}` }))
   const metas = await page.getByRole("button", { name: /^Earlier messages on .*\/\$meta$/ }).count()
   step(
     "messages table",
-    health && metas === pointIds.length,
-    `health topic ${health ? "listed" : "missing"}, ${metas} $meta topic(s)`
+    healthListed && metas === pointIds.length,
+    `health topic ${healthListed ? "listed" : "missing"}, ${metas} $meta topic(s)`
   )
   await capture("4-messages")
 } catch (error) {
