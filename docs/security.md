@@ -106,4 +106,6 @@ What stays with you: the machine's operating system updates, its SSH access, the
 
 ## Report a vulnerability
 
-Please do not put the details of a vulnerability in a public issue. Open an [issue](https://github.com/phocal-ai/ot-gateway/issues) that says only that you have a security report, and a maintainer will arrange a private channel with you.
+Report a vulnerability privately, through [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new). Only the maintainers see the report. Please do not put the details in a public issue, a pull request or a discussion.
+
+Say which release you run, what an attacker needs to reach (the broker, the device network, the status page) and what they gain. `ot-gateway --version` prints the release. A maintainer answers on the report.
