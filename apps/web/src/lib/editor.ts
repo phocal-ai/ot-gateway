@@ -315,3 +315,16 @@ export const passwordTravelsInClear = (location: { readonly protocol: string; re
     location.hostname === "::1" ||
     location.hostname.startsWith("127.")
   )
+
+/**
+ * The file without a variable for the broker password, for a form whose user name was cleared: a login that is
+ * gone needs no password, and a variable left named would keep the gateway from connecting while it is not set.
+ */
+export const withoutPasswordVariable = (text: string): string | undefined => {
+  const config = parseConfigText(text)
+  if (config === undefined) return undefined
+  const mqtt = config["mqtt"]
+  if (!isObject(mqtt) || !("passwordEnv" in mqtt)) return text
+  delete mqtt["passwordEnv"]
+  return `${JSON.stringify(config, null, 2)}\n`
+}

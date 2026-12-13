@@ -24,6 +24,8 @@ export interface KnownLogs {
   readonly maxLines: number
   /** The gateway's clock at the last answer. */
   readonly now: number
+  /** The gateway run the lines are from, when it names its runs. */
+  readonly run: string | undefined
 }
 
 /** The most lines the page keeps: twice what the gateway's ring holds at once is days of a quiet gateway. */
@@ -33,13 +35,16 @@ export const MAX_KNOWN_LINES = 2000
 export const logsAfter = (known: KnownLogs | undefined) => known?.lines.at(-1)?.id
 
 /**
- * The known lines with an answer to `after` added. A gateway that restarted counts its ids from 1 again and answers
- * with everything it keeps: lines that do not continue the known ones replace them.
+ * The known lines with an answer to `after` added. A gateway that restarted counts its ids from 1 again: when its
+ * answer names another run, the known lines go and the next poll asks for everything (`logsAfter` of no lines); an
+ * older gateway answers with everything it keeps, and lines that do not continue the known ones replace them.
  */
 export const mergeLogs = (known: KnownLogs | undefined, page: LogPage, after: number | undefined): KnownLogs => {
-  const about = { dropped: page.dropped, maxLines: page.maxLines, now: page.now }
+  const about = { dropped: page.dropped, maxLines: page.maxLines, now: page.now, run: page.run }
   const first = page.lines[0]
   if (known === undefined || after === undefined) return { lines: page.lines, ...about }
+  // Another run: what came is only what it logged after the id asked for, so the rest of it is asked for next.
+  if (page.run !== undefined && known.run !== undefined && page.run !== known.run) return { lines: [], ...about }
   if (first === undefined) return { lines: known.lines, ...about }
   // An id at or before the one asked after: the gateway started over.
   if (first.id <= after) return { lines: page.lines, ...about }

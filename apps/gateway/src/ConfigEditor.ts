@@ -30,8 +30,12 @@ import { envValue, isVariableName, SecretFailed } from "./Secret.ts"
 /**
  * What the page may not do with the broker password's variable. Without a password in the same request, it keeps
  * the variable the gateway runs with, or removes it: another one would have to be set outside the page first. With
- * a password, the config must name a variable an env file can hold, since that is where the password goes.
+ * a password, the config names the variable the gateway runs with, or `MQTT_PASSWORD` when it runs with none.
  */
+
+/** The variable a password from the page goes under when the running config names none, as `init` names it. */
+export const PAGE_PASSWORD_VARIABLE = "MQTT_PASSWORD"
+
 export const pageIssues = (
   candidate: GatewayConfig,
   running: GatewayConfig,
@@ -45,6 +49,18 @@ export const pageIssues = (
           path: ["mqtt", "passwordEnv"],
           message:
             "a password needs the variable it is kept under in ot-gateway.env: set mqtt.passwordEnv (MQTT_PASSWORD is the usual name)"
+        }
+      ]
+    }
+    // The page writes into ot-gateway.env under this name, so it is never the request's free choice: the variable
+    // the gateway runs with, or the usual one when it runs with none. Any other name (NODE_OPTIONS, the edit
+    // token's) would let a save set that variable for the next start.
+    const allowed = running.mqtt.passwordEnv ?? PAGE_PASSWORD_VARIABLE
+    if (variable !== allowed) {
+      return [
+        {
+          path: ["mqtt", "passwordEnv"],
+          message: `the page keeps the password under ${allowed}: to use another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
         }
       ]
     }
@@ -62,7 +78,10 @@ export const pageIssues = (
     : [
         {
           path: ["mqtt", "passwordEnv"],
-          message: `the page keeps ${running.mqtt.passwordEnv === undefined ? "no password variable" : running.mqtt.passwordEnv} here: to read the password from another variable, type the password in with it, or set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
+          message:
+            running.mqtt.passwordEnv === undefined && variable === PAGE_PASSWORD_VARIABLE
+              ? `${PAGE_PASSWORD_VARIABLE} needs its password in the same save: type it into the Password field`
+              : `the page keeps ${running.mqtt.passwordEnv ?? "no password variable"} here: to read the password from another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
         }
       ]
 }

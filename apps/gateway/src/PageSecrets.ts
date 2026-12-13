@@ -9,13 +9,14 @@
  *
  * At start, the folder's env file wins over the environment for the broker password. A container's environment is
  * a copy of that file from the day the container was made, so after the page (or `secret set`) wrote a new password
- * and the machine restarted, the environment still holds the old one, or the empty one `init` wrote.
+ * and the machine restarted, the environment still holds the old one, or the empty one `init` wrote. Only a line
+ * in the form the gateway itself writes counts (plain or single-quoted), since that is what every reader of the file
+ * reads the same way.
  */
 import { Config, ConfigProvider, Context, Effect, type FileSystem, Option } from "effect"
 import { dirname, join } from "node:path"
-import { parseEnv } from "node:util"
 import { envFileName } from "./EnvFile.ts"
-import { envValue, readEnvFile, SecretFailed, writeEnvFile, writeEnvVariable } from "./Secret.ts"
+import { envFileValue, envValue, readEnvFile, SecretFailed, writeEnvFile, writeEnvVariable } from "./Secret.ts"
 
 /** A secret that was set, and how to take it back: the file and the gateway's memory as they were before. */
 export interface HeldSecret {
@@ -68,7 +69,9 @@ export const makePageSecrets = Effect.fn("makePageSecrets")(function* (options: 
         )
       )
     )
-    const inFile = text === undefined ? "" : (parseEnv(text)[variable] ?? "")
+    // Only a line every reader of the file reads the same (as the page and `secret set` write it): a hand-written
+    // one that Compose reads differently from Node keeps the environment's value.
+    const inFile = text === undefined ? "" : (envFileValue(text, variable) ?? "")
     if (inFile !== "") {
       const started = yield* Config.option(Config.String(variable)).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, base),

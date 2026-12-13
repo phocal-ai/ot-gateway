@@ -31,6 +31,7 @@ import {
   savedMessage,
   splitPasswordIssues,
   valuesFrom,
+  withoutPasswordVariable,
   withPasswordVariable,
   withValues
 } from "@/lib/editor"
@@ -186,7 +187,20 @@ const EditForm = ({
   const typedPassword = card === "mqtt" && password !== "" ? password : undefined
   const edited = form._tag === "ready" ? withValues(form.text, card, form.values) : undefined
   // A password needs a variable to be kept under: the file's own, or the usual one.
-  const candidate = edited === undefined || typedPassword === undefined ? edited : withPasswordVariable(edited)
+  // A user name that was there and is cleared takes the password's variable with it, unless a password is typed.
+  const loginRemoved =
+    card === "mqtt" &&
+    form._tag === "ready" &&
+    (valuesFrom(form.text, card)?.["username"] ?? "").trim() !== "" &&
+    (form.values["username"] ?? "").trim() === ""
+  const candidate =
+    edited === undefined
+      ? undefined
+      : typedPassword !== undefined
+        ? withPasswordVariable(edited)
+        : loginRemoved
+          ? withoutPasswordVariable(edited)
+          : edited
   const withPassword = typedPassword !== undefined
   useEffect(() => {
     if (candidate === undefined) return

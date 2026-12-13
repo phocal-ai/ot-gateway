@@ -67,6 +67,14 @@ describe("brokerWhatToCheck", () => {
     expect(unknownHost.checks[0]).toBe("Is the host name spelled right (brokr.example)?")
   })
 
+  it("does not read the broker's own name as the problem", () => {
+    const refused = brokerWhatToCheck("could not connect: connection refused by tls.example.com:1883", {
+      url: "mqtt://tls.example.com:1883"
+    })
+    expect(refused.kind).toBe("address")
+    expect(refused.checks[0]).toBe("Is the broker running, and listening on tls.example.com, port 1883?")
+  })
+
   it("names the second client behind a session that is taken over", () => {
     const hint = brokerWhatToCheck(
       "broker disconnected: session taken over: another client connected with the same client id (set a client id no other client uses) (0x8e)",

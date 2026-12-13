@@ -110,6 +110,22 @@ export const envFileOf = Effect.fn("envFileOf")(function* (configPath: string) {
   return paths.join(paths.dirname(configPath), envFileName)
 })
 
+/**
+ * The value of `name` in an env file's text, when its line is in a form `envValue` writes: plain, or in single
+ * quotes. Docker Compose, systemd and Node read exactly those the same way; a line written by hand with a `#`, a
+ * `$` or double quotes in it may mean one thing to Compose and another to Node, so it has no value here.
+ */
+export const envFileValue = (text: string, name: string): string | undefined => {
+  const own = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`)
+  const raw = text
+    .split("\n")
+    .map((line) => own.exec(line.replace(/\r$/, ""))?.[1])
+    .findLast((value) => value !== undefined)
+  if (raw === undefined) return undefined
+  if (PLAIN.test(raw)) return raw
+  return /^'[^']*'$/.test(raw) ? raw.slice(1, -1) : undefined
+}
+
 /** The variable's name as an env file takes it: letters, digits and _. */
 export const isVariableName = (name: string) => VARIABLE.test(name)
 

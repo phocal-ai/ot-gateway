@@ -40,6 +40,18 @@ describe("PageSecrets", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("keeps the environment's for a hand-written line that not every reader reads the same", () =>
+    Effect.gen(function* () {
+      // Compose passes abc#123 here, Node's parser reads abc: the environment is what the broker accepted.
+      const comment = yield* folderWith(`${VARIABLE}=abc#123\n`, { [VARIABLE]: "abc#123" })
+      expect(yield* read(comment.secrets.provider)).toBe("abc#123")
+      const dollar = yield* folderWith(`${VARIABLE}=pa$HOME\n`, { [VARIABLE]: "pa/root" })
+      expect(yield* read(dollar.secrets.provider)).toBe("pa/root")
+      const double = yield* folderWith(`${VARIABLE}="a\\nb"\n`, { [VARIABLE]: "from-env" })
+      expect(yield* read(double.secrets.provider)).toBe("from-env")
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("keeps the environment's when the file has none", () =>
     Effect.gen(function* () {
       const none = yield* folderWith(undefined, { [VARIABLE]: "old" })

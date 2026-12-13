@@ -26,7 +26,8 @@ const line = (id: number, level: string, message: string, extra: Partial<LogLine
   ...extra
 })
 
-const page = (lines: ReadonlyArray<LogLine>, dropped = 0): LogPage => ({
+const page = (lines: ReadonlyArray<LogLine>, dropped = 0, run?: string): LogPage => ({
+  ...(run === undefined ? {} : { run }),
   now: Date.UTC(2026, 10, 24, 14, 0, 0),
   lines,
   maxLines: 500,
@@ -49,6 +50,26 @@ describe("mergeLogs", () => {
     const known = mergeLogs(undefined, page([line(40, "WARN", "before"), line(41, "INFO", "before too")]), undefined)
     const restarted = mergeLogs(known, page([line(1, "INFO", "OT Gateway starting"), line(2, "INFO", "ready")]), 41)
     expect(restarted.lines.map((each) => each.message)).toEqual(["OT Gateway starting", "ready"])
+  })
+
+  it("starts over on another run, also when it has logged past the id asked after", () => {
+    const known = mergeLogs(
+      undefined,
+      page([line(11, "WARN", "run 1"), line(12, "INFO", "run 1 too")], 0, "a"),
+      undefined
+    )
+    // The new run logged 14 lines before this poll: after=12 brings only its 13 and 14.
+    const next = mergeLogs(known, page([line(13, "INFO", "run 2"), line(14, "INFO", "run 2 too")], 0, "b"), 12)
+    expect(next.lines).toEqual([])
+    expect(logsAfter(next)).toBeUndefined()
+    const whole = mergeLogs(
+      next,
+      page([line(1, "INFO", "OT Gateway starting"), line(14, "INFO", "run 2 too")], 0, "b"),
+      undefined
+    )
+    expect(whole.lines.map((each) => each.message)).toEqual(["OT Gateway starting", "run 2 too"])
+    // The same run goes on as before.
+    expect(mergeLogs(whole, page([line(15, "WARN", "more")], 0, "b"), 14).lines).toHaveLength(3)
   })
 
   it("keeps a bounded number of lines, the newest", () => {

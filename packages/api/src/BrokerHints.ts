@@ -93,7 +93,7 @@ export const brokerHintRules: ReadonlyArray<BrokerRule> = [
     meaning: "The broker settings name a login, but the gateway has no password for it, so it does not dial.",
     checks: () => [
       "Type the password into the Broker settings and save: the gateway connects with it at once.",
-      "If the broker takes connections without a login, remove the user name instead."
+      "If the broker takes connections without a login, clear the user name in the Broker settings and save: the gateway then sends no login."
     ]
   },
   {
@@ -225,7 +225,9 @@ const fallback = (address: BrokerAddressParts | undefined): BrokerHint => ({
 export const brokerWhatToCheck = (error: string | undefined, context: BrokerContext): BrokerHint => {
   const address = brokerAddressParts(context.url)
   if (error === undefined) return fallback(address)
-  const rule = brokerHintRules.find((candidate) => candidate.error.test(error))
+  // Without the host's own name: a broker called tls.example or lost.example is not a TLS or a session problem.
+  const words = address === undefined || address.host === "" ? error : error.replaceAll(address.host, "the-host")
+  const rule = brokerHintRules.find((candidate) => candidate.error.test(words))
   return rule === undefined
     ? fallback(address)
     : { kind: rule.kind, meaning: rule.meaning, checks: rule.checks(context, address) }

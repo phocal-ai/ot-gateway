@@ -11,6 +11,7 @@ import {
   savedMessage,
   splitPasswordIssues,
   valuesFrom,
+  withoutPasswordVariable,
   withPasswordVariable,
   withValues
 } from "../src/lib/editor.ts"
@@ -164,6 +165,12 @@ describe("the broker password", () => {
       devices: []
     })
     expect(withPasswordVariable("{ broken")).toBeUndefined()
+  })
+
+  it("drops the variable with a login that is removed, and nothing else", () => {
+    const without = withoutPasswordVariable(file)
+    expect(JSON.parse(without ?? "{}").mqtt).toEqual({ url: "mqtt://localhost:1883", clientId: "gw" })
+    expect(withoutPasswordVariable(without ?? "")).toBe(without)
   })
 
   it("refuses what the env file cannot hold before it is sent", () => {

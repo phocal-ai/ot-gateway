@@ -229,7 +229,7 @@ describe("the broker password set from the status page", () => {
     Effect.gen(function* () {
       const { fs, folder, path, port, control, running } = yield* startGateway({ brokerUp: true })
       const file = yield* read(port)
-      const text = configText(port, { passwordEnv: PASSWORD_VARIABLE })
+      const text = configText(port, { passwordEnv: "MQTT_PASSWORD" })
       // Without a password in the same save, another variable is still refused.
       expect((yield* save(port, text, file.body["etag"])).status).toBe(400)
       const checked = yield* call(port, "POST", "/api/config/check", {
@@ -237,11 +237,18 @@ describe("the broker password set from the status page", () => {
         headers: pageHeaders(port)
       })
       expect(checked.body).toMatchObject({ valid: true })
+      // Only under the usual name: any other would let a save set that variable for the next start.
+      for (const variable of ["NODE_OPTIONS", "OT_GATEWAY_EDIT_TOKEN", PASSWORD_VARIABLE]) {
+        const other = yield* saveWithPassword(port, configText(port, { passwordEnv: variable }), file.body["etag"], "x")
+        expect(other.status).toBe(400)
+        expect(other.body).toMatchObject({ _tag: "ConfigInvalid", issues: [{ path: ["mqtt", "passwordEnv"] }] })
+      }
+      expect(yield* fs.exists(`${folder}/ot-gateway.env`)).toBe(false)
       const saved = yield* saveWithPassword(port, text, file.body["etag"], "pw")
       expect(saved.status).toBe(200)
       expect(saved.body).toMatchObject({ applied: { changes: ["broker: passwordEnv", "broker password changed"] } })
       expect(yield* fs.readFileString(path)).toBe(text)
-      expect(yield* fs.readFileString(`${folder}/ot-gateway.env`)).toBe(`${PASSWORD_VARIABLE}=pw\n`)
+      expect(yield* fs.readFileString(`${folder}/ot-gateway.env`)).toBe("MQTT_PASSWORD=pw\n")
       expect(control.connects.at(-1)).toMatchObject({ hasPassword: true })
       yield* Fiber.interrupt(running)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))

@@ -16,6 +16,7 @@ import type { LogLevelFilter, LogLine, LogPage } from "@ot-gateway/api"
 import type { GatewayConfig } from "@ot-gateway/core"
 import { readBrokerPassword } from "@ot-gateway/mqtt"
 import { Clock, Context, Effect, Layer, Logger, type LogLevel, Option, Redacted } from "effect"
+import { randomUUID } from "node:crypto"
 import { editToken } from "./EditGuard.ts"
 
 /** What one ring keeps at most. */
@@ -111,6 +112,8 @@ export const makeGatewayLogs = (limits: LogLimits = LOG_LIMITS): GatewayLogsShap
   /** Lines recorded since start; also the id of the newest. */
   let total = 0
   let dropped = 0
+  /** This ring's own name: a client that follows by id tells a restart by it. */
+  const run = randomUUID()
 
   const scrub = (text: string) => {
     let clean = text
@@ -211,7 +214,8 @@ export const makeGatewayLogs = (limits: LogLimits = LOG_LIMITS): GatewayLogsShap
           lines,
           maxLines: limits.important.lines + limits.info.lines,
           maxBytes: limits.important.bytes + limits.info.bytes,
-          dropped
+          dropped,
+          run
         }
       })
   }
