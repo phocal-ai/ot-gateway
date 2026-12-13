@@ -22,6 +22,9 @@ export type Session =
   | { readonly state: "checking" | "open" | "signed-in" | "login" | "unknown" }
   | { readonly state: "closed"; readonly message: string }
 
+/** Fired on `window` by the status poll when it got no status: the sign-in asks the gateway whether it must show. */
+export const SESSION_CHECK_EVENT = "ot-gateway-session-check"
+
 const decodeAnswer = Schema.decodeUnknownOption(SessionAnswer)
 const decodeRefusal = Schema.decodeUnknownOption(SessionRefusal)
 

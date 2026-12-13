@@ -8,10 +8,12 @@
  *   change the gateway may read it.
  * - **No secret, no page.** Without a password or an edit token the page is closed to the network and says how to
  *   set one: values, topics and device addresses are never open to every machine on a building's network.
- * - **This machine stays in.** A request from a loopback address that no proxy forwarded (the CLI, `curl`, an SSH
- *   tunnel) needs no sign-in, as on a loopback page.
+ * - **This machine stays in.** A request from a loopback address, or from the page's own bind address, that no
+ *   proxy forwarded (the CLI, `curl`, an SSH tunnel) needs no sign-in, as on a loopback page. A reverse proxy on
+ *   the gateway must send a forwarding header (`X-Forwarded-For`), or what it forwards counts as this machine's.
  * - **Scripts** send the password as `Authorization: Bearer <password>`, as the CLI does with `--url`.
- * - **Slow guessing.** After five wrong passwords in a row the sign-in waits, 1 s doubling to 60 s, for everyone.
+ * - **Slow guessing.** After five wrong passwords in a row, typed into the page or sent as a bearer, the next try
+ *   waits, 1 s doubling to 60 s, for everyone. A browser that is signed in reads on.
  *
  * The login protects reading. A change still goes through the edit guard (EditGuard.ts) and needs the edit token.
  * The page is plain HTTP: the password and the cookie cross the network unencrypted, as the page's data does.
@@ -78,13 +80,21 @@ export const isLoopbackPeer = (address: string) => {
 const FORWARDED_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"] as const
 
 /**
- * Whether a request comes from this machine itself: a loopback peer, and no proxy's header. A reverse proxy on the
- * gateway connects from loopback for every client, so what it forwards is never local.
+ * Whether a request comes from this machine itself: a loopback peer, or one at the page's own address (the CLI on
+ * the gateway asks a page bound to one LAN address there, and no other machine has that address), and no proxy's
+ * header. A reverse proxy on the gateway connects from loopback for every client, so what it forwards is never
+ * local.
  */
-export const isLocalRequest = (remoteAddress: string | undefined, headers: Readonly<Record<string, unknown>>) =>
-  remoteAddress !== undefined &&
-  isLoopbackPeer(remoteAddress) &&
-  FORWARDED_HEADERS.every((name) => headers[name] === undefined)
+export const isLocalRequest = (
+  remoteAddress: string | undefined,
+  headers: Readonly<Record<string, unknown>>,
+  bindAddress?: string
+) => {
+  if (remoteAddress === undefined) return false
+  const peer = remoteAddress.toLowerCase().replace(/^::ffff:/, "")
+  const own = bindAddress !== undefined && bindAddress !== "0.0.0.0" && bindAddress !== "::" && peer === bindAddress
+  return (isLoopbackPeer(peer) || own) && FORWARDED_HEADERS.every((name) => headers[name] === undefined)
+}
 
 /** The session cookie's name. */
 export const SESSION_COOKIE = "ot_gateway_session"
@@ -136,7 +146,7 @@ export const isValidSession = (
 }
 
 /** The password a script sent as `Authorization: Bearer <password>`. */
-const bearerOf = (authorization: string | undefined) =>
+export const bearerOf = (authorization: string | undefined) =>
   authorization?.startsWith("Bearer ") === true ? authorization.slice("Bearer ".length) : undefined
 
 /** What a read is judged by. */
@@ -145,7 +155,6 @@ export interface ReadRequest {
   readonly local: boolean
   /** The session cookie's value, when the request has one. */
   readonly session?: string | undefined
-  readonly authorization?: string | undefined
 }
 
 /** A machine that may not read yet, and what the page shows it. */
@@ -157,13 +166,15 @@ export const LOGIN_REQUIRED_MESSAGE =
   "Sign in to read this gateway: open the status page and enter the page password, or send it as " +
   "Authorization: Bearer <password>."
 
-/** Why a read of the API is refused, or undefined when it may go on. */
+/**
+ * Why a read of the API is refused, or undefined when it may go on: this machine, or a browser with a session. A
+ * password sent as a bearer is a guess like one typed into the page, so the server judges it through the throttle
+ * (`LoginThrottle.attempt`), not here.
+ */
 export const readRefusal = (access: PageAccess, request: ReadRequest, nowMs: number): ReadRefusal | undefined => {
   if (access._tag === "open" || request.local) return undefined
   if (access._tag === "closed") return { _tag: "PageClosed", message: access.message }
   if (isValidSession(request.session, access.secrets, nowMs)) return undefined
-  const bearer = bearerOf(request.authorization)
-  if (bearer !== undefined && matchingSecret(bearer, access.secrets) !== undefined) return undefined
   return { _tag: "LoginRequired", message: LOGIN_REQUIRED_MESSAGE }
 }
 
@@ -188,32 +199,42 @@ export const MAX_LOCK_MS = 60_000
 export const lockMsAfter = (failures: number) =>
   failures < FREE_ATTEMPTS ? 0 : Math.min(MAX_LOCK_MS, 1000 * 2 ** Math.min(failures - FREE_ATTEMPTS, 10))
 
+/** What became of one try at the password. */
+export type Attempt =
+  /** Not looked at: the sign-in waits `waitMs` more after wrong ones. */
+  | { readonly _tag: "throttled"; readonly waitMs: number }
+  | { readonly _tag: "right"; readonly secret: Redacted.Redacted }
+  /** Wrong; the next try waits `lockMs` (0 for the first few). */
+  | { readonly _tag: "wrong"; readonly lockMs: number }
+
 /**
  * Wrong passwords in a row, for everyone at once: an address is free to choose on a LAN, so counting per address
  * would slow nobody. Times are monotonic milliseconds.
  */
 export interface LoginThrottle {
-  /** Milliseconds until the next try is looked at; 0 when one may be made now. */
-  readonly waitMs: (nowMs: number) => number
-  /** A wrong password at `nowMs`; returns how long the sign-in now waits. */
-  readonly failed: (nowMs: number) => number
-  readonly succeeded: () => void
+  /**
+   * One try at `nowMs`: refused unread while the sign-in waits, else compared and counted, in one synchronous
+   * step, so tries that arrive together cannot all be looked at before the first wrong one counts.
+   */
+  readonly attempt: (given: string, secrets: ReadonlyArray<Redacted.Redacted>, nowMs: number) => Attempt
 }
 
 export const makeLoginThrottle = (): LoginThrottle => {
   let failures = 0
   let lockedUntil = 0
   return {
-    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
-    failed: (nowMs) => {
+    attempt: (given, secrets, nowMs) => {
+      if (lockedUntil > nowMs) return { _tag: "throttled", waitMs: lockedUntil - nowMs }
+      const secret = matchingSecret(given, secrets)
+      if (secret !== undefined) {
+        failures = 0
+        lockedUntil = 0
+        return { _tag: "right", secret }
+      }
       failures += 1
       const lockMs = lockMsAfter(failures)
       lockedUntil = nowMs + lockMs
-      return lockMs
-    },
-    succeeded: () => {
-      failures = 0
-      lockedUntil = 0
+      return { _tag: "wrong", lockMs }
     }
   }
 }

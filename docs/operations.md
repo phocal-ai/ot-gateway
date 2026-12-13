@@ -420,16 +420,17 @@ To open the page from a phone or a laptop on the same network, without a tunnel,
 
 ```bash
 ot-gateway config set status.bindAddress 0.0.0.0
-ot-gateway secret set page-password          # asked without showing it; 8 characters or more
+ot-gateway secret set page-password          # asked without showing it; 8 characters or more, plain ASCII
 ot-gateway restart
 ```
 
 Then open `http://<the gateway's IP address>:8080` on the phone. The page asks for the password once and the browser stays signed in for 30 days ("Sign out" is at the bottom of the page).
 
 - **No password, no page.** A page on the network without `OT_GATEWAY_PAGE_PASSWORD` (or an edit token) answers another machine nothing but how to set one, and the gateway's log says so when it starts. Values, topics and device addresses are never open to every machine on a building's network. A password shorter than 8 characters is not used.
-- **The gateway's own machine needs no sign-in.** `ot-gateway status`, `curl` and an SSH tunnel reach the page on loopback as before. A reverse proxy on the gateway is another machine to the page (it sends `X-Forwarded-For`), so what it forwards must sign in.
-- **From another machine, the CLI and scripts send the password.** `ot-gateway status --url http://gateway:8080` sends `OT_GATEWAY_PAGE_PASSWORD` from its environment or the folder's `ot-gateway.env`; without it the command fails with `page-login-required`. A script sends `Authorization: Bearer <password>` with each request to `/api/*`.
-- **Wrong passwords slow the sign-in down.** After five in a row the next try waits, 1 s doubling to 60 s, for everyone; the gateway logs a warning when that starts and counts sign-ins in `ot_gateway_page_logins_total` by outcome. Whoever is signed in reads on.
+- **The gateway's own machine needs no sign-in.** `ot-gateway status`, `curl` and an SSH tunnel reach the page on loopback as before (or at the page's own address, when `bindAddress` is one LAN address).
+- **A reverse proxy on the gateway must send `X-Forwarded-For`.** With that header (or `Forwarded`, `X-Real-IP`, `X-Forwarded-Host`) what it forwards is another machine's and must sign in. A proxy that adds none of them makes every visitor look like the gateway's own machine, and the page would answer them without a password: set the header in the proxy before pointing it at the page.
+- **From another machine, the CLI and scripts send the password.** `ot-gateway status --url http://gateway:8080` sends `OT_GATEWAY_PAGE_PASSWORD` from its environment or the folder's `ot-gateway.env`, only once the page asks for it and never the edit token; without it the command fails with `page-login-required`. A script sends `Authorization: Bearer <password>` with each request to `/api/*`.
+- **Wrong passwords slow the sign-in down.** After five in a row, typed into the page or sent by a script, the next try waits, 1 s doubling to 60 s, for everyone; the gateway logs a warning when that starts and counts sign-ins in `ot_gateway_page_logins_total` by outcome. A browser that is signed in reads on; a script's password waits with the rest.
 - **Changing the password signs everyone out.** The session is a cookie signed with the password, so it survives a restart of the gateway and ends when the password changes (`secret set page-password` again, then `restart`).
 - **Saving still needs the edit token.** The password lets a browser read. The Settings tab saves from the network only with `OT_GATEWAY_EDIT_TOKEN` ([Editing in the status page](#editing-in-the-status-page)); the token signs in too.
 - **Plain HTTP.** The password, the cookie and the page's data cross the network unencrypted, readable to whoever can capture its traffic. On a network you do not trust, keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front (and its name into `status.hostNames`).

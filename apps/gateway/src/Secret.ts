@@ -161,6 +161,15 @@ export const setSecret = Effect.fn("setSecret")(function* (
       hint: `a few words are easier to type on a phone than a short jumble: ${cli} secret set ${name} again`
     })
   }
+  // A script sends it in an HTTP header (Authorization: Bearer), which holds printable ASCII only.
+  if (variable === PAGE_PASSWORD_VARIABLE && !/^[\x20-\x7e]+$/.test(secret)) {
+    return yield* new SecretFailed({
+      message:
+        "the page password can hold letters, digits, spaces and the signs of a US keyboard only (no accents, no emoji): nothing was written",
+      code: "secret-not-writable",
+      hint: `the CLI and scripts send it in an HTTP header, which takes no other characters: ${cli} secret set ${name} again`
+    })
+  }
   const written = envValue(secret)
   if (written instanceof SecretFailed) return yield* written
   const file = yield* envFileOf(configPath)

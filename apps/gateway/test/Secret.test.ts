@@ -183,6 +183,11 @@ describe("secret set", () => {
           _tag: "SecretFailed",
           code: "page-password-too-short"
         })
+        // A script sends it in an HTTP header, which holds printable ASCII only.
+        expect(yield* Effect.flip(setSecret(path, "page-password", { value: "Heizungskeller-Tür" }))).toMatchObject({
+          _tag: "SecretFailed",
+          code: "secret-not-writable"
+        })
         expect(yield* fs.exists(envFile)).toBe(false)
         const report = yield* setSecret(path, "page-password", { value: "plant room 4" })
         expect(report).toMatchObject({ variable: "OT_GATEWAY_PAGE_PASSWORD", replaced: false })

@@ -47,10 +47,11 @@ import { configView } from "./ConfigView.ts"
 import { webAssets } from "./WebAssets.ts"
 import { isLoopbackAddress, isReadOnlyMethod, isSameOrigin, writeRefusal } from "./EditGuard.ts"
 import {
+  bearerOf,
   isLocalRequest,
   issueSession,
+  type LoginThrottle,
   makeLoginThrottle,
-  matchingSecret,
   type PageAccess,
   readRefusal,
   type ReadRequest,
@@ -699,8 +700,10 @@ export const serveStatus = (
           )
         )
     // An open page asks every two seconds: neither a log line nor a trace per request (the edge log budget).
-    const guards = Layer.mergeAll(hostCheck(settings), pageGate(page), writeGuard(editor))
-    const server = HttpRouter.serve(Layer.mergeAll(api, web, sessionRoutes(page), guards), {
+    // One throttle for a password typed into the page and one sent as a bearer: both are guesses.
+    const login: PageLogin = { page, throttle: makeLoginThrottle(), bindAddress: settings.bindAddress }
+    const guards = Layer.mergeAll(hostCheck(settings), pageGate(login), writeGuard(editor))
+    const server = HttpRouter.serve(Layer.mergeAll(api, web, sessionRoutes(login), guards), {
       disableLogger: true,
       disableListenLog: true
     }).pipe(
@@ -787,11 +790,59 @@ const pathOf = (url: string) => {
 /** The paths a machine that has not signed in may ask: whether it must, signing in and signing out. */
 const isSessionPath = (path: string) => path === SESSION_PATH || path === LOGIN_PATH || path === LOGOUT_PATH
 
+/** The page's access, the throttle its sign-ins share, and the address it listens on. */
+interface PageLogin {
+  readonly page: PageAccess
+  readonly throttle: LoginThrottle
+  readonly bindAddress: string
+}
+
 /** What the page gate and the session routes judge a request by. */
-const readRequestOf = (request: HttpServerRequest.HttpServerRequest): ReadRequest => ({
-  local: isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers),
-  session: request.cookies[SESSION_COOKIE],
-  authorization: request.headers["authorization"]
+const readRequestOf = (request: HttpServerRequest.HttpServerRequest, bindAddress: string): ReadRequest => ({
+  local: isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress),
+  session: request.cookies[SESSION_COOKIE]
+})
+
+/**
+ * Whether a request's path is one the router serves from the API. The router matches without regard to case,
+ * collapses repeated slashes and decodes percent-escapes, so `/API/status`, `//api/status` and `/%61pi/status` all
+ * reach `/api/status`: the gate reads the path the same way. A path that does not decode counts as the API's.
+ */
+export const isApiPath = (path: string) => {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(path)
+  } catch {
+    return true
+  }
+  const normal = decoded.toLowerCase().replace(/[/\\]+/g, "/")
+  return normal === "/api" || normal.startsWith("/api/")
+}
+
+const throttledAnswer = (waitMs: number) => {
+  const seconds = Math.ceil(waitMs / 1000)
+  return sessionAnswer(
+    { _tag: "LoginThrottled", message: `Too many wrong passwords. Try again in ${seconds} s.`, seconds },
+    429
+  ).pipe(HttpServerResponse.setHeader("retry-after", String(seconds)))
+}
+
+/**
+ * One try at the password, counted, with one warning when the waiting starts or grows (at most one a second, then
+ * one a minute): the rest is in the metric.
+ */
+const attemptLogin = Effect.fnUntraced(function* (
+  login: PageLogin & { readonly page: { readonly _tag: "login" } },
+  given: string
+) {
+  const attempt = login.throttle.attempt(given, login.page.secrets, yield* monotonicMillis)
+  yield* countLogin(attempt._tag === "right" ? "signed-in" : attempt._tag)
+  if (attempt._tag === "wrong" && attempt.lockMs > 0) {
+    yield* Effect.logWarning("wrong status page passwords in a row: the sign-in waits before the next try").pipe(
+      Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000 })
+    )
+  }
+  return attempt
 })
 
 /**
@@ -799,20 +850,32 @@ const readRequestOf = (request: HttpServerRequest.HttpServerRequest): ReadReques
  * `LoginRequired`, or 403 `PageClosed` when the gateway has no password to sign in with. The web app's own files
  * hold no data of the gateway and are served as they are, so the page can show its sign-in.
  */
-const pageGate = (page: PageAccess) =>
+const pageGate = (login: PageLogin) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
+        const { page } = login
         if (page._tag === "open") return yield* httpEffect
         const request = yield* HttpServerRequest.HttpServerRequest
         const path = pathOf(request.url)
-        if (!path.startsWith("/api/") || isSessionPath(path)) return yield* httpEffect
-        const refusal = readRefusal(page, readRequestOf(request), yield* Clock.currentTimeMillis)
+        // The session paths are let through only as they are written: any other spelling of them is the API's.
+        if (!isApiPath(path) || isSessionPath(path)) return yield* httpEffect
+        const refusal = readRefusal(page, readRequestOf(request, login.bindAddress), yield* Clock.currentTimeMillis)
         if (refusal === undefined) return yield* httpEffect
-        return HttpServerResponse.jsonUnsafe(refusal, {
-          status: refusal._tag === "PageClosed" ? 403 : 401,
-          headers: { "cache-control": "no-store" }
-        })
+        const bearer = bearerOf(request.headers["authorization"])
+        if (page._tag === "login" && bearer !== undefined) {
+          // A script's password, with every request: counted only when it is wrong or made to wait.
+          const attempt = login.throttle.attempt(bearer, page.secrets, yield* monotonicMillis)
+          if (attempt._tag === "right") return yield* httpEffect
+          yield* countLogin(attempt._tag)
+          if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
+          if (attempt.lockMs > 0) {
+            yield* Effect.logWarning(
+              "wrong status page passwords in a row: the sign-in waits before the next try"
+            ).pipe(Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000 }))
+          }
+        }
+        return sessionAnswer(refusal, refusal._tag === "PageClosed" ? 403 : 401)
       }),
     { global: true }
   )
@@ -843,28 +906,21 @@ const notFromPage = sessionAnswer(
  * from the page itself, as a change must (same origin, the `X-OT-Gateway` header), and wrong passwords slow the
  * next try down for everyone (`LoginThrottle`).
  */
-const sessionRoutes = (page: PageAccess) => {
-  const throttle = makeLoginThrottle()
+const sessionRoutes = (login: PageLogin) => {
+  const { page } = login
   const session = HttpRouter.add("GET", SESSION_PATH, (request) =>
     Effect.gen(function* () {
-      const state = sessionState(page, readRequestOf(request), yield* Clock.currentTimeMillis)
+      const asked = readRequestOf(request, login.bindAddress)
+      const state = sessionState(page, asked, yield* Clock.currentTimeMillis)
       return sessionAnswer({ state, ...(page._tag === "closed" ? { message: page.message } : {}) })
     })
   )
-  const login = HttpRouter.add("POST", LOGIN_PATH, (request) =>
+  const signIn = HttpRouter.add("POST", LOGIN_PATH, (request) =>
     Effect.gen(function* () {
       if (!fromPage(request)) return notFromPage
       if (page._tag === "open") return sessionAnswer({ state: "open" })
       if (page._tag === "closed") return sessionAnswer({ _tag: "PageClosed", message: page.message }, 403)
-      const waitMs = throttle.waitMs(yield* monotonicMillis)
-      if (waitMs > 0) {
-        yield* countLogin("throttled")
-        const seconds = Math.ceil(waitMs / 1000)
-        return sessionAnswer(
-          { _tag: "LoginThrottled", message: `Too many wrong passwords. Try again in ${seconds} s.`, seconds },
-          429
-        ).pipe(HttpServerResponse.setHeader("retry-after", String(seconds)))
-      }
+      // The body first: the try is then judged and counted in one step, however slowly its body came.
       const body = yield* request.json.pipe(
         Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_LOGIN_BODY),
         Effect.flatMap(Schema.decodeUnknownEffect(LoginRequest)),
@@ -873,27 +929,15 @@ const sessionRoutes = (page: PageAccess) => {
       if (Option.isNone(body)) {
         return sessionAnswer({ _tag: "LoginRefused", message: 'A sign-in is {"password": "…"} as JSON.' }, 400)
       }
-      const secret = matchingSecret(body.value.password, page.secrets)
-      if (secret === undefined) {
-        const lockMs = throttle.failed(yield* monotonicMillis)
-        yield* countLogin("wrong")
-        // One line when the waiting starts or grows (at most one a second, then one a minute): the rest is counted.
-        if (lockMs > 0) {
-          yield* Effect.logWarning("wrong status page passwords in a row: the sign-in waits before the next try").pipe(
-            Effect.annotateLogs({ waitSeconds: lockMs / 1000 })
-          )
-        }
-        return sessionAnswer({ _tag: "LoginFailed", message: "Wrong password." }, 401)
-      }
-      throttle.succeeded()
-      yield* countLogin("signed-in")
+      const attempt = yield* attemptLogin({ ...login, page }, body.value.password)
+      if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
+      if (attempt._tag === "wrong") return sessionAnswer({ _tag: "LoginFailed", message: "Wrong password." }, 401)
       return sessionAnswer({ state: "signed-in" }).pipe(
-        HttpServerResponse.setCookieUnsafe(SESSION_COOKIE, issueSession(secret, yield* Clock.currentTimeMillis), {
-          httpOnly: true,
-          sameSite: "strict",
-          path: "/",
-          maxAge: Duration.millis(SESSION_MS)
-        })
+        HttpServerResponse.setCookieUnsafe(
+          SESSION_COOKIE,
+          issueSession(attempt.secret, yield* Clock.currentTimeMillis),
+          { httpOnly: true, sameSite: "strict", path: "/", maxAge: Duration.millis(SESSION_MS) }
+        )
       )
     })
   )
@@ -906,7 +950,7 @@ const sessionRoutes = (page: PageAccess) => {
         : notFromPage
     )
   )
-  return Layer.mergeAll(session, login, logout)
+  return Layer.mergeAll(session, signIn, logout)
 }
 
 /** An IPv4 address in 127.0.0.0/8, written as four decimal octets. */

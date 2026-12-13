@@ -45,7 +45,6 @@ import { Console, type Duration, Effect, type FileSystem, Option, Redacted, Sche
 import { FetchHttpClient, HttpClient, type HttpClientError, HttpClientRequest } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
 import { withoutControls } from "./Discover.ts"
-import { editToken } from "./EditGuard.ts"
 import {
   EVENTS_RELEASE,
   gatewayVersionOf,
@@ -57,7 +56,7 @@ import {
 import { checkIdentity, gatewayName, type GatewayTarget } from "./GatewayTarget.ts"
 import { jsonLineWithLocalTimes, printJsonWithLocalTimes } from "./JsonTimes.ts"
 import { localTime, printResult } from "./Output.ts"
-import { PAGE_PASSWORD_VARIABLE, pagePasswordAsSet } from "./PageLogin.ts"
+import { PAGE_PASSWORD_VARIABLE, pagePassword } from "./PageLogin.ts"
 import { readVersion } from "./Version.ts"
 import { count, firstOf, LISTED, named, plural } from "./Words.ts"
 
@@ -615,37 +614,61 @@ export const transportReason = (error: HttpClientError.HttpClientError) => {
 }
 
 /**
- * The secret a status page bound to the network takes from another machine, when this environment (or the folder's
- * `ot-gateway.env`) has one: the page password, else the edit token.
+ * The page password, when this environment (or the folder's `ot-gateway.env`) has one. Never the edit token: a read
+ * does not carry the credential that changes a gateway.
  */
-const pageSecret = Effect.gen(function* () {
-  const password = yield* Effect.orElseSucceed(pagePasswordAsSet, () => Option.none<Redacted.Redacted>())
-  if (Option.isSome(password)) return password
-  return yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
-})
+const pageSecret = Effect.orElseSucceed(pagePassword, () => Option.none<Redacted.Redacted>())
 
-/** The page's typed client, with the page's secret as a bearer when there is one: a page on loopback ignores it. */
-const gatewayClient = (url: string) =>
-  Effect.flatMap(pageSecret, (secret) =>
-    HttpApiClient.make(OtGatewayApi, {
-      baseUrl: url,
-      ...(Option.isNone(secret)
-        ? {}
-        : { transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(Redacted.value(secret.value))) })
-    })
-  )
+/** The page's typed client, with `secret` as a bearer when given. */
+const gatewayClient = (url: string, secret: Option.Option<Redacted.Redacted> = Option.none()) =>
+  HttpApiClient.make(OtGatewayApi, {
+    baseUrl: url,
+    ...(Option.isNone(secret)
+      ? {}
+      : { transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(Redacted.value(secret.value))) })
+  })
 
-/** One GET outside the typed client (a probe of another release's answer), with the same bearer. */
-const getFromGateway = (url: string) =>
-  Effect.flatMap(pageSecret, (secret) =>
-    HttpClient.execute(
-      Option.isNone(secret)
-        ? HttpClientRequest.get(url)
-        : HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(Redacted.value(secret.value)))
+/** The HTTP status of an answer the client could not use, when there was an answer. */
+const answerStatus = (error: HttpClientError.HttpClientError) =>
+  error.reason._tag === "TransportError" ||
+  error.reason._tag === "EncodeError" ||
+  error.reason._tag === "InvalidUrlError"
+    ? undefined
+    : error.reason.response.status
+
+/**
+ * `ask` without a password first, and with the page password only when the page answers 401 and there is one: a
+ * page on loopback, and one that is not this folder's gateway and asks for nothing, never see it.
+ */
+const withSignIn = <A, R>(
+  ask: (
+    secret: Option.Option<Redacted.Redacted>
+  ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError | ValuesQueryInvalid, R>
+) =>
+  ask(Option.none()).pipe(
+    Effect.catchTag("HttpClientError", (error) =>
+      Effect.gen(function* () {
+        const secret = answerStatus(error) === 401 ? yield* pageSecret : Option.none<Redacted.Redacted>()
+        return yield* Option.isNone(secret) ? Effect.fail(error) : ask(secret)
+      })
     )
   )
 
-/** A status page bound to the network that this machine has not signed in to: 401, or 403 without a password set. */
+/** One GET outside the typed client (a probe of another release's answer), signed in the same way. */
+const getFromGateway = Effect.fnUntraced(function* (url: string) {
+  const response = yield* HttpClient.get(url)
+  if (response.status !== 401) return response
+  const secret = yield* pageSecret
+  if (Option.isNone(secret)) return response
+  return yield* HttpClient.execute(
+    HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(Redacted.value(secret.value)))
+  )
+})
+
+/**
+ * A status page bound to the network that this machine has not signed in to: 401, 403 without a password set, or
+ * 429 while its sign-in waits after wrong passwords.
+ */
 const loginRequired = (url: string, status: number) =>
   new GatewayUnreachable({
     url,
@@ -653,11 +676,15 @@ const loginRequired = (url: string, status: number) =>
     message:
       status === 403
         ? `the status page at ${url} is closed to other machines: its gateway has no page password`
-        : `the status page at ${url} asks this machine to sign in`,
+        : status === 429
+          ? `the status page at ${url} takes no password for now: too many wrong ones were sent`
+          : `the status page at ${url} asks this machine to sign in`,
     hint:
       status === 403
         ? "On the gateway, run ot-gateway secret set page-password and restart it. Commands run on the gateway itself need no password."
-        : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
+        : status === 429
+          ? `Wait a minute and run this again; if ${PAGE_PASSWORD_VARIABLE} here is not the page's password, correct it first.`
+          : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
   })
 
 /** A call to the gateway at `url` through the page's typed client, within three seconds. */
@@ -667,8 +694,7 @@ export const askGateway = <A>(
     client: Effect.Success<ReturnType<typeof gatewayClient>>
   ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError | ValuesQueryInvalid>
 ): Effect.Effect<A, GatewayUnreachable | GatewayAnswerUnreadable, FileSystem.FileSystem> =>
-  gatewayClient(url).pipe(
-    Effect.flatMap(ask),
+  withSignIn((secret) => Effect.flatMap(gatewayClient(url, secret), ask)).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.catchTags({
       // Nothing answered, or not over HTTP: the gateway is not there.
@@ -685,7 +711,9 @@ export const askGateway = <A>(
               })
             )
           : // The typed client knows no 401 or 403 on a read: it reports them as an answer it cannot decode.
-            error.reason.response.status === 401 || error.reason.response.status === 403
+            error.reason.response.status === 401 ||
+              error.reason.response.status === 403 ||
+              error.reason.response.status === 429
             ? Effect.fail(loginRequired(url, error.reason.response.status))
             : unreadableAnswer(url, error.message),
       // It answered, in a form this CLI does not read: another release, most likely.

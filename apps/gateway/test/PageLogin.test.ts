@@ -52,6 +52,12 @@ describe("isLocalRequest", () => {
     expect(isLocalRequest("127.0.0.1", { "x-forwarded-for": "192.168.1.7" })).toBe(false)
     expect(isLocalRequest("127.0.0.1", { forwarded: "for=192.168.1.7" })).toBe(false)
     expect(isLocalRequest("::1", { "x-real-ip": "192.168.1.7" })).toBe(false)
+    // A page bound to one LAN address: the CLI on the gateway asks it there, from that address.
+    expect(isLocalRequest("192.168.1.20", {}, "192.168.1.20")).toBe(true)
+    expect(isLocalRequest("::ffff:192.168.1.20", {}, "192.168.1.20")).toBe(true)
+    expect(isLocalRequest("192.168.1.7", {}, "192.168.1.20")).toBe(false)
+    expect(isLocalRequest("192.168.1.20", { "x-forwarded-for": "192.168.1.7" }, "192.168.1.20")).toBe(false)
+    expect(isLocalRequest("0.0.0.0", {}, "0.0.0.0")).toBe(false)
   })
 })
 
@@ -90,27 +96,19 @@ describe("readRefusal", () => {
     expect(sessionState(login, { local: true }, now)).toBe("open")
   })
 
-  it("asks another machine to sign in, and takes its session or the password as a bearer", () => {
+  it("asks another machine to sign in, and takes its session", () => {
     expect(readRefusal(login, remote, now)).toMatchObject({ _tag: "LoginRequired" })
     expect(sessionState(login, remote, now)).toBe("login")
     const session = issueSession(password, now)
     expect(readRefusal(login, { ...remote, session }, now)).toBeUndefined()
     expect(sessionState(login, { ...remote, session }, now)).toBe("signed-in")
     expect(readRefusal(login, { ...remote, session }, now + SESSION_MS)).toMatchObject({ _tag: "LoginRequired" })
-    expect(readRefusal(login, { ...remote, authorization: "Bearer a-page-password" }, now)).toBeUndefined()
-    expect(readRefusal(login, { ...remote, authorization: "Bearer an-edit-token" }, now)).toBeUndefined()
-    expect(readRefusal(login, { ...remote, authorization: "Bearer wrong" }, now)).toMatchObject({
-      _tag: "LoginRequired"
-    })
-    expect(readRefusal(login, { ...remote, authorization: "a-page-password" }, now)).toMatchObject({
-      _tag: "LoginRequired"
-    })
+    // A bearer is a guess like a typed password: the server judges it through the throttle, not this rule.
   })
 
   it("serves nothing to another machine while the gateway has no secret", () => {
     expect(readRefusal(closed, remote, now)).toMatchObject({ _tag: "PageClosed" })
     expect(sessionState(closed, remote, now)).toBe("closed")
-    expect(readRefusal(closed, { ...remote, authorization: "Bearer " }, now)).toMatchObject({ _tag: "PageClosed" })
   })
 
   it("never refuses on an open page", () => {
@@ -136,17 +134,18 @@ describe("the sign-in's throttle", () => {
     expect(lockMsAfter(5000)).toBe(60_000)
   })
 
-  it("waits from the last wrong password, and forgets them after a right one", () => {
+  it("waits from the last wrong password, reads nothing meanwhile, and forgets them after a right one", () => {
     const throttle = makeLoginThrottle()
-    for (let attempt = 1; attempt < FREE_ATTEMPTS; attempt++) expect(throttle.failed(100)).toBe(0)
-    expect(throttle.waitMs(100)).toBe(0)
-    expect(throttle.failed(100)).toBe(1000)
-    expect(throttle.waitMs(600)).toBe(500)
-    expect(throttle.waitMs(1100)).toBe(0)
-    expect(throttle.failed(1100)).toBe(2000)
-    expect(throttle.waitMs(1100)).toBe(2000)
-    throttle.succeeded()
-    expect(throttle.waitMs(1100)).toBe(0)
-    expect(throttle.failed(1200)).toBe(0)
+    const secrets = [password, token]
+    for (let attempt = 1; attempt < FREE_ATTEMPTS; attempt++) {
+      expect(throttle.attempt("wrong", secrets, 100)).toEqual({ _tag: "wrong", lockMs: 0 })
+    }
+    expect(throttle.attempt("wrong", secrets, 100)).toEqual({ _tag: "wrong", lockMs: 1000 })
+    // The right password too, and it does not count as a wrong one.
+    expect(throttle.attempt("a-page-password", secrets, 600)).toEqual({ _tag: "throttled", waitMs: 500 })
+    expect(throttle.attempt("wrong", secrets, 1100)).toEqual({ _tag: "wrong", lockMs: 2000 })
+    expect(throttle.attempt("wrong", secrets, 3099)).toEqual({ _tag: "throttled", waitMs: 1 })
+    expect(throttle.attempt("an-edit-token", secrets, 3100)).toEqual({ _tag: "right", secret: token })
+    expect(throttle.attempt("wrong", secrets, 3100)).toEqual({ _tag: "wrong", lockMs: 0 })
   })
 })

@@ -3,14 +3,16 @@
  * The sign-in of a status page that listens on the network. It asks the gateway whether this browser must sign in
  * while the page loads as it always did: on loopback (and on the gateway's own machine) the answer is "open" and
  * nothing changes, not even the first paint. When the browser must sign in, the page gives way to the sign-in, and
- * starts afresh after it. Asked again whenever the page is shown again, so a session that ended while the phone was
- * away brings the sign-in back instead of a page that says "unreachable".
+ * starts afresh after it. Asked again whenever the page is shown again or a status poll got no answer, so a session
+ * that ended (after 30 days, or with a new password) brings the sign-in back instead of a page that says
+ * "unreachable".
  */
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { fetchSession, type Session, type SignIn, signIn, signOut, waitText } from "@/lib/session"
+import { storeToken } from "@/lib/editor-api"
+import { fetchSession, SESSION_CHECK_EVENT, type Session, type SignIn, signIn, signOut, waitText } from "@/lib/session"
 
 const Centered = ({ children }: { readonly children: ReactNode }) => (
   <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 p-4">{children}</main>
@@ -97,7 +99,12 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
       if (document.visibilityState === "visible") check()
     }
     document.addEventListener("visibilitychange", onVisible)
-    return () => document.removeEventListener("visibilitychange", onVisible)
+    // A poll that got no status: the session may have ended (30 days, a new password), so ask again.
+    window.addEventListener(SESSION_CHECK_EVENT, check)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener(SESSION_CHECK_EVENT, check)
+    }
   }, [check])
 
   if (session.state === "login") return <SignInForm onSignedIn={() => setSession({ state: "signed-in" })} />
@@ -128,7 +135,11 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
             variant="ghost"
             size="sm"
             className="text-muted-foreground"
-            onClick={() => void signOut().then(() => setSession({ state: "login" }))}
+            onClick={() => {
+              // The edit token of this tab goes with the session: the next person here signs in to read only.
+              storeToken(undefined)
+              void signOut().then(() => setSession({ state: "login" }))
+            }}
           >
             Sign out
           </Button>

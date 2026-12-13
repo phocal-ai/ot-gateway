@@ -116,6 +116,20 @@ describe("a status page bound to the network", () => {
         const refused = yield* ask(port, { path })
         expect([path, refused.status, JSON.parse(refused.body)._tag]).toEqual([path, 401, "LoginRequired"])
       }
+      // The router reads these as /api/status too (case, repeated slashes, percent-escapes): so does the gate.
+      for (const path of [
+        "/API/status",
+        "/Api/config",
+        "//api/status",
+        "/%61pi/status",
+        "/api//logs",
+        "/%41PI/points"
+      ]) {
+        expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
+      }
+      for (const path of ["/API/session", "/api/SESSION", "//api/session"]) {
+        expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
+      }
       // The page's shell holds no data, and is what shows the sign-in.
       expect((yield* ask(port, { path: "/" })).status).toBe(200)
       // The CLI on the gateway, curl, an SSH tunnel: no sign-in.
@@ -174,10 +188,45 @@ describe("a status page bound to the network", () => {
         "LoginThrottled",
         undefined
       ])
-      // Whoever is signed in already reads on.
+      // A bearer waits like a typed password, the right one too.
+      const bearer = yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer a-page-password" } })
+      expect([bearer.status, JSON.parse(bearer.body)._tag]).toEqual([429, "LoginThrottled"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("counts wrong bearers as wrong passwords, and lets a browser that is signed in read on", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      const signedIn = yield* login(port, "a-page-password")
+      const cookie = (signedIn.cookie ?? "").split(";")[0] ?? ""
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        const wrong = yield* ask(port, { path: "/api/status", headers: { authorization: `Bearer guess-${attempt}` } })
+        expect([attempt, wrong.status]).toEqual([attempt, 401])
+      }
+      const sixth = yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer guess-6" } })
+      expect(sixth.status).toBe(429)
+      expect((yield* login(port, "a-page-password")).status).toBe(429)
+      expect((yield* ask(port, { path: "/api/status", headers: { cookie } })).status).toBe(200)
+      // Asking whether to sign in is no guess: a bearer there is not looked at.
       expect(
-        (yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer a-page-password" } })).status
-      ).toBe(200)
+        JSON.parse((yield* ask(port, { path: "/api/session", headers: { authorization: "Bearer x" } })).body)
+      ).toEqual({
+        state: "login"
+      })
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("judges sign-ins whose bodies arrive late one by one, so only five wrong ones are looked at", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      // Twelve at once: each is judged in one step after its body is read, so the sixth already waits.
+      const answers = yield* Effect.all(
+        Array.from({ length: 12 }, (_, index) => login(port, `wrong-${index}`)),
+        { concurrency: "unbounded" }
+      )
+      const statuses = answers.map((answer) => answer.status)
+      expect(statuses.filter((status) => status === 401).length).toBe(5)
+      expect(statuses.filter((status) => status === 429).length).toBe(7)
     }).pipe(Effect.scoped)
   )
 
