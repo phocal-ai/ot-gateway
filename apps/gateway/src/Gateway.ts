@@ -526,6 +526,8 @@ interface Running {
   readonly config: GatewayConfig
   readonly scope: Scope.Closeable
   readonly status: StatusState | undefined
+  /** Its command routing, for the status page's test write; none while no point takes commands. */
+  readonly routing: CommandRouting | undefined
 }
 
 /**
@@ -703,7 +705,7 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
       return yield* new StartFailed({ message: failure })
     }
   }
-  return { config, scope, status } satisfies Running
+  return { config, scope, status, routing: commands.routing } satisfies Running
 })
 
 /**
@@ -874,6 +876,7 @@ export const runGateway = Effect.fn("Gateway")(
               editor,
               configPath: options.configFile.path,
               running: () => running.config,
+              routing: () => running.routing,
               ...(options.network === undefined ? {} : { network: options.network })
             })
       // Without a config file (the demo) the page shows simulated values only, and stays open on any address.

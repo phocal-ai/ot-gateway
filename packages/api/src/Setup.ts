@@ -17,6 +17,10 @@
  * says it is, as `ot-gateway discover modbus` does: read-only, rate-limited, under the same one-at-a-time rule and
  * a deadline, and bounded in addresses and unit ids.
  *
+ * The test write (`/api/test/write`) sends one value to one point that takes commands, through the gateway's
+ * command guard like a command from MQTT: within the point's limits, logged, and answered on its `$set/result`
+ * topic too.
+ *
  * Every one of these is a POST, so it passes the edit guard (same origin, `X-OT-Gateway: 1`, loopback or the token).
  */
 import { Schema } from "effect"
@@ -269,6 +273,29 @@ export const ScannedModbus = Schema.Struct({
 })
 export type ScannedModbus = typeof ScannedModbus.Type
 
+/** A device or point id, as the config has them. */
+const Id = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)))
+
+/** What became of a test write: the command guard's outcome, as `…/$set/result` carries it. */
+export const WriteTest = Schema.Struct({
+  /** `device/point`. */
+  target: Schema.String,
+  /** The `$set` topic a consumer sends the same command on. */
+  topic: Schema.String,
+  status: Schema.Literals(["written", "rejected", "failed"]),
+  /** What was written, in the point's unit. */
+  value: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Boolean, Schema.Null])),
+  /**
+   * The guard's reason (`not-writable`, `out-of-range`, …), the driver's (`timeout`, …), `busy` (too many commands
+   * wait), `restarting` (the gateway applies another config) or `no-result`.
+   */
+  reason: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+  /** Whether the device applied it: false when nothing reached it or it refused, `unknown` when it may have. */
+  written: Schema.Union([Schema.Boolean, Schema.Literal("unknown")])
+})
+export type WriteTest = typeof WriteTest.Type
+
 /** Discovery could not run, or the device did not answer: no UDP port, no answer within the deadline. */
 export class DiscoveryFailed extends Schema.TaggedError<DiscoveryFailed>()(
   "DiscoveryFailed",
@@ -409,6 +436,18 @@ export class SetupGroup extends HttpApiGroup.make("setup")
       }),
       success: ReadTest,
       error: [EditingDisabled, TestBusy, TestInvalid]
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("testWrite", "/api/test/write", {
+      payload: Schema.Struct({
+        device: Id,
+        point: Id,
+        /** A number in the point's unit, or true or false for an on/off point. */
+        value: Schema.Union([Schema.Finite, Schema.Boolean])
+      }),
+      success: WriteTest,
+      error: [EditingDisabled, TestBusy]
     })
   )
   .add(

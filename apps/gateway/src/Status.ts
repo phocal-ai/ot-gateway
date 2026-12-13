@@ -2,8 +2,9 @@
  * The local status page: `GET /api/status` (the `OtGatewayApi` contract from
  * `@ot-gateway/api`) and the built web app (`apps/web/out`), served by the
  * gateway itself on `status.bindAddress:status.port`. Commands reach devices
- * only through MQTT and the command guard; the one thing the page can change
- * is the config file (ConfigEditor.ts), and every write passes the edit guard.
+ * only through the command guard, from MQTT or the page's test write
+ * (PageWrite.ts); the page can change the config file (ConfigEditor.ts), and
+ * every request that is not a GET passes the edit guard.
  */
 import { messagesOf, type PageRequest, type TopicRow } from "./MessagesPage.ts"
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
@@ -680,6 +681,7 @@ export const serveStatus = (
                 .handle("discoverDevices", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
                 .handle("discoverObjects", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
                 .handle("discoverModbus", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
+                .handle("testWrite", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
             : handlers
                 .handle("pointsListFormat", () => Effect.succeed(pointsListFormat()))
                 .handle("testBroker", ({ payload }) => setup.testBroker(payload.text, payload.password))
@@ -691,6 +693,7 @@ export const serveStatus = (
                 .handle("discoverDevices", ({ payload }) => setup.discoverDevices(payload.address, payload.seconds))
                 .handle("discoverObjects", ({ payload }) => setup.discoverObjects(payload.instance, payload.address))
                 .handle("discoverModbus", ({ payload }) => setup.discoverModbus(payload.range, payload.unitIds))
+                .handle("testWrite", ({ payload }) => setup.testWrite(payload.device, payload.point, payload.value))
         )
       )
     )

@@ -267,8 +267,15 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     yield* Effect.logWarning("commands rejected").pipe(Effect.annotateLogs({ ...annotations, rejected: rejectedSince }))
   })
 
-  /** Check, write, answer, log and count one command. Never fails: a command's problems are its result. */
-  const handle = Effect.fn("Command")(function* (command: InboundCommand) {
+  /**
+   * Check, write, answer, log and count one command. Never fails: a command's problems are its result. `decided`
+   * is told the outcome as soon as there is one, before it is logged and published: a sender in this process (the
+   * status page's test write) does not wait for the broker to learn it.
+   */
+  const handle = Effect.fn("Command")(function* (
+    command: InboundCommand,
+    decided?: (outcome: CommandOutcome) => Effect.Effect<void>
+  ) {
     const publisher = yield* Publisher
     const levels = command.topic.startsWith(prefix) ? command.topic.slice(prefix.length).split("/") : []
     const [deviceId = "", pointId = "", suffix] = levels
@@ -284,6 +291,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       ? yield* decide(command, device, pointId)
       : rejected("unknown-point", "no such device or point")
     options.onOutcome?.(ids, outcome)
+    if (decided !== undefined) yield* decided(outcome)
     const annotations = { ...ids, payload: command.payload.slice(0, 200) }
     yield* Metric.update(
       Metric.withAttributes(commands, {

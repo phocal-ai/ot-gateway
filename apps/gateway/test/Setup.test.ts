@@ -319,7 +319,8 @@ describe("testing a device from the status page", () => {
           "/api/import/apply",
           "/api/discover/devices",
           "/api/discover/objects",
-          "/api/discover/modbus"
+          "/api/discover/modbus",
+          "/api/test/write"
         ]) {
           const reply = yield* whileTimePasses(() => request(port, "POST", path, body, headers))
           expect(reply.status).toBe(403)
