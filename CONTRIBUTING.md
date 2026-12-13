@@ -41,9 +41,11 @@ Branch protection on `dev` and `main` requires one check, **CI passed**, the las
 | `test-arm64` | always: the tests on a Raspberry Pi's CPU                                                                                            | no                               | always                                 |
 | `macos`      | the platform tests it touches (`tools/rules/platform-tests.json`, RULES.md R9.6), all with the `ci:macos` label (from the next push) | no                               | all of them                            |
 | `size`       | when it changes more than Markdown                                                                                                   | no                               | always                                 |
+| `page`       | when it changes `apps/web`, `packages/api` or `apps/gateway`: the status page in a browser                                           | no                               | always                                 |
 | `tla`        | when it changes `test/tla`, quick                                                                                                    | when it changed `test/tla`, deep | deep                                   |
 
 - `size`: the bundle's size and start time against the base, in the run's summary (`scripts/size.sh`). It fails only over the ceilings in `size-budget.json`; the Image workflow checks the image sizes the same way (RULES.md R10.4). A pull request that grows them says what the size buys.
+- `page`: the verify-ot-gateway baseline (`control.sh launch`, `doctor`, `page`): the test broker, the simulated devices and the gateway as three processes, and the status page driven with Playwright. It fails when the Status cards, the heat-pump dialog or the Points and Messages tables do not render, or the page logs an error; the screenshots, ARIA snapshots and logs are the run's `status-page-evidence` artifact.
 - A pull request into `dev` need not be up to date with `dev` to merge: parallel branches do not wait on each other's reruns, and the run on the merge catches the rare clash (Triage picks up a failure there). A push to `main` runs no CI: the pull request into `main` checked that merge, and the release workflows take over.
 - Pushes to a working branch run nothing until its pull request opens; a newer push cancels the run before it.
 

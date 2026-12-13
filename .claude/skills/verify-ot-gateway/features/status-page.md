@@ -21,7 +21,7 @@ A person opens the gateway's status page: the Status tab with a card each for th
 
 Preconditions: the baseline, at least a minute after launch; Playwright installed (see the skill's Gotchas).
 
-- **The whole flow:** `$S page` → `ok page status broker card: connected`, `ok page status devices card: 3/3`, `ok page status device cards`, `ok page device dialog: heat-pump dialog opened, Answering, 3 point(s)`, `ok page device dialog closes`, `ok page points table: 8 rows`, `ok page messages table: health topic listed, 8 $meta topic(s)`, `ok page no page errors`.
+- **The whole flow:** `$S page` → `ok page status broker card: connected`, `ok page status devices card: 3/3`, `ok page status device cards`, `ok page device dialog: heat-pump dialog opened, Answering, 3 point(s)`, `ok page device dialog closes`, `ok page points table: 8 rows`, `ok page messages table: health topic listed, 8 $meta topic(s)`, `ok page no page or console errors`. CI runs this flow as the `page` job on pull requests that change the page, the API or the gateway.
 - **During a broker outage:** `$S page <label> --expect broker-down` → the Broker card not connected and the Buffer card with values waiting.
 - **Evidence:** `evidence/<label>-1-status.png`, `-2-device-heat-pump.png`, `-3-points.png`, `-4-messages.png`, each with its `.aria.yml`, and `<label>-page.json`.
 

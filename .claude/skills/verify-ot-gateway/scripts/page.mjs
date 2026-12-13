@@ -95,6 +95,10 @@ const browser = await playwright.chromium.launch(
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
 const errors = []
 page.on("pageerror", (error) => errors.push(String(error)))
+// A console error is a failure too: a failed fetch, a React warning raised as an error, a missing asset.
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push(`console: ${message.text()}`)
+})
 const capture = async (name, scope = page.locator("body")) => {
   await page.screenshot({ path: `${prefix}-${name}.png`, fullPage: true })
   writeFileSync(`${prefix}-${name}.aria.yml`, (await scope.ariaSnapshot()) + "\n")
@@ -190,7 +194,7 @@ try {
   step("drive", false, String(error))
   await page.screenshot({ path: `${prefix}-failed.png`, fullPage: true }).catch(() => undefined)
 } finally {
-  step("no page errors", errors.length === 0, errors.length === 0 ? "none" : errors.join("; "))
+  step("no page or console errors", errors.length === 0, errors.length === 0 ? "none" : errors.join("; "))
   writeFileSync(`${prefix}-page.json`, JSON.stringify({ url, expect, results }, null, 2) + "\n")
   await browser.close()
 }
