@@ -402,6 +402,40 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
       return Result.isFailure(parsed) || parsed.success.devices.length > 0
     })
 
+  /**
+   * After a rollback put `previous` back into the file, or a save did not get to write it: `.bak` gets back what it held before the save that is
+   * rolled back, while it still holds `previous`, the text that save put there. So a save that did not start leaves
+   * the backup as it was, and undo still goes back one change. A `.bak` that cannot be put back is logged: the file,
+   * which says what runs, is right either way.
+   */
+  const restoreBackup = (previous: string, backupBefore: BackupBefore) =>
+    Effect.gen(function* () {
+      if (backupBefore === undefined) return
+      const backup = `${path}.bak`
+      const held = yield* fs.readFileString(backup).pipe(
+        Effect.map(Option.some),
+        Effect.catchTag("PlatformError", (error) =>
+          error.reason._tag === "NotFound"
+            ? Effect.succeed(Option.none<string>())
+            : Effect.as(
+                Effect.logWarning("could not read the config backup to put it back after a rolled back save").pipe(
+                  Effect.annotateLogs({ path: backup, error: error.message })
+                ),
+                Option.none<string>()
+              )
+        )
+      )
+      if (Option.isNone(held) || held.value !== previous) return
+      if (backupBefore === null) return yield* removeQuietly(backup)
+      yield* replaceFile(backup, backupBefore, yield* modeOf).pipe(
+        Effect.catchTag("ConfigWriteFailed", (error) =>
+          Effect.logWarning("could not put the config backup from before a rolled back save back").pipe(
+            Effect.annotateLogs({ path: backup, error: error.message })
+          )
+        )
+      )
+    })
+
   const saveLocked = Effect.fn("ConfigStore.save")(function* (
     text: string,
     etag: string,
@@ -433,8 +467,9 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
             )
           )
       : undefined
-    if (backedUp) yield* replaceFile(`${path}.bak`, current.text, mode)
-    if (options?.pending === true) {
+    const pending = options?.pending === true
+    // .pending first: a power cut after the .bak is written then finds what the .bak held, and the start puts it back.
+    if (pending) {
       yield* replaceFile(
         pendingPath,
         JSON.stringify({
@@ -445,9 +480,12 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
         mode
       )
     }
-    // A file that was not written leaves no .pending behind, or the next start would take it for a cut off save.
+    // A save that did not write the file leaves no .pending behind, or the next start would take it for a cut off
+    // save, and leaves the .bak as it was.
+    const forget = pending ? removeQuietly(pendingPath) : Effect.void
+    if (backedUp) yield* replaceFile(`${path}.bak`, current.text, mode).pipe(Effect.tapError(() => forget))
     yield* replaceFile(path, text, mode).pipe(
-      Effect.tapError(() => (options?.pending === true ? removeQuietly(pendingPath) : Effect.void))
+      Effect.tapError(() => Effect.andThen(restoreBackup(current.text, backupBefore), forget))
     )
     return {
       etag: etagOf(text),
@@ -489,28 +527,6 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
       Option.isSome(found) && found.value.etag !== etagOf(saved) ? Effect.void : removeQuietly(pendingPath)
     )
 
-  /**
-   * After a rollback put `previous` back into the file: `.bak` gets back what it held before the save that is
-   * rolled back, while it still holds `previous`, the text that save put there. So a save that did not start leaves
-   * the backup as it was, and undo still goes back one change. A `.bak` that cannot be put back is logged: the file,
-   * which says what runs, is right either way.
-   */
-  const restoreBackup = (previous: string, backupBefore: BackupBefore) =>
-    Effect.gen(function* () {
-      if (backupBefore === undefined) return
-      const backup = `${path}.bak`
-      const held = yield* fs.readFileString(backup).pipe(Effect.option)
-      if (Option.isNone(held) || held.value !== previous) return
-      if (backupBefore === null) return yield* removeQuietly(backup)
-      yield* replaceFile(backup, backupBefore, yield* modeOf).pipe(
-        Effect.catchTag("ConfigWriteFailed", (error) =>
-          Effect.logWarning("could not put the config backup from before a rolled back save back").pipe(
-            Effect.annotateLogs({ path: backup, error: error.message })
-          )
-        )
-      )
-    })
-
   const restore = Effect.fn("ConfigStore.restore")(function* (
     previous: string,
     saved: string,
@@ -540,10 +556,14 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
         let recovered = Option.none<Recovered>()
         if (Option.isSome(found) && found.value.etag === now.etag) {
           yield* replaceFile(path, found.value.previous, yield* modeOf)
-          yield* restoreBackup(found.value.previous, found.value.backup)
           recovered = Option.some({
             message: `The gateway ended while it applied a config saved from the status page, before it ran. ${path} holds the config from before that save again, and the gateway starts with it. Save the change again on the status page once the gateway runs.`
           })
+        }
+        // The file holds the previous text: put back here, or by a rollback cut off before it got to the .bak, or
+        // never replaced by a save cut off after its .bak. In each the .bak goes back to what it held before.
+        if (Option.isSome(found) && (Option.isSome(recovered) || now.text === found.value.previous)) {
+          yield* restoreBackup(found.value.previous, found.value.backup)
         }
         yield* removeQuietly(pendingPath)
         return recovered

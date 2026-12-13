@@ -6,12 +6,14 @@
 
  The status page saves a config under the editor's permit (one save at a time, from the ETag check to the end of the
  apply). The store takes the lock file `<file>.lock`, which every process that writes the file takes, compares the
- file with the ETag the page read and refuses a file that changed, writes the previous text to `.bak`, writes
- `<file>.pending` (the new text's ETag and the previous text), writes the new text (to `.tmp`, synced, renamed over
- the file) and lets the lock go. The gateway then applies it. When the new config starts, `.pending` goes. When it
- does not, the gateway starts the previous one again, and the editor takes the lock and writes the previous text
- back, but only while the file still holds the text this save wrote; then `.pending` goes. If the previous one does
- not start again either, the process ends while the editor restores: which comes first is a race.
+ file with the ETag the page read and refuses a file that changed, writes `<file>.pending` (the new text's ETag,
+ the previous text and what `.bak` holds), writes the previous text to `.bak`, writes the new text (to `.tmp`,
+ synced, renamed over the file) and lets the lock go. Each write is a step of its own. The gateway then applies it.
+ When the new config starts, `.pending` goes. When it does not, the gateway starts the previous one again, and the
+ editor takes the lock and writes the previous text back, but only while the file still holds the text this save
+ wrote, then puts `.bak` back to what it held before the save, while it still holds the previous text; then
+ `.pending` goes. If the previous one does not start again either, the process ends while the editor restores:
+ which comes first is a race.
 
  Other writers run in another process, with a store of their own: the CLI (`config set`, `config remove`, `config
  undo`, `points allow-commands`, `import`, `discover --save`). It reads the file, then saves through its store: the
@@ -20,7 +22,8 @@
 
  When the process starts, before it reads the config, it takes the lock and looks for `.pending`: when the file still
  holds the text whose ETag it names, a save was cut off between its write and its end, and the previous text goes
- back into the file. Then `.pending` goes.
+ back into the file. When the file holds the previous text, put back just now, by a rollback that was cut off, or
+ never replaced, and `.bak` holds it too, `.bak` goes back to what `.pending` says it held. Then `.pending` goes.
 
  A lock left by a process that ended is stale and is broken after a while (10 s; a save holds it for milliseconds).
 
@@ -33,8 +36,11 @@
  - NoSilentOverwrite: an edit its writer was told is saved is never replaced by a writer that had not read it. That
    is what the ETag promises: a write is based on the text it replaces, or it is refused.
  - PreviousInBak: right after a save, `.bak` holds the text that save replaced, so `config undo` brings it back.
- - RolledBackKeepsBak: a save that is rolled back (its config did not start, or the process ended while it applied)
-   leaves `.bak` as it was before it, so undo still goes back one change and a failed undo can be tried again.
+ - RolledBackKeepsBak: whenever nothing is in progress, `.bak` holds the config from before the last save that took.
+   A save that is rolled back (its config did not start, or the process ended while it applied) and a save or a
+   rollback that a power cut ended at any step leave `.bak` as it was before the save, so undo still goes back one
+   change and a failed undo can be tried again. A CLI run cut off between its `.bak` and its file is the exception
+   (below).
  - FileSaysWhatRuns: when no page save is in progress, the gateway runs what the file says, unless the file holds a
    CLI edit, which waits for a restart on purpose.
  - OneApplyAtATime: never two configs being applied at once.
@@ -63,8 +69,10 @@
    model's page save is that fiber and the timeout is not a step.
  - The gateway's apply queue and its one loop, a second guard for OneApplyAtATime: the model keeps only the
    editor's permit, so the planted bug "no-permit" shows what that permit holds.
- - A CLI run cut off by a power cut between its `.bak` and its file, while a page save's config is still being
-   applied: the start puts the file back but leaves the CLI's `.bak`, which is not its own to replace.
+ - A CLI run cut off by a power cut between its `.bak` and its file: a CLI save writes no `.pending`, so nothing
+   puts its `.bak` back, and `.bak` then holds the text the file holds. RolledBackKeepsBak leaves those histories
+   out (`cliCut`). While a page save's config is still being applied, the start puts the file back but leaves the
+   CLI's `.bak`, which is not its own to replace.
  - `.bak` is written as the file is (temporary file and rename); only the file's write is planted torn.
 
  Bug plants one defect; each must break its rule (check.sh):
@@ -93,7 +101,7 @@ None == "none"
 CliText == "cli"
 Texts == Pages \cup {"init", CliText}
 \* Who can hold the lock file: a page save (its store), the CLI, or a process that ended.
-Holders == Pages \cup {"cli", "stale"}
+Holders == Pages \cup {"cli", "start", "stale"}
 
 VARIABLES
     file,        \* the config file: a text, or "torn"
@@ -105,7 +113,9 @@ VARIABLES
     bakMissed,   \* a save replaced a text in the file that .bak did not hold (history)
     was,         \* what .bak held before each page save wrote it: a text, or None
     pendingWas,  \* the same, as .pending carries it for the start
-    bakLost,     \* a rollback found its save's backup in .bak and left it there (history)
+    bakWant,     \* what .bak should hold: the text the last save that took replaced (history)
+    wantBefore,  \* the same before the last page save's file write, for when that save is rolled back (history)
+    cliCut,      \* a power cut ended a CLI run between its .bak and its file (history)
     pc,          \* each page save's step
     base,        \* the text each page read, whose ETag it sends
     cur,         \* the text the store read for each page save, which goes to .bak and is restored
@@ -120,18 +130,21 @@ VARIABLES
     lost,        \* texts replaced in the file by a writer that had not read them (history)
     crashes
 
-vars == <<file, bak, pending, pendingPrev, running, bad, bakMissed, was, pendingWas, bakLost, pc, base, cur, prev, saving, writing, applying,
+ghost == <<bakWant, wantBefore, cliCut>>
+
+vars == <<file, bak, pending, pendingPrev, running, bad, bakMissed, was, pendingWas, bakWant, wantBefore, cliCut,
+          pc, base, cur, prev, saving, writing, applying,
           cliPc, cliBase, cliCur, acked, lost, crashes>>
 
-PageSteps == {"idle", "loaded", "save", "bak", "torn", "file", "apply", "applying", "clearing", "restore", "dying",
+PageSteps == {"idle", "loaded", "save", "pending", "bak", "restoreBak", "dyingRestoreBak", "torn", "file", "apply", "applying", "clearing", "restore", "dying",
               "dyingRestored", "done"}
 \* Steps of a save that is under way: the process ending ends it.
-InFlight == {"save", "bak", "torn", "file", "apply", "applying", "clearing", "restore", "dying", "dyingRestored"}
+InFlight == {"save", "pending", "bak", "restoreBak", "dyingRestoreBak", "torn", "file", "apply", "applying", "clearing", "restore", "dying", "dyingRestored"}
 
 Init ==
     /\ file = "init" /\ bak = None /\ pending = None /\ pendingPrev = None /\ running = "init"
     /\ bad \in SUBSET Pages
-    /\ bakMissed = FALSE /\ bakLost = FALSE
+    /\ bakMissed = FALSE /\ bakWant = None /\ wantBefore = None /\ cliCut = FALSE
     /\ was = [p \in Pages |-> None] /\ pendingWas = None
     /\ pc = [p \in Pages |-> "idle"]
     /\ base = [p \in Pages |-> None] /\ cur = [p \in Pages |-> None] /\ prev = [p \in Pages |-> None]
@@ -144,14 +157,14 @@ Overwrite(text, known) ==
     /\ file' = text
     /\ lost' = IF file # known /\ file \in Texts THEN lost \cup {file} ELSE lost
 
-Up == running \notin {"down", "starting"}
+Up == running \notin {"down", "starting", "recovering"}
 
 ---------------------------------------------------------------------------------------------------------------------
 (* The status page: ConfigEditor.ts's saveAndApply, through ConfigStore.ts's save and restore. *)
 
 \* The page reads the file and its ETag (GET /api/config/file).
 Load(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ pc[p] = "idle" /\ Up /\ file \in Texts
     /\ pc' = [pc EXCEPT ![p] = "loaded"]
     /\ base' = [base EXCEPT ![p] = file]
@@ -160,7 +173,7 @@ Load(p) ==
 
 \* The save request takes the editor's permit (saveAndApply), then the store takes the lock file (save).
 Save(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ pc[p] = "loaded" /\ Up
     /\ Bug = "no-permit" \/ saving = None
     /\ writing = None
@@ -170,27 +183,33 @@ Save(p) ==
             /\ UNCHANGED <<writing, cur, saving>>
        ELSE /\ writing' = p
             /\ cur' = [cur EXCEPT ![p] = file]
-            /\ pc' = [pc EXCEPT ![p] = IF Bug = "bak-after-file" THEN "file" ELSE "bak"]
+            /\ pc' = [pc EXCEPT ![p] = "pending"]
             /\ saving' = IF Bug = "no-permit" THEN saving ELSE p
     /\ UNCHANGED <<file, bak, pending, pendingPrev, running, bad, bakMissed, base, prev, applying, cliPc, cliBase,
                    cliCur, acked, lost, crashes>>
 
-(* The `.bak` there is read first (what a rollback puts back), then replaceFile(`${path}.bak`, current.text), then
-   `.pending` with the new text's ETag, the previous text and that earlier `.bak`. *)
+(* The `.bak` there is read (what a rollback puts back) and `.pending` is written first: the new text's ETag, the
+   previous text and that earlier `.bak`. From here on a start knows a save was under way. *)
+WritePending(p) ==
+    /\ pc[p] = "pending"
+    /\ was' = [was EXCEPT ![p] = bak]
+    /\ pending' = p /\ pendingPrev' = cur[p] /\ pendingWas' = bak
+    /\ pc' = [pc EXCEPT ![p] = IF Bug = "bak-after-file" THEN "file" ELSE "bak"]
+    /\ UNCHANGED <<file, bak, running, bad, bakMissed, ghost, base, cur, prev, saving, writing, applying, cliPc,
+                   cliBase, cliCur, acked, lost, crashes>>
+
+\* replaceFile(`${path}.bak`, current.text): a step of its own, a power cut may fall before or after it.
 WriteBak(p) ==
     /\ pc[p] = "bak"
-    /\ was' = [was EXCEPT ![p] = bak]
     /\ bak' = cur[p]
-    /\ pending' = p /\ pendingPrev' = cur[p] /\ pendingWas' = bak
-    /\ UNCHANGED bakLost
     /\ pc' = [pc EXCEPT ![p] = IF Bug = "bak-after-file" THEN "apply" ELSE IF Bug = "no-temp" THEN "torn" ELSE "file"]
     /\ writing' = IF Bug = "bak-after-file" THEN None ELSE writing
-    /\ UNCHANGED <<file, running, bad, bakMissed, base, cur, prev, saving, applying, cliPc, cliBase, cliCur, acked,
-                   lost, crashes>>
+    /\ UNCHANGED <<file, pending, pendingPrev, running, bad, bakMissed, was, pendingWas, ghost, base, cur, prev,
+                   saving, applying, cliPc, cliBase, cliCur, acked, lost, crashes>>
 
 \* Planted "no-temp": written in place, the file holds part of each text until the write ends.
 WriteTorn(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ pc[p] = "torn"
     /\ Overwrite("torn", base[p])
     /\ bakMissed' = (bakMissed \/ bak # file)
@@ -200,7 +219,9 @@ WriteTorn(p) ==
 
 \* replaceFile(path, text): the temporary file renamed over the file, in one step; then the lock goes.
 WriteFile(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, cliCut>>
+    \* The save takes here: what .bak should hold is the text this write replaces; a rollback takes that back.
+    /\ wantBefore' = bakWant /\ bakWant' = cur[p]
     /\ pc[p] = "file"
     /\ IF Bug = "no-temp"
        THEN file' = p /\ lost' = lost /\ bakMissed' = bakMissed
@@ -212,7 +233,7 @@ WriteFile(p) ==
 
 \* Gateway.ts's apply takes the saved config: the old one stops.
 StartApply(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ pc[p] = "apply"
     /\ applying' = applying \cup {p}
     /\ prev' = [prev EXCEPT ![p] = running]
@@ -228,7 +249,7 @@ ClearPending(p) ==
 
 \* The new config starts.
 Applied(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ pc[p] = "applying" /\ p \notin bad
     /\ running' = p
     /\ applying' = applying \ {p}
@@ -238,7 +259,7 @@ Applied(p) ==
 
 \* Then `.pending` goes, and only then is the page told it is saved and applied.
 Cleared(p) ==
-    /\ UNCHANGED <<was, bakLost>>
+    /\ UNCHANGED <<was, ghost>>
     /\ pc[p] = "clearing"
     /\ ClearPending(p)
     /\ pc' = [pc EXCEPT ![p] = "done"]
@@ -249,7 +270,7 @@ Cleared(p) ==
 
 \* It does not start: the previous config starts again, then the editor restores the file.
 ApplyFailed(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ pc[p] = "applying" /\ p \in bad
     /\ running' = IF Bug = "no-rollback" THEN None ELSE prev[p]
     /\ applying' = applying \ {p}
@@ -257,16 +278,21 @@ ApplyFailed(p) ==
     /\ UNCHANGED <<file, bak, pending, pendingPrev, bad, bakMissed, base, cur, prev, saving, writing, cliPc, cliBase,
                    cliCur, acked, lost, crashes>>
 
-(* store.restore(saved, text), under the lock: the previous text written back while the file still holds the text
-   this save wrote; a file that changed since (a CLI edit) is left as it is. With it, `.bak` gets back what it held
-   before this save, while it still holds what this save put there: the folder is as it was before the save, and
-   undo still goes back one change. *)
+(* store.restore(saved, text), under the lock, in two steps a power cut may fall between. First the previous text
+   is written back while the file still holds the text this save wrote; a file that changed since (a CLI edit) is
+   left as it is. `Restoring(p)` says which. *)
+Restoring(p) == Bug # "no-restore" /\ (file = p \/ Bug = "blind-restore")
+
 RestoreFile(p) ==
-    IF Bug # "no-restore" /\ (file = p \/ Bug = "blind-restore")
-    THEN /\ Overwrite(cur[p], p)
-         /\ bak' = IF bak = cur[p] /\ Bug # "bak-not-restored" THEN was[p] ELSE bak
-         /\ bakLost' = (bakLost \/ (file = p /\ bak = cur[p] /\ bak' # was[p]))
-    ELSE UNCHANGED <<file, lost, bak, bakLost>>
+    /\ Overwrite(cur[p], p)
+    \* The save is taken back: so is what .bak should hold.
+    /\ bakWant' = IF file = p THEN wantBefore ELSE bakWant
+    /\ UNCHANGED <<wantBefore, cliCut>>
+
+(* Then `.bak` gets back what it held before this save, while it still holds what this save put there: the folder is
+   as it was before the save, and undo still goes back one change. *)
+RestoreBak(p) ==
+    bak' = IF bak = cur[p] /\ Bug # "bak-not-restored" THEN was[p] ELSE bak
 
 (* The process ends (a power cut, or Deferred.die when the previous config did not start again): saves under way
    are gone with it, and a page that only loaded keeps its ETag. *)
@@ -277,7 +303,7 @@ Reboot ==
 
 \* The previous config does not start again either: Deferred.die ends the process, while the editor restores.
 PreviousFails(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ PreviousCanFail
     /\ pc[p] = "applying" /\ p \in bad
     /\ running' = None
@@ -287,59 +313,97 @@ PreviousFails(p) ==
                    cliCur, acked, lost, crashes>>
 
 DyingRestore(p) ==
-    /\ UNCHANGED was
     /\ pc[p] = "dying"
     /\ writing = None
-    /\ RestoreFile(p)
-    /\ ClearPending(p)
-    /\ pc' = [pc EXCEPT ![p] = "dyingRestored"]
-    /\ UNCHANGED <<running, bad, bakMissed, base, cur, prev, saving, writing, applying, cliPc, cliBase, cliCur,
+    /\ IF Restoring(p)
+       THEN /\ RestoreFile(p)
+            /\ writing' = p
+            /\ pc' = [pc EXCEPT ![p] = "dyingRestoreBak"]
+            /\ UNCHANGED <<pending, pendingPrev, pendingWas>>
+       ELSE /\ ClearPending(p)
+            /\ pc' = [pc EXCEPT ![p] = "dyingRestored"]
+            /\ UNCHANGED <<file, lost, ghost, writing>>
+    /\ UNCHANGED <<bak, was, running, bad, bakMissed, base, cur, prev, saving, applying, cliPc, cliBase, cliCur,
                    acked, crashes>>
+
+DyingRestoreBak(p) ==
+    /\ pc[p] = "dyingRestoreBak"
+    /\ RestoreBak(p)
+    /\ ClearPending(p)
+    /\ writing' = None
+    /\ pc' = [pc EXCEPT ![p] = "dyingRestored"]
+    /\ UNCHANGED <<file, lost, was, ghost, running, bad, bakMissed, base, cur, prev, saving, applying, cliPc,
+                   cliBase, cliCur, acked, crashes>>
 
 \* The process ends: a lock its store held is stale.
 ProcessEnds(p) ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
-    /\ pc[p] \in {"dying", "dyingRestored"}
+    /\ UNCHANGED <<was, pendingWas, ghost>>
+    /\ pc[p] \in {"dying", "dyingRestoreBak", "dyingRestored"}
     /\ Reboot
     /\ writing' = IF writing \in Pages THEN "stale" ELSE writing
     /\ UNCHANGED <<file, bak, pending, pendingPrev, bad, bakMissed, base, cur, prev, cliPc, cliBase, cliCur, acked,
                    lost, crashes>>
 
 Restore(p) ==
-    /\ UNCHANGED was
     /\ pc[p] = "restore"
     /\ writing = None
-    /\ RestoreFile(p)
+    /\ IF Restoring(p)
+       THEN /\ RestoreFile(p)
+            /\ writing' = p
+            /\ pc' = [pc EXCEPT ![p] = "restoreBak"]
+            /\ UNCHANGED <<pending, pendingPrev, pendingWas, saving>>
+       ELSE /\ ClearPending(p)
+            /\ pc' = [pc EXCEPT ![p] = "done"]
+            /\ saving' = IF saving = p THEN None ELSE saving
+            /\ UNCHANGED <<file, lost, ghost, writing>>
+    /\ UNCHANGED <<bak, was, running, bad, bakMissed, base, cur, prev, applying, cliPc, cliBase, cliCur, acked,
+                   crashes>>
+
+RestoreBakStep(p) ==
+    /\ pc[p] = "restoreBak"
+    /\ RestoreBak(p)
     /\ ClearPending(p)
+    /\ writing' = None
     /\ pc' = [pc EXCEPT ![p] = "done"]
     /\ saving' = IF saving = p THEN None ELSE saving
-    /\ UNCHANGED <<running, bad, bakMissed, base, cur, prev, writing, applying, cliPc, cliBase, cliCur, acked,
-                   crashes>>
+    /\ UNCHANGED <<file, lost, was, ghost, running, bad, bakMissed, base, cur, prev, applying, cliPc, cliBase,
+                   cliCur, acked, crashes>>
 
 ---------------------------------------------------------------------------------------------------------------------
 (* The start: Cli.ts's run, through ConfigStore.ts's recoverPending, before the config is read. *)
 
-(* Under the lock: a file that still holds the text `.pending` names gets the previous text back, and `.bak` what it
-   held before that save. *)
-Start ==
+(* Under the lock, in two steps a power cut may fall between. First a file that still holds the text `.pending`
+   names gets the previous text back. *)
+StartFile ==
     /\ running = "starting"
     /\ writing = None
     /\ IF pending # None /\ file = pending /\ Bug # "no-pending"
-       THEN /\ Overwrite(pendingPrev, pending)
-            /\ bak' = IF bak = pendingPrev /\ Bug # "bak-not-restored" THEN pendingWas ELSE bak
-            /\ bakLost' = (bakLost \/ (bak = pendingPrev /\ bak' # pendingWas))
-       ELSE UNCHANGED <<file, lost, bak, bakLost>>
-    /\ pendingWas' = IF Bug = "no-pending" THEN pendingWas ELSE None
-    /\ UNCHANGED was
+       THEN Overwrite(pendingPrev, pending) /\ bakWant' = wantBefore
+       ELSE UNCHANGED <<file, lost, bakWant>>
+    /\ running' = "recovering"
+    /\ writing' = "start"
+    /\ UNCHANGED <<bak, pending, pendingPrev, bad, bakMissed, was, pendingWas, wantBefore, cliCut, pc, base, cur, prev,
+                   saving, applying, cliPc, cliBase, cliCur, acked, crashes>>
+
+(* Then, when the file holds the text from before that save (put back just now, by a rollback that was cut off, or
+   never replaced because the save was cut off before its file write) and `.bak` still holds it too, `.bak` gets back
+   what it held before that save. `.pending` goes, and the gateway starts with the file. *)
+StartBak ==
+    /\ running = "recovering"
+    /\ bak' = IF Bug \notin {"no-pending", "bak-not-restored"} /\ pending # None /\ file = pendingPrev
+                 /\ bak = pendingPrev
+              THEN pendingWas ELSE bak
     /\ pending' = IF Bug = "no-pending" THEN pending ELSE None
     /\ pendingPrev' = IF Bug = "no-pending" THEN pendingPrev ELSE None
-    /\ running' = IF file' \in bad \/ file' = "torn" THEN "down" ELSE file'
-    /\ UNCHANGED <<bad, bakMissed, pc, base, cur, prev, saving, writing, applying, cliPc, cliBase, cliCur, acked,
-                   crashes>>
+    /\ pendingWas' = IF Bug = "no-pending" THEN pendingWas ELSE None
+    /\ running' = IF file \in bad \/ file = "torn" THEN "down" ELSE file
+    /\ writing' = None
+    /\ UNCHANGED <<file, lost, bad, bakMissed, was, ghost, pc, base, cur, prev, saving, applying, cliPc, cliBase,
+                   cliCur, acked, crashes>>
 
 \* A gateway that is down is started again by its supervisor, and runs once the file holds a config that starts.
 Supervise ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ running = "down" /\ file \in Texts /\ file \notin bad
     /\ running' = file
     /\ UNCHANGED <<file, bak, pending, pendingPrev, bad, bakMissed, pc, base, cur, prev, saving, writing, applying,
@@ -349,7 +413,7 @@ Supervise ==
 (* The CLI: ConfigFileEdit.ts's editConfigFile (and import, discover --save, config undo), in a process of its own. *)
 
 CliRead ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ Cli /\ cliPc = "idle" /\ file \in Texts
     /\ cliBase' = file
     /\ cliPc' = "read"
@@ -358,7 +422,7 @@ CliRead ==
 
 \* Its store's save: the lock file, then the ETag check.
 CliSave ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ cliPc = "read"
     /\ Bug = "no-lock" \/ writing = None
     /\ IF file # cliBase
@@ -368,7 +432,7 @@ CliSave ==
                    cliBase, acked, lost, crashes>>
 
 CliWriteBak ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ cliPc = "bak"
     /\ bak' = cliCur
     /\ cliPc' = "file"
@@ -377,7 +441,8 @@ CliWriteBak ==
 
 \* The file written, the lock let go, and the CLI says so.
 CliWriteFile ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, wantBefore, cliCut>>
+    /\ bakWant' = file
     /\ cliPc = "file"
     /\ Overwrite(CliText, cliBase)
     /\ bakMissed' = (bakMissed \/ bak # file)
@@ -392,7 +457,9 @@ CliWriteFile ==
 
 \* A power cut at any step: the gateway starts again, a CLI run is gone, and a lock either held is stale.
 PowerCut ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, bakWant, wantBefore>>
+    \* A CLI run cut off between its .bak and its file leaves .bak holding the file's text: nothing records it.
+    /\ cliCut' = (cliCut \/ cliPc = "file")
     /\ crashes < MaxCrashes
     /\ crashes' = crashes + 1
     /\ Reboot
@@ -402,7 +469,7 @@ PowerCut ==
 
 \* A lock left by a process that ended is old enough to break.
 BreakStale ==
-    /\ UNCHANGED <<was, pendingWas, bakLost>>
+    /\ UNCHANGED <<was, pendingWas, ghost>>
     /\ writing = "stale"
     /\ writing' = None
     /\ UNCHANGED <<file, bak, pending, pendingPrev, running, bad, bakMissed, pc, base, cur, prev, saving, applying,
@@ -413,14 +480,14 @@ BreakStale ==
 Done ==
     /\ \A p \in Pages : pc[p] = "done" \/ (pc[p] \in {"idle", "loaded"} /\ running = "down")
     /\ ~Cli \/ cliPc = "done"
-    /\ running # "starting"
+    /\ running \notin {"starting", "recovering"}
     /\ UNCHANGED vars
 
 Next ==
-    \/ CliRead \/ CliSave \/ CliWriteBak \/ CliWriteFile \/ PowerCut \/ BreakStale \/ Start \/ Supervise \/ Done
-    \/ \E p \in Pages : Load(p) \/ Save(p) \/ WriteBak(p) \/ WriteTorn(p) \/ WriteFile(p) \/ StartApply(p)
-                       \/ Applied(p) \/ Cleared(p) \/ ApplyFailed(p) \/ PreviousFails(p) \/ DyingRestore(p) \/ ProcessEnds(p)
-                       \/ Restore(p)
+    \/ CliRead \/ CliSave \/ CliWriteBak \/ CliWriteFile \/ PowerCut \/ BreakStale \/ StartFile \/ StartBak \/ Supervise \/ Done
+    \/ \E p \in Pages : Load(p) \/ Save(p) \/ WritePending(p) \/ WriteBak(p) \/ WriteTorn(p) \/ WriteFile(p) \/ StartApply(p)
+                       \/ Applied(p) \/ Cleared(p) \/ ApplyFailed(p) \/ PreviousFails(p) \/ DyingRestore(p) \/ DyingRestoreBak(p)
+                       \/ ProcessEnds(p) \/ Restore(p) \/ RestoreBakStep(p)
 
 Spec == Init /\ [][Next]_vars
 
@@ -431,7 +498,8 @@ TypeOK ==
     /\ bak \in Texts \cup {"torn", None}
     /\ pending \in Pages \cup {None} /\ pendingPrev \in Texts \cup {None}
     /\ was \in [Pages -> Texts \cup {"torn", None}] /\ pendingWas \in Texts \cup {"torn", None}
-    /\ running \in Texts \cup {"down", "starting", None}
+    /\ running \in Texts \cup {"down", "starting", "recovering", None}
+    /\ bakWant \in Texts \cup {"torn", None} /\ wantBefore \in Texts \cup {"torn", None} /\ cliCut \in BOOLEAN
     /\ bad \subseteq Pages
     /\ pc \in [Pages -> PageSteps]
     /\ saving \in Pages \cup {None} /\ writing \in Holders \cup {None}
@@ -447,11 +515,15 @@ NoSilentOverwrite == acked \cap lost = {}
 \* Checked when the file is written: .bak holds the text the write replaces.
 PreviousInBak == ~bakMissed
 
-\* Checked when a rollback puts the previous text back: .bak gets back what it held before that save.
-RolledBackKeepsBak == ~bakLost
+(* When nothing is under way (no page save, no start, no lock held), .bak holds the text the last save that took
+   replaced: a save that was rolled back, by the editor or by the start after a power cut at any of its steps, left
+   .bak as it was before it. Not after a CLI run that a power cut ended between its .bak and its file. *)
+Quiet == (\A p \in Pages : pc[p] \notin InFlight) /\ running \notin {"starting", "recovering"} /\ writing = None
+RolledBackKeepsBak == Quiet /\ ~cliCut => bak = bakWant
 
 FileSaysWhatRuns ==
-    (\A p \in Pages : pc[p] \notin InFlight) /\ file # CliText /\ running # "starting" => running \in {file, "down"}
+    (\A p \in Pages : pc[p] \notin InFlight) /\ file # CliText /\ running \notin {"starting", "recovering"}
+        => running \in {file, "down"}
 
 OneApplyAtATime == Cardinality(applying) <= 1
 
