@@ -36,6 +36,7 @@
   "enabledPlugins": {
     "vercel@claude-plugins-official": false,
     "convex@claude-plugins-official": false,
-    "standard@phocal-engineering": true
+    "standard@phocal-engineering": true,
+    "verify@phocal-engineering": true
   }
 }
