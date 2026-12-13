@@ -234,7 +234,7 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Client.ts",
-          "sourcesHash": "65b0bfc0ae7b0684bb099134c6e3dd87b6dd9723e1da3f80d03a0157edfe5e56"
+          "sourcesHash": "24a680d9d8f71b862c41319cc6f7b56269bbf9e2304603c8f18484a31367b4ad"
         }
       ],
       "invariants": [
@@ -245,7 +245,7 @@
         },
         {
           "name": "NoWrongAnswer",
-          "rule": "An answer completes only a request to the device that sent it, each device with invoke IDs of its own, and about the question it answers (service, object and property), however late it comes and however often.",
+          "rule": "An answer completes only a request to the device that sent it, each device with invoke IDs of its own, and about the question it answers (service, object and property; an error, reject or abort names no object and fails the request), however late it comes and however often.",
           "checkedInCode": ["packages/bacnet/test/Client.test.ts"]
         },
         {

@@ -399,11 +399,26 @@ describe("BACnet/IP client", () => {
       const peer = yield* startPeer((request) => ({ apdu: presentValueAck(request, 1) }))
       const client = yield* startClient(peer.target.address, { ...short, retries: 0 })
       const error = yield* client.readProperty(peer.target, { object: fan, property: presentValue }).pipe(Effect.flip)
-      // Its own never came: it fails with why the answers that came did not count, not as silence.
+      // Its own never came: a timeout, which says what came instead.
+      expect(error).toMatchObject({ _tag: "BacnetTimeout" })
+      expect(error.message).toContain(
+        "about another question (answer is for another object or property than was asked)"
+      )
+    })
+  )
+
+  it.live("refuses at once an answer about the object and property asked with another array index", () =>
+    Effect.gen(function* () {
+      const peer = yield* startPeer((request) => ({ apdu: presentValueAck(request, 1) }))
+      const client = yield* startClient(peer.target.address, short)
+      const error = yield* client
+        .readProperty(peer.target, { object: supplyTemp, property: presentValue, arrayIndex: 1 })
+        .pipe(Effect.flip)
       expect(error).toMatchObject({
         _tag: "BacnetCodecError",
         message: "answer is for another object or property than was asked"
       })
+      expect(peer.invokeIds).toHaveLength(1)
     })
   )
 
@@ -761,6 +776,21 @@ describe("invoke IDs under the test clock", () => {
       expect(yield* Fiber.join(last)).toEqual([{ type: "real", value: 1 }])
       expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 1 }])
       expect(invokeIds.at(-1)).toBe(invokeIds[255])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("goes round a device's invoke IDs, also after it forgot the device", () =>
+    Effect.gen(function* () {
+      const { invokeIds, readPeer } = yield* setUp(() => 0, 0)
+      yield* readPeer
+      yield* readPeer
+      // Answered on their only attempt, so neither ID rests; the next one is taken all the same.
+      expect(invokeIds).toEqual([0, 1])
+      // A whole rest without requests: the device is forgotten, and starts again where the IDs had got to, not at 0.
+      yield* TestClock.adjust("21 seconds")
+      yield* readPeer
+      yield* readPeer
+      expect(invokeIds).toEqual([0, 1, 2, 3])
     }).pipe(Effect.scoped)
   )
 

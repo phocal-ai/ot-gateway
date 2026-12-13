@@ -36,8 +36,8 @@
  has a next step. EndsByDeadline is the liveness that matters, as a safety rule over elapsed ticks.
 
  Not modelled: the COV semaphore (one more pool of permits, taken in the same withPermits), segmented answers
- (aborted, then interpreted as a failure), a Reject or Abort (they name no service, so they count for any question
- on their ID and fail the request: no wrong value is taken), and a body that does not decode (it counts, and fails
+ (aborted, then interpreted as a failure), an Error, Reject or Abort (an Error names only its service, the others
+ nothing, so they count for any question on their ID and fail the request: no wrong value is taken), and a body that does not decode (it counts, and fails
  the request as invalid). The question stands for the service, object and property the code compares.
 
  Bug plants one defect; each must break its rule (check.sh):
