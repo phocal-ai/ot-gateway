@@ -6,6 +6,7 @@ describe("panelFromLink", () => {
     expect(panelFromLink("?add=bacnet-ip")).toEqual({ _tag: "device", id: undefined, protocol: "bacnet-ip" })
     expect(panelFromLink("?edit=meter")).toEqual({ _tag: "device", id: "meter", protocol: "modbus-tcp" })
     expect(panelFromLink("?find=1")).toEqual({ _tag: "discover" })
+    expect(panelFromLink("?find=modbus")).toEqual({ _tag: "scan" })
     expect(panelFromLink("?upload=1")).toEqual({ _tag: "upload" })
   })
 
@@ -22,6 +23,7 @@ describe("panelTitle", () => {
     expect(panelTitle({ _tag: "device", id: undefined, protocol: "bacnet-ip" })).toBe("Add BACnet device")
     expect(panelTitle({ _tag: "device", id: "meter", protocol: "modbus-tcp" })).toBe("Edit meter")
     expect(panelTitle({ _tag: "discover" })).toBe("Find BACnet devices")
+    expect(panelTitle({ _tag: "scan" })).toBe("Find Modbus devices")
     expect(panelTitle({ _tag: "upload" })).toBe("Upload a points list")
   })
 })

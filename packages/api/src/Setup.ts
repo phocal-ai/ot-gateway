@@ -13,6 +13,10 @@
  * reads a device's object list, names, units and present values, as `ot-gateway discover` does, from a UDP socket of
  * its own, under the same one-at-a-time rule and a deadline, and bounded in devices and objects.
  *
+ * The Modbus scan (`/api/discover/modbus`) asks the addresses of a range for one register and for what each device
+ * says it is, as `ot-gateway discover modbus` does: read-only, rate-limited, under the same one-at-a-time rule and
+ * a deadline, and bounded in addresses and unit ids.
+ *
  * Every one of these is a POST, so it passes the edit guard (same origin, `X-OT-Gateway: 1`, loopback or the token).
  */
 import { Schema } from "effect"
@@ -215,6 +219,56 @@ export const DiscoveredObjects = Schema.Struct({
 })
 export type DiscoveredObjects = typeof DiscoveredObjects.Type
 
+/** The most addresses a Modbus scan from the page asks: a /24. `ot-gateway discover modbus` takes more. */
+export const MAX_SCAN_ADDRESSES = 256
+/** The most unit ids a Modbus scan from the page asks on one address: a silent one costs a second. */
+export const MAX_SCAN_UNIT_IDS = 16
+/** The most address and unit id pairs one scan asks: 16 unit ids go with at most 32 addresses. */
+export const MAX_SCAN_REQUESTS = 512
+
+/** A Modbus unit that answered a scan, with the device a save would add for it. */
+export const FoundModbusUnit = Schema.Struct({
+  host: Schema.String,
+  port: Schema.Number,
+  unitId: Schema.Number,
+  /** Its model when the library knows it, otherwise where it is; printable characters only. */
+  name: Schema.String,
+  /** What it says it is (vendor, product, revision), when it says; printable characters only. */
+  identity: Schema.optionalKey(Schema.String),
+  /** The id of the library profile it was recognized as. */
+  profile: Schema.optionalKey(Schema.String),
+  /** Register 0 as it read, and in which table: a sign of life, not a named value. */
+  table: Schema.optionalKey(Schema.Literals(["holding", "input"])),
+  value: Schema.optionalKey(Schema.Number),
+  /**
+   * The device to add, as the config's `devices` entry, with an id the running config does not have: its profile's
+   * points, or one placeholder point to replace. Nothing in it is writable. Left out for a unit that refused every
+   * read and has no profile.
+   */
+  device: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  points: Schema.optionalKey(Schema.Number),
+  /** Its points are known (it has a profile); otherwise the draft holds a placeholder. */
+  known: Schema.Boolean,
+  /** The id of the device in the running config that reads this unit already. */
+  configured: Schema.optionalKey(Schema.String)
+})
+export type FoundModbusUnit = typeof FoundModbusUnit.Type
+
+/** What a Modbus scan found. */
+export const ScannedModbus = Schema.Struct({
+  /** The range asked, as given or as worked out from this machine's network. */
+  asked: Schema.String,
+  /** How many addresses were asked. */
+  addresses: Schema.Number,
+  units: Schema.Array(FoundModbusUnit),
+  /** What to know about single addresses: a Modbus gateway, a device that hung up, something that is not Modbus. */
+  notes: Schema.Array(Schema.String),
+  /** Why none answered and what to check, when none did. */
+  nothing: Schema.optionalKey(Schema.String),
+  durationMs: Schema.Number
+})
+export type ScannedModbus = typeof ScannedModbus.Type
+
 /** Discovery could not run, or the device did not answer: no UDP port, no answer within the deadline. */
 export class DiscoveryFailed extends Schema.TaggedError<DiscoveryFailed>()(
   "DiscoveryFailed",
@@ -378,6 +432,18 @@ export class SetupGroup extends HttpApiGroup.make("setup")
         address: Schema.String.pipe(Schema.check(Schema.isMaxLength(64)))
       }),
       success: DiscoveredObjects,
+      error: [EditingDisabled, TestBusy, TestInvalid, DiscoveryFailed]
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("discoverModbus", "/api/discover/modbus", {
+      payload: Schema.Struct({
+        /** An address, a network, first and last, or several with commas; this machine's network when left out. */
+        range: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(255)))),
+        /** `1`, `1,2,5` or `1-16`; 1, then 255 and 0, when left out. */
+        unitIds: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(64))))
+      }),
+      success: ScannedModbus,
       error: [EditingDisabled, TestBusy, TestInvalid, DiscoveryFailed]
     })
   )
