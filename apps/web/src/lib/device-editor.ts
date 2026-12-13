@@ -680,6 +680,19 @@ export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<s
     }))
 })
 
+/**
+ * A unit a Modbus scan found as the form's new device: the draft the gateway made for it (its profile's points, or
+ * one placeholder point when its model is not `known`), with the id it suggests. Undefined for a draft the form
+ * does not read.
+ */
+export const scannedDevice = (device: unknown, known: boolean): DeviceDraft | undefined => {
+  const draft = deviceDraft(device)
+  if (draft === undefined || draft.protocol !== "modbus-tcp") return undefined
+  // A placeholder's id follows the name it is given, as a new point's does: it is there to be replaced.
+  const points = known ? draft.points : draft.points.map((point) => ({ ...point, autoId: true }))
+  return { ...draft, points, original: undefined }
+}
+
 /** Points the form draws at first, and adds with each "Show more": a form of fields per point is some 100 elements. */
 export const POINT_PAGE = 25
 

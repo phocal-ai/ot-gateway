@@ -230,6 +230,9 @@ export const FirstRun = ({ status, onClose }: { readonly status: GatewayStatus; 
                 <Link className={action} href="/settings/?add=modbus-tcp">
                   Add Modbus device
                 </Link>
+                <Link className={action} href="/settings/?find=modbus">
+                  Find Modbus devices
+                </Link>
                 <Link className={action} href="/settings/?find=1">
                   Find BACnet devices
                 </Link>

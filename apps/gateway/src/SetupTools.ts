@@ -14,6 +14,7 @@ import {
   type ConfigIssue,
   type DiscoveredDevices,
   type DiscoveredObjects,
+  type ScannedModbus,
   type DiscoveryFailed,
   type ImportApplied,
   type ImportCheck,
@@ -51,7 +52,8 @@ import { checkConfigText } from "./ConfigStore.ts"
 import { pointsListFromText } from "./Import.ts"
 import { checkPointsListByDevice, type PointsListDevice, profileNames } from "./PointsList.ts"
 import { makePageDiscovery } from "./PageDiscovery.ts"
-import { type Profile, resolveProfile } from "./Profile.ts"
+import { makePageModbusScan } from "./PageModbusScan.ts"
+import { libraryProfiles, type Profile, resolveProfile } from "./Profile.ts"
 
 /** How long a device test may take in all: connecting, finding a BACnet device, reading every point asked for. */
 const READ_TEST_TIMEOUT = Duration.seconds(12)
@@ -92,6 +94,11 @@ export interface SetupTools {
     instance: number,
     address: string
   ) => Effect.Effect<DiscoveredObjects, TestBusy | TestInvalid | DiscoveryFailed>
+  /** The Modbus units that answer on a range, each drafted as a device to add (PageModbusScan.ts). */
+  readonly discoverModbus: (
+    range: string | undefined,
+    unitIds: string | undefined
+  ) => Effect.Effect<ScannedModbus, TestBusy | TestInvalid | DiscoveryFailed>
 }
 type ConfigUnreadableOf = Effect.Error<ConfigEditor["file"]>
 
@@ -674,8 +681,36 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
     network: deps.network
   })
 
-  return { testBroker, testRead, importCheck, importApply, discoverDevices, discoverObjects } satisfies SetupTools
+  const { discoverModbus } = makePageModbusScan({
+    gate,
+    running: deps.running,
+    network: deps.network,
+    // A library that does not read recognizes nothing: the scan still lists what answers.
+    profiles: libraryProfiles().pipe(
+      Effect.provideContext(files),
+      Effect.catchTags({
+        PlatformError: (error) => noProfiles(error.message),
+        ProfileError: (error) => noProfiles(error.message)
+      })
+    )
+  })
+
+  return {
+    testBroker,
+    testRead,
+    importCheck,
+    importApply,
+    discoverDevices,
+    discoverObjects,
+    discoverModbus
+  } satisfies SetupTools
 })
+
+const noProfiles = (error: string) =>
+  Effect.logWarning("the profile library could not be read for a Modbus scan").pipe(
+    Effect.annotateLogs({ error }),
+    Effect.map((): ReadonlyArray<Profile> => [])
+  )
 
 const brokerFailed = (config: GatewayConfig, error: string): BrokerTest => ({
   ok: false,

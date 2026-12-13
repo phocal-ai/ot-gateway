@@ -5,7 +5,8 @@
  * this page edit (`/api/config/edit`), the Gateway, Broker, Buffer and History cards have an Edit button
  * (components/settings-editor.tsx; a buffer or history that is off has Turn on), a save's note and the Gateway card
  * have Undo (components/undo-dialog.tsx: back to the config from before the last change), and the Devices card adds a Modbus TCP or BACnet/IP device, edits or removes one
- * (components/device-editor.tsx), finds BACnet devices and picks their objects (components/discover-panel.tsx), or
+ * (components/device-editor.tsx), finds BACnet devices and picks their objects (components/discover-panel.tsx), finds Modbus devices on a range
+ * (components/modbus-scan-panel.tsx), or
  * adds the devices of an uploaded points list or EDE file (components/import-panel.tsx). Every save writes the config
  * file and the gateway applies it without a restart; the saved note stays until it is dismissed or the next edit
  * starts, so nothing moves under the pointer, and while the setup guide runs, it links back to it.
@@ -26,6 +27,7 @@ import { useEffect, useRef, useState } from "react"
 import { DetailDialog } from "@/components/detail-dialog"
 import { DeviceEditor } from "@/components/device-editor"
 import { DiscoverPanel } from "@/components/discover-panel"
+import { ModbusScanPanel } from "@/components/modbus-scan-panel"
 import { ImportPanel } from "@/components/import-panel"
 import { EditDialog } from "@/components/settings-editor"
 import { UndoDialog } from "@/components/undo-dialog"
@@ -589,6 +591,9 @@ const SettingsPage = () => {
               <Button size="sm" variant="outline" onClick={() => openPanel({ _tag: "discover" })}>
                 Find BACnet devices
               </Button>
+              <Button size="sm" variant="outline" onClick={() => openPanel({ _tag: "scan" })}>
+                Find Modbus devices
+              </Button>
               <Button size="sm" variant="outline" onClick={() => openPanel({ _tag: "upload" })}>
                 Upload a points list
               </Button>
@@ -702,9 +707,21 @@ const SettingsPage = () => {
                 onCancel={() => closePanel()}
                 onBacnetSettings={() => openCard("bacnet")}
               />
+            ) : panel._tag === "scan" ? (
+              <ModbusScanPanel
+                onPicked={(initial) => {
+                  setPanel({ _tag: "device", id: undefined, protocol: "modbus-tcp", initial })
+                  reveal(DEVICE_FORM_ID)
+                }}
+                onCancel={() => closePanel()}
+                onBusy={setPanelBusy}
+              />
             ) : (
               <DeviceEditor
-                key={panel.id ?? `new-${panel.protocol}-${panel.initial?.deviceInstance ?? ""}`}
+                key={
+                  panel.id ??
+                  `new-${panel.protocol}-${panel.initial?.deviceInstance ?? ""}-${panel.initial?.host ?? ""}-${panel.initial?.unitId ?? ""}`
+                }
                 edit={edit}
                 deviceId={panel.id}
                 protocol={panel.protocol}

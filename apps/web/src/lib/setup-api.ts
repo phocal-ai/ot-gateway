@@ -1,5 +1,5 @@
 /**
- * The setup requests (`/api/test/broker`, `/api/test/read`, `/api/import/check`, `/api/import/apply`), through the
+ * The setup requests (`/api/test/broker`, `/api/test/read`, `/api/import/check`, `/api/import/apply`, the discoveries), through the
  * typed client for `OtGatewayApi`. They are writes as far as the gateway's guard goes (they connect to devices), so
  * every one carries the same headers as a save. Each comes back as an outcome the page shows as it is. The points
  * list's format (`/api/points/format`) is a plain GET.
@@ -13,7 +13,8 @@ import type {
   ImportCheck,
   ImportRename,
   PointsListFormat,
-  ReadTest
+  ReadTest,
+  ScannedModbus
 } from "@ot-gateway/api"
 import { OtGatewayApi } from "@ot-gateway/api"
 import { Effect } from "effect"
@@ -178,6 +179,30 @@ export const discoverObjects = (instance: number, address: string) =>
           Effect.succeed<Outcome<DiscoveredObjects>>({ _tag: "invalid", message: error.message, issues: error.issues }),
         DiscoveryFailed: (error) => Effect.succeed(failed<DiscoveredObjects>(error.message)),
         EditingDisabled: (error) => Effect.succeed(failed<DiscoveredObjects>(error.message))
+      })
+    ),
+    30
+  )
+
+/** The Modbus scan of a range (this machine's network when empty): the gateway gives it 25 s. */
+export const scanModbus = (range: string, unitIds: string) =>
+  settled<ScannedModbus>(
+    setup().pipe(
+      Effect.flatMap((client) =>
+        client.discoverModbus({
+          payload: {
+            ...(range.trim() === "" ? {} : { range: range.trim() }),
+            ...(unitIds.trim() === "" ? {} : { unitIds: unitIds.trim() })
+          }
+        })
+      ),
+      Effect.map((value): Outcome<ScannedModbus> => ({ _tag: "ok", value })),
+      Effect.catchTags({
+        TestBusy: (error) => Effect.succeed<Outcome<ScannedModbus>>({ _tag: "busy", message: error.message }),
+        TestInvalid: (error) =>
+          Effect.succeed<Outcome<ScannedModbus>>({ _tag: "invalid", message: error.message, issues: error.issues }),
+        DiscoveryFailed: (error) => Effect.succeed(failed<ScannedModbus>(error.message)),
+        EditingDisabled: (error) => Effect.succeed(failed<ScannedModbus>(error.message))
       })
     ),
     30
