@@ -69,10 +69,12 @@ cov Cov cov-mutation-silent-keeps-sub BacksOff
 config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
 invoke-id InvokeId invoke-id -
 invoke-id InvokeId invoke-id-stray - deep
-invoke-id InvokeId invoke-id-gap-late-answer NoMisdelivery
-invoke-id InvokeId invoke-id-gap-duplicates NoMisdelivery
+invoke-id InvokeId invoke-id-late -
+invoke-id InvokeId invoke-id-gap-late-same-question NoMisdelivery
+invoke-id InvokeId invoke-id-gap-duplicates-same-question NoMisdelivery
 invoke-id InvokeId invoke-id-mutation-no-quarantine NoMisdelivery
 invoke-id InvokeId invoke-id-mutation-rest-unanswered NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-no-check NoWrongAnswer
 invoke-id InvokeId invoke-id-mutation-early-reuse NoMisdelivery
 invoke-id InvokeId invoke-id-mutation-id-only NoMisdelivery
 invoke-id InvokeId invoke-id-mutation-fresh-id NoMisdelivery
