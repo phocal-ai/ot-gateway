@@ -49,11 +49,11 @@
       "name": "upgrade",
       "folder": "test/tla/upgrade",
       "spec": "Upgrade.tla",
-      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, Ctrl-C and kills at any step.",
+      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, a full disk, Ctrl-C and kills at any step.",
       "sources": [
         {
           "file": "apps/gateway/src/Deploy.ts",
-          "sourcesHash": "c89991735efbf668c11903e5a5a0632671061ae9d3553b4dca8b53a9baf738e0"
+          "sourcesHash": "6a9106792e18c7d3e31bfd29308e8eddb4b43092b70a1bd9e9174c0b2f6fd193"
         }
       ],
       "invariants": [

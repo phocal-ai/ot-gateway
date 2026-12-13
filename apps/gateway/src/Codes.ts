@@ -591,7 +591,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["upgrade", "up", "restart"],
     meaning:
       "The upgrade lock (.ot-gateway-upgrade.json) could not be written in the gateway's folder, so nothing changed.",
-    fix: "The folder must be writable for the user that runs ot-gateway.",
+    fix: "The folder must be writable for the user that runs ot-gateway, with space left on its disk (df -h). A lock a stopped upgrade left stays in place, so the next command still puts back what it had changed.",
     next: "ls -la"
   },
 
