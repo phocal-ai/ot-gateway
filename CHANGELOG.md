@@ -4,6 +4,17 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.27.0 (2026-12-13)
+
+Fixes for the gaps the new TLA+ models of upgrade, config saves and BACnet found ([docs/verification.md](docs/verification.md)).
+
+- CLI: `upgrade`, `up` and `restart` hold a lock, `.ot-gateway-upgrade.json` in the gateway's folder, while they run. A second one started meanwhile stops with the new code `upgrade-running`. An upgrade that was killed halfway is put right by the next `upgrade`, `up` or `restart` once its lock is 30 seconds stale: the release it came from goes back into compose.yaml and the gateway is started on it (`recovered` in `--json`); a tag set by hand since is left alone. The lock is written before anything else changes, and an upgrade that cannot write it stops with `upgrade-lock-failed`.
+- CLI: a Ctrl-C during or right after `upgrade` writes compose.yaml now always puts the old release back, and a rollback no longer hangs on a Docker that does not answer its log request.
+- Config saves: the status page and every CLI command that writes the config (`config set`, `config remove`, `config undo`, `points allow-commands`, `import`, `discover --save`) take turns through `<config>.lock`, so a save from the page and an edit from the CLI can no longer overwrite each other. A lock held longer than 5 seconds makes a save refuse with the reason; a lock from an earlier boot or older than 10 seconds is cleared.
+- Config saves: after an apply fails, the previous config goes back only when the file still holds what the save wrote, so a CLI edit made during the apply is kept. A gateway cut off in the middle of a page save puts the previous config back when it starts and says so with a `config-apply-failed` event.
+- BACnet: a request is never answered with the late answer of an earlier one. A request ID rests after any request sent more than once, and a request that finds every ID busy or resting waits for one within its deadline, logged, instead of taking one early. A stray acknowledgement could report a write as written.
+- BACnet: a change-of-value notification is ordered against polled values by when it arrived, not when it was handled, so a poll no longer drops its own newer value behind a notification that waited in a queue, and an older notification is no longer published after a newer poll.
+
 ## v0.26.1 (2026-12-11)
 
 - Claude Code plugin: `/ot-gateway:setup-demo` sets up both protocols when none is named: every BACnet device and every Modbus device with a profile (the demo room of `simulate modbus` among them), scanning this machine's own networks for Modbus. `/ot-gateway:setup-demo bacnet` or `/ot-gateway:setup-demo modbus` takes only that one, and run again on a running demo it adds the one the demo lacks. When one of the two finds nothing, the demo goes on with the other.
