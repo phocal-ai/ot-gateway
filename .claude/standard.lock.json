@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "2.2.0",
   "profiles": ["base", "effect", "node"],
   "check": {
     "runtime": {
@@ -93,6 +93,13 @@
       }
     },
     "claude": {
+      "marketplace": {
+        "$comment": "The repository's .claude/settings.json adds this marketplace and enables these plugins. A marketplace entry for the same repository under another name, and plugins enabled from a retired name, are drift.",
+        "name": "phocal-engineering",
+        "repo": "phocal-ai/claude-plugins",
+        "plugins": ["standard"],
+        "retired": ["phocal"]
+      },
       "deny": [
         "Bash(npm install:*)",
         "Bash(npm i:*)",
@@ -135,6 +142,14 @@
       "catchAllToMapError": "error",
       "unknownInEffectCatch": "error",
       "schemaSyncInEffect": "error"
+    },
+    "source": {
+      "effect": {
+        "prefix": "repos/effect",
+        "repository": "https://github.com/Effect-TS/effect.git",
+        "ref": "effect@{version}",
+        "manifest": "packages/effect/package.json"
+      }
     }
   },
   "render": {
@@ -143,8 +158,28 @@
       "lint:fix": "oxlint --type-aware --disable-nested-config --fix",
       "format": "oxfmt --write .",
       "format:check": "oxfmt --check .",
-      "check": "pnpm format:check && turbo run //#lint typecheck test",
+      "check": "pnpm format:check && pnpm standard && turbo run //#lint typecheck test",
+      "standard": "node .claude/standard.mjs check",
       "prepare": "effect-tsgo patch"
+    },
+    "devDependencies": {
+      "turbo": "^2.11.14"
+    },
+    "turbo": {
+      "$schema": "https://turborepo.com/schema.json",
+      "globalDependencies": ["tsconfig.base.json"],
+      "tasks": {
+        "//#lint": {
+          "cache": false
+        },
+        "typecheck": {
+          "dependsOn": ["^typecheck"],
+          "outputs": []
+        },
+        "test": {
+          "outputs": []
+        }
+      }
     },
     "oxlint": {
       "rules": {
@@ -158,10 +193,12 @@
             "eslint/no-console": "off"
           }
         }
-      ]
+      ],
+      "ignorePatterns": ["repos/**"]
     },
     "oxfmt": {
-      "proseWrap": "preserve"
+      "proseWrap": "preserve",
+      "ignorePatterns": ["repos/**"]
     },
     "tsconfig": {
       "compilerOptions": {
@@ -179,7 +216,8 @@
       "ignoreEffectWarningsInTscExitCode": true
     },
     "effectDiagnostics": {
-      "unstableApiUsage": "off"
+      "unstableApiUsage": "off",
+      "experimentalApiUsage": "off"
     }
   }
 }
