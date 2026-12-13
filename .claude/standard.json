@@ -12,5 +12,5 @@
       "reason": "The @effect/platform-node barrel costs the gateway about 30 MB of memory"
     }
   ],
-  "standard": "1.0.0"
+  "standard": "2.2.0"
 }
