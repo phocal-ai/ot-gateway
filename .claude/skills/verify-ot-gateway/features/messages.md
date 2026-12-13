@@ -27,5 +27,5 @@ Preconditions: the baseline, at least a minute after launch.
 
 ## Gotchas
 
-- Aggregated points publish once a minute: in the first minute their value topics are missing. That is the clock.
+- Aggregated points publish once a minute: `$S check` waits until the run is a minute old before it counts topics.
 - After a broker outage, health messages published while it was down count as not sent (health is not buffered); `check --caused broker` allows that for health only.

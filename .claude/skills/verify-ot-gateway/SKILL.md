@@ -36,7 +36,7 @@ It refuses to start while the run in `.verify/current` still has processes: run 
 
 - `$S check [label] [--caused broker,devices] [--since <unix-ms>]` runs `status`, `messages` and `events` against this run, keeps each transcript (text and `--json`) and checks:
   - `status` exits 0 and lists `pv-inverter`, `energy-meter` and `heat-pump` as `ok`, the broker connected, the buffer near empty;
-  - `messages` has every point's value topic and its retained `$meta`, plus the retained `$gateway/main/health`, with "reached the broker" equal to "sent". The aggregated points publish once a minute: a check in the first minute reports their topics as missing, which is the clock, not a failure;
+  - `messages` has every point's value topic and its retained `$meta`, plus the retained `$gateway/main/health`, with "reached the broker" equal to "sent". The aggregated points publish once a minute, so `check` first waits until the run is a minute old;
   - `events` since the start shows no failure the run did not cause; `--caused` names the faults it caused.
 - `$S page [label] [--expect ok|broker-down]` drives the status page with Playwright (`scripts/page.mjs`): the Status cards (Broker, Devices, Buffer, one card per device), the heat-pump dialog, the Points table and the Messages table, by ARIA role and accessible name. Not the Chrome tools: a script any session can run.
 - `$S cli <command> [args…]` runs any `ot-gateway` command with `--url` set to this run's gateway, keeps the transcript and exits with the command's exit code: use it to exercise the change itself.
@@ -68,4 +68,4 @@ Proof standards: drive the real user path (the CLI, the page, the broker), never
 - While the broker is down, health messages are published on their schedule and not buffered (the next one replaces them), so `messages` counts them as not sent; the check after a broker outage allows that for health only. Values and `$meta` are QoS 1 and must all arrive.
 - The test broker keeps no retained messages across its restart; the gateway publishes health again on reconnect.
 - The bench's breaker point flips every 30 s, so `alarm-raised` and `alarm-cleared` events are expected, not failures, and so are `alarm-flapping` and `alarm-settled` once it changed six times in 15 minutes.
-- Playwright is not a dependency of this repository. A cloud session has it installed globally; on a laptop, `pnpm add -g playwright && pnpm dlx playwright install chromium` once (or set `PLAYWRIGHT_CHROMIUM` to a Chromium binary).
+- Playwright is not a dependency of this repository. A cloud session has it installed globally; on a laptop, `pnpm add -g playwright && pnpm dlx playwright install chromium` once (pnpm 10 and 11+ global layouts are both found), or point `PLAYWRIGHT_MODULE` at a `…/node_modules/playwright` folder, and set `PLAYWRIGHT_CHROMIUM` for a Chromium binary of your own. Proven on macOS 26 with bash 3.2 and Playwright 1.66.

@@ -159,6 +159,7 @@ cmd_cli() {
 # check [label] [--caused broker,devices] [--since <unix-ms>]
 cmd_check() {
   load_run
+  wait_first_minute
   local label=${1:-check}
   shift || true
   node "$scripts/check.mjs" "$URL" "$RUN_DIR" "$label" "$@"

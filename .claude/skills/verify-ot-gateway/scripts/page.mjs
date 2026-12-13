@@ -14,7 +14,7 @@
 // laptop install it once with `pnpm add -g playwright && pnpm dlx playwright install chromium`. Exit 1 when a step fails.
 import { createRequire } from "node:module"
 import { execFileSync } from "node:child_process"
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const [url, prefix, ...rest] = process.argv.slice(2)
@@ -32,21 +32,36 @@ const deviceIds = config.devices.map((device) => device.id)
 const pointIds = config.devices.flatMap((device) => device.points.map((point) => point.id))
 const topicPrefix = `${config.site}/${config.building}`
 const health = `${topicPrefix}/$gateway/${config.id ?? "main"}/health`
-/** Playwright from NODE_PATH (a cloud session) or from pnpm's global packages (`pnpm add -g playwright`). */
+/**
+ * Playwright from NODE_PATH (a cloud session), PLAYWRIGHT_MODULE (its folder), or pnpm's global packages
+ * (`pnpm add -g playwright`): `pnpm root -g` itself on pnpm 10, one folder per package beneath it on pnpm 11+.
+ */
 const loadPlaywright = () => {
+  const candidates = [import.meta.url]
+  if (process.env.PLAYWRIGHT_MODULE !== undefined) candidates.push(join(process.env.PLAYWRIGHT_MODULE, "..", "noop.js"))
   try {
-    return createRequire(import.meta.url)("playwright")
+    const root = execFileSync("pnpm", ["root", "-g"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+    candidates.push(join(root, "noop.js"))
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory() && existsSync(join(root, entry.name, "node_modules", "playwright", "package.json"))) {
+        candidates.push(join(root, entry.name, "node_modules", "noop.js"))
+      }
+    }
   } catch {
+    // No pnpm on PATH, or no global folder yet: NODE_PATH and PLAYWRIGHT_MODULE only.
+  }
+  for (const from of candidates) {
     try {
-      const root = execFileSync("pnpm", ["root", "-g"], { encoding: "utf8" }).trim()
-      return createRequire(join(root, "noop.js"))("playwright")
+      return createRequire(from)("playwright")
     } catch {
-      process.stderr.write(
-        "Playwright is not installed: pnpm add -g playwright && pnpm dlx playwright install chromium\n"
-      )
-      process.exit(1)
+      // Not there; try the next place.
     }
   }
+  process.stderr.write(
+    "Playwright is not installed: pnpm add -g playwright && pnpm dlx playwright install chromium\n" +
+      "(installed somewhere else: PLAYWRIGHT_MODULE=<its folder, …/node_modules/playwright>)\n"
+  )
+  process.exit(1)
 }
 const playwright = loadPlaywright()
 
