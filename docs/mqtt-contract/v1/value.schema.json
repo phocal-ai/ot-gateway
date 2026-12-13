@@ -65,14 +65,20 @@
         },
         "partial": {
           "type": "boolean",
-          "enum": [true],
+          "enum": [
+            true
+          ],
           "description": "The gateway started inside the window, so it covers only from from."
         },
         "quality": {
           "type": "array",
           "items": {
             "type": "string",
-            "examples": ["fault", "overridden", "out-of-service"]
+            "examples": [
+              "fault",
+              "overridden",
+              "out-of-service"
+            ]
           },
           "minItems": 1,
           "description": "Every flag a value in the window carried (see the plain value's quality): part of what was averaged was read with it. Absent when none did. Since 1.1. A later minor version may add flags: treat an unknown one as \"something is off\"."
@@ -82,7 +88,15 @@
           "description": "QUDT unit identifier, e.g. unit:DEG_C, as the point's config says."
         }
       },
-      "required": ["value", "avg", "last", "count", "from", "to", "ts"],
+      "required": [
+        "value",
+        "avg",
+        "last",
+        "count",
+        "from",
+        "to",
+        "ts"
+      ],
       "additionalProperties": true,
       "title": "Aggregate value",
       "description": "A point's value in publish mode aggregate: one message per clock-aligned window. Published with QoS 1, not retained."
@@ -112,7 +126,11 @@
           "type": "array",
           "items": {
             "type": "string",
-            "examples": ["fault", "overridden", "out-of-service"]
+            "examples": [
+              "fault",
+              "overridden",
+              "out-of-service"
+            ]
           },
           "minItems": 1,
           "description": "What the device says is off about the value, from the BACnet status flags: fault (the object or its sensor reports a fault), overridden (held at the device, so it follows neither the process nor commands), out-of-service (decoupled from its input or output). Absent when the device says nothing is off, or cannot say (Modbus, an object without status flags): absent is not a promise that the value is good. Since 1.1. A later minor version may add flags: treat an unknown one as \"something is off\"."
@@ -128,7 +146,10 @@
           "description": "When the device was read (Unix ms). Not when the message was sent: a value buffered through a broker outage arrives late with the time it was read."
         }
       },
-      "required": ["value", "ts"],
+      "required": [
+        "value",
+        "ts"
+      ],
       "additionalProperties": true,
       "title": "Value",
       "description": "A point's value, in publish modes sample and change: one read. Published with QoS 1, not retained."

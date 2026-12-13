@@ -8,7 +8,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   title: { default: site.title, template: `%s | ${site.title}` },
   description: site.description,
-  openGraph: { siteName: site.title, type: "website" }
+  // The image is src/app/opengraph-image.png, which Next adds to every page (scripts/social-image.html is its source).
+  openGraph: { siteName: site.title, type: "website" },
+  twitter: { card: "summary_large_image" }
 }
 
 const RootLayout = ({ children }: { readonly children: React.ReactNode }) => (

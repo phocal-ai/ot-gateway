@@ -7,7 +7,9 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["written"]
+          "enum": [
+            "written"
+          ]
         },
         "value": {
           "anyOf": [
@@ -30,7 +32,11 @@
           "description": "When the gateway decided (Unix ms)."
         }
       },
-      "required": ["status", "value", "ts"],
+      "required": [
+        "status",
+        "value",
+        "ts"
+      ],
       "additionalProperties": true,
       "title": "Command written",
       "description": "The device accepted the write."
@@ -40,7 +46,9 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["rejected"]
+          "enum": [
+            "rejected"
+          ]
         },
         "reason": {
           "type": "string",
@@ -66,7 +74,12 @@
           "description": "When the gateway decided (Unix ms)."
         }
       },
-      "required": ["status", "reason", "message", "ts"],
+      "required": [
+        "status",
+        "reason",
+        "message",
+        "ts"
+      ],
       "additionalProperties": true,
       "title": "Command rejected",
       "description": "The gateway refused the command; no device saw it."
@@ -76,7 +89,9 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["failed"]
+          "enum": [
+            "failed"
+          ]
         },
         "reason": {
           "type": "string",
@@ -102,7 +117,12 @@
           "description": "When the gateway decided (Unix ms)."
         }
       },
-      "required": ["status", "reason", "message", "ts"],
+      "required": [
+        "status",
+        "reason",
+        "message",
+        "ts"
+      ],
       "additionalProperties": true,
       "title": "Command failed",
       "description": "The command passed every check, but the write did not succeed."

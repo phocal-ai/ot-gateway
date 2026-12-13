@@ -206,6 +206,10 @@ const HomePage = () => (
         <Link href="/docs">Docs</Link>
         <Link href="/docs/how-it-works">How it works</Link>
         <Link href="/docs/agents">Set it up with any agent</Link>
+        <Link href="/docs/supported-devices">Supported devices</Link>
+        <Link href="/docs/mqtt-contract">MQTT contract</Link>
+        <Link href="/docs/security">Security</Link>
+        <Link href="/docs/faq">FAQ</Link>
         <Link href="/docs/operations">Operations</Link>
         <Link href="/docs/fleet">Your fleet</Link>
         <Link href="/docs/troubleshooting">Troubleshooting</Link>
