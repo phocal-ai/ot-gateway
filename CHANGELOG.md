@@ -4,6 +4,34 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.29.0 (2026-12-13)
+
+Setup in the browser, a page password for the network, BACnet beyond the local subnet, MQTT with a private CA, and point quality and text in the MQTT contract 1.1.
+
+What an existing setup notices:
+
+- **A status page bound to the network now needs a password.** A gateway already running with `status.bindAddress: "0.0.0.0"` is closed to other machines after this upgrade until a page password is set (`ot-gateway secret set page-password`, or `OT_GATEWAY_PAGE_PASSWORD`, 8 characters or more). With `OT_GATEWAY_EDIT_TOKEN` set, the page asks for a sign-in, which the token passes. The gateway's own machine (loopback) and the demo need no sign-in.
+- **Rolling back to a release before this one** rejects a config with `mqtt.tls`, or a BACnet device with `network` and `mac` (which `discover --save` now writes for a device behind a router), as it does any key it does not know. Take those keys out first (`config unset`).
+- **The status page can send a single guarded test write.** Someone who can edit the config from the page can now also send one value within a writable point's limits. It goes through the same command guard as a command on MQTT, and is logged and listed among the device's commands. Before, the page sent no commands at all.
+- MQTT contract 1.1: values may carry `quality` and `text`, and the health message says `"contract": "1.1"`. Every change is an addition; no topic changes type.
+- A Modbus `uint64`/`int64` value beyond ±(2^53 - 1) is no longer published rounded. That point has no value until its `dataType` or `byteOrder` is right, so `up` and `upgrade` report it as missing.
+- A BACnet ReadPropertyMultiple request holds about a quarter fewer points, since each object's status flags come along.
+
+New:
+
+- Status page, setup without a terminal: find Modbus devices on a range and add them (Settings, Devices, "Find Modbus devices"); send a test value to a point that takes commands (Points); edit the buffer and history, or turn them on and off; undo the last config change, also one made from the CLI; set the broker password, with a test before it is saved and a rollback when the broker refuses it; see what to check when the broker does not connect, and the gateway's log.
+- Status page from a phone: sign in with the page password on the same network. Sessions last 30 days and end when the password changes; after five wrong passwords sign-ins slow down to one a minute. Scripts and `status --url` send `Authorization: Bearer <password>` (new code `page-login-required`).
+- BACnet: devices behind a BACnet router (MS/TP controllers) with `network` and `mac` beside the router's `address`, read, subscribed and written like any other device. `discover` drafts them and the points list has the two columns. `bacnet.foreignDevice` with `bacnet.bbmdAddress` registers the gateway with a BBMD on another subnet and sends discovery through it. Both are in the status page's forms.
+- MQTT: `mqtt.tls` with `caFile`, `certFile`, `keyFile` and `serverName` for a broker with a private CA or client certificates (mutual TLS). Unusable files are named with their key (`tls-file-unusable`), and a failed handshake is told in words, with codes for `broker` and `doctor`.
+- Values: a BACnet point in fault, overridden or out of service carries `"quality": ["fault"]` (or `overridden`, `out-of-service`). A multi-state point carries its state's name, `{"value": 2, "text": "Auto"}`. A point on a character string property publishes the text as its value, where it used to fail.
+- A gateway whose broker password is not set yet starts anyway, values wait in the buffer, and the Broker card says what is missing. The password in the folder's `ot-gateway.env` wins at start, so one set later survives a container restart.
+
+Fixed:
+
+- Config save: a save that did not start and was rolled back left the `.bak` holding the same text as the file, so the config from before was gone and undo had nothing to go back to. The `.bak` is now put back as it was.
+
+Docs and site: getting started, the MQTT contract, supported devices and brokers, security and FAQ pages; `SECURITY.md` with private vulnerability reporting.
+
 ## v0.28.0 (2026-12-13)
 
 - BACnet: a device that refuses change-of-value subscriptions gets one warning per round of subscribing, `device refused COV subscriptions, polling those objects instead`, which names the objects (the first ten and a `count`), instead of one warning per object, so a device with a hundred points no longer writes a hundred lines at start. One more line says when they are accepted again. The old message, `device refused a COV subscription, polling the object instead`, is gone: an alert or a log search that matches it needs the new text.
