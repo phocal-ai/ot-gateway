@@ -1,0 +1,125 @@
+<!doctype html>
+<!--
+  The source of the site's social images: src/app/opengraph-image.png (1200 x 630, shown when a link to
+  the site is shared) and src/app/apple-icon.png (180 x 180, with ?icon in the address). README.md has
+  the commands that render them. Keep the words in step with the home page's first screen.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        width: 1200px;
+        height: 630px;
+        background: #0a0a0a;
+        color: #fafafa;
+        font-family: Inter, "Helvetica Neue", "Liberation Sans", Arial, sans-serif;
+        background-image: radial-gradient(circle, #262626 1px, transparent 1.5px);
+        background-size: 14px 14px;
+      }
+      main {
+        position: absolute;
+        inset: 44px;
+        background: #0a0a0a;
+        border: 1px dashed #3f3f3f;
+        padding: 56px 64px;
+        display: flex;
+        flex-direction: column;
+      }
+      .mark {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        font-size: 30px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .mark svg {
+        width: 52px;
+        height: 52px;
+      }
+      h1 {
+        margin-top: 62px;
+        font-size: 68px;
+        line-height: 1.08;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+      }
+      h1 span {
+        display: block;
+        color: #a3a3a3;
+      }
+      p {
+        margin-top: 30px;
+        font-size: 28px;
+        line-height: 1.4;
+        color: #a3a3a3;
+        max-width: 900px;
+      }
+      footer {
+        margin-top: auto;
+        display: flex;
+        gap: 14px;
+        font-size: 22px;
+        color: #d4d4d4;
+      }
+      footer span {
+        border: 1px solid #3f3f3f;
+        border-radius: 8px;
+        padding: 8px 16px;
+      }
+      body.icon {
+        width: 180px;
+        height: 180px;
+        background: #0a0a0a;
+      }
+      body.icon main {
+        display: none;
+      }
+      body.icon > svg {
+        display: block;
+        width: 180px;
+        height: 180px;
+      }
+      body > svg {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <svg viewBox="-4 -4 40 40">
+      <rect x="-4" y="-4" width="40" height="40" fill="#0a0a0a" />
+      <g fill="none" stroke="#fafafa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 10h4.5c3 0 4.5 1.5 4.5 6M7 22h4.5c3 0 4.5-1.5 4.5-6" />
+        <path d="M16 16h9M21.5 12l4 4-4 4" />
+      </g>
+    </svg>
+    <main>
+      <div class="mark">
+        <svg viewBox="0 0 32 32">
+          <rect width="32" height="32" rx="7" fill="#fafafa" />
+          <g fill="none" stroke="#0a0a0a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 10h4.5c3 0 4.5 1.5 4.5 6M7 22h4.5c3 0 4.5-1.5 4.5-6" />
+            <path d="M16 16h9M21.5 12l4 4-4 4" />
+          </g>
+        </svg>
+        OT Gateway
+      </div>
+      <h1>Building and industrial data in.<span>Standard MQTT out.</span></h1>
+      <p>
+        Reads your meters and controllers and sends their values to your broker. Nothing is lost when the connection
+        drops.
+      </p>
+      <footer>
+        <span>Modbus TCP</span><span>BACnet/IP</span><span>MQTT 5 and 3.1.1</span><span>Open source, MIT</span>
+      </footer>
+    </main>
+    <script>
+      if (location.search === "?icon") document.body.className = "icon"
+    </script>
+  </body>
+</html>

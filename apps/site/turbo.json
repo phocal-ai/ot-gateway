@@ -13,7 +13,6 @@
         "../../tsconfig.base.json",
         "../../docs/*.md",
         "../../docs/mqtt-contract/**",
-        "../../README.md",
         "../../CHANGELOG.md",
         "../../.claude/skills/setup/SKILL.md"
       ],
@@ -22,17 +21,10 @@
       "outputs": [".source/**", "content/docs/**", "public/mqtt-contract/**"]
     },
     "test": {
-      "inputs": [
-        "src/**",
-        "test/**",
-        "../../docs/*.md",
-        "../../README.md",
-        "../../CHANGELOG.md",
-        "../../.claude/skills/setup/SKILL.md"
-      ]
+      "inputs": ["src/**", "test/**", "../../docs/*.md", "../../CHANGELOG.md", "../../.claude/skills/setup/SKILL.md"]
     },
     "build": {
-      "description": "Not cached: the pages come from docs/*.md, the README, CHANGELOG.md and whatever else scripts/content.ts lists, so a cached build could deploy stale docs",
+      "description": "Not cached: the pages come from docs/*.md, CHANGELOG.md and whatever else scripts/content.ts lists, so a cached build could deploy stale docs",
       "cache": false
     }
   }

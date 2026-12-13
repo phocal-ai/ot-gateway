@@ -1,5 +1,5 @@
 /**
- * Turns the repository's Markdown (`docs/*.md`, the README, CHANGELOG.md and the setup guide) into the
+ * Turns the repository's Markdown (`docs/*.md`, CHANGELOG.md and the setup guide) into the
  * site's docs pages, so the repo stays the one source: the site never holds a
  * copy that can drift from what `ConfigDocs.test.ts` checks.
  *
@@ -15,7 +15,7 @@ export interface PageSource {
   /** Overrides the title taken from the file's H1. */
   readonly title?: string
   readonly description: string
-  /** For the README: only these H2 sections become the page, in this order. */
+  /** For a page that is part of a longer file, such as the README: only these H2 sections become the page, in this order. */
   readonly sections?: ReadonlyArray<string>
   /** Starts a sidebar group with this label: the docs go from a first look to reference. */
   readonly group?: string
@@ -26,11 +26,10 @@ export const repository = "https://github.com/phocal-ai/ot-gateway"
 /** The docs pages, in sidebar order. */
 export const pages: ReadonlyArray<PageSource> = [
   {
-    source: "README.md",
+    source: "docs/getting-started.md",
     slug: "",
-    title: "Getting started",
-    description: "See it work in a minute, look around, then set it up for your own building.",
-    sections: ["Quick start", "Set it up with AI", "Running it for real"],
+    description:
+      "From nothing to a gateway that reads your own devices: the demo in a minute, then your site with an agent, the CLI or the browser.",
     group: "Start here"
   },
   {
@@ -49,6 +48,12 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/first-building.md",
     slug: "first-building",
     description: "From your list of points to values arriving on your broker, in five steps."
+  },
+  {
+    source: "docs/faq.md",
+    slug: "faq",
+    description:
+      "Short answers on devices, data, hardware, AI agents, upgrades and what happens when the connection drops."
   },
   {
     source: "docs/try-bacnet.md",
@@ -103,6 +108,12 @@ export const pages: ReadonlyArray<PageSource> = [
     description: "From a blank SD card to a gateway publishing to MQTT."
   },
   {
+    source: "docs/security.md",
+    slug: "security",
+    description:
+      "What the gateway opens on the network, how writes to devices and config changes are guarded, where secrets live and what stays with you."
+  },
+  {
     source: "docs/troubleshooting.md",
     slug: "troubleshooting",
     description: "From a symptom on the status page or in the log to its cause and fix."
@@ -112,6 +123,18 @@ export const pages: ReadonlyArray<PageSource> = [
     slug: "configuration",
     description: "Every key of the gateway's JSON config, with its default.",
     group: "Reference"
+  },
+  {
+    source: "docs/mqtt-contract.md",
+    slug: "mqtt-contract",
+    description:
+      "Every topic the gateway publishes or listens on, each message's fields with a JSON Schema, and the rules for changing them."
+  },
+  {
+    source: "docs/supported-devices.md",
+    slug: "supported-devices",
+    description:
+      "What the gateway reads, writes and sends to today, protocol by protocol, the machines it runs on and what it does not do yet."
   },
   {
     source: "CHANGELOG.md",
