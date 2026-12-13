@@ -1,0 +1,185 @@
+{
+  "version": "1.0.0",
+  "profiles": ["base", "effect", "node"],
+  "check": {
+    "runtime": {
+      "node": "24",
+      "packageManager": "pnpm"
+    },
+    "files": [".editorconfig", ".nvmrc"],
+    "devDependencies": {
+      "oxlint": "^1.96.0",
+      "oxlint-tsgolint": "^7.0.2009",
+      "oxfmt": "^0.75.0",
+      "typescript": "^7.0.2",
+      "vitest": "^5.1.2",
+      "@effect/tsgo": "~0.76.0"
+    },
+    "scripts": {
+      "lint": ["oxlint", "--type-aware", "--deny-warnings"],
+      "format": ["oxfmt", "--write"],
+      "format:check": ["oxfmt", "--check"],
+      "typecheck": [],
+      "test": [],
+      "check": ["format:check", "lint", "typecheck", "test"],
+      "prepare": ["effect-tsgo patch"]
+    },
+    "oxlint": {
+      "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "vitest", "node"],
+      "categories": {
+        "correctness": "error",
+        "suspicious": "error",
+        "perf": "warn"
+      },
+      "rules": {
+        "typescript/no-explicit-any": "error",
+        "typescript/no-non-null-assertion": "error",
+        "typescript/no-floating-promises": "error",
+        "typescript/no-misused-promises": "error",
+        "typescript/await-thenable": "error",
+        "typescript/no-unnecessary-type-assertion": "error",
+        "typescript/consistent-type-imports": "error",
+        "typescript/switch-exhaustiveness-check": "error",
+        "eslint/no-console": "error",
+        "import/no-unassigned-import": [
+          "error",
+          {
+            "allow": ["**/*.css"]
+          }
+        ],
+        "eslint/no-underscore-dangle": [
+          "error",
+          {
+            "allow": ["_tag"]
+          }
+        ],
+        "vitest/no-standalone-expect": [
+          "error",
+          {
+            "additionalTestBlockFunctions": [
+              "it.effect",
+              "it.live",
+              "it.scoped",
+              "it.scopedLive",
+              "it.layer",
+              "it.prop",
+              "it.effect.prop"
+            ]
+          }
+        ]
+      }
+    },
+    "oxfmt": {
+      "printWidth": 120,
+      "semi": false,
+      "singleQuote": false,
+      "trailingComma": "none",
+      "arrowParens": "always"
+    },
+    "tsconfig": {
+      "compilerOptions": {
+        "strict": true,
+        "exactOptionalPropertyTypes": true,
+        "noUncheckedIndexedAccess": true,
+        "noImplicitOverride": true,
+        "noFallthroughCasesInSwitch": true,
+        "verbatimModuleSyntax": true,
+        "erasableSyntaxOnly": true,
+        "skipLibCheck": true,
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "allowImportingTsExtensions": true,
+        "rewriteRelativeImportExtensions": true
+      }
+    },
+    "claude": {
+      "deny": [
+        "Bash(npm install:*)",
+        "Bash(npm i:*)",
+        "Bash(npm add:*)",
+        "Bash(npm ci:*)",
+        "Bash(npm run:*)",
+        "Bash(npm exec:*)",
+        "Bash(npm test:*)",
+        "Bash(npm start:*)",
+        "Bash(npm remove:*)",
+        "Bash(npm uninstall:*)",
+        "Bash(yarn install:*)",
+        "Bash(yarn i:*)",
+        "Bash(yarn add:*)",
+        "Bash(yarn ci:*)",
+        "Bash(yarn run:*)",
+        "Bash(yarn exec:*)",
+        "Bash(yarn test:*)",
+        "Bash(yarn start:*)",
+        "Bash(yarn remove:*)",
+        "Bash(yarn uninstall:*)"
+      ]
+    },
+    "effectDiagnostics": {
+      "effectInFailure": "error",
+      "globalErrorInEffectCatch": "error",
+      "globalErrorInEffectFailure": "error",
+      "unnecessaryFailYieldableError": "error",
+      "unnecessaryTypeofType": "error",
+      "effectMapVoid": "error",
+      "unnecessaryPipeChain": "error",
+      "effectSucceedWithVoid": "error",
+      "catchToOrElseSucceed": "error",
+      "unnecessaryEffectGen": "error",
+      "catchUnfailableEffect": "error",
+      "schemaStructWithTag": "error",
+      "multipleCatchTag": "error",
+      "tryCatchInEffectGen": "error",
+      "runEffectInsideEffect": "error",
+      "catchAllToMapError": "error",
+      "unknownInEffectCatch": "error",
+      "schemaSyncInEffect": "error"
+    }
+  },
+  "render": {
+    "scripts": {
+      "lint": "oxlint --type-aware --disable-nested-config --deny-warnings",
+      "lint:fix": "oxlint --type-aware --disable-nested-config --fix",
+      "format": "oxfmt --write .",
+      "format:check": "oxfmt --check .",
+      "check": "pnpm format:check && turbo run //#lint typecheck test",
+      "prepare": "effect-tsgo patch"
+    },
+    "oxlint": {
+      "rules": {
+        "typescript/consistent-return": "off",
+        "oxc/no-map-spread": "off"
+      },
+      "overrides": [
+        {
+          "files": ["**/test/**", "scripts/**", "tools/**"],
+          "rules": {
+            "eslint/no-console": "off"
+          }
+        }
+      ]
+    },
+    "oxfmt": {
+      "proseWrap": "preserve"
+    },
+    "tsconfig": {
+      "compilerOptions": {
+        "target": "ES2023",
+        "lib": ["ES2023"],
+        "noEmit": true,
+        "types": ["node"]
+      }
+    },
+    "editorconfig": "root = true\n\n[*]\ncharset = utf-8\nend_of_line = lf\nindent_style = space\nindent_size = 2\ninsert_final_newline = true\ntrim_trailing_whitespace = true\n",
+    "nvmrc": "24\n",
+    "effectPlugin": {
+      "name": "@effect/language-service",
+      "includeSuggestionsInTsc": false,
+      "ignoreEffectWarningsInTscExitCode": true
+    },
+    "effectDiagnostics": {
+      "unstableApiUsage": "off"
+    }
+  }
+}

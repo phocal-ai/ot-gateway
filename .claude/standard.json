@@ -1,0 +1,16 @@
+{
+  "profiles": ["base", "effect", "node"],
+  "gate": "pnpm check",
+  "hooks": {
+    "formatOnEdit": true,
+    "checkOnStop": true
+  },
+  "overrides": [],
+  "additions": [
+    {
+      "path": "oxlint.rules.eslint/no-restricted-imports",
+      "reason": "The @effect/platform-node barrel costs the gateway about 30 MB of memory"
+    }
+  ],
+  "standard": "1.0.0"
+}
