@@ -805,6 +805,32 @@ describe("invoke IDs under the test clock", () => {
     }).pipe(Effect.scoped)
   )
 
+  // test/tla/invoke-id IdsReturned: an interrupted request gives its ID back like one that timed out.
+  it.effect("leaves no invoke ID taken by a request that was interrupted", () =>
+    Effect.gen(function* () {
+      // A deadline of 11 s, longer than the 10 s rest. Only what comes after the first 256 requests is answered.
+      const { invokeIds, readPeer } = yield* setUp((count) => (count > 256 ? 0 : undefined), 10)
+      // Every ID of the device gets a request that is sent, not answered, and interrupted half a second in.
+      const requests = yield* Effect.all(
+        Array.from({ length: 256 }, () => Effect.ignore(readPeer)),
+        { concurrency: "unbounded" }
+      ).pipe(Effect.forkChild)
+      yield* TestClock.adjust("500 millis")
+      expect(invokeIds).toHaveLength(256)
+      yield* Fiber.interrupt(requests)
+      // Each ID rests, since its request was sent and not answered, and then serves the next request. An ID left
+      // pending would never come back.
+      const reading = yield* Effect.forkChild(readPeer)
+      yield* TestClock.adjust("9 seconds")
+      expect(reading.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 second")
+      // Asked before the join: with an ID left pending the request would still wait here, for its deadline.
+      expect(reading.pollUnsafe()).toBeDefined()
+      expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 1 }])
+      expect(invokeIds).toHaveLength(257)
+    }).pipe(Effect.scoped)
+  )
+
   // The ID's previous request was answered on its only attempt, so the ID did not rest; the network repeats that answer.
   it.effect("drops a repeated answer to the invoke ID's previous request, and takes its own after it", () =>
     Effect.gen(function* () {

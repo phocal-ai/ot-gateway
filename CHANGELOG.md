@@ -4,6 +4,10 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.28.0 (2026-12-13)
+
+- BACnet: a device that refuses change-of-value subscriptions gets one warning per round of subscribing, `device refused COV subscriptions, polling those objects instead`, which names the objects (the first ten and a `count`), instead of one warning per object, so a device with a hundred points no longer writes a hundred lines at start. One more line says when they are accepted again. The old message, `device refused a COV subscription, polling the object instead`, is gone: an alert or a log search that matches it needs the new text.
+
 ## v0.27.2 (2026-12-13)
 
 - BACnet: a device that answers about another object or property than was asked fails the read at once again (`invalid_response`), as before v0.27.1, instead of being waited on until the request's deadline. Only a late or repeated answer to the request sent last on the same ID is dropped. Answers are compared in full: objects, properties, how many results and the array index.

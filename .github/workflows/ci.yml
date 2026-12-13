@@ -5,7 +5,8 @@ name: CI
 # job that has nothing to check this time skips without holding a pull request.
 #
 # - A pull request into dev runs quality and test-arm64 always (RULES.md R9.6) and the rest only when the change can
-#   affect them: size when it changes more than Markdown, macos for the platform tests it touches, tla (quick) when it changes a model.
+#   affect them: size when it changes more than Markdown, macos for the platform tests it touches, tla (quick) when it changes a model,
+#   page when it changes the status page, the gateway or a package it runs (or the dependencies, the example config, the verify scripts).
 # - A pull request from dev into main, the release, and a manual start run everything: all macOS tests, the deep models.
 # - A push to dev, a merged pull request, runs quality again on the merge (and fills the remote cache), plus the deep
 #   models when they changed. The rest already ran on the pull request. A push to main runs nothing here: the pull
@@ -38,6 +39,7 @@ jobs:
       code: ${{ steps.need.outputs.code }}
       tla: ${{ steps.need.outputs.tla }}
       macos: ${{ steps.need.outputs.macos }}
+      page: ${{ steps.need.outputs.page }}
     steps:
       - uses: actions/checkout@v7
       - name: What changed
@@ -52,12 +54,12 @@ jobs:
           list=tools/rules/platform-tests.json
           all_macos=$(jq -r '[.files[][]] | unique[]' "$list")
           if [ "$EVENT" = workflow_dispatch ] || [ "$BASE_REF" = main ]; then
-            printf 'code=true\ntla=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\ntla=true\npage=true\n' >> "$GITHUB_OUTPUT"
             macos=$all_macos
           elif ! git fetch --quiet --depth=1 origin "$BASE" 2>/dev/null; then
             # No base to compare with (a new branch, a force push): a pull request runs everything, a push the models.
             if [ "$EVENT" = pull_request ]; then code=true; macos=$all_macos; else code=false; macos=; fi
-            printf 'code=%s\ntla=true\n' "$code" >> "$GITHUB_OUTPUT"
+            printf 'code=%s\ntla=true\npage=%s\n' "$code" "$code" >> "$GITHUB_OUTPUT"
           else
             changed=$(git diff --name-only "$BASE" HEAD)
             # Markdown alone changes neither the tests' CPU nor what ships; quality reads it. (Here-strings, not pipes: grep -q
@@ -66,6 +68,10 @@ jobs:
             echo "code=$code" >> "$GITHUB_OUTPUT"
             if grep -qE '^(test/tla/|\.github/workflows/ci\.yml$)' <<< "$changed"; then tla=true; else tla=false; fi
             echo "tla=$tla" >> "$GITHUB_OUTPUT"
+            # The status page in a browser: what it shows comes from the page, the gateway and every package it runs from
+            # source, the example config the run starts from and the dependencies.
+            if [ "$EVENT" = pull_request ] && grep -qE '^(apps/web/|apps/gateway/|packages/|examples/gateway\.json$|package\.json$|pnpm-lock\.yaml$|\.nvmrc$|\.claude/skills/verify-ot-gateway/scripts/|\.github/workflows/ci\.yml$)' <<< "$changed"; then page=true; else page=false; fi
+            echo "page=$page" >> "$GITHUB_OUTPUT"
             if [ "$EVENT" != pull_request ]; then
               macos=
             elif [ "$LABELED" = true ] || grep -qxE "$list|\.github/workflows/ci\.yml" <<< "$changed"; then
@@ -198,6 +204,64 @@ jobs:
           fi
           { echo "### What ships"; echo; scripts/size.sh report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The status page as a person sees it: the verify-ot-gateway baseline (.claude/skills/verify-ot-gateway) launches the
+  # test broker, the simulated devices and the gateway as three processes, then drives the page with Playwright: the
+  # Status cards, a device dialog, the Points and Messages tables, and no page or console error. Playwright is not a
+  # dependency of the repository, so it is installed beside it, pinned. The screenshots and logs are kept on a failure.
+  page:
+    needs: changes
+    if: needs.changes.outputs.page == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      PLAYWRIGHT_VERSION: 1.63.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The browser download is cached by version; the system libraries Chromium needs are installed every run (apt).
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+      - name: Playwright and Chromium
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/playwright"
+          cd "$RUNNER_TEMP/playwright"
+          echo '{ "private": true }' > package.json
+          pnpm add "playwright@$PLAYWRIGHT_VERSION"
+          pnpm exec playwright install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$PWD/node_modules/playwright" >> "$GITHUB_ENV"
+      # Its own step, so a failing build shows its output here (launch builds quietly when the page is missing).
+      - name: Build the status page
+        run: pnpm exec turbo run build --filter=@ot-gateway/web
+      - name: Launch, doctor, page
+        run: |
+          set -euo pipefail
+          S=.claude/skills/verify-ot-gateway/scripts/control.sh
+          $S launch ci
+          $S doctor
+          $S page ci | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Clean up
+        if: always()
+        run: |
+          [ -f .verify/current ] || exit 0
+          .claude/skills/verify-ot-gateway/scripts/control.sh cleanup
+      - if: ${{ !success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: status-page-evidence
+          path: .verify/ci/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   # The TLA+ models (RULES.md R9.7, test/tla): each design passes and each planted bug is caught. They read no code,
   # so they run when a model changes: under a minute on a pull request into dev; the deep configs too (a few minutes)
   # on the merge into dev, on a pull request into main and on a manual start.
@@ -224,7 +288,7 @@ jobs:
   # or cancelled one is not. Add every new job to needs.
   gate:
     name: CI passed
-    needs: [changes, quality, test-arm64, macos, size, tla]
+    needs: [changes, quality, test-arm64, macos, size, page, tla]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

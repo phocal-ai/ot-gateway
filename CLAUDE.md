@@ -165,7 +165,7 @@ git subtree pull --prefix=repos/improve-skill https://github.com/shadcn/improve.
 
 Run `pnpm check`. Add or update tests for new behaviour. Update `README.md` or `docs/` when behaviour or config changes.
 
-The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal --scope project`). Its hooks back this up:
+The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The `standard` hooks back this up:
 
 - After every Write or Edit, oxfmt formats the file and oxlint's findings for it come back to you. Fix them while the file is still in view.
 - At the end of a turn with uncommitted changes, `pnpm check` runs and blocks the stop if it fails.
@@ -177,7 +177,7 @@ The tooling follows the phocal-ai engineering standard, the `standard` plugin of
 
 - `/code-review` before pushing. `REVIEW.md` holds the review rules for Code Review and PR Steward; local `/code-review` reads only this file, so keep the two in step.
 - `/steward` watches an open pull request (failing checks, conflicts, review comments) until it is merged or closed. `.claude/skills/steward/SKILL.md` says how pull requests here are kept. `/ship` does not commit in a public repository, so commit and open the pull request yourself, then run `/steward` from a separate worktree.
-- `.claude/skills/verify/SKILL.md` runs the demo and checks a change end to end.
+- `.claude/skills/verify-ot-gateway/SKILL.md` (`/verify-ot-gateway`) proves a change in the running app: the MQTT test broker, the simulated devices and the gateway as three processes on ports a run owns, the status, messages and events checks, the status page with Playwright, and broker and device outages (`scripts/control.sh`; evidence in the gitignored `.verify/`). Its feature map (`features/`) links each feature to the TLA+ rules it shows; `/verify:maintain` keeps the map honest.
 - Code between `// tla:<model> begin` and `end` is described by a TLA+ model (`.claude/rules/tla.md`). When `pnpm rules` says it changed, `/tla drift` reads the model against the diff; the pull request changes the `.tla` or says why the model still holds, and `pnpm rules --write` writes the hash (R9.8). A new state machine with two actors, retries or crash recovery gets a model with `/tla new` (R9.7).
 - A pattern becomes a rule in one of these files after it shows up on two pull requests, committed by hand.
 

@@ -35,8 +35,7 @@
         {
           "name": "OverflowSparesInFlight",
           "rule": "Overflow past maxRows never drops a row of the batch being delivered.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: the overflow test drops rows while no batch is out."
+          "checkedInCode": ["packages/buffer/test/BufferedPublisher.test.ts"]
         },
         {
           "name": "NoDeadlock",
@@ -75,8 +74,7 @@
         {
           "name": "RollbackFileFirst",
           "rule": "A rollback, or the Ctrl-C handler, starts the container only once compose.yaml names the old release again.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: the rollback test checks the file and the number of compose up calls, not their order."
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NoUncheckedRelease",
@@ -153,8 +151,7 @@
         {
           "name": "OneApplyAtATime",
           "rule": "Two saved configs are never applied at once.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: no test saves twice while an apply is in progress."
+          "checkedInCode": ["apps/gateway/test/ConfigEditor.test.ts"]
         },
         {
           "name": "PreviousRunsAgain",
@@ -176,7 +173,7 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Driver.ts",
-          "sourcesHash": "f4b7c578516d8b251cd88fc19b84304d1c125f8538df00c734ebc67d1b1d15ec"
+          "sourcesHash": "0f6993f2322be2ff70a97a8ccc94fa308876605f08aeb32d32738605c5184e9a"
         },
         {
           "file": "packages/core/src/Pipeline.ts",
@@ -262,8 +259,7 @@
         {
           "name": "IdsReturned",
           "rule": "A request that ended, answered, timed out or interrupted, leaves no pending invoke ID behind.",
-          "checkedInCode": [],
-          "notCheckedInCode": "Not yet: no test interrupts a request and then looks at the pending IDs."
+          "checkedInCode": ["packages/bacnet/test/Client.test.ts"]
         }
       ]
     }
