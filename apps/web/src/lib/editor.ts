@@ -3,7 +3,7 @@
  * fields the page edits, their values read from the file, the file with new values written in (everything else, the
  * devices among it, as it was), and the gateway's check issues put next to the field they are about.
  */
-import type { ConfigChange, ConfigIssue } from "@ot-gateway/api"
+import { type ConfigChange, type ConfigIssue, MAX_BROKER_PASSWORD_LENGTH } from "@ot-gateway/api"
 
 /** A clock time to the minute, 13:27, for a saved message. */
 export const hourMinute = (at: number) =>
@@ -265,3 +265,53 @@ export const issuesByField = (issues: ReadonlyArray<ConfigIssue>, card: EditCard
   }
   return { byField, elsewhere }
 }
+
+/** The variable the page names for a broker password when the file names none, as `ot-gateway init` does. */
+export const DEFAULT_PASSWORD_VARIABLE = "MQTT_PASSWORD"
+
+/**
+ * The file with a variable for the broker password named, for a save that carries one: the file's own when it has
+ * one, `MQTT_PASSWORD` otherwise. Everything else as it was.
+ */
+export const withPasswordVariable = (text: string): string | undefined => {
+  const config = parseConfigText(text)
+  if (config === undefined) return undefined
+  const existing = config["mqtt"]
+  const mqtt: JsonObject = isObject(existing) ? existing : {}
+  if (typeof mqtt["passwordEnv"] === "string" && mqtt["passwordEnv"] !== "") return text
+  mqtt["passwordEnv"] = DEFAULT_PASSWORD_VARIABLE
+  config["mqtt"] = mqtt
+  return `${JSON.stringify(config, null, 2)}\n`
+}
+
+/**
+ * Why a typed broker password cannot be kept, before it is sent: the gateway's env file has no spelling for a
+ * single quote or a line break that every reader of it agrees on. Undefined when it can.
+ */
+export const passwordProblem = (password: string): string | undefined =>
+  /['\r\n]/.test(password)
+    ? "A password with a single quote or a line break cannot be kept in ot-gateway.env. Use one without, or write its line into the file by hand."
+    : password.length > MAX_BROKER_PASSWORD_LENGTH
+      ? `Longer than ${MAX_BROKER_PASSWORD_LENGTH} characters.`
+      : undefined
+
+/** The issues about the typed password itself (`["mqtt", "password"]`, not a key of the file), and the rest. */
+export const splitPasswordIssues = (issues: ReadonlyArray<ConfigIssue>) => ({
+  password: issues.filter(isPasswordIssue).map((issue) => issue.message),
+  rest: issues.filter((issue) => !isPasswordIssue(issue))
+})
+
+const isPasswordIssue = (issue: ConfigIssue) => issue.path[0] === "mqtt" && issue.path[1] === "password"
+
+/**
+ * Whether a password typed into this page travels to the gateway unencrypted over a network: plain HTTP to a host
+ * that is not this machine. Through an SSH tunnel or on the gateway itself (localhost) it does not.
+ */
+export const passwordTravelsInClear = (location: { readonly protocol: string; readonly hostname: string }) =>
+  location.protocol === "http:" &&
+  !(
+    location.hostname === "localhost" ||
+    location.hostname === "[::1]" ||
+    location.hostname === "::1" ||
+    location.hostname.startsWith("127.")
+  )

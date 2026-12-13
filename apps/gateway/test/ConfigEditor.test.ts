@@ -10,6 +10,7 @@ import { Effect, FileSystem, Fiber, Queue } from "effect"
 import { TestClock } from "effect/testing"
 import { etagOf } from "../src/ConfigStore.ts"
 import { makeConfigEditor } from "../src/ConfigEditor.ts"
+import { makePageSecrets } from "../src/PageSecrets.ts"
 
 const configText = (site: string) =>
   `${JSON.stringify({ site, building: "b", mqtt: { url: "mqtt://127.0.0.1:1883" }, devices: [] }, null, 2)}\n`
@@ -31,6 +32,7 @@ const setup = (outcome: "fail" | "succeed") =>
       file: { path, resolve: (config) => config },
       bindAddress: "127.0.0.1",
       running: () => runningConfig,
+      secrets: yield* makePageSecrets({ configPath: path }),
       apply: () =>
         Effect.sleep("60 seconds").pipe(
           Effect.flatMap(() =>
@@ -108,6 +110,7 @@ describe("ConfigEditor.save", () => {
         file: { path, resolve: (config) => config },
         bindAddress: "127.0.0.1",
         running: () => runningConfig,
+        secrets: yield* makePageSecrets({ configPath: path }),
         // An apply that takes a minute and has no queue of its own, so only the editor keeps two apart.
         apply: (config) =>
           Effect.gen(function* () {

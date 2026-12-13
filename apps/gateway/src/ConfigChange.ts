@@ -89,3 +89,20 @@ export const describeConfigChange = (before: GatewayConfig, after: GatewayConfig
     restartNeeded
   }
 }
+
+/** What the page calls a new broker password in a change. */
+export const PASSWORD_CHANGE = "broker password changed"
+
+/** `change` with a new broker password in it: the connection is made again with it, whatever else changed. */
+export const withPasswordChange = (change: ConfigChange): ConfigChange => {
+  const changes = [...change.changes, PASSWORD_CHANGE]
+  const summary = changes.join("; ")
+  return {
+    summary:
+      change.restartNeeded.length === 0
+        ? summary
+        : `${summary} (${change.restartNeeded.join(" and ")}: after a restart)`,
+    changes,
+    restartNeeded: change.restartNeeded
+  }
+}

@@ -75,10 +75,13 @@ export const testRead = (text: string, device: number, points?: ReadonlyArray<nu
     15
   )
 
-export const testBroker = (text: string) =>
+/** `password`: typed into the form and not saved; the test logs in with it. */
+export const testBroker = (text: string, password?: string) =>
   settled<BrokerTest>(
     setup().pipe(
-      Effect.flatMap((client) => client.testBroker({ payload: { text } })),
+      Effect.flatMap((client) =>
+        client.testBroker({ payload: password === undefined ? { text } : { text, password } })
+      ),
       Effect.map((value): Outcome<BrokerTest> => ({ _tag: "ok", value })),
       Effect.catchTags({
         TestBusy: (error) => Effect.succeed<Outcome<BrokerTest>>({ _tag: "busy", message: error.message }),

@@ -638,8 +638,8 @@ export const serveStatus = (
             : handlers
                 .handle("editStatus", () => editor.status)
                 .handle("file", () => editor.file)
-                .handle("check", ({ payload }) => editor.check(payload.text))
-                .handle("save", ({ payload }) => editor.save(payload.text, payload.etag))
+                .handle("check", ({ payload }) => editor.check(payload.text, payload.withPassword))
+                .handle("save", ({ payload }) => editor.save(payload.text, payload.etag, payload.password))
         )
       ),
       Layer.provide(
@@ -655,7 +655,7 @@ export const serveStatus = (
                 .handle("discoverObjects", () => Effect.fail(new EditingDisabled({ message: noEditor.reason })))
             : handlers
                 .handle("pointsListFormat", () => Effect.succeed(pointsListFormat()))
-                .handle("testBroker", ({ payload }) => setup.testBroker(payload.text))
+                .handle("testBroker", ({ payload }) => setup.testBroker(payload.text, payload.password))
                 .handle("testRead", ({ payload }) => setup.testRead(payload.text, payload.device, payload.points))
                 .handle("importCheck", ({ payload }) => setup.importCheck(payload.text, payload.name, payload.renames))
                 .handle("importApply", ({ payload }) =>

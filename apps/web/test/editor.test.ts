@@ -3,7 +3,17 @@
  * touching anything else, issues put under their field, and the headers every write carries.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { isChanged, issuesByField, savedMessage, valuesFrom, withValues } from "../src/lib/editor.ts"
+import {
+  isChanged,
+  issuesByField,
+  passwordProblem,
+  passwordTravelsInClear,
+  savedMessage,
+  splitPasswordIssues,
+  valuesFrom,
+  withPasswordVariable,
+  withValues
+} from "../src/lib/editor.ts"
 import { writeHeaders } from "../src/lib/editor-api.ts"
 
 const file = `${JSON.stringify(
@@ -139,5 +149,44 @@ describe("writes", () => {
     expect(savedMessage({ summary: "nothing to apply", changes: [], restartNeeded: [] })).toBe(
       "Saved. Nothing changed, so nothing had to be applied."
     )
+  })
+})
+
+describe("the broker password", () => {
+  it("names the usual variable when the file names none, and keeps the file's own", () => {
+    expect(withPasswordVariable(file)).toBe(file)
+    const without = `${JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h" }, devices: [] }, null, 2)}\n`
+    const named = withPasswordVariable(without)
+    expect(JSON.parse(named ?? "{}")).toEqual({
+      site: "s",
+      building: "b",
+      mqtt: { url: "mqtt://h", passwordEnv: "MQTT_PASSWORD" },
+      devices: []
+    })
+    expect(withPasswordVariable("{ broken")).toBeUndefined()
+  })
+
+  it("refuses what the env file cannot hold before it is sent", () => {
+    expect(passwordProblem('pa$$ word "x"')).toBeUndefined()
+    expect(passwordProblem("it's")).toMatch(/single quote/)
+    expect(passwordProblem("two\nlines")).toMatch(/line break/)
+    expect(passwordProblem("x".repeat(1025))).toMatch(/Longer than 1024/)
+  })
+
+  it("puts the gateway's issues about the password under its field, the rest where they were", () => {
+    const split = splitPasswordIssues([
+      { path: ["mqtt", "password"], message: "the password is empty" },
+      { path: ["mqtt", "url"], message: "not a URL" }
+    ])
+    expect(split.password).toEqual(["the password is empty"])
+    expect(split.rest).toEqual([{ path: ["mqtt", "url"], message: "not a URL" }])
+  })
+
+  it("warns only when the page is open over the network without TLS", () => {
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "192.168.1.20" })).toBe(true)
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "gateway.local" })).toBe(true)
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "localhost" })).toBe(false)
+    expect(passwordTravelsInClear({ protocol: "http:", hostname: "127.0.0.1" })).toBe(false)
+    expect(passwordTravelsInClear({ protocol: "https:", hostname: "192.168.1.20" })).toBe(false)
   })
 })

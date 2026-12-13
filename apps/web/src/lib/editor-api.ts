@@ -80,9 +80,10 @@ export const fetchConfigFile: Effect.Effect<ConfigFile, StatusUnavailable> = edi
   (request) => within(request, "3 seconds")
 )
 
-export const checkConfig = (text: string): Effect.Effect<ConfigCheck, StatusUnavailable> =>
+/** `withPassword`: the save will carry a broker password, so the candidate may name the variable it goes into. */
+export const checkConfig = (text: string, withPassword = false): Effect.Effect<ConfigCheck, StatusUnavailable> =>
   editor(readToken()).pipe(
-    Effect.flatMap((client) => client.check({ payload: { text } })),
+    Effect.flatMap((client) => client.check({ payload: withPassword ? { text, withPassword } : { text } })),
     Effect.provide(FetchHttpClient.layer),
     (request) => within(request, "5 seconds")
   )
@@ -97,9 +98,15 @@ export type SaveOutcome =
   /** Saved but not started (rolled back), not written, or no answer: the message says which. */
   | { readonly _tag: "failed"; readonly message: string }
 
-export const saveConfig = (text: string, etag: string): Effect.Effect<SaveOutcome> =>
+/**
+ * `password`: a new broker password to set with the save. It goes to the gateway and nowhere else: not into the
+ * outcome, not into storage.
+ */
+export const saveConfig = (text: string, etag: string, password?: string): Effect.Effect<SaveOutcome> =>
   editor(readToken()).pipe(
-    Effect.flatMap((client) => client.save({ payload: { text, etag } })),
+    Effect.flatMap((client) =>
+      client.save({ payload: password === undefined ? { text, etag } : { text, etag, password } })
+    ),
     Effect.map((saved): SaveOutcome => ({ _tag: "saved", saved })),
     Effect.catchTags({
       EditingDisabled: (error) => Effect.succeed<SaveOutcome>({ _tag: "refused", message: error.message }),

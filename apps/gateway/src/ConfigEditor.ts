@@ -16,7 +16,7 @@ import {
   type ConfigIssue,
   type ConfigSaved,
   type ConfigUnreadable,
-  type ConfigWriteFailed,
+  ConfigWriteFailed,
   EditingDisabled,
   type EditStatus
 } from "@ot-gateway/api"
@@ -24,20 +24,61 @@ import type { GatewayConfig } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { type EditAccess, editAccess, editToken } from "./EditGuard.ts"
+import { type HeldSecret, MAX_PASSWORD_LENGTH, type PageSecretsShape } from "./PageSecrets.ts"
+import { envValue, isVariableName, SecretFailed } from "./Secret.ts"
 
 /**
- * What the page may not change: the variable the broker password is read from. Variables are read when the gateway
- * starts, so another one needs ot-gateway.env and a restart anyway; from the page, keep it or remove it.
+ * What the page may not do with the broker password's variable. Without a password in the same request, it keeps
+ * the variable the gateway runs with, or removes it: another one would have to be set outside the page first. With
+ * a password, the config must name a variable an env file can hold, since that is where the password goes.
  */
-export const pageIssues = (candidate: GatewayConfig, running: GatewayConfig): ReadonlyArray<ConfigIssue> =>
-  candidate.mqtt.passwordEnv === undefined || candidate.mqtt.passwordEnv === running.mqtt.passwordEnv
+export const pageIssues = (
+  candidate: GatewayConfig,
+  running: GatewayConfig,
+  withPassword = false
+): ReadonlyArray<ConfigIssue> => {
+  const variable = candidate.mqtt.passwordEnv
+  if (withPassword) {
+    if (variable === undefined) {
+      return [
+        {
+          path: ["mqtt", "passwordEnv"],
+          message:
+            "a password needs the variable it is kept under in ot-gateway.env: set mqtt.passwordEnv (MQTT_PASSWORD is the usual name)"
+        }
+      ]
+    }
+    return isVariableName(variable)
+      ? []
+      : [
+          {
+            path: ["mqtt", "passwordEnv"],
+            message: `${JSON.stringify(variable)} is no name an env file can hold: letters, digits and _ (MQTT_PASSWORD is the usual name)`
+          }
+        ]
+  }
+  return variable === undefined || variable === running.mqtt.passwordEnv
     ? []
     : [
         {
           path: ["mqtt", "passwordEnv"],
-          message: `the page keeps ${running.mqtt.passwordEnv === undefined ? "no password variable" : running.mqtt.passwordEnv} here: to read the password from another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
+          message: `the page keeps ${running.mqtt.passwordEnv === undefined ? "no password variable" : running.mqtt.passwordEnv} here: to read the password from another variable, type the password in with it, or set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
         }
       ]
+}
+
+/** Where the page's password field puts an issue: not a key of the file. */
+export const PASSWORD_ISSUE_PATH = ["mqtt", "password"] as const
+
+/** Why a typed password cannot be kept, as an issue under its field; undefined when it can. */
+export const passwordIssue = (password: string): ConfigIssue | undefined => {
+  if (password === "") return { path: PASSWORD_ISSUE_PATH, message: "the password is empty" }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return { path: PASSWORD_ISSUE_PATH, message: `longer than ${MAX_PASSWORD_LENGTH} characters` }
+  }
+  const written = envValue(password)
+  return written instanceof SecretFailed ? { path: PASSWORD_ISSUE_PATH, message: written.message } : undefined
+}
 
 /** The file the running config came from, and how its relative paths were resolved at start. */
 export interface ConfigFileSource {
@@ -52,10 +93,16 @@ export interface ConfigEditor {
   readonly token: Option.Option<Redacted.Redacted>
   readonly status: Effect.Effect<EditStatus>
   readonly file: Effect.Effect<ConfigFile, ConfigUnreadable>
-  readonly check: (text: string) => Effect.Effect<ConfigCheck>
+  /** `withPassword`: the save will carry a broker password, so the config may name its variable. */
+  readonly check: (text: string, withPassword?: boolean) => Effect.Effect<ConfigCheck>
+  /**
+   * `password`: the broker password to set with the save, into ot-gateway.env and for the running gateway. The
+   * broker is dialled again with it even when the config is the same, and it is taken back when that fails.
+   */
   readonly save: (
     text: string,
-    etag: string
+    etag: string,
+    password?: string
   ) => Effect.Effect<
     ConfigSaved,
     EditingDisabled | ConfigConflict | ConfigInvalid | ConfigUnreadable | ConfigWriteFailed | ConfigApplyFailed
@@ -75,7 +122,9 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   /** The config running now. */
   readonly running: () => GatewayConfig
   /** Run `config` in place of the running one; fails when it did not start, after the previous one runs again. */
-  readonly apply: (config: GatewayConfig) => Effect.Effect<ConfigChange, ConfigApplyFailed>
+  readonly apply: (config: GatewayConfig, secret?: HeldSecret) => Effect.Effect<ConfigChange, ConfigApplyFailed>
+  /** Where a broker password from the page goes. */
+  readonly secrets: PageSecretsShape
 }) {
   const store = yield* makeConfigStore(deps.file.path)
   const token = yield* editToken
@@ -103,6 +152,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     const common = {
       auth: access.allowed ? access.auth : ("none" as const),
       path: store.path,
+      ...(deps.secrets.file === undefined ? {} : { envFile: deps.secrets.file }),
       ...(named === undefined ? {} : { password: named })
     }
     if (!access.allowed) return { enabled: false, reason: access.reason, fix: access.fix, ...common }
@@ -111,22 +161,30 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     return { enabled: true, ...common }
   })
 
-  const check = (text: string) =>
+  const check = (text: string, withPassword = false) =>
     store.check(text).pipe(
       Effect.map((result): ConfigCheck => {
         if (Result.isFailure(result)) return { valid: false, issues: result.failure }
-        const issues = pageIssues(result.success, deps.running())
+        const issues = pageIssues(result.success, deps.running(), withPassword)
         return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues }
       })
     )
 
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: a page save, Save to Restore; the timeout is not a step)
-  const saveAndApply = Effect.fn("ConfigEditor.saveAndApply")(function* (text: string, etag: string) {
+  const saveAndApply = Effect.fn("ConfigEditor.saveAndApply")(function* (
+    text: string,
+    etag: string,
+    newPassword: string | undefined
+  ) {
     const editable = yield* store.editability
     if (!editable.writable) return yield* new EditingDisabled({ message: `${editable.reason} ${editable.fix}` })
     const candidate = yield* store.check(text)
     if (Result.isSuccess(candidate)) {
-      const issues = pageIssues(candidate.success, deps.running())
+      const typed = newPassword === undefined ? undefined : passwordIssue(newPassword)
+      const issues = [
+        ...pageIssues(candidate.success, deps.running(), newPassword !== undefined),
+        ...(typed === undefined ? [] : [typed])
+      ]
       if (issues.length > 0) {
         return yield* new ConfigInvalid({
           message: `not a valid config:\n${describeIssues(issues).join("\n")}`,
@@ -134,12 +192,40 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
         })
       }
     }
+    // A password alone leaves the file as it is: nothing to write, and the backup keeps the config before.
+    const onDisk = newPassword === undefined ? undefined : yield* store.read
+    const unchanged = onDisk !== undefined && onDisk.text === text && onDisk.etag === etag
+    // The password goes into ot-gateway.env and the gateway's memory first, so the new connection dials with it.
+    // Taken back when the broker does not take it. A gateway cut off in between keeps the typed password in the
+    // file (as `secret set` would have left it, unchecked): the broker card then says the login is refused.
+    const variable = Result.isSuccess(candidate) ? candidate.success.mqtt.passwordEnv : undefined
+    const secret =
+      newPassword === undefined || variable === undefined
+        ? undefined
+        : yield* deps.secrets
+            .set(variable, newPassword)
+            .pipe(
+              Effect.catchTag("SecretFailed", (error) =>
+                Effect.fail(new ConfigWriteFailed({ message: `The password was not set: ${error.message}.` }))
+              )
+            )
+    const takeBack = secret === undefined ? Effect.void : secret.restore
+    const passwordNote = secret === undefined ? "" : " The broker password is the one from before again."
+    if (unchanged && Result.isSuccess(candidate)) {
+      const change = yield* deps.apply(deps.file.resolve(candidate.success), secret).pipe(
+        Effect.tapError(() => takeBack),
+        Effect.mapError((failed) => new ConfigApplyFailed({ message: `${failed.message}${passwordNote}` }))
+      )
+      yield* Effect.logInfo("broker password set from the status page")
+      return { etag, applied: change }
+    }
     // .pending until it runs or the previous text is back: a gateway that ends in between puts it back at its start.
-    const saved = yield* store.save(text, etag, { pending: true })
-    const applied = yield* deps.apply(deps.file.resolve(saved.config)).pipe(Effect.result)
+    const saved = yield* store.save(text, etag, { pending: true }).pipe(Effect.tapError(() => takeBack))
+    const applied = yield* deps.apply(deps.file.resolve(saved.config), secret).pipe(Effect.result)
     if (Result.isSuccess(applied)) {
       const change = applied.success
       yield* store.clearPending(text)
+      if (secret !== undefined) yield* Effect.logInfo("broker password set from the status page")
       // Writes are a decision (VISION.md): the line says which points take commands now, and within what.
       const writes = change.changes.filter((line) => line.startsWith("write"))
       if (writes.length > 0) {
@@ -150,20 +236,23 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       return { etag: saved.etag, applied: change }
     }
     const failed = applied.failure
+    yield* takeBack
     // The previous config runs again: so the file says what runs, it gets the previous text back, unless the file
     // changed since this save (an edit from the CLI), which is kept.
     const restored = yield* Effect.result(store.restore(saved.previous, text))
     return yield* new ConfigApplyFailed({
-      message: Result.isSuccess(restored)
-        ? restored.success === "restored"
-          ? `${failed.message} Nothing changed: ${store.path} holds the previous config again.`
-          : `${failed.message} ${store.path} changed since this save (edited from the CLI or by hand) and is left as it is; the gateway runs the previous config until it restarts. That edit may have been made on top of the config that did not start: check the file (ot-gateway check) before a restart.`
-        : `${failed.message} Putting the previous config back into ${store.path} failed too (${restored.failure.message})${saved.backedUp ? `; ${store.path}.bak has it` : ""}.`
+      message: `${
+        Result.isSuccess(restored)
+          ? restored.success === "restored"
+            ? `${failed.message} Nothing changed: ${store.path} holds the previous config again.`
+            : `${failed.message} ${store.path} changed since this save (edited from the CLI or by hand) and is left as it is; the gateway runs the previous config until it restarts. That edit may have been made on top of the config that did not start: check the file (ot-gateway check) before a restart.`
+          : `${failed.message} Putting the previous config back into ${store.path} failed too (${restored.failure.message})${saved.backedUp ? `; ${store.path}.bak has it` : ""}.`
+      }${passwordNote}`
     })
   }, Semaphore.withPermit(saving))
 
-  const save = Effect.fn("ConfigEditor.save")(function* (text: string, etag: string) {
-    const running = yield* Effect.forkIn(saveAndApply(text, etag), scope)
+  const save = Effect.fn("ConfigEditor.save")(function* (text: string, etag: string, newPassword?: string) {
+    const running = yield* Effect.forkIn(saveAndApply(text, etag, newPassword), scope)
     const outcome = yield* Fiber.await(running).pipe(Effect.timeoutOption(APPLY_TIMEOUT))
     if (Option.isNone(outcome)) {
       return yield* new ConfigApplyFailed({

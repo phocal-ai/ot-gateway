@@ -24,6 +24,7 @@ import {
   type Network,
   onlinePayload,
   type PublishOptions,
+  PublishError,
   Publisher,
   runDevice,
   runHealthReporter,
@@ -35,7 +36,7 @@ import {
   configApplies
 } from "@ot-gateway/core"
 import { endpointOf, makeModbusDriverFromClient, makeModbusLinks, type ModbusLink } from "@ot-gateway/modbus"
-import { MqttPublisher } from "@ot-gateway/mqtt"
+import { MqttPublisher, readBrokerPassword } from "@ot-gateway/mqtt"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
 import { bacnetPortFailure, ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { type History, openHistory } from "@ot-gateway/history"
@@ -55,7 +56,7 @@ import {
   Schema,
   Scope
 } from "effect"
-import { describeConfigChange } from "./ConfigChange.ts"
+import { describeConfigChange, withPasswordChange } from "./ConfigChange.ts"
 import { type ConfigFileSource, makeConfigEditor } from "./ConfigEditor.ts"
 import { type CommandRouting, makeCommandRouting } from "./Commands.ts"
 import { type AlarmTracker, makeAlarmTracker } from "./Alarms.ts"
@@ -65,6 +66,7 @@ import { keepRunning } from "./KeepRunning.ts"
 import { readDeployRecord } from "./DeployRecord.ts"
 import { runFilePath, trackRun } from "./PreviousRun.ts"
 import { GatewayLogs, gatewayLogsLayer, knownSecrets } from "./LogRing.ts"
+import { type HeldSecret, PageSecrets, withPageSecrets } from "./PageSecrets.ts"
 import { makeOtherGatewaysCheck, type OtherGatewaysCheck } from "./OtherGateways.ts"
 import { makeSetupTools } from "./SetupTools.ts"
 import { makeStaleMetaCleaner, type StaleMetaCleaner } from "./StaleMeta.ts"
@@ -331,7 +333,7 @@ const northbound = (
             noLocal: true
           }
         ]
-  const broker = MqttPublisher(config.mqtt, {
+  const connected = MqttPublisher(config.mqtt, {
     health: { topic: health.topic, online: health.online },
     // With a buffer, a value that cannot go out now is stored, so waiting for the broker would only stall reads.
     waitForConnection: config.buffer === undefined,
@@ -365,6 +367,34 @@ const northbound = (
             ? Effect.void
             : routing.onMessage(message)
   })
+  // At the gateway's own start, a password that is not set yet does not stop it: the status page is where a person
+  // sets it, so the gateway runs without a broker connection and says why, as for a broker that is away. A config
+  // from the page (`requireBuffer`) still has to connect.
+  const broker = start.requireBuffer
+    ? connected
+    : Layer.unwrap(
+        readBrokerPassword(config.mqtt).pipe(
+          Effect.as(connected),
+          Effect.catchTag("MqttSettingsError", (error) =>
+            Effect.gen(function* () {
+              const message = `${error.message} Or type it in on the status page: Settings, Broker.`
+              const at = yield* Clock.currentTimeMillis
+              status?.recordBrokerFailure(at, message)
+              events.brokerDisconnected(message, false)
+              start.brokerError = message
+              yield* Effect.logError("no broker connection: the broker password is not set").pipe(
+                Effect.annotateLogs({ error: error.message })
+              )
+              return Layer.succeed(
+                Publisher,
+                Publisher.of({
+                  publish: (topic) => Effect.fail(new PublishError({ topic, reason: "unavailable", message }))
+                })
+              )
+            })
+          )
+        )
+      )
   // What reached the broker, per topic, for the messages view: straight or from the buffer, the broker's own answer.
   const mqtt =
     status === undefined
@@ -679,6 +709,8 @@ const tryStart = (config: GatewayConfig, shared: Shared, watch: Parameters<typeo
 /** A config to apply, from the page, and where its outcome goes. */
 interface ApplyRequest {
   readonly config: GatewayConfig
+  /** A broker password set with it: applied even when the config is the same, and taken back when it does not start. */
+  readonly secret: HeldSecret | undefined
   readonly done: Deferred.Deferred<ConfigChange, ConfigApplyFailed>
 }
 
@@ -746,16 +778,17 @@ export const runGateway = Effect.fn("Gateway")(
     // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)
     // Configs saved from the page, applied here, one at a time, in the gateway's own fiber and scope.
     const requests = yield* Queue.bounded<ApplyRequest>(1)
-    const apply = Effect.fn("Gateway.applyConfig")(function* (next: GatewayConfig) {
+    const apply = Effect.fn("Gateway.applyConfig")(function* (next: GatewayConfig, secret?: HeldSecret) {
       const previous = running
-      const change = describeConfigChange(previous.config, next)
+      const described = describeConfigChange(previous.config, next)
+      const change = secret === undefined ? described : withPasswordChange(described)
       yield* Effect.annotateCurrentSpan({ changes: change.summary })
       if (change.changes.length === 0) return change
       // A new broker password is a secret from now on, before anything can log it.
       logs.addSecrets(yield* knownSecrets(next))
       yield* Scope.close(previous.scope, Exit.void)
       // A changed broker must answer before the config counts as applied; an unchanged one may be away for now.
-      const awaitBroker = JSON.stringify(previous.config.mqtt) !== JSON.stringify(next.mqtt)
+      const awaitBroker = secret !== undefined || JSON.stringify(previous.config.mqtt) !== JSON.stringify(next.mqtt)
       // A BACnet/IP port that changed, or opens for the first BACnet device, must open: another program may hold it.
       const awaitBacnet =
         JSON.stringify(previous.config.bacnet) !== JSON.stringify(next.bacnet) || !usesBacnet(previous.config)
@@ -780,6 +813,8 @@ export const runGateway = Effect.fn("Gateway")(
       yield* Effect.logError("config from the status page did not start, running the previous one again").pipe(
         Effect.annotateLogs({ error: reason, changes: change.summary })
       )
+      // The previous config must dial with the previous password, so it goes back before that config starts.
+      if (secret !== undefined) yield* secret.restore
       const restored = yield* tryStart(previous.config, shared, {
         requireBuffer: false,
         awaitBroker: false,
@@ -796,7 +831,7 @@ export const runGateway = Effect.fn("Gateway")(
     })
     const applyLoop = Effect.forever(
       Effect.flatMap(Queue.take(requests), (request) =>
-        Effect.flatMap(Effect.exit(apply(request.config)), (exit) => Deferred.done(request.done, exit))
+        Effect.flatMap(Effect.exit(apply(request.config, request.secret)), (exit) => Deferred.done(request.done, exit))
       )
     )
     // tla:config-save end
@@ -809,10 +844,11 @@ export const runGateway = Effect.fn("Gateway")(
               file: options.configFile,
               bindAddress: config.status.bindAddress,
               running: () => running.config,
-              apply: (next) =>
+              secrets: yield* PageSecrets,
+              apply: (next, secret) =>
                 Effect.gen(function* () {
                   const done = yield* Deferred.make<ConfigChange, ConfigApplyFailed>()
-                  yield* Queue.offer(requests, { config: next, done })
+                  yield* Queue.offer(requests, { config: next, done, secret })
                   return yield* Deferred.await(done)
                 })
             })
@@ -845,6 +881,9 @@ export const runGateway = Effect.fn("Gateway")(
     return yield* Effect.raceFirst(Deferred.await(shared.fatal), applyLoop)
   },
   Effect.scoped,
+  // The broker password the page sets is read like the environment's, and the folder's env file wins at start.
+  (effect, config: GatewayConfig, options?: GatewayOptions) =>
+    withPageSecrets({ configPath: options?.configFile?.path, passwordVariable: config.mqtt.passwordEnv })(effect),
   // Every fiber the gateway starts logs into the ring too, next to stdout (`ot-gateway logs`, `/api/logs`).
   Effect.provide(Layer.mergeAll(gatewayEventsLayer(), gatewayLogsLayer()))
 )

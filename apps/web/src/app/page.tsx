@@ -32,6 +32,7 @@ import { DeviceSheet, SHEET_POINTS } from "@/components/device-sheet"
 import { useRunningConfig } from "@/components/running-config"
 import { NoDevicesYet } from "@/components/no-devices"
 import { FirstRun } from "@/components/first-run"
+import { BrokerHelp } from "@/components/broker-checklist"
 import {
   rememberShape,
   StatusSkeleton,
@@ -417,6 +418,8 @@ const BrokerDetails = ({ status }: { readonly status: GatewayStatus }) => {
           </p>
         )}
       </div>
+      {/* What the error means and what to check, with the way to the Broker form and the log. */}
+      {broker.connected ? null : <BrokerHelp error={broker.lastError} url={broker.url} />}
       <Facts
         rows={[
           ["Broker", <span className="font-mono">{broker.url}</span>],
@@ -563,8 +566,11 @@ const BufferDetails = ({ status, view }: { readonly status: GatewayStatus; reado
         </p>
         {buffer.disabled ? (
           <p className="text-sm text-destructive">
-            The buffer could not be used, so values go straight to the broker and are lost while it is away. The gateway
-            log says why.
+            The buffer could not be used, so values go straight to the broker and are lost while it is away.{" "}
+            <Link className="underline underline-offset-4" href="/logs/">
+              The log says why
+            </Link>
+            .
           </p>
         ) : null}
       </div>
