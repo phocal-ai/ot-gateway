@@ -12,6 +12,7 @@ import { useGatewayEvents } from "@/components/gateway-shell"
 import { HistoryChart } from "@/components/history-chart"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
+import { WriteTest } from "@/components/write-test"
 import { counterNote, pointCounterEvents } from "@/lib/events"
 import { alarmWhen, pointFreshness, readLabel, readsOnChange } from "@/lib/glance"
 import {
@@ -321,6 +322,14 @@ export const PointSheet = ({
             </p>
           )}
         </section>
+
+        {point.writable ? (
+          <WriteTest
+            key={`${point.device}/${point.id}`}
+            point={point}
+            onOff={typeof value?.value === "boolean" || /^(coil|binary)/.test(point.source)}
+          />
+        ) : null}
 
         <section className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">Configuration</h3>

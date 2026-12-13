@@ -15,6 +15,7 @@ import {
   type DiscoveredDevices,
   type DiscoveredObjects,
   type ScannedModbus,
+  type WriteTest,
   type DiscoveryFailed,
   type ImportApplied,
   type ImportCheck,
@@ -53,6 +54,8 @@ import { pointsListFromText } from "./Import.ts"
 import { checkPointsListByDevice, type PointsListDevice, profileNames } from "./PointsList.ts"
 import { makePageDiscovery } from "./PageDiscovery.ts"
 import { makePageModbusScan } from "./PageModbusScan.ts"
+import { makePageWrite } from "./PageWrite.ts"
+import type { CommandRouting } from "./Commands.ts"
 import { libraryProfiles, type Profile, resolveProfile } from "./Profile.ts"
 
 /** How long a device test may take in all: connecting, finding a BACnet device, reading every point asked for. */
@@ -99,6 +102,8 @@ export interface SetupTools {
     range: string | undefined,
     unitIds: string | undefined
   ) => Effect.Effect<ScannedModbus, TestBusy | TestInvalid | DiscoveryFailed>
+  /** One value to one writable point, through the command guard (PageWrite.ts). */
+  readonly testWrite: (device: string, point: string, value: number | boolean) => Effect.Effect<WriteTest, TestBusy>
 }
 type ConfigUnreadableOf = Effect.Error<ConfigEditor["file"]>
 
@@ -383,6 +388,8 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
   /** The config file, for the profiles a points list names. */
   readonly configPath: string
   readonly running: () => GatewayConfig
+  /** The running config's command routing, for the test write; none while no point takes commands. */
+  readonly routing?: () => Pick<CommandRouting, "submit"> | undefined
   readonly network?: Network
 }) {
   const gate = yield* makeTestGate()
@@ -695,7 +702,10 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
     )
   })
 
+  const { testWrite } = makePageWrite({ gate, running: deps.running, routing: deps.routing ?? (() => undefined) })
+
   return {
+    testWrite,
     testBroker,
     testRead,
     importCheck,

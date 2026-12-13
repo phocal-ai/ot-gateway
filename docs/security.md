@@ -34,7 +34,7 @@ The gateway writes an accepted command once, logs it and publishes one result. I
 
 Two more protections apply to BACnet. A device with a writable point needs a fixed `address` in the config, so a forged I-Am cannot redirect its writes to another host. And the gateway asks the device at that address which device it is, at start and every hour, and reads nothing from one that answers with another instance.
 
-The status page sends no commands. It can allow a point to take commands, which is a config change and goes through the edit guard below.
+The status page sends no commands by itself. It can allow a point to take commands, which is a config change and goes through the edit guard below. For a point that takes commands it can send one value as a test, after a confirmation that names the point and the value (`POST /api/test/write`): that request passes the same edit guard, and the value then goes through the command guard like a command from MQTT, so the point's `writable` and `limits` hold, the write is logged and its result goes to the point's `$set/result` topic. Who may edit the config from the page may so also write within the limits the config sets; a page opened from another machine without the edit token can do neither.
 
 ## Who may send commands
 

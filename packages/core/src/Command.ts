@@ -267,12 +267,15 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     yield* Effect.logWarning("commands rejected").pipe(Effect.annotateLogs({ ...annotations, rejected: rejectedSince }))
   })
 
-  /** Check, write, answer, log and count one command. Never fails: a command's problems are its result. */
+  /**
+   * Check, write, answer, log and count one command. Never fails: a command's problems are its result, which it
+   * returns too (undefined for a message that is no command of this gateway's).
+   */
   const handle = Effect.fn("Command")(function* (command: InboundCommand) {
     const publisher = yield* Publisher
     const levels = command.topic.startsWith(prefix) ? command.topic.slice(prefix.length).split("/") : []
     const [deviceId = "", pointId = "", suffix] = levels
-    if (levels.length !== 3 || suffix !== "$set") return
+    if (levels.length !== 3 || suffix !== "$set") return undefined
     // The levels come from the topic, so from whoever sent it: bounded before they reach logs or spans.
     const ids = { device: label(deviceId), point: label(pointId) }
     yield* Effect.annotateCurrentSpan({ "ot_gateway.device": ids.device, "ot_gateway.point": ids.point })
@@ -299,7 +302,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       const log = Effect.logWarning(`command ${outcome.status}`).pipe(Effect.annotateLogs(details))
       yield* outcome.status === "rejected" && THROTTLED.has(outcome.reason) ? logThrottled(log, details) : log
     }
-    if (!wellFormed) return
+    if (!wellFormed) return outcome
     const ts = yield* Clock.currentTimeMillis
     const result = outcome.status === "written" ? { status: "written", value: outcome.value } : outcome
     yield* publisher
@@ -312,6 +315,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
           Effect.logWarning("command result not delivered").pipe(Effect.annotateLogs({ error: error.message }))
         )
       )
+    return outcome
   })
 
   return { filter: commandFilter(options.site, options.building), handle }

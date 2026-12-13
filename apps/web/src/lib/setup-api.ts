@@ -14,7 +14,8 @@ import type {
   ImportRename,
   PointsListFormat,
   ReadTest,
-  ScannedModbus
+  ScannedModbus,
+  WriteTest
 } from "@ot-gateway/api"
 import { OtGatewayApi } from "@ot-gateway/api"
 import { Effect } from "effect"
@@ -203,6 +204,20 @@ export const scanModbus = (range: string, unitIds: string) =>
           Effect.succeed<Outcome<ScannedModbus>>({ _tag: "invalid", message: error.message, issues: error.issues }),
         DiscoveryFailed: (error) => Effect.succeed(failed<ScannedModbus>(error.message)),
         EditingDisabled: (error) => Effect.succeed(failed<ScannedModbus>(error.message))
+      })
+    ),
+    30
+  )
+
+/** One value to a point that takes commands, through the gateway's command guard: it waits up to 22 s for the device. */
+export const testWrite = (device: string, point: string, value: number | boolean) =>
+  settled<WriteTest>(
+    setup().pipe(
+      Effect.flatMap((client) => client.testWrite({ payload: { device, point, value } })),
+      Effect.map((result): Outcome<WriteTest> => ({ _tag: "ok", value: result })),
+      Effect.catchTags({
+        TestBusy: (error) => Effect.succeed<Outcome<WriteTest>>({ _tag: "busy", message: error.message }),
+        EditingDisabled: (error) => Effect.succeed(failed<WriteTest>(error.message))
       })
     ),
     30
