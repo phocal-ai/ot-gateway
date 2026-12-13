@@ -41,7 +41,8 @@ export const PAGE_PASSWORD_VARIABLE = "MQTT_PASSWORD"
 export const pageIssues = (
   candidate: GatewayConfig,
   running: GatewayConfig,
-  withPassword = false
+  withPassword = false,
+  usualSet = false
 ): ReadonlyArray<ConfigIssue> => {
   const variable = candidate.mqtt.passwordEnv
   if (withPassword) {
@@ -75,16 +76,19 @@ export const pageIssues = (
           }
         ]
   }
-  // Without a password the save only reads. The usual variable may come back by name (Undo after a login was
-  // removed): its password is still in ot-gateway.env, and a save whose broker refuses it is rolled back. Any
-  // other name would send that variable's value to whatever broker the same save names.
+  // Without a password the save only reads. The usual variable may come back by name while its password is set
+  // (`usualSet`: Undo after a login was removed, the password still in ot-gateway.env). Any other name would send
+  // that variable's value to whatever broker the same save names.
   const kept = running.mqtt.passwordEnv
-  return variable === undefined || variable === kept || (kept === undefined && variable === PAGE_PASSWORD_VARIABLE)
+  const usual = kept === undefined && variable === PAGE_PASSWORD_VARIABLE
+  return variable === undefined || variable === kept || (usual && usualSet)
     ? []
     : [
         {
           path: ["mqtt", "passwordEnv"],
-          message: `the page keeps ${kept ?? "no password variable"} here: to read the password from another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
+          message: usual
+            ? `${PAGE_PASSWORD_VARIABLE} needs its password in the same save: type it into the Password field`
+            : `the page keeps ${kept ?? "no password variable"} here: to read the password from another variable, set it in ot-gateway.env, edit ot-gateway.json by hand and restart the gateway`
         }
       ]
 }
@@ -174,6 +178,12 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     return { variable, set: Option.isSome(value) }
   })
 
+  /** Whether the usual variable holds a password, so a save may name it again without one. */
+  const usualSet = Config.option(Config.String(PAGE_PASSWORD_VARIABLE)).pipe(
+    Effect.map((value) => Option.isSome(value) && value.value !== ""),
+    Effect.catchTag("ConfigError", () => Effect.succeed(false))
+  )
+
   const status = Effect.gen(function* () {
     const named = yield* password
     const common = {
@@ -189,10 +199,10 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   })
 
   const check = (text: string, withPassword = false) =>
-    store.check(text).pipe(
-      Effect.map((result): ConfigCheck => {
+    Effect.zip(store.check(text), usualSet).pipe(
+      Effect.map(([result, set]): ConfigCheck => {
         if (Result.isFailure(result)) return { valid: false, issues: result.failure }
-        const issues = pageIssues(result.success, deps.running(), withPassword)
+        const issues = pageIssues(result.success, deps.running(), withPassword, set)
         return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues }
       })
     )
@@ -215,7 +225,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
         `${backup} is not a config this release reads, so the page does not go back to it: ${describeIssues(restored.failure).slice(0, 3).join("; ")}`
       )
     }
-    const refused = pageIssues(restored.success, deps.running())
+    const refused = pageIssues(restored.success, deps.running(), false, yield* usualSet)
     if (refused.length > 0)
       return none(
         `The config from before reads the broker password from another variable; ${describeIssues(refused).join("; ")}`
@@ -244,7 +254,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     if (Result.isSuccess(candidate)) {
       const typed = newPassword === undefined ? undefined : passwordIssue(newPassword)
       const issues = [
-        ...pageIssues(candidate.success, deps.running(), newPassword !== undefined),
+        ...pageIssues(candidate.success, deps.running(), newPassword !== undefined, yield* usualSet),
         ...(typed === undefined ? [] : [typed])
       ]
       if (issues.length > 0) {

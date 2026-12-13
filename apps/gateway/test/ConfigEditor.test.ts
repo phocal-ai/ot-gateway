@@ -151,14 +151,15 @@ const mqttConfig = (mqtt: Record<string, unknown>) =>
   parseConfig(JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h:1883", ...mqtt }, devices: [] }))
 
 describe("pageIssues without a password", () => {
-  it.effect("lets the usual variable come back by name (Undo), and no other", () =>
+  it.effect("lets the usual variable come back by name while its password is set (Undo), and no other", () =>
     Effect.gen(function* () {
       const without = yield* mqttConfig({})
       const usual = yield* mqttConfig({ username: "u", passwordEnv: "MQTT_PASSWORD" })
       const other = yield* mqttConfig({ username: "u", passwordEnv: "OT_GATEWAY_EDIT_TOKEN" })
-      expect(pageIssues(usual, without)).toEqual([])
+      expect(pageIssues(usual, without, false, true)).toEqual([])
+      expect(pageIssues(usual, without)[0]?.message).toMatch(/needs its password/)
       expect(pageIssues(without, usual)).toEqual([])
-      expect(pageIssues(other, without)[0]?.message).toMatch(/no password variable/)
+      expect(pageIssues(other, without, false, true)[0]?.message).toMatch(/no password variable/)
       expect(pageIssues(usual, other)[0]?.message).toMatch(/OT_GATEWAY_EDIT_TOKEN/)
     })
   )
