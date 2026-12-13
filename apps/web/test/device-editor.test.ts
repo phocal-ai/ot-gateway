@@ -188,6 +188,36 @@ describe("deviceJson", () => {
   })
 })
 
+describe("a BACnet device behind a router", () => {
+  const vav = {
+    protocol: "bacnet-ip",
+    id: "vav-3-12",
+    deviceInstance: 3012,
+    address: "192.168.1.60",
+    network: 2001,
+    mac: "12",
+    points: [{ id: "temp", name: "Temp", objectType: "analog-input", instance: 1 }]
+  }
+
+  it("reads the network and the MAC address, and writes them back as the file has them", () => {
+    const draft = draftOf(vav)
+    expect([draft.address, draft.network, draft.mac]).toEqual(["192.168.1.60", "2001", "12"])
+    expect(deviceJson(draft)).toEqual(vav)
+  })
+
+  it("writes what is typed, the network as a number, and takes both out when they are emptied", () => {
+    const { network: _network, mac: _mac, ...direct } = vav
+    const typed = deviceJson({ ...draftOf(direct), network: " 2002 ", mac: " 00:1a:2b:3c:4d:5e " })
+    expect([typed["network"], typed["mac"]]).toEqual([2002, "00:1a:2b:3c:4d:5e"])
+    expect(deviceJson({ ...draftOf(vav), network: "", mac: "" })).toEqual(direct)
+  })
+
+  it("puts the check's issues under the two fields", () => {
+    const issues = [{ path: ["devices", 0, "mac"], message: "a device behind a BACnet router needs both" }]
+    expect(deviceIssues(issues, 0, draftOf(vav)).device["mac"]).toEqual(["a device behind a BACnet router needs both"])
+  })
+})
+
 describe("the file", () => {
   it("adds a device at the end and replaces one in place, everything else as it was", () => {
     const added = withDevice(file, undefined, { ...newDevice("bacnet-ip"), id: "ahu", deviceInstance: "2001" })

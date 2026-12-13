@@ -23,7 +23,8 @@ export interface EditField {
   readonly key: string
   readonly path: readonly [string] | readonly [string, string]
   readonly label: string
-  readonly kind: "text" | "number" | "choice"
+  /** `switch`: on or off; on writes `true`, off removes the key, so the gateway's default (off) applies. */
+  readonly kind: "text" | "number" | "choice" | "switch"
   /** Left empty, the key is removed from the file and the gateway's default applies. */
   readonly optional: boolean
   readonly placeholder?: string
@@ -145,7 +146,24 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       kind: "text",
       optional: true,
       placeholder: "none",
-      hint: "The BBMD on this subnet that forwards devices on other subnets; leave empty without one."
+      hint: "The BBMD on this subnet that forwards devices on other subnets. With the registration below: the one on the devices' subnet. Leave empty without one."
+    },
+    {
+      key: "foreignDevice",
+      path: ["bacnet", "foreignDevice"],
+      label: "Register with the BBMD as a foreign device",
+      kind: "switch",
+      optional: true,
+      hint: "For a gateway on a subnet without a BBMD of its own (an isolated VLAN, a VPN): the BBMD above, on the devices' subnet, then passes the gateway's search on to them. It must accept foreign devices; ot-gateway doctor and the log say when it refuses."
+    },
+    {
+      key: "foreignDeviceTtlSeconds",
+      path: ["bacnet", "foreignDeviceTtlSeconds"],
+      label: "Registration kept for (s)",
+      kind: "number",
+      optional: true,
+      placeholder: "300",
+      hint: "How long the BBMD keeps the registration, 30 to 65535 seconds; the gateway registers again at half of it."
     },
     {
       key: "bindAddress",
@@ -279,14 +297,19 @@ export const valuesFrom = (text: string, card: EditCard): EditValues | undefined
     editFields[card].map((field) => {
       const value = valueAt(config, field.path)
       const shown = typeof value === "number" && field.scale !== undefined ? value / field.scale : value
+      if (field.kind === "switch") return [field.key, shown === true ? SWITCH_ON : ""]
       return [field.key, typeof shown === "string" || typeof shown === "number" ? String(shown) : ""]
     })
   )
 }
 
+/** A switch's value in the form when it is on; off is the empty value, which removes the key. */
+export const SWITCH_ON = "true"
+
 /** A typed-in value as the file keeps it: a number field's digits as a number, anything else as written. */
 const fileValue = (field: EditField, typed: string): unknown => {
   const trimmed = typed.trim()
+  if (field.kind === "switch") return trimmed === SWITCH_ON
   if (field.kind !== "number") return trimmed
   const number = Number(trimmed)
   // Not a number: written as typed, so the gateway's check names the field.
@@ -312,6 +335,9 @@ export const withValues = (text: string, card: EditCard, values: EditValues): st
     }
     const existing = config[first]
     const section: JsonObject = isObject(existing) ? existing : {}
+    // A switch that is off leaves a value that is no boolean ("true", 1 by hand) in place, so the check names it.
+    const kept = field.kind === "switch" && remove && second in section && typeof section[second] !== "boolean"
+    if (kept) continue
     if (remove) delete section[second]
     else section[second] = fileValue(field, typed)
     // A section left empty (every BACnet/IP setting at its default) goes, as the file had it before.
