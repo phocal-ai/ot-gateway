@@ -72,7 +72,8 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 - **R9.4** Never skip, delete or loosen a test to make a change pass. A flaky test is a bug.
 - **R9.5** A test that reads a file outside its package lists that file in the package's `turbo.json` inputs.
 - **R9.6** Code with a platform branch is tested on each platform. A file that reads `process.platform`, names `"darwin"` or lists the machine's network interfaces is listed with its tests in `tools/rules/platform-tests.json`, and CI runs them on macOS when a pull request changes them. Every pull request runs the tests on Linux x64 and arm64. (`platform-tests`)
-- **R9.7** A change to behaviour a TLA+ model in `test/tla` describes updates the model. A new state machine with two actors, retries or crash recovery lands with a model and a planted bug the checker must catch. (`test/tla/check.sh`, CI's `tla` job)
+- **R9.7** A change to behaviour a TLA+ model in `test/tla` describes updates the model. A new state machine with two actors, retries or crash recovery lands with a model and a planted bug the checker must catch. Every model has an entry in `test/tla/models.json`, a row in `test/tla/README.md` and a verdict in `check.sh` for each config; every rule the map names is defined in the spec, checked by the passing config and broken by at least one planted bug. (`test/tla/check.sh`, CI's `tla` job, `tla-models`)
+- **R9.8** Code a model describes sits between `// tla:<model> begin` and `// tla:<model> end` comments, and a hash of those lines is in `test/tla/models.json`. A change there re-reads the model: update it, or say in the pull request why it still holds, then `pnpm rules --write` writes the new hash. `.claude/rules/tla.md` lists exactly the mapped files, and every rule names the tests or simulation checks that hold the code to it, or why none do. `docs/verification.md`'s tables are made from the map. (`tla-models`)
 
 ## 10. Changes
 

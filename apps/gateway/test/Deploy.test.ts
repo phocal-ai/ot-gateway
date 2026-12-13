@@ -5,9 +5,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import type { DeviceStatus } from "@ot-gateway/api"
-import { Duration, Effect, Fiber, Layer } from "effect"
+import { Deferred, Duration, Effect, Exit, FileSystem, Fiber, Layer, Option, PlatformError, Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
@@ -21,9 +21,14 @@ import {
   down,
   type FetchSnapshot,
   type GatewaySnapshot,
+  acquireUpgradeLock,
+  lockAge,
+  lockSignOfLife,
+  type LockRecord,
   observe,
   up,
   upgrade,
+  upgradeLockName,
   waitForValues,
   withComposeTag
 } from "../src/Deploy.ts"
@@ -70,21 +75,42 @@ const folder = (options: { readonly compose?: false | string; readonly name?: st
 const ok = (stdout = ""): DockerResult => ({ exitCode: 0, stdout, stderr: "" })
 const failed = (stderr: string): DockerResult => ({ exitCode: 1, stdout: "", stderr })
 
-/** A `docker` that records its calls and answers with `respond`. */
-const scriptedDocker = (respond: (args: ReadonlyArray<string>) => DockerResult = () => ok()) => {
+/** A `docker` that records its calls and answers with `respond` (a `DeployFailed`: the call fails, as a timeout). */
+const scriptedDocker = (respond: (args: ReadonlyArray<string>) => DockerResult | DeployFailed = () => ok()) => {
   const calls: Array<string> = []
   const layer = Layer.succeed(
     Docker,
     Docker.of({
       run: (args) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           calls.push(args.join(" "))
-          return respond(args)
+          const answer = respond(args)
+          return answer instanceof DeployFailed ? Effect.fail(answer) : Effect.succeed(answer)
         })
     })
   )
   return { calls, layer }
 }
+
+const lockPath = (directory: string) => join(directory, upgradeLockName)
+/** This machine's boot id, as the lock reads it ("" where there is none). */
+const boot = existsSync("/proc/sys/kernel/random/boot_id")
+  ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+  : ""
+const writeLock = (directory: string, record: Partial<LockRecord>) =>
+  writeFileSync(
+    lockPath(directory),
+    JSON.stringify({
+      pid: 4242,
+      host: "other",
+      command: "upgrade",
+      boot,
+      beat: 0,
+      beatAt: 0,
+      startedAt: 0,
+      ...record
+    })
+  )
 
 const device = (overrides: Partial<DeviceStatus> = {}): DeviceStatus => ({
   id: "room",
@@ -135,12 +161,18 @@ const scriptedStatus = (answers: ReadonlyArray<GatewaySnapshot | "down">): Fetch
  * upgrade writes compose.yaml between its waits.
  */
 const driveClock = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.andThen(
+    stepClock(() => fiber.pollUnsafe() !== undefined),
+    Fiber.join(fiber)
+  )
+
+/** Moves the test clock a second at a time, letting real file I/O in between happen, until `done` (at most 600 s). */
+const stepClock = (done: () => boolean) =>
   Effect.gen(function* () {
-    for (let second = 0; second < 600 && fiber.pollUnsafe() === undefined; second += 1) {
+    for (let second = 0; second < 600 && !done(); second += 1) {
       yield* TestClock.adjust("1 second")
-      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 1)))
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
     }
-    return yield* Fiber.join(fiber)
   })
 
 const expected = { path: "ot-gateway.json", site: "s", building: "b", id: "main" }
@@ -257,6 +289,37 @@ describe("dockerFailure", () => {
   })
 })
 
+describe("lockAge", () => {
+  const record: LockRecord = {
+    pid: 1,
+    host: "h",
+    command: "upgrade",
+    boot: "a",
+    beat: 1_000,
+    beatAt: 50_000,
+    startedAt: 0
+  }
+  it("uses the monotonic clock under the same boot, and the wall clock across boots or kernels", () => {
+    expect(lockAge(record, { boot: "a", monotonic: 4_000, wall: 0 })).toBe(3_000)
+    expect(lockAge(record, { boot: "b", monotonic: 4_000, wall: 52_000 })).toBe(2_000)
+  })
+  it("uses the wall clock where either side has no boot id", () => {
+    expect(lockAge({ ...record, boot: "" }, { boot: "a", monotonic: 0, wall: 53_000 })).toBe(3_000)
+    expect(lockAge(record, { boot: "", monotonic: 0, wall: 47_000 })).toBe(3_000)
+  })
+})
+
+describe("lockSignOfLife", () => {
+  const record: LockRecord = { pid: 1, host: "h", command: "upgrade", boot: "a", beat: 0, beatAt: 0, startedAt: 0 }
+  it("is the younger of the record's beat and the file's time", () => {
+    const now = { boot: "a", monotonic: 40_000, wall: 40_000 }
+    expect(lockSignOfLife(record, Option.none(), now)).toBe(40_000)
+    expect(lockSignOfLife(record, Option.some(new Date(36_000)), now)).toBe(4_000)
+    // A file time ahead of this clock (another machine's, or a clock stepped back) counts either way round.
+    expect(lockSignOfLife(record, Option.some(new Date(43_000)), now)).toBe(3_000)
+  })
+})
+
 describe("up", () => {
   it.effect("checks the config, writes compose.yaml, starts it and waits for values", () =>
     Effect.gen(function* () {
@@ -281,6 +344,52 @@ describe("up", () => {
         warnings: [],
         next: "ot-gateway status"
       })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("puts back what an upgrade stopped halfway before a reboot had moved away from", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0" })
+      // Written under another boot (and, where there is no boot id, long ago by the wall clock).
+      writeLock(directory, { boot: "another-boot", beatAt: -10_000_000, from: "v0.15.0", to: "v0.16.0" })
+      const docker = scriptedDocker()
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: "v0.15.0", image: "ghcr.io/phocal-ai/ot-gateway:v0.15.0" })
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("only removes a lock a stopped command left when it had changed nothing", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      // Cut off as it was first written (a folder without hard links), long enough ago.
+      writeFileSync(lockPath(directory), "")
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      const docker = scriptedDocker()
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: null })
+      expect(docker.calls).toHaveLength(1)
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves a release set by hand since an upgrade was stopped", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.17.0" })
+      writeLock(directory, { boot: "another-boot", beatAt: -10_000_000, from: "v0.15.0", to: "v0.16.0" })
+      const docker = scriptedDocker()
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: null, image: "ghcr.io/phocal-ai/ot-gateway:v0.17.0" })
+      expect(docker.calls).toHaveLength(1)
+      expect(existsSync(lockPath(directory))).toBe(false)
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -355,16 +464,16 @@ describe("down", () => {
   )
 })
 
-describe("upgrade", () => {
-  const latest = Effect.succeed({ tag: "v0.16.0", url: "https://example.test/v0.16.0" })
-  const upgradeOptions = (directory: string) => ({
-    ...context,
-    cwd: directory,
-    check: false,
-    latest,
-    envTag: undefined
-  })
+const latest = Effect.succeed({ tag: "v0.16.0", url: "https://example.test/v0.16.0" })
+const upgradeOptions = (directory: string) => ({
+  ...context,
+  cwd: directory,
+  check: false,
+  latest,
+  envTag: undefined
+})
 
+describe("upgrade", () => {
   it.effect("--check compares and changes nothing", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
@@ -519,6 +628,111 @@ describe("upgrade", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("goes back even when the failed release's log cannot be read", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      const docker = scriptedDocker((args) =>
+        args.includes("logs")
+          ? new DeployFailed({ code: "docker-timeout", message: "docker compose logs did not finish within 30s" })
+          : ok()
+      )
+      const fetchSnapshot: FetchSnapshot = (url) =>
+        Effect.suspend(() =>
+          composeTag(readFileSync(join(directory, "compose.yaml"), "utf8")) === "v0.16.0"
+            ? scriptedStatus(["down"])(url)
+            : Effect.succeed(snapshot())
+        )
+      const fiber = yield* upgrade(directory, { ...upgradeOptions(directory), fetchSnapshot }).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip,
+        Effect.forkChild
+      )
+      const error = yield* driveClock(fiber)
+      expect(error).toMatchObject({ code: "upgrade-rolled-back" })
+      expect(error.message).not.toContain("Its log ended with")
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
+      expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("puts the old release back when stopped (Ctrl-C) after the write, and lets go of the lock", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      const docker = scriptedDocker()
+      // The new release never answers, so the upgrade waits for it until it is stopped.
+      const fetchSnapshot: FetchSnapshot = (url) =>
+        Effect.suspend(() =>
+          composeTag(readFileSync(join(directory, "compose.yaml"), "utf8")) === "v0.16.0"
+            ? scriptedStatus(["down"])(url)
+            : Effect.succeed(snapshot())
+        )
+      const fiber = yield* upgrade(directory, { ...upgradeOptions(directory), fetchSnapshot }).pipe(
+        Effect.provide(docker.layer),
+        Effect.forkChild
+      )
+      yield* stepClock(() => docker.calls.some((call) => call.endsWith(" up -d")))
+      // While it waits, compose.yaml names the new release and the lock names the old one, to put back.
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
+      expect(JSON.parse(readFileSync(lockPath(directory), "utf8"))).toMatchObject({
+        command: "upgrade",
+        from: "v0.15.0",
+        to: "v0.16.0"
+      })
+      yield* Fiber.interrupt(fiber)
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
+      expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("waits for an upgrade that is running, and changes nothing", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0" })
+      const docker = scriptedDocker()
+      const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(Effect.provide(docker.layer), Effect.flip)
+      expect(error).toMatchObject({ code: "upgrade-running" })
+      expect(error.message).toContain("pid 4242 on other")
+      expect(error.message).toContain("so upgrade stopped")
+      const refused = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(refused).toMatchObject({ code: "upgrade-running" })
+      // A lock still being written (no hard links here) counts as live too, by its file's time.
+      writeFileSync(lockPath(directory), "")
+      utimesSync(lockPath(directory), 0, 0)
+      const creating = yield* upgrade(directory, upgradeOptions(directory)).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(creating).toMatchObject({ code: "upgrade-running" })
+      expect(docker.calls).toEqual([])
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
+      expect(existsSync(lockPath(directory))).toBe(true)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("puts back what an upgrade killed halfway had moved away from, then upgrades", () =>
+    Effect.gen(function* () {
+      // Killed between the write and its values: compose.yaml names the new release, the lock the old one.
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      // Its heartbeat stopped longer ago than a live one's can.
+      yield* TestClock.adjust("31 seconds")
+      const docker = scriptedDocker()
+      const report = yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
+      }).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ action: "upgrade", from: "v0.15.0", to: "v0.16.0", recovered: "v0.15.0" })
+      expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("does nothing when the folder runs the newest release", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.16.0" })
@@ -526,6 +740,123 @@ describe("upgrade", () => {
       const report = yield* upgrade(directory, upgradeOptions(directory)).pipe(Effect.provide(docker.layer))
       expect(report).toMatchObject({ upgraded: false, from: "v0.16.0", to: "v0.16.0" })
       expect(docker.calls).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})
+
+describe("upgrade lock on a full disk", () => {
+  const BEAT = Duration.seconds(5)
+  /** The real file system, but with no space left for new files once `full` is set. */
+  interface DiskState {
+    full: boolean
+    /** Fills the disk after this many more writes. */
+    fullAfter?: number
+    touched: Deferred.Deferred<void>
+  }
+  const fills = (state: DiskState) => {
+    if (state.fullAfter !== undefined && state.fullAfter-- <= 0) state.full = true
+    return state.full
+  }
+  const fullDisk = (state: DiskState) =>
+    Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) =>
+        FileSystem.FileSystem.of({
+          ...fs,
+          writeFileString: (path, data, options) =>
+            fills(state)
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "writeFileString",
+                    pathOrDescriptor: path,
+                    description: "ENOSPC: no space left on device"
+                  })
+                )
+              : fs.writeFileString(path, data, options),
+          utimes: (path, atime, mtime) =>
+            fs.utimes(path, atime, mtime).pipe(Effect.tap(() => Deferred.succeed(state.touched, undefined)))
+        })
+      )
+    ).pipe(Layer.provide(NodeServices.layer))
+
+  it.effect("keeps a live holder's lock from going stale while its record cannot be written", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      const state: DiskState = { full: false, touched: yield* Deferred.make<void>() }
+      const scope = yield* Scope.make()
+      yield* acquireUpgradeLock(directory, { command: "upgrade", cli: "ot-gateway" }).pipe(
+        Scope.provide(scope),
+        Effect.provide(fullDisk(state))
+      )
+      // The disk fills: no beat's record lands, only the file's time, for longer than a lock takes to go stale.
+      state.full = true
+      for (let beat = 1; beat <= 8; beat++) {
+        yield* TestClock.adjust(BEAT)
+        yield* Deferred.await(state.touched)
+        state.touched = yield* Deferred.make<void>()
+        expect(statSync(lockPath(directory)).mtimeMs).toBe(beat * 5_000)
+      }
+      // 40 s since the record last beat, 0 s since the file's time.
+      expect(JSON.parse(readFileSync(lockPath(directory), "utf8"))).toMatchObject({ beat: 0, beatAt: 0 })
+      const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(
+        Effect.provide(scriptedDocker().layer),
+        Effect.flip
+      )
+      expect(error).toMatchObject({ code: "upgrade-running" })
+      expect(error.message).toContain("last sign of life 0 s ago")
+      yield* Scope.close(scope, Exit.void)
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves a stopped upgrade's lock in place when it cannot write its own", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      // The disk fills between the first attempt to create a lock and the takeover's.
+      const state: DiskState = { full: false, fullAfter: 1, touched: yield* Deferred.make<void>() }
+      const docker = scriptedDocker()
+      const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(
+        Effect.provide(Layer.merge(docker.layer, fullDisk(state))),
+        Effect.flip
+      )
+      expect(error).toMatchObject({ code: "upgrade-lock-failed" })
+      expect(docker.calls).toEqual([])
+      // What it recorded is still there to put back, once there is space again.
+      expect(JSON.parse(readFileSync(lockPath(directory), "utf8"))).toMatchObject({ from: "v0.15.0" })
+      const report = yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
+      }).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ action: "upgrade", recovered: "v0.15.0" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("takes a lock over only once its file's time is old too", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      // The record stopped beating at 0; its file was touched at 20 s.
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0" })
+      utimesSync(lockPath(directory), 20, 20)
+      yield* TestClock.adjust("35 seconds")
+      const docker = scriptedDocker()
+      const refused = yield* upgrade(directory, upgradeOptions(directory)).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(refused).toMatchObject({ code: "upgrade-running" })
+      expect(docker.calls).toEqual([])
+      // 31 s after the file's last time, its holder is gone: the next upgrade recovers and goes on.
+      yield* TestClock.adjust("16 seconds")
+      const report = yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
+      }).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ action: "upgrade", recovered: "v0.15.0" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
 })

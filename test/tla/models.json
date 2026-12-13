@@ -1,0 +1,266 @@
+{
+  "$comment": "Each TLA+ model, the code it describes and its rules (RULES.md R9.7, R9.8). The code sits between // tla:<model> begin and end comments; sourcesHash is a SHA-256 over those lines, which pnpm rules checks and pnpm rules --write rewrites once the model has been read again. docs/verification.md's tables are made from this file.",
+  "models": [
+    {
+      "name": "outbox",
+      "folder": "test/tla/outbox",
+      "spec": "Outbox.tla",
+      "guarantee": "Every QoS 1 value the gateway accepted reaches the broker or is dropped and counted, through broker outages, lost answers, failed deletes, overflow, unreadable rows and restarts.",
+      "sources": [
+        {
+          "file": "packages/buffer/src/BufferedPublisher.ts",
+          "sourcesHash": "c9e980205fa9d995621a1eab847437a3938f497e274f51391783b533fc5f01ca"
+        },
+        {
+          "file": "packages/buffer/src/Outbox.ts",
+          "sourcesHash": "5a778998949922201d279cb1eda288d34fe09f2327070689511c427cbb20039b"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "NoLoss",
+          "rule": "Every QoS 1 value appended is in the outbox, at the broker, or dropped and counted.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "packages/buffer/test/BufferedPublisher.test.ts"]
+        },
+        {
+          "name": "NoSkip",
+          "rule": "A QoS 1 row below the drainer's floor, which it never reads again, is at the broker or dropped and counted.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "packages/buffer/test/chaos/buffer.chaos.test.ts"]
+        },
+        {
+          "name": "DeliveredNotResent",
+          "rule": "A row the broker answered is not sent again while the drainer keeps its memory, also when its delete failed.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "packages/buffer/test/chaos/buffer.chaos.test.ts"]
+        },
+        {
+          "name": "OverflowSparesInFlight",
+          "rule": "Overflow past maxRows never drops a row of the batch being delivered.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: the overflow test drops rows while no batch is out."
+        },
+        {
+          "name": "NoDeadlock",
+          "rule": "The drainer always has a next step until every row has left the outbox.",
+          "checkedInCode": ["apps/gateway/test/sim/Invariants.ts", "scripts/soak.sh"]
+        }
+      ]
+    },
+    {
+      "name": "upgrade",
+      "folder": "test/tla/upgrade",
+      "spec": "Upgrade.tla",
+      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, a full disk, Ctrl-C and kills at any step.",
+      "sources": [
+        {
+          "file": "apps/gateway/src/Deploy.ts",
+          "sourcesHash": "d6e702e7e1318f4367bcbd9cd0640fa3201d057bc568d3934d6d6f3784a3c152"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "FileNamesWhatRuns",
+          "rule": "When no upgrade is running, compose.yaml names the release that runs, or a killed upgrade's lock records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "NothingChangedBeforeChecks",
+          "rule": "compose.yaml and the container change only after the pull and the new release's config check passed.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "EndsOldOrNew",
+          "rule": "What an upgrade reports is true when it reports: success means its release is in compose.yaml and runs with values; rolled back, the old one with values; rejected or stopped, it wrote nothing but the old tag.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "RollbackFileFirst",
+          "rule": "A rollback, or the Ctrl-C handler, starts the container only once compose.yaml names the old release again.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: the rollback test checks the file and the number of compose up calls, not their order."
+        },
+        {
+          "name": "NoUncheckedRelease",
+          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or a killed upgrade's lock records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        },
+        {
+          "name": "WritesOverOwn",
+          "rule": "An upgrade writes compose.yaml only over what it read or last wrote itself, so two upgrades never undo each other.",
+          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "config-save",
+      "folder": "test/tla/config-save",
+      "spec": "ConfigSave.tla",
+      "guarantee": "A config saved from the status page or the CLI is written whole, never over an edit its writer had not read, keeps the previous text as .bak, and runs, or the previous config runs again and the file holds it, through configs that do not start, CLI edits at the same time and power cuts.",
+      "sources": [
+        {
+          "file": "apps/gateway/src/ConfigStore.ts",
+          "sourcesHash": "c731a0f42df2dbbd98de6c145bb9a58cd0402243991c566f5b1e9e6fc079d228"
+        },
+        {
+          "file": "apps/gateway/src/ConfigEditor.ts",
+          "sourcesHash": "7b9d27e6649b99e9bda009ee6304202385337e6557ac1f122cbd9ca9255c5deb"
+        },
+        {
+          "file": "apps/gateway/src/Gateway.ts",
+          "sourcesHash": "344fb9bfd9827508c105d0f15105d06915bcab9edb3059058838de6d18dbca56"
+        },
+        {
+          "file": "apps/gateway/src/ConfigFileEdit.ts",
+          "sourcesHash": "a4596468520af9eddd800355e94da9a2e05567bedca96ac05075764af08e2160"
+        },
+        {
+          "file": "apps/gateway/src/Import.ts",
+          "sourcesHash": "ec2c4d8a59c67dc237a7c9d6c6ba0925d403ed649965aabf97ce7cedf83431b0"
+        },
+        {
+          "file": "apps/gateway/src/DiscoverSave.ts",
+          "sourcesHash": "46a9dfa806499077d6a2af23ae1b6e64988df54f29be8028e7b29ca8edc3f5d8"
+        },
+        {
+          "file": "apps/gateway/src/ConfigEdit.ts",
+          "sourcesHash": "a77cd8f34c3dca9fc15bda193cc4917d7ada5719122e140fd8cfe782bb642245"
+        },
+        {
+          "file": "apps/gateway/src/Cli.ts",
+          "sourcesHash": "bd91d14fdb5a6b093706691fda5517357dab9cb9af089bee0f8178fe7bb8d462"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "FileIsWhole",
+          "rule": "The config file holds one config's text, never part of two, also after a power cut.",
+          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+        },
+        {
+          "name": "NoSilentOverwrite",
+          "rule": "An edit its writer was told is saved is never replaced by a writer that had not read it, between the page and the CLI too.",
+          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+        },
+        {
+          "name": "PreviousInBak",
+          "rule": "Right after a save, .bak holds the text that save replaced, so config undo brings it back.",
+          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigApply.test.ts"]
+        },
+        {
+          "name": "FileSaysWhatRuns",
+          "rule": "When no page save is in progress, the gateway runs what the file says, unless the file holds a CLI edit that waits for a restart.",
+          "checkedInCode": ["apps/gateway/test/ConfigApply.test.ts", "apps/gateway/test/ConfigEditor.test.ts"]
+        },
+        {
+          "name": "OneApplyAtATime",
+          "rule": "Two saved configs are never applied at once.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: no test saves twice while an apply is in progress."
+        },
+        {
+          "name": "PreviousRunsAgain",
+          "rule": "After a saved config did not start, the previous one runs again, or the process ends and starts again with the previous one.",
+          "checkedInCode": ["apps/gateway/test/ConfigApply.test.ts"]
+        },
+        {
+          "name": "StartsAfterRestart",
+          "rule": "A gateway that ended while it applied a saved config starts again with the previous one, never stuck on a config that did not start.",
+          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "cov",
+      "folder": "test/tla/cov",
+      "spec": "Cov.tla",
+      "guarantee": "A BACnet value is always either pushed by a live subscription or polled, through lost notifications and answers, refusals, a device that restarts, moves or goes away, and stop.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Driver.ts",
+          "sourcesHash": "f4b7c578516d8b251cd88fc19b84304d1c125f8538df00c734ebc67d1b1d15ec"
+        },
+        {
+          "file": "packages/core/src/Pipeline.ts",
+          "sourcesHash": "f7d64f7586bca437dd202c2108e9b855fe13aa010a3886d9dac6b2de6cfcf7d7"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "PolledOrPushed",
+          "rule": "Every polling cycle reads at least one object, also when every point is pushed, so a device that stops answering is noticed within a cycle.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "BlindBounded",
+          "rule": "A point the cycle skips while the device holds no subscription for it has been so for less than a lifetime, and never since the gateway found the device again after losing it.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/ClockJump.test.ts"]
+        },
+        {
+          "name": "RefusedIsPolled",
+          "rule": "An object the device refused a subscription for is polled, never skipped.",
+          "checkedInCode": ["packages/bacnet/test/Driver.test.ts"]
+        },
+        {
+          "name": "MovedNotLive",
+          "rule": "An object subscribed again at a new address does not count as pushed until a notification arrives after that subscription.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "NewestWins",
+          "rule": "A value known to be older is never published after a newer one: a polled value after a push that arrived after its cycle began, or a push after a poll whose cycle began after the push arrived.",
+          "checkedInCode": ["packages/core/test/Pipeline.test.ts"]
+        },
+        {
+          "name": "PolledKept",
+          "rule": "A polled value is dropped only for a push that arrived after its cycle began, not for one that only waited to be handled.",
+          "checkedInCode": ["packages/core/test/Pipeline.test.ts", "packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "StopClears",
+          "rule": "Once the subscriptions stop, nothing is subscribed on the gateway side, so every point is polled again.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts"]
+        },
+        {
+          "name": "BacksOff",
+          "rule": "An object is not asked again before its renewal, retry or refusal wait ends, unless the device was found at another address since.",
+          "checkedInCode": ["packages/bacnet/test/Cov.test.ts", "packages/bacnet/test/chaos/CovStorm.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "invoke-id",
+      "folder": "test/tla/invoke-id",
+      "spec": "InvokeId.tla",
+      "guarantee": "A BACnet answer completes only the request it was sent for, once, through resends with the same invoke ID, late and lost answers, answers from other hosts, interruption at any step and every ID busy or resting; it assumes an answer arrives within the 10 s rest and is not duplicated by the network.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Client.ts",
+          "sourcesHash": "0ccc6b908557bb6d7ce1fc9d20b71d1ad80bd29608bfd5f584e5215155baa5d8"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "NoMisdelivery",
+          "rule": "An answer completes only the request it was sent for: an invoke ID rests after a request sent and not answered or sent more than once, and is never taken before its rest ends.",
+          "checkedInCode": ["packages/bacnet/test/Client.test.ts", "packages/bacnet/test/chaos/Client.test.ts"]
+        },
+        {
+          "name": "OneAnswer",
+          "rule": "A request takes at most one answer.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not needed in a test: the answer is a Deferred, which completes once."
+        },
+        {
+          "name": "EndsByDeadline",
+          "rule": "Every request ends by its deadline, waiting for a permit or an invoke ID included.",
+          "checkedInCode": ["packages/bacnet/test/Client.test.ts", "packages/bacnet/test/chaos/Client.test.ts"]
+        },
+        {
+          "name": "IdsReturned",
+          "rule": "A request that ended, answered, timed out or interrupted, leaves no pending invoke ID behind.",
+          "checkedInCode": [],
+          "notCheckedInCode": "Not yet: no test interrupts a request and then looks at the pending IDs."
+        }
+      ]
+    }
+  ]
+}

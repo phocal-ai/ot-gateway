@@ -316,13 +316,19 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     )
   )
 
+  // tla:cov begin (Handle and CycleEnd: pushed and polled values ordered by when each was known)
   /**
-   * When each point's last pushed value was handled, on the monotonic clock.
-   * A polled value from a cycle that started before then is older than what
-   * is out already, and is dropped. The readings' own timestamps are wall
-   * time, which can step back, so they are never compared.
+   * When each point's newest pushed value reached the gateway (`receivedAt`, or when it was handled), on the
+   * monotonic clock. A polled value from a cycle that started before then is older than what is out already, and is
+   * dropped. The readings' own timestamps are wall time, which can step back, so they are never compared.
    */
   const pushedAt = new Map<string, bigint>()
+  /**
+   * When each point's last polled value was read from: the start of its cycle (polledSince). A pushed value that
+   * reached the gateway before then, but was handled only after the poll, is older than it, and is dropped.
+   */
+  const polledAt = new Map<string, bigint>()
+  // tla:cov end
 
   /**
    * Each point's last value the broker took, with its own timestamp, in the modes that publish a read as it is. A
@@ -355,8 +361,13 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const decideReading = Effect.fnUntraced(function* (reading: Reading, polledSince?: bigint) {
     const point = points.get(reading.pointId)
     if (point === undefined) return nothing
-    if (polledSince === undefined) pushedAt.set(point.id, yield* Clock.monotonicTimeNanos)
-    else if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
+    // tla:cov begin (Handle drops a push older than a poll and marks the cycle's poll older; CycleEnd drops it)
+    if (polledSince === undefined) {
+      const arrived = reading.receivedAt ?? (yield* Clock.monotonicTimeNanos)
+      if ((polledAt.get(point.id) ?? -1n) > arrived) return nothing
+      if (arrived > (pushedAt.get(point.id) ?? -1n)) pushedAt.set(point.id, arrived)
+    } else if ((pushedAt.get(point.id) ?? -1n) >= polledSince) return nothing
+    // tla:cov end
     const value = typeof reading.value === "number" ? applyScaling(reading.value, point.scaling) : reading.value
     // NaN or ±Infinity (a float register holding NaN, or scaling that overflows) is not a reading:
     // JSON has no such number, and NaN as the deadband reference would never compare as changed again.
@@ -367,6 +378,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       if (window !== undefined) windows.set(point.id, interruptWindow(window, yield* monotonicMillis))
       return nothing
     }
+    // tla:cov begin (CycleEnd: a polled value counts once it is a value, so a push older than it is dropped)
+    if (polledSince !== undefined) polledAt.set(point.id, polledSince)
+    // tla:cov end
     if (nonFinitePoints.delete(point.id)) {
       yield* Effect.logInfo("point delivers numbers again").pipe(Effect.annotateLogs({ point: point.id }))
     }
@@ -526,7 +540,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const pollCycle = (tickAt: number | undefined) =>
     Effect.gen(function* () {
       if (unpublishedMeta.size > 0) yield* publishMeta
+      // tla:cov begin (CycleStart: polledSince is taken before the device is read)
       const polledSince = yield* Clock.monotonicTimeNanos
+      // tla:cov end
       const due = dueAt(tickAt)
       const read = due === undefined || driver.readPoints === undefined ? driver.readAll : driver.readPoints(due)
       const readings = yield* read.pipe(
@@ -545,6 +561,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       // uplink costs one round trip per batch instead of one per point. After the first broker failure no new publish
       // starts (`send`), and the failure is reported once, after all of them. A cycle that read a point twice is
       // handled one reading at a time, so a point's values never overtake each other or race its deadband.
+      // tla:cov begin (CycleEnd: the cycle's values are decided under the permit, against polledSince)
       const failedPublish = yield* handling.withPermit(
         Effect.gen(function* () {
           unavailable = undefined
@@ -558,6 +575,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
           const outgoing: Array<Outgoing> = []
           for (const reading of readings) {
             const decided = yield* decideReading(reading, polledSince)
+            // tla:cov end
             if (decided !== undefined) outgoing.push(decided)
           }
           yield* Effect.forEach(outgoing, publishOutgoing, { concurrency: PUBLISH_CONCURRENCY, discard: true })
@@ -673,7 +691,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       : Stream.runForEach(driver.changes, (reading) =>
           Metric.update(counters.pushed, 1).pipe(
             // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
+            // tla:cov begin (Handle: a pushed value is handled under the same permit, without polledSince)
             Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
+            // tla:cov end
             // The value is lost; the next change, renewal notification or poll brings the point's value again.
             Effect.catchTags({
               PublishError: (error) =>

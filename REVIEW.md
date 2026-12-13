@@ -26,6 +26,7 @@ Style is Nit at most. Formatting and lint are enforced by `pnpm check`; don't co
 - New behaviour that can fail or stall has a metric in `packages/core/src/Telemetry.ts` (with a `unit` when it is not a count) or a span, and the dashboard script is updated.
 - Logs record transitions (failing, recovered), not states, at the coarsest level that is true.
 - A behaviour or config change updates `README.md` or `docs/`, and `.claude/skills/setup/SKILL.md` when a command or config changes.
+- A diff that changes a `sourcesHash` in `test/tla/models.json` either changes the model's `.tla` in the same pull request or says in its description why the model still holds (R9.8). A new state machine with two actors, retries or crash recovery has a model (R9.7).
 
 ## Keep it quiet
 

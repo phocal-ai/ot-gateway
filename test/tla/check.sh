@@ -19,8 +19,9 @@ trap 'rm -rf "$work"' EXIT
 
 # <folder> <spec> <config> <verdict>: "-" when the config must pass, "deadlock" when TLC must find one, else the
 # invariant that must be violated. A mutation's config checks only TypeOK and the rule it must break, so the verdict
-# does not depend on which of two broken rules a worker reports first. "deep" after the verdict marks a config that
-# --quick skips.
+# does not depend on which of two broken rules a worker reports first. A known gap (a *-gap-*.cfg) is a fault the
+# design does not handle yet: it must break its rule until the design changes, and then its verdict changes with it.
+# "deep" after the verdict marks a config that --quick skips.
 verdicts='
 outbox Outbox outbox -
 outbox Outbox outbox-deep - deep
@@ -29,6 +30,55 @@ outbox Outbox outbox-mutation-forget-stale DeliveredNotResent
 outbox Outbox outbox-mutation-delete-on-send NoLoss
 outbox Outbox outbox-mutation-overflow-in-flight OverflowSparesInFlight
 outbox Outbox outbox-mutation-end-needs-all deadlock
+upgrade Upgrade upgrade -
+upgrade Upgrade upgrade-three -
+upgrade Upgrade upgrade-mutation-restart-first RollbackFileFirst
+upgrade Upgrade upgrade-mutation-no-on-interrupt NoUncheckedRelease
+upgrade Upgrade upgrade-mutation-interrupt-no-restart FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-no-values-wait EndsOldOrNew
+upgrade Upgrade upgrade-mutation-write-before-check NothingChangedBeforeChecks
+upgrade Upgrade upgrade-mutation-unguarded-write FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-logs-can-fail NoUncheckedRelease
+upgrade Upgrade upgrade-mutation-no-lock WritesOverOwn
+upgrade Upgrade upgrade-mutation-no-recovery FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-beat-only WritesOverOwn
+upgrade Upgrade upgrade-mutation-lose-on-full FileNamesWhatRuns
+config-save ConfigSave config-save -
+config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
+config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite
+config-save ConfigSave config-save-mutation-blind-restore NoSilentOverwrite
+config-save ConfigSave config-save-mutation-bak-after-file PreviousInBak
+config-save ConfigSave config-save-mutation-no-restore FileSaysWhatRuns
+config-save ConfigSave config-save-mutation-no-temp FileIsWhole
+config-save ConfigSave config-save-mutation-no-permit OneApplyAtATime
+config-save ConfigSave config-save-mutation-no-rollback PreviousRunsAgain
+cov Cov cov -
+cov Cov cov-moves -
+cov Cov cov-moves-deep - deep
+cov Cov cov-deep - deep
+cov Cov cov-mutation-no-probe PolledOrPushed
+cov Cov cov-mutation-live-without-heard BlindBounded
+cov Cov cov-mutation-resync-keeps-heard BlindBounded
+cov Cov cov-mutation-refused-keeps-sub RefusedIsPolled
+cov Cov cov-mutation-accept-keeps-heard MovedNotLive
+cov Cov cov-mutation-no-pushed-check NewestWins
+cov Cov cov-mutation-no-push-drop NewestWins
+cov Cov cov-mutation-stamp-on-handle PolledKept
+cov Cov cov-mutation-stop-before-interrupt StopClears
+cov Cov cov-mutation-silent-keeps-sub BacksOff
+config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
+invoke-id InvokeId invoke-id -
+invoke-id InvokeId invoke-id-stray - deep
+invoke-id InvokeId invoke-id-gap-late-answer NoMisdelivery
+invoke-id InvokeId invoke-id-gap-duplicates NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-no-quarantine NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-rest-unanswered NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-early-reuse NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-id-only NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-fresh-id NoMisdelivery
+invoke-id InvokeId invoke-id-mutation-answer-twice OneAnswer
+invoke-id InvokeId invoke-id-mutation-deadline-at-permit EndsByDeadline
+invoke-id InvokeId invoke-id-mutation-keep-pending IdsReturned
 '
 
 quick=false

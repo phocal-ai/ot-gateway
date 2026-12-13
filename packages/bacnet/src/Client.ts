@@ -38,7 +38,7 @@ import {
   monotonicMillis,
   timeRequest
 } from "@ot-gateway/core"
-import { Deferred, Duration, Effect, Exit, Metric, Random, Result, Schema, Scope, Semaphore } from "effect"
+import { Deferred, Duration, Effect, Exit, Metric, Option, Random, Result, Schema, Scope, Semaphore } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { AbortReason, type Apdu, ConfirmedService, MAX_APDU_IP, RejectReason, UnconfirmedService } from "./Apdu.ts"
@@ -444,10 +444,11 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
   socket: DatagramSocket.DatagramSocket,
   options: BacnetClientOptions
 ) {
+  // tla:invoke-id begin (test/tla/invoke-id/InvokeId.tla's constants: T, Attempts, D, Q (L < Q is assumed) and N permits for N IDs)
   const requestTimeout = options.requestTimeout ?? "3 seconds"
   const retries = options.retries ?? 2
   const timeoutText = waitText(Duration.toMillis(Duration.fromInputUnsafe(requestTimeout)))
-  // An invoke ID whose request was given up on is not reused for a while, so
+  // An invoke ID whose answer can still come is not reused for a while, so
   // a late answer to it cannot be taken for the answer to a new request.
   const quarantineMillis = Math.max(10_000, 2 * Duration.toMillis(requestTimeout))
   // How long a whole request may take, every attempt included; waiting for an invoke ID counts against it.
@@ -465,6 +466,11 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
   const invokeIds = yield* Semaphore.make(256)
   const covRequests = yield* Semaphore.make(COV_REQUESTS)
   let nextInvokeId = 0
+  // Completed and replaced whenever an ID is freed without a quarantine, for requests that wait for one.
+  let idFreed = Deferred.makeUnsafe<void>()
+  // Requests are waiting for an ID: logged when it starts and when it ends.
+  let idShortage = false
+  // tla:invoke-id end
 
   const clientScope = yield* Effect.scope
   const writer = yield* socket.writer
@@ -536,6 +542,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         // The gateway serves no objects of its own, never sends segments and
         // asks for unconfirmed notifications only, so it answers no requests.
         return Effect.void
+      // tla:invoke-id begin (InvokeId.tla: Deliver, the match on ID, address and network)
       case "SimpleAck":
       case "ComplexAck":
       case "Error":
@@ -549,6 +556,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         }
         return Deferred.succeed(waiting.answer, apdu)
       }
+      // tla:invoke-id end
     }
   }
 
@@ -578,23 +586,33 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     Effect.forkIn(clientScope)
   )
 
-  /** A free invoke ID, preferring one that is not quarantined, else the one whose quarantine ends first. */
-  const allocateInvokeId = (now: number): number => {
-    let earliest: number | undefined
-    let chosen: number | undefined
-    for (let offset = 0; offset < 256 && chosen === undefined; offset++) {
+  // tla:invoke-id begin (InvokeId.tla: Candidates, the IDs Acquire may take)
+  /**
+   * A free invoke ID out of quarantine, or undefined when every ID is pending or quarantined. A quarantined ID is
+   * never taken early: the late answer it waits out would be taken for the answer to the new request.
+   */
+  const allocateInvokeId = (now: number): number | undefined => {
+    for (let offset = 0; offset < 256; offset++) {
       const id = (nextInvokeId + offset) & 0xff
       if (pending.has(id)) continue
       const until = quarantined.get(id)
-      if (until === undefined || until <= now) chosen = id
-      else if (earliest === undefined || until < (quarantined.get(earliest) ?? until)) earliest = id
+      if (until !== undefined && until > now) continue
+      quarantined.delete(id)
+      nextInvokeId = (id + 1) & 0xff
+      return id
     }
-    // The semaphore keeps at most 256 requests in flight, so one of the two is set.
-    const id = chosen ?? earliest ?? nextInvokeId
-    quarantined.delete(id)
-    nextInvokeId = (id + 1) & 0xff
-    return id
+    return undefined
   }
+
+  /** When the first quarantine of a free ID ends, or undefined when no free ID is quarantined. */
+  const quarantineEnds = (): number | undefined => {
+    let earliest: number | undefined
+    for (const [id, until] of quarantined) {
+      if (!pending.has(id) && (earliest === undefined || until < earliest)) earliest = until
+    }
+    return earliest
+  }
+  // tla:invoke-id end
 
   /** Write one datagram. Writes wait while the socket is being reopened, so this gives up after the request timeout. */
   const send = (payload: Uint8Array, address: NetAddress.InetAddress) =>
@@ -623,13 +641,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       )
     )
 
-  /**
-   * Run `use` holding a permit of each of `semaphores`. Waiting for them
-   * counts against the request's deadline, so a gateway with too many
-   * requests in flight fails requests as timeouts instead of stalling them.
-   * `use` is handed the request's deadline (monotonic milliseconds), so its
-   * attempts end by it however late the permits came.
-   */
+  // tla:invoke-id begin (InvokeId.tla: Start and GiveUp, the deadline counted from the start)
   const noFreeInvokeId = () =>
     Effect.fail(
       new BacnetTimeout({
@@ -637,6 +649,13 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       })
     )
 
+  /**
+   * Run `use` holding a permit of each of `semaphores`. Waiting for them
+   * counts against the request's deadline, so a gateway with too many
+   * requests in flight fails requests as timeouts instead of stalling them.
+   * `use` is handed the request's deadline (monotonic milliseconds), so its
+   * attempts end by it however late the permits came.
+   */
   const withPermits = <A, E>(
     semaphores: ReadonlyArray<Semaphore.Semaphore>,
     use: (deadlineAt: number) => Effect.Effect<A, E>
@@ -656,7 +675,9 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         return yield* use(deadlineAt)
       })
     )
+  // tla:invoke-id end
 
+  // tla:invoke-id begin (InvokeId.tla: Acquire, Send, Timeout, Answered, Interrupt and Release)
   /**
    * Send one confirmed request, resending it after each timeout, and return
    * the answer. Each attempt waits the request timeout or what is left until
@@ -665,76 +686,154 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
    * attempt that ran out.
    */
   const exchange = (target: DeviceAddress, service: number, body: Uint8Array, deadlineAt: number) =>
+    Effect.gen(function* () {
+      // Read before each try: a release between a failed try and the wait resolves this one and takes its place, so
+      // a waiter that read it later would sleep on one that nothing resolves. Read here, the wait at worst ends at
+      // once and the loop tries again.
+      let freed = idFreed
+      let answer = yield* exchangeOnce(target, service, body, deadlineAt)
+      while (Option.isNone(answer)) {
+        // Every ID is pending or quarantined: wait until a request frees one or a quarantine ends, within the deadline.
+        const now = yield* monotonicMillis
+        if (now >= deadlineAt) return yield* noFreeInvokeId()
+        if (!idShortage) {
+          idShortage = true
+          yield* Effect.logWarning("every BACnet invoke ID is in use or resting; requests wait for one").pipe(
+            Effect.annotateLogs({ resting: quarantined.size, inFlight: pending.size })
+          )
+        }
+        yield* Deferred.await(freed).pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.millis(Math.min(quarantineEnds() ?? deadlineAt, deadlineAt) - now),
+            orElse: () => Effect.void
+          })
+        )
+        if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
+        freed = idFreed
+        answer = yield* exchangeOnce(target, service, body, deadlineAt)
+      }
+      return answer.value
+    })
+
+  /** The first request that gets an ID after a shortage says so. */
+  const endShortage = Effect.suspend(() => {
+    if (!idShortage) return Effect.void
+    idShortage = false
+    return Effect.logInfo("BACnet invoke IDs are free again")
+  })
+
+  /** One exchange on an invoke ID, or none when no ID is free and out of quarantine. */
+  const exchangeOnce = (target: DeviceAddress, service: number, body: Uint8Array, deadlineAt: number) =>
     Effect.acquireUseRelease(
       // Registered uninterruptibly, so an interrupted request never leaves its invoke ID behind.
       Effect.flatMap(monotonicMillis, (now) =>
         Effect.sync(() => {
           const invokeId = allocateInvokeId(now)
+          if (invokeId === undefined) return undefined
           const answer = Deferred.makeUnsafe<Apdu>()
           pending.set(invokeId, { peer: keyOf(target.address), network: target.network, answer })
-          return { invokeId, answer }
+          return { invokeId, answer, sends: 0 }
         })
       ),
-      ({ invokeId, answer }) => {
-        const payload = encodeFrame(
-          {
-            _tag: "ConfirmedRequest",
-            invokeId,
-            service,
-            maxApdu: MAX_APDU_IP,
-            segmentedResponseAccepted: false,
-            body
-          },
-          routedTo(target)
-        )
-        const attempt = Effect.gen(function* () {
-          const left = deadlineAt - (yield* monotonicMillis)
-          const budget = Math.min(requestTimeoutMillis, left)
-          const peer = keyOf(target.address)
-          const within = waitText(Math.max(0, budget))
-          const timedOut = Effect.suspend(() =>
-            Effect.fail(new BacnetTimeout({ message: `no reply from ${peer} within ${within}`, peer, within }))
-          ).pipe(
-            // The detail stays out of the error people read: an attempt cut short by the request's deadline.
-            Effect.tapError(() =>
-              budget === requestTimeoutMillis
-                ? Effect.void
-                : Effect.logDebug("BACnet request attempt got what was left of its deadline").pipe(
-                    Effect.annotateLogs({
-                      peer,
-                      budgetMs: Math.max(0, budget),
-                      deadlineMs: Duration.toMillis(requestDeadline),
-                      note: "waiting for an invoke ID counts against the deadline"
-                    })
-                  )
+      (taken) =>
+        taken === undefined
+          ? Effect.succeedNone
+          : endShortage.pipe(
+              // Timed from here: waiting for an ID or a permit is not the device's latency.
+              Effect.andThen(timeRequest(useInvokeId(target, service, body, deadlineAt, taken))),
+              Effect.map(Option.some)
+            ),
+      (taken) =>
+        taken === undefined
+          ? Effect.void
+          : Effect.flatMap(monotonicMillis, (now) =>
+              Effect.sync(() => {
+                pending.delete(taken.invokeId)
+                // Sent and not answered, or sent more than once (an answer to another attempt can still be on its
+                // way): the ID rests before it is used again. Otherwise it is free now, and a waiting request hears it.
+                if (taken.sends > 0 && (!Deferred.isDoneUnsafe(taken.answer) || taken.sends > 1)) {
+                  quarantined.set(taken.invokeId, now + quarantineMillis)
+                } else {
+                  Deferred.doneUnsafe(idFreed, Exit.void)
+                  idFreed = Deferred.makeUnsafe<void>()
+                }
+              })
             )
-          )
-          if (budget <= 0) return yield* timedOut
-          return yield* writer
-            .write({ payload, address: target.address })
-            .pipe(
-              Effect.mapError(socketError),
-              Effect.andThen(Deferred.await(answer)),
-              Effect.timeoutOrElse({ duration: Duration.millis(budget), orElse: () => timedOut })
-            )
-        })
-        // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
-        return attempt.pipe(
-          Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
-          Effect.tap((apdu) =>
-            apdu._tag === "ComplexAck" && apdu.segment !== undefined ? abortSegmented(target, invokeId) : Effect.void
-          )
-        )
-      },
-      ({ invokeId, answer }) =>
-        Effect.flatMap(monotonicMillis, (now) =>
-          Effect.sync(() => {
-            pending.delete(invokeId)
-            if (!Deferred.isDoneUnsafe(answer)) quarantined.set(invokeId, now + quarantineMillis)
-          })
-        )
     )
 
+  /** The attempts of one request on its invoke ID; `taken.sends` counts the ones written, for the release. */
+  const useInvokeId = (
+    target: DeviceAddress,
+    service: number,
+    body: Uint8Array,
+    deadlineAt: number,
+    taken: { readonly invokeId: number; readonly answer: Deferred.Deferred<Apdu>; sends: number }
+  ) => {
+    const { invokeId, answer } = taken
+    const payload = encodeFrame(
+      {
+        _tag: "ConfirmedRequest",
+        invokeId,
+        service,
+        maxApdu: MAX_APDU_IP,
+        segmentedResponseAccepted: false,
+        body
+      },
+      routedTo(target)
+    )
+    const attempt = Effect.gen(function* () {
+      const left = deadlineAt - (yield* monotonicMillis)
+      const budget = Math.min(requestTimeoutMillis, left)
+      const peer = keyOf(target.address)
+      const within = waitText(Math.max(0, budget))
+      const timedOut = Effect.suspend(() =>
+        Effect.fail(new BacnetTimeout({ message: `no reply from ${peer} within ${within}`, peer, within }))
+      ).pipe(
+        // The detail stays out of the error people read: an attempt cut short by the request's deadline.
+        Effect.tapError(() =>
+          budget === requestTimeoutMillis
+            ? Effect.void
+            : Effect.logDebug("BACnet request attempt got what was left of its deadline").pipe(
+                Effect.annotateLogs({
+                  peer,
+                  budgetMs: Math.max(0, budget),
+                  deadlineMs: Duration.toMillis(requestDeadline),
+                  note: "waiting for an invoke ID counts against the deadline"
+                })
+              )
+        )
+      )
+      if (budget <= 0) return yield* timedOut
+      taken.sends++
+      return yield* writer
+        .write({ payload, address: target.address })
+        .pipe(
+          Effect.mapError(socketError),
+          Effect.andThen(Deferred.await(answer)),
+          Effect.timeoutOrElse({ duration: Duration.millis(budget), orElse: () => timedOut })
+        )
+    })
+    // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
+    return attempt.pipe(
+      Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
+      // The abort is a courtesy to the device: it gets what is left of the deadline, so the request still ends by it.
+      Effect.tap((apdu) =>
+        apdu._tag === "ComplexAck" && apdu.segment !== undefined
+          ? Effect.flatMap(monotonicMillis, (now) =>
+              abortSegmented(target, invokeId).pipe(
+                Effect.timeoutOrElse({
+                  duration: Duration.millis(Math.max(0, deadlineAt - now)),
+                  orElse: () => Effect.void
+                })
+              )
+            )
+          : Effect.void
+      )
+    )
+  }
+  // tla:invoke-id end
+
+  // tla:invoke-id begin (InvokeId.tla: a request takes a permit, then an ID, within one deadline)
   /**
    * Encode, send and decode one confirmed request. A body the encoder refuses
    * fails before anything is sent, and is not counted as a request.
@@ -749,7 +848,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     Effect.flatMap(
       Effect.suspend(() => Effect.fromResult(tryEncode(encode))),
       (body) =>
-        withPermits(pools, (deadlineAt) => timeRequest(exchange(target, service, body, deadlineAt))).pipe(
+        withPermits(pools, (deadlineAt) => exchange(target, service, body, deadlineAt)).pipe(
           Effect.flatMap((answer) => Effect.fromResult(Result.flatMap(interpretAnswer(service, answer), decode))),
           Effect.tap(() => countRequest("ok")),
           Effect.tapError((error) => {
@@ -766,6 +865,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           })
         )
     )
+  // tla:invoke-id end
 
   const sendWhoIs = (
     whoIs: WhoIs,

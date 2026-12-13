@@ -126,6 +126,12 @@ export const pages: ReadonlyArray<PageSource> = [
     group: "Background"
   },
   {
+    source: "docs/verification.md",
+    slug: "verification",
+    description:
+      "How the gateway is checked: TLA+ models of the design tied to its code, a simulation under faults, chaos tests and soaks."
+  },
+  {
     source: "docs/VISION.md",
     slug: "vision",
     title: "Vision",

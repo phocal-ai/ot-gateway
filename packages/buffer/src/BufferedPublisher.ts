@@ -84,6 +84,7 @@ export interface BufferedPublisherOptions {
   readonly requireOpen?: boolean
 }
 
+// tla:outbox begin (test/tla/outbox/Outbox.tla: the Store, every step of the drainer, reopening, shutdown and publishOrStore)
 /** Messages delivered concurrently while draining; bounded by the broker's Receive Maximum anyway. */
 const drainConcurrency = 16
 
@@ -566,6 +567,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
       return publishOrStore(topic, payload, qos === 0 ? 0 : 1)
     }
   })
+  // tla:outbox end
 })
 
 /**

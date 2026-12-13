@@ -95,6 +95,8 @@ export interface GatewayOptions {
    * Without it (the demo, a test) the page is read-only.
    */
   readonly configFile?: ConfigFileSource
+  /** What the start put right before the config was read (`ConfigStore.recoverPending`): an event and a warning. */
+  readonly recovered?: string
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
    * at a terminal sees of `run` (RunView.ts).
@@ -688,6 +690,10 @@ export const runGateway = Effect.fn("Gateway")(
     const runFile = runFilePath(config, yield* Path.Path)
     const previousRun = runFile === undefined ? Option.none() : yield* trackRun(runFile, startedAt)
     events.started(options.version ?? "unknown", config.devices.length, Option.getOrUndefined(previousRun))
+    if (options.recovered !== undefined) {
+      events.configApplyFailed(options.recovered)
+      yield* Effect.logWarning(options.recovered)
+    }
     const logs = yield* GatewayLogs
     logs.addSecrets(yield* knownSecrets(config))
     const host =
@@ -720,6 +726,7 @@ export const runGateway = Effect.fn("Gateway")(
     const status = running.status === undefined ? undefined : switchableStatus(running.status)
     if (host !== undefined) yield* keepRunning("host monitor", host.run).pipe(Effect.forkScoped)
 
+    // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)
     // Configs saved from the page, applied here, one at a time, in the gateway's own fiber and scope.
     const requests = yield* Queue.bounded<ApplyRequest>(1)
     const apply = Effect.fn("Gateway.applyConfig")(function* (next: GatewayConfig) {
@@ -775,6 +782,7 @@ export const runGateway = Effect.fn("Gateway")(
         Effect.flatMap(Effect.exit(apply(request.config)), (exit) => Deferred.done(request.done, exit))
       )
     )
+    // tla:config-save end
 
     if (config.status !== undefined && status !== undefined) {
       const editor =

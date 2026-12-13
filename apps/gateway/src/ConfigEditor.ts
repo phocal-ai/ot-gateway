@@ -80,11 +80,13 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   const store = yield* makeConfigStore(deps.file.path)
   const token = yield* editToken
   const access = editAccess(deps.bindAddress, token)
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the editor's permit, saving)
   // One save at a time, from the check of the ETag to the end of the apply.
   const saving = yield* Semaphore.make(1)
   // A save outlives the request that started it: the gateway's scope owns it, so a timeout or a closed tab cannot
   // stop it between the write and the restore.
   const scope = yield* Effect.scope
+  // tla:config-save end
 
   /** The variable `mqtt.passwordEnv` names and whether it is set; never its value. */
   const password = Effect.gen(function* () {
@@ -118,6 +120,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       })
     )
 
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: a page save, Save to Restore; the timeout is not a step)
   const saveAndApply = Effect.fn("ConfigEditor.saveAndApply")(function* (text: string, etag: string) {
     const editable = yield* store.editability
     if (!editable.writable) return yield* new EditingDisabled({ message: `${editable.reason} ${editable.fix}` })
@@ -131,10 +134,12 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
         })
       }
     }
-    const saved = yield* store.save(text, etag)
+    // .pending until it runs or the previous text is back: a gateway that ends in between puts it back at its start.
+    const saved = yield* store.save(text, etag, { pending: true })
     const applied = yield* deps.apply(deps.file.resolve(saved.config)).pipe(Effect.result)
     if (Result.isSuccess(applied)) {
       const change = applied.success
+      yield* store.clearPending(text)
       // Writes are a decision (VISION.md): the line says which points take commands now, and within what.
       const writes = change.changes.filter((line) => line.startsWith("write"))
       if (writes.length > 0) {
@@ -145,11 +150,14 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       return { etag: saved.etag, applied: change }
     }
     const failed = applied.failure
-    // The previous config runs again: so the file says what runs, it gets the previous text back.
-    const restored = yield* Effect.result(store.restore(saved.previous))
+    // The previous config runs again: so the file says what runs, it gets the previous text back, unless the file
+    // changed since this save (an edit from the CLI), which is kept.
+    const restored = yield* Effect.result(store.restore(saved.previous, text))
     return yield* new ConfigApplyFailed({
       message: Result.isSuccess(restored)
-        ? `${failed.message} Nothing changed: ${store.path} holds the previous config again.`
+        ? restored.success === "restored"
+          ? `${failed.message} Nothing changed: ${store.path} holds the previous config again.`
+          : `${failed.message} ${store.path} changed since this save (edited from the CLI or by hand) and is left as it is; the gateway runs the previous config until it restarts. That edit may have been made on top of the config that did not start: check the file (ot-gateway check) before a restart.`
         : `${failed.message} Putting the previous config back into ${store.path} failed too (${restored.failure.message})${saved.backedUp ? `; ${store.path}.bak has it` : ""}.`
     })
   }, Semaphore.withPermit(saving))
@@ -164,6 +172,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     }
     return yield* outcome.value
   })
+  // tla:config-save end
 
   return {
     access,
