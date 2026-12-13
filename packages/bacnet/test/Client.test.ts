@@ -819,11 +819,13 @@ describe("invoke IDs under the test clock", () => {
       expect(invokeIds).toHaveLength(256)
       yield* Fiber.interrupt(requests)
       // Each ID rests, since its request was sent and not answered, and then serves the next request. An ID left
-      // pending would never come back, and this request would end with none free.
+      // pending would never come back.
       const reading = yield* Effect.forkChild(readPeer)
       yield* TestClock.adjust("9 seconds")
       expect(reading.pollUnsafe()).toBeUndefined()
       yield* TestClock.adjust("1 second")
+      // Asked before the join: with an ID left pending the request would still wait here, for its deadline.
+      expect(reading.pollUnsafe()).toBeDefined()
       expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 1 }])
       expect(invokeIds).toHaveLength(257)
     }).pipe(Effect.scoped)

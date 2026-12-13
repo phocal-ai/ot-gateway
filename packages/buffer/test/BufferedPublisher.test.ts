@@ -187,15 +187,15 @@ describe("BufferedPublisher", () => {
   // test/tla/outbox OverflowSparesInFlight: overflow while a batch is out drops newer rows, never the batch's.
   it.live("spares the rows being delivered when the outbox overflows during a drain", () =>
     Effect.gen(function* () {
-      const state = { up: false, started: 0, delivered: [] as Array<string> }
+      const state = { up: false, refused: 0, started: 0, delivered: [] as Array<string> }
       const release = yield* Deferred.make<void>()
       // A broker that takes the batch and answers only once the test lets it.
       const broker = {
-        state,
         layer: Layer.succeed(Publisher, {
           publish: (topic, payload) =>
             Effect.suspend(() => {
               if (!state.up) {
+                state.refused += 1
                 return Effect.fail(new PublishError({ topic, reason: "unavailable", message: "broker down" }))
               }
               state.started += 1
@@ -205,22 +205,27 @@ describe("BufferedPublisher", () => {
             })
         })
       }
-      const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 3)
+      let drained = 0
+      const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 3, {
+        onDrained: Effect.sync(() => drained++)
+      })
 
       yield* Effect.forEach(["1", "2", "3"], (value) => publisher.publish("t", value), { discard: true })
+      // Two more refused attempts: the second is of a batch read after row 3 was stored, so the next one is 1, 2, 3.
+      const refused = state.refused
+      yield* eventually(() => state.refused >= refused + 2)
       state.up = true
-      yield* eventually(() => state.started > 0)
+      yield* eventually(() => state.started === 3)
       // The batch 1, 2, 3 is out and unanswered; two more values take the outbox past maxRows.
       yield* Effect.forEach(["4", "5"], (value) => publisher.publish("t", value), { discard: true })
-      const dropped = yield* counter(bufferDropped, { test: "overflow-in-flight", reason: "overflow" })
-      expect(dropped).toBeGreaterThan(0)
+      expect(yield* counter(bufferDropped, { test: "overflow-in-flight", reason: "overflow" })).toBe(2)
 
       yield* Deferred.succeed(release, undefined)
-      yield* eventually(() => state.delivered.length === 5 - dropped)
-      // Every row of the batch arrived, once, and what was dropped is counted: nothing is unaccounted for.
-      expect(state.delivered.slice(0, 3)).toEqual(["1", "2", "3"])
-      expect(new Set(state.delivered).size).toBe(state.delivered.length)
-      expect(yield* counter(bufferDropped, { test: "overflow-in-flight", reason: "overflow" })).toBe(dropped)
+      yield* eventually(() => drained === 1)
+      // The outbox is empty and only the batch arrived: 4 and 5 were the rows dropped, not 1, 2 or 3. (The broker
+      // had the batch in memory, so its rows arrive either way; rows 4 or 5 arriving means the batch's were dropped.)
+      expect(state.delivered).toEqual(["1", "2", "3"])
+      expect(yield* counter(bufferDropped, { test: "overflow-in-flight", reason: "overflow" })).toBe(2)
     }).pipe(withMetricAttributes({ test: "overflow-in-flight" }))
   )
 

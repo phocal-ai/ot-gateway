@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { parseConfig } from "@ot-gateway/core"
-import { Effect, FileSystem, Fiber } from "effect"
+import { Effect, FileSystem, Fiber, Queue } from "effect"
 import { TestClock } from "effect/testing"
 import { etagOf } from "../src/ConfigStore.ts"
 import { makeConfigEditor } from "../src/ConfigEditor.ts"
@@ -54,9 +54,6 @@ const untilFileHolds = (read: Effect.Effect<string, unknown>, expected: string) 
     expect(yield* read).toBe(expected)
   })
 
-/** The file system is real: give a write that must not happen 200 ms of real time to happen. */
-const settle = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
-
 describe("ConfigEditor.save", () => {
   it.effect("puts the previous text back when a slow apply fails after the request gave up", () =>
     Effect.gen(function* () {
@@ -91,7 +88,7 @@ describe("ConfigEditor.save", () => {
       yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
       yield* untilFileHolds(read, newText)
       yield* TestClock.adjust("70 seconds")
-      yield* settle
+      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
       expect(yield* read).toBe(newText)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -105,6 +102,8 @@ describe("ConfigEditor.save", () => {
       yield* fs.writeFileString(path, oldText)
       const runningConfig = yield* parseConfig(oldText)
       const applies = { now: 0, most: 0, sites: [] as Array<string> }
+      // The file system is real and the clock is not: the test moves the clock only once an apply said where it is.
+      const steps = yield* Queue.unbounded<string>()
       const editor = yield* makeConfigEditor({
         file: { path, resolve: (config) => config },
         bindAddress: "127.0.0.1",
@@ -115,8 +114,10 @@ describe("ConfigEditor.save", () => {
             applies.now += 1
             applies.most = Math.max(applies.most, applies.now)
             applies.sites.push(config.site)
+            yield* Queue.offer(steps, `${config.site} started`)
             yield* Effect.sleep("60 seconds")
             applies.now -= 1
+            yield* Queue.offer(steps, `${config.site} ended`)
             return change
           })
       })
@@ -124,18 +125,20 @@ describe("ConfigEditor.save", () => {
       const laterText = configText("later")
 
       yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
-      yield* untilFileHolds(read, newText)
+      expect(yield* Queue.take(steps)).toBe("new started")
       // A second tab saves over what the first wrote, while the first is still being applied.
       yield* Effect.forkChild(editor.save(laterText, etagOf(newText)))
-      yield* TestClock.adjust("30 seconds")
-      yield* settle
-      // It has neither written the file nor started: it waits for the first.
+      // Without the permit it would write the file now, in real time: no signal says that a write did not happen.
+      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
       expect(yield* read).toBe(newText)
       expect(applies).toMatchObject({ now: 1, sites: ["new"] })
 
-      yield* TestClock.adjust("40 seconds")
-      yield* untilFileHolds(read, laterText)
-      yield* TestClock.adjust("70 seconds")
+      yield* TestClock.adjust("60 seconds")
+      expect(yield* Queue.take(steps)).toBe("new ended")
+      expect(yield* Queue.take(steps)).toBe("later started")
+      expect(yield* read).toBe(laterText)
+      yield* TestClock.adjust("60 seconds")
+      expect(yield* Queue.take(steps)).toBe("later ended")
       expect(applies).toEqual({ now: 0, most: 1, sites: ["new", "later"] })
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
