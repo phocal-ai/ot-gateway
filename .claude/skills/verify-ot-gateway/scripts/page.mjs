@@ -10,12 +10,12 @@
 // 3. Points: the nav link opens the points table with a row per point of the config.
 // 4. Messages: the nav link opens the topics table with the retained health topic and every $meta.
 //
-// Playwright is not a dependency of this repository: a cloud session has it installed globally (NODE_PATH); on a
-// laptop install it once with `pnpm add -g playwright && pnpm dlx playwright install chromium`. Exit 1 when a step fails.
+// Playwright is not a dependency of this repository: a cloud session has it installed globally (NODE_PATH), and
+// PLAYWRIGHT_MODULE names one installed anywhere else; on a laptop install it once with `pnpm add -g playwright && pnpm dlx playwright install chromium`. Exit 1 when a step fails.
 import { createRequire } from "node:module"
 import { execFileSync } from "node:child_process"
-import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
 
 const [url, prefix, ...rest] = process.argv.slice(2)
 if (url === undefined || prefix === undefined) {
@@ -32,21 +32,55 @@ const deviceIds = config.devices.map((device) => device.id)
 const pointIds = config.devices.flatMap((device) => device.points.map((point) => point.id))
 const topicPrefix = `${config.site}/${config.building}`
 const health = `${topicPrefix}/$gateway/${config.id ?? "main"}/health`
-/** Playwright from NODE_PATH (a cloud session) or from pnpm's global packages (`pnpm add -g playwright`). */
-const loadPlaywright = () => {
+/** Playwright as Node resolves it from beside `base`; undefined only when it is not there, any other error thrown. */
+const from = (base) => {
   try {
-    return createRequire(import.meta.url)("playwright")
-  } catch {
-    try {
-      const root = execFileSync("pnpm", ["root", "-g"], { encoding: "utf8" }).trim()
-      return createRequire(join(root, "noop.js"))("playwright")
-    } catch {
-      process.stderr.write(
-        "Playwright is not installed: pnpm add -g playwright && pnpm dlx playwright install chromium\n"
-      )
-      process.exit(1)
-    }
+    return createRequire(base)("playwright")
+  } catch (error) {
+    if (error?.code === "MODULE_NOT_FOUND" && /Cannot find module 'playwright'/.test(String(error.message)))
+      return undefined
+    throw error
   }
+}
+/**
+ * Playwright from PLAYWRIGHT_MODULE (its folder; when set, that one or none), NODE_PATH (a cloud session), or
+ * pnpm's global packages (`pnpm add -g playwright`): `pnpm root -g` itself on pnpm 10, one folder per package
+ * beneath it on pnpm 11+.
+ */
+const loadPlaywright = () => {
+  const module = process.env.PLAYWRIGHT_MODULE
+  if (module !== undefined && module !== "") {
+    const chosen = from(resolve(module, "..", "noop.js"))
+    if (chosen !== undefined) return chosen
+    process.stderr.write(`PLAYWRIGHT_MODULE=${module}: no Playwright there (a …/node_modules/playwright folder)\n`)
+    process.exit(1)
+  }
+  const onPath = from(import.meta.url)
+  if (onPath !== undefined) return onPath
+  try {
+    const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm"
+    const root = execFileSync(pnpm, ["root", "-g"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      shell: process.platform === "win32"
+    }).trim()
+    const global = from(join(root, "noop.js"))
+    if (global !== undefined) return global
+    // A folder or a link to one: whichever pnpm makes, it holds node_modules/playwright.
+    for (const entry of readdirSync(root)) {
+      if (!existsSync(join(root, entry, "node_modules", "playwright", "package.json"))) continue
+      const found = from(join(root, entry, "node_modules", "noop.js"))
+      if (found !== undefined) return found
+    }
+  } catch (error) {
+    // No pnpm on PATH or no global folder yet; a Playwright that is there but does not load says why.
+    if (error?.code !== "ENOENT" && error?.status === undefined) throw error
+  }
+  process.stderr.write(
+    "Playwright is not installed: pnpm add -g playwright && pnpm dlx playwright install chromium\n" +
+      "(installed somewhere else: PLAYWRIGHT_MODULE=<its folder, …/node_modules/playwright>)\n"
+  )
+  process.exit(1)
 }
 const playwright = loadPlaywright()
 

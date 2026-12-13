@@ -121,6 +121,7 @@ cmd_launch() {
   set_env GATEWAY_PID $!
   note "launch $id: broker $BROKER_PID, devices $DEVICES_PID, gateway $GATEWAY_PID, status page $URL"
   wait_status ready 90 "every device ok"
+  set_env READY "$(date +%s)"
   note "ready: /api/status answers, the broker is connected and every device is ok"
   echo "$RUN_DIR"
 }
@@ -159,6 +160,7 @@ cmd_cli() {
 # check [label] [--caused broker,devices] [--since <unix-ms>]
 cmd_check() {
   load_run
+  wait_first_minute
   local label=${1:-check}
   shift || true
   node "$scripts/check.mjs" "$URL" "$RUN_DIR" "$label" "$@"
@@ -188,8 +190,9 @@ cmd_start() {
 }
 
 # The aggregated points publish once a minute: a check before the first minute counts their topics as missing.
+# Counted from ready, when the first reads came in: the first full minute after them holds a window with values.
 wait_first_minute() {
-  local wait=$((STARTED + 65 - $(date +%s)))
+  local wait=$((${READY:-$STARTED} + 65 - $(date +%s)))
   if ((wait > 0)); then
     echo "waiting $wait s for the first minute of values"
     sleep "$wait"
