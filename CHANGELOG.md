@@ -8,6 +8,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 - BACnet: a device that answers about another object or property than was asked fails the read at once again (`invalid_response`), as before v0.27.1, instead of being waited on until the request's deadline. Only a late or repeated answer to the request sent last on the same ID is dropped. Answers are compared in full: objects, properties, how many results and the array index.
 - BACnet: a change-of-value subscription that waits past its deadline for one of the 64 subscription slots fails as "too many BACnet requests in flight" instead of blaming the device for not answering.
+- CLI: `simulate bacnet --read-property-only` makes the simulated room an older device that answers only ReadProperty and WriteProperty and rejects ReadPropertyMultiple and change-of-value subscriptions, to try how the gateway falls back to reading one point at a time and polling ([Try BACnet with two machines](docs/try-bacnet.md)).
 - From a checkout: Node 24 or newer, as `.nvmrc` says. The npm package and the container image still run on Node 22.18 and later.
 
 ## v0.27.1 (2026-12-13)
