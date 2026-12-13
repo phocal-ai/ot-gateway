@@ -11,7 +11,8 @@
 //   same file (transcript in <prefix>-conflict-cli.txt), then Save: the page refuses ("changed since this form
 //   opened") and the file keeps the CLI's 45000.
 // - rollback: the BACnet/IP form with a port another process holds (--taken-port: the simulated BACnet device's),
-//   Save and apply: the page says it was not applied, the file keeps the port before and the gateway runs on.
+//   Save and apply: the page says it was not applied, the file keeps the port before, the gateway runs on and .bak
+//   is as it was before that save.
 // - blocks: the Buffer card's Edit, "Holds up to (messages)" set to 50000 (60000 when the file holds that), Save and
 //   apply: the file holds it and /api/config runs it. Then the History card's Edit and Turn off (its confirmation
 //   accepted): the file has no history block and the card offers Turn on.
@@ -21,7 +22,7 @@
 //
 // Exit 1 when a step fails. Playwright: see playwright.mjs.
 import { spawnSync } from "node:child_process"
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { launchChromium, loadPlaywright } from "./playwright.mjs"
@@ -209,6 +210,8 @@ const drive = {
   rollback: async () => {
     if (takenPort === undefined) return step("rollback", false, "--taken-port names no port")
     const before = readJson(configPath).bacnet?.port
+    const backup = () => (existsSync(`${configPath}.bak`) ? readFileSync(`${configPath}.bak`, "utf8") : undefined)
+    const bakBefore = backup()
     await page.goto(new URL("/settings/?bacnet=1", url).href)
     const dialog = page.getByRole("dialog", { name: "BACnet/IP settings" })
     await dialog.waitFor({ timeout: 15_000 })
@@ -233,6 +236,14 @@ const drive = {
       "rollback file",
       file === before && runs === before,
       `the file holds bacnet.port ${file} and the gateway runs ${runs} (before: ${before})`
+    )
+    // The rolled back save wrote .bak before it was applied: the rollback put back what .bak held before it.
+    step(
+      "rollback backup",
+      backup() === bakBefore,
+      backup() === bakBefore
+        ? `.bak is as it was before the save that did not start (${bakBefore === undefined ? "none" : "the same text"})`
+        : ".bak changed: it holds the text the rollback put back into the file"
     )
   }
 }

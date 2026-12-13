@@ -96,11 +96,11 @@
       "sources": [
         {
           "file": "apps/gateway/src/ConfigStore.ts",
-          "sourcesHash": "c731a0f42df2dbbd98de6c145bb9a58cd0402243991c566f5b1e9e6fc079d228"
+          "sourcesHash": "92f50c2a976fe342df3e5209e184c4ab7137a63fbff252570187677edb7c40c3"
         },
         {
           "file": "apps/gateway/src/ConfigEditor.ts",
-          "sourcesHash": "f08a4fa8300dce21569be9316efcb5e1888eadb851e4526d88910a1a8208b90e"
+          "sourcesHash": "d84664730cd17e23317f438a37c6ec37ac6f13c39cf9182dc52cda846c13c941"
         },
         {
           "file": "apps/gateway/src/Gateway.ts",
@@ -142,6 +142,11 @@
           "name": "PreviousInBak",
           "rule": "Right after a save, .bak holds the text that save replaced, so config undo brings it back.",
           "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigApply.test.ts"]
+        },
+        {
+          "name": "RolledBackKeepsBak",
+          "rule": "A page save that is rolled back, because its config did not start or the process ended while it applied, or that a power cut ended at any step of the save or the rollback, leaves .bak as it was before it, so undo still goes back one change.",
+          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigPrevious.test.ts"]
         },
         {
           "name": "FileSaysWhatRuns",
