@@ -230,18 +230,23 @@
       "name": "invoke-id",
       "folder": "test/tla/invoke-id",
       "spec": "InvokeId.tla",
-      "guarantee": "A BACnet answer completes only the request it was sent for, once, through resends with the same invoke ID, late and lost answers, answers from other hosts, interruption at any step and every ID busy or resting; it assumes an answer arrives within the 10 s rest and is not duplicated by the network.",
+      "guarantee": "A BACnet answer completes only a request to the device that sent it and about the question it answers, once, through resends with the same invoke ID, answers late by any time, lost or delivered twice, answers from other hosts, interruption at any step and every ID of a device busy or resting; only an answer older than the 10 s rest, or one the network repeats, can complete a later request that asks the same device the same question.",
       "sources": [
         {
           "file": "packages/bacnet/src/Client.ts",
-          "sourcesHash": "0ccc6b908557bb6d7ce1fc9d20b71d1ad80bd29608bfd5f584e5215155baa5d8"
+          "sourcesHash": "65b0bfc0ae7b0684bb099134c6e3dd87b6dd9723e1da3f80d03a0157edfe5e56"
         }
       ],
       "invariants": [
         {
           "name": "NoMisdelivery",
-          "rule": "An answer completes only the request it was sent for: an invoke ID rests after a request sent and not answered or sent more than once, and is never taken before its rest ends.",
+          "rule": "An answer completes only the request it was sent for: an invoke ID rests after a request sent and not answered or sent more than once, and is never taken before its rest ends; between requests that ask different questions, however late it comes and however often.",
           "checkedInCode": ["packages/bacnet/test/Client.test.ts", "packages/bacnet/test/chaos/Client.test.ts"]
+        },
+        {
+          "name": "NoWrongAnswer",
+          "rule": "An answer completes only a request to the device that sent it, each device with invoke IDs of its own, and about the question it answers (service, object and property), however late it comes and however often.",
+          "checkedInCode": ["packages/bacnet/test/Client.test.ts"]
         },
         {
           "name": "OneAnswer",
