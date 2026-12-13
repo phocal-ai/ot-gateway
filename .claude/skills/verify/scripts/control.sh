@@ -103,8 +103,9 @@ cmd_launch() {
       die "run $previous may still be running: control.sh cleanup first"
     fi
   fi
-  [[ -f $repo/apps/web/out/index.html ]] ||
-    pnpm exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only
+  # Always through turbo: a cache hit when the page's sources are unchanged, a rebuild after a pull that changed them,
+  # so a run never serves a page older than the checkout.
+  pnpm exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only
   local id=${1:-$(date +%Y%m%dT%H%M%S)-$$}
   RUN_DIR=$verify/$id
   mkdir -p "$RUN_DIR/logs" "$RUN_DIR/evidence"
