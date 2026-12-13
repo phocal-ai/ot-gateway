@@ -835,7 +835,19 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
               fs.writeFileString(path, text, { flag: "wx", mode: 0o644 }).pipe(
                 Effect.as(true),
                 Effect.catchTag("PlatformError", (inner) =>
-                  inner.reason._tag === "AlreadyExists" ? Effect.succeed(false) : Effect.fail(failed("written", inner))
+                  inner.reason._tag === "AlreadyExists"
+                    ? Effect.succeed(false)
+                    : // Created and then cut off (a full disk): the part this CLI wrote goes, so it does not sit
+                      // where a stale lock is put back.
+                      Effect.andThen(
+                        fs.readFileString(path).pipe(
+                          Effect.flatMap((found) =>
+                            found.length < text.length && text.startsWith(found) ? fs.remove(path) : Effect.void
+                          ),
+                          Effect.ignore
+                        ),
+                        Effect.fail(failed("written", inner))
+                      )
                 )
               )
         )
@@ -853,7 +865,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
         // Unreadable (cut off on a folder without hard links): stale only once its file is old.
         return Option.match(modified, {
           onNone: () => true,
-          onSome: (date) => now.wall - date.getTime() > Duration.toMillis(STALE_AFTER)
+          onSome: (date) => Math.abs(now.wall - date.getTime()) > Duration.toMillis(STALE_AFTER)
         })
       }
       const age = lockSignOfLife(found.value, modified, now)
@@ -944,11 +956,14 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
         Effect.flatMap(putBack(aside), (back) => (back ? fs.remove(aside).pipe(Effect.ignore) : Effect.void))
       )
     )
-    yield* fs.remove(aside).pipe(Effect.ignore)
     if (created) {
+      yield* fs.remove(aside).pipe(Effect.ignore)
       stale = found
       break
     }
+    // Another command made a fresh lock while the name was free: the stale one goes back where it can, so what it
+    // recorded is not lost, and the loop reads the lock again.
+    if (yield* putBack(aside)) yield* fs.remove(aside).pipe(Effect.ignore)
   }
 
   // One write at a time, each whole (its own file renamed over the lock), and only while the lock is still this

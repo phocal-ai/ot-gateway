@@ -700,8 +700,9 @@ describe("upgrade", () => {
         Effect.flip
       )
       expect(refused).toMatchObject({ code: "upgrade-running" })
-      // A lock still being written (no hard links here) counts as live too.
+      // A lock still being written (no hard links here) counts as live too, by its file's time.
       writeFileSync(lockPath(directory), "")
+      utimesSync(lockPath(directory), 0, 0)
       const creating = yield* upgrade(directory, upgradeOptions(directory)).pipe(
         Effect.provide(docker.layer),
         Effect.flip

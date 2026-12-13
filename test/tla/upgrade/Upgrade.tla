@@ -63,7 +63,9 @@
  rollback-failed with the command to fix it), `compose up` itself failing (the same as a release that brings no
  values), a lock whose signs of life stopped for another reason than a dead holder (a folder that turned read-only,
  where neither the record nor the file's time can be written, logged as errors, or a wall clock that jumps while the
- disk is full and no boot id lets the monotonic clock decide), the release lookup,
+ disk is full and no boot id lets the monotonic clock decide), a holder's beat that lands between another
+ command's takeover and its new lock (the check that the lock is still the holder's and the rename after it are two
+ steps; it takes a holder silent for 30 s and resuming in that moment), the release lookup,
  `--check`, and `OT_GATEWAY_TAG` (refused before anything changes).
 
  Bug plants one defect; each must break its rule (check.sh):
