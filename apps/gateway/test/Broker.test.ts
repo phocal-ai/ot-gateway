@@ -1,9 +1,10 @@
 /**
- * `ot-gateway broker` and `ot-gateway publish` over real TCP, against the in-process test broker.
+ * `ot-gateway broker` and `ot-gateway publish` over real TCP (and TLS), against the in-process test broker.
  */
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import { describe, expect, it } from "@effect/vitest"
-import { parseConfig } from "@ot-gateway/core"
+import { type MqttSettings, parseConfig } from "@ot-gateway/core"
 import {
   type BrokerControl,
   makeBrokerControl,
@@ -12,7 +13,8 @@ import {
   Property,
   serveMqtt
 } from "@ot-gateway/mqtt"
-import { ConfigProvider, Effect } from "effect"
+import { ConfigProvider, Effect, FileSystem } from "effect"
+import { fileURLToPath } from "node:url"
 import {
   brokerClient,
   brokerWarnings,
@@ -25,6 +27,11 @@ import {
   refusalFailure,
   roundTripFailure
 } from "../src/Broker.ts"
+import { loadConfig } from "../src/LoadConfig.ts"
+
+/** A file of the MQTT package's test certificates (packages/mqtt/test/certs; listed in turbo.json's inputs). */
+const certificate = (name: string) =>
+  fileURLToPath(new URL(`../../../packages/mqtt/test/certs/${name}`, import.meta.url))
 
 /** A broker on a free port for the current scope, and a config pointing at it. */
 const brokerAndConfig = (control: BrokerControl, version: "auto" | "5" | "3.1.1" = "auto") =>
@@ -47,6 +54,13 @@ const brokerAndConfig = (control: BrokerControl, version: "auto" | "5" | "3.1.1"
       })
     )
     return config
+  })
+
+/** What `broker` makes of a failed connection to an mqtts:// broker, with this `mqtt.tls`. */
+const tlsFailure = (message: string, tls?: MqttSettings["tls"]) =>
+  connectionFailure(new MqttConnectionError({ message }), {
+    url: "mqtts://10.0.0.5:8883",
+    ...(tls === undefined ? {} : { tls })
   })
 
 describe("ot-gateway broker", () => {
@@ -130,6 +144,103 @@ describe("ot-gateway broker", () => {
       hint: "check mqtt.username (gateway) and the password: the password is read from MQTT_PASSWORD"
     })
   })
+
+  it("tells a certificate that did not pass from the broker's side and from the gateway's", () => {
+    const failure = tlsFailure
+    const untrusted = "could not connect: the server's certificate is not signed by a CA that is trusted here"
+    expect(failure(untrusted)).toEqual({
+      code: "broker-certificate",
+      hint: expect.stringContaining("name it in mqtt.tls.caFile")
+    })
+    expect(failure(untrusted, { caFile: "/site/ca.pem" })).toEqual({
+      code: "broker-certificate",
+      hint: expect.stringContaining("/site/ca.pem is not the CA that signed the broker's certificate")
+    })
+    expect(failure("could not connect: the server's certificate is for another name (DNS:broker.lan)")).toEqual({
+      code: "broker-certificate",
+      hint: expect.stringContaining("mqtt.tls.serverName")
+    })
+    expect(failure("could not connect: the server's certificate has expired")).toEqual({
+      code: "broker-certificate",
+      hint: expect.stringContaining("this machine's clock")
+    })
+    const required = "read failed: the server refused the TLS connection: certificate required"
+    expect(failure(required)).toEqual({
+      code: "client-certificate",
+      hint: expect.stringContaining("mqtt.tls.certFile and mqtt.tls.keyFile")
+    })
+    expect(
+      failure("read failed: the server refused the TLS connection: unknown ca", { certFile: "/site/client.pem" })
+    ).toEqual({
+      code: "client-certificate",
+      hint: expect.stringContaining("the broker does not accept /site/client.pem")
+    })
+    // An alert that is not about certificates stays what it was.
+    expect(failure("read failed: the server refused the TLS connection: internal error")).toMatchObject({
+      code: "broker-unreachable"
+    })
+    // No reason from either side: the port has no TLS, or the certificate was turned away without an alert.
+    for (const message of ["connection closed by the peer", "read failed: read ECONNRESET"]) {
+      expect(failure(message)).toEqual({
+        code: "broker-unreachable",
+        hint: expect.stringMatching(/port may be one without TLS.*asks for client certificates/)
+      })
+    }
+    expect(failure("could not connect: the server does not speak TLS on this port")).toEqual({
+      code: "broker-unreachable",
+      hint: expect.stringContaining("use mqtt:// for a broker without TLS")
+    })
+  })
+
+  it.live("connects to a broker with a private CA that asks for a client certificate, from the config's folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "ot-gateway-tls-" })
+      yield* Effect.forEach(["ca.pem", "client.pem", "client.key"], (name) =>
+        fs.copyFile(certificate(name), `${folder}/${name}`)
+      )
+      const server = yield* NodeSocketServer.makeTls({
+        host: "127.0.0.1",
+        port: 0,
+        key: yield* fs.readFileString(certificate("broker.key")),
+        cert: yield* fs.readFileString(certificate("broker.pem")),
+        ca: yield* fs.readFileString(certificate("ca.pem")),
+        requestCert: true,
+        rejectUnauthorized: true
+      })
+      yield* serveMqtt(server, makeBrokerControl()).pipe(Effect.forkScoped)
+      const port = server.address._tag === "UnixPathAddress" ? 0 : server.address.port
+      const write = (tls: object) =>
+        fs.writeFileString(
+          `${folder}/ot-gateway.json`,
+          JSON.stringify({ site: "s", building: "b", mqtt: { url: `mqtts://127.0.0.1:${port}`, tls }, devices: [] })
+        )
+
+      // Relative paths, as a person writes them: found from the config's folder, not the working directory.
+      yield* write({ caFile: "ca.pem", certFile: "client.pem", keyFile: "client.key" })
+      const report = yield* checkBroker(yield* loadConfig(`${folder}/ot-gateway.json`))
+      expect(report).toMatchObject({ ok: true, protocolVersion: "5" })
+
+      yield* write({ caFile: "ca.pem" })
+      expect(yield* Effect.flip(checkBroker(yield* loadConfig(`${folder}/ot-gateway.json`)))).toMatchObject({
+        _tag: "BrokerCommandError",
+        code: "client-certificate"
+      })
+
+      yield* write({})
+      expect(yield* Effect.flip(checkBroker(yield* loadConfig(`${folder}/ot-gateway.json`)))).toMatchObject({
+        _tag: "BrokerCommandError",
+        code: "broker-certificate"
+      })
+
+      yield* write({ caFile: "missing.pem" })
+      expect(yield* Effect.flip(checkBroker(yield* loadConfig(`${folder}/ot-gateway.json`)))).toMatchObject({
+        _tag: "BrokerCommandError",
+        code: "tls-file-unusable",
+        message: expect.stringContaining(`mqtt.tls.caFile: ${folder}/missing.pem does not exist`)
+      })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
 
   it.live(
     "fails, with ok false, when its message does not come back",

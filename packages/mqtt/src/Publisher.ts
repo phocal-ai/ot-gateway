@@ -5,6 +5,7 @@
  * kept open (with reconnects) for the layer's lifetime, so a broker that is
  * down at startup delays publishing but does not stop the gateway.
  */
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import {
   type MqttSettings,
@@ -14,14 +15,21 @@ import {
   Publisher,
   PublishError
 } from "@ot-gateway/core"
-import { Config, Effect, Layer, type Redacted, Schema } from "effect"
+import { Config, type Duration, Effect, FileSystem, Layer, type Redacted, Schema } from "effect"
+import { isIP } from "node:net"
+import { X509Certificate } from "node:crypto"
 import { hostname } from "node:os"
+import { createSecureContext } from "node:tls"
 import { makeMqttClient, MqttPublishError } from "./Client.ts"
 import type { ConnectionInfo, MqttClient, MqttClientOptions } from "./Client.ts"
 
-/** `mqtt.url` (or another setting) cannot be used. */
+/**
+ * `mqtt.url` (or another setting) cannot be used. `setting` says which kind when it is not the URL: the password
+ * variable that is not set, or a file of `mqtt.tls` that cannot be read or is not what its key says.
+ */
 export class MqttSettingsError extends Schema.TaggedError<MqttSettingsError>()("MqttSettingsError", {
-  message: Schema.String
+  message: Schema.String,
+  setting: Schema.optionalKey(Schema.Literals(["password", "tls"]))
 }) {}
 
 /**
@@ -39,6 +47,7 @@ export const readBrokerPassword = (
       Effect.catchTag("ConfigError", () =>
         Effect.fail(
           new MqttSettingsError({
+            setting: "password",
             message: `${name} is not set: the config's mqtt.passwordEnv names it. Put the broker password in ot-gateway.env (${name}=...), or in /etc/ot-gateway/gateway.env under systemd.`
           })
         )
@@ -73,6 +82,148 @@ export const parseBrokerUrl = (url: string): Effect.Effect<BrokerAddress, MqttSe
     if (host === "") return yield* new MqttSettingsError({ message: "mqtt.url has no host" })
     return { tls, host, port: parsed.port === "" ? (tls ? 8883 : 1883) : Number(parsed.port) }
   })
+
+/** What `mqtt.tls` adds to the TLS connection: PEM text read from its files, and the name to check. */
+export interface BrokerTlsOptions {
+  readonly ca?: string
+  readonly cert?: string
+  readonly key?: string
+  readonly servername?: string
+}
+
+/** Whether a PEM block is a certificate Node can read. */
+const isCertificate = (block: string) => {
+  try {
+    return new X509Certificate(block).subject !== undefined
+  } catch {
+    return false
+  }
+}
+
+const tlsFileError = (key: string, path: string, problem: string) =>
+  new MqttSettingsError({ setting: "tls", message: `mqtt.tls.${key}: ${path} ${problem}` })
+
+/**
+ * The files `mqtt.tls` names, read once: the CA certificates, and the client certificate with its key. Each
+ * problem names the config key and the file, because Node's own errors for them (`error:1E08010C:DECODER
+ * routines::unsupported`) name neither, and it would throw them only when the connection opens. A broker
+ * connection keeps what was read here: a renewed certificate is picked up when the gateway restarts.
+ */
+export const readBrokerTls = Effect.fn("readBrokerTls")(function* (settings: Pick<MqttSettings, "tls">) {
+  const tls = settings.tls
+  if (tls === undefined) return {} satisfies BrokerTlsOptions
+  const fs = yield* FileSystem.FileSystem
+  const read = (key: "caFile" | "certFile" | "keyFile", path: string) =>
+    fs
+      .readFileString(path)
+      .pipe(
+        Effect.mapError((error) =>
+          tlsFileError(
+            key,
+            path,
+            error.reason._tag === "NotFound"
+              ? "does not exist. A relative path starts at the config's folder; under Docker Compose that folder is the one mounted into the container"
+              : error.reason._tag === "PermissionDenied"
+                ? "may not be read by the user the gateway runs as (user 1000 in the container)"
+                : `could not be read: ${error.message}`
+          )
+        )
+      )
+  const certificateBlock = /-----BEGIN CERTIFICATE-----/
+  const keyBlock = /-----BEGIN [A-Z ]*PRIVATE KEY-----/
+  const ca = tls.caFile === undefined ? undefined : yield* read("caFile", tls.caFile)
+  if (tls.caFile !== undefined && ca !== undefined && !certificateBlock.test(ca)) {
+    return yield* tlsFileError("caFile", tls.caFile, "holds no certificate in PEM (-----BEGIN CERTIFICATE-----)")
+  }
+  const cert = tls.certFile === undefined ? undefined : yield* read("certFile", tls.certFile)
+  if (tls.certFile !== undefined && cert !== undefined && !certificateBlock.test(cert)) {
+    return yield* tlsFileError("certFile", tls.certFile, "holds no certificate in PEM (-----BEGIN CERTIFICATE-----)")
+  }
+  // Without a keyFile the key is in the certificate's file, as one PEM file with both.
+  const key = tls.keyFile === undefined ? cert : yield* read("keyFile", tls.keyFile)
+  if (tls.certFile !== undefined && key !== undefined) {
+    const [setting, path] =
+      tls.keyFile === undefined ? (["certFile", tls.certFile] as const) : (["keyFile", tls.keyFile] as const)
+    if (!keyBlock.test(key)) {
+      return yield* tlsFileError(
+        setting,
+        path,
+        tls.keyFile === undefined
+          ? "holds no private key: name the key's file in mqtt.tls.keyFile"
+          : "holds no private key in PEM (-----BEGIN PRIVATE KEY-----)"
+      )
+    }
+    if (/-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type: 4,ENCRYPTED/.test(key)) {
+      return yield* tlsFileError(
+        setting,
+        path,
+        "holds a key encrypted with a passphrase, which an unattended gateway has nobody to type: store the key without one (openssl pkey -in client.key -out client-plain.key) and keep the file readable by the gateway's user only"
+      )
+    }
+  }
+  const options: BrokerTlsOptions = {
+    ...(ca === undefined ? {} : { ca }),
+    ...(cert === undefined ? {} : { cert }),
+    ...(key === undefined ? {} : { key }),
+    ...(tls.serverName === undefined ? {} : { servername: tls.serverName })
+  }
+  // Node skips a CA certificate it cannot parse without a word, and the broker's certificate then fails as
+  // untrusted: read each one here.
+  for (const [setting, path, text] of [
+    ["caFile", tls.caFile, ca],
+    ["certFile", tls.certFile, cert]
+  ] as const) {
+    if (path === undefined || text === undefined) continue
+    const blocks = text.match(/-----BEGIN CERTIFICATE-----[^]*?-----END CERTIFICATE-----/g) ?? []
+    const broken = blocks.length === 0 || !blocks.every(isCertificate)
+    if (broken) return yield* tlsFileError(setting, path, "holds a certificate that cannot be read: is the file whole?")
+  }
+  // What tls.connect would throw on when the connection opens, here and with the files' names: a certificate
+  // that does not parse, a key that is not the certificate's.
+  yield* Effect.try({
+    try: () => createSecureContext({ ca, cert, key }),
+    catch: (cause) => {
+      const text = cause instanceof Error ? cause.message : String(cause)
+      const files = [tls.caFile, tls.certFile, tls.keyFile].filter((file) => file !== undefined).join(", ")
+      return new MqttSettingsError({
+        setting: "tls",
+        message:
+          tls.certFile !== undefined && /key values mismatch/.test(text)
+            ? `mqtt.tls.keyFile: ${tls.keyFile ?? tls.certFile} does not hold the key of the certificate in ${tls.certFile}`
+            : `mqtt.tls: ${files} cannot be used (${text})`
+      })
+    }
+  })
+  return options
+})
+
+/**
+ * The socket a broker connection dials: TCP for `mqtt://`, TLS for `mqtts://` with what `mqtt.tls` names (a
+ * private CA, a client certificate, the name to check), or `network`'s in a simulation, where TLS is the
+ * network's business. Shared by the publisher and the CLI's broker commands.
+ */
+export const brokerSocket = Effect.fn("brokerSocket")(function* (
+  settings: Pick<MqttSettings, "url" | "tls">,
+  options: { readonly network?: Pick<Network, "tcp"> | undefined; readonly openTimeout: Duration.Input }
+) {
+  const address = yield* parseBrokerUrl(settings.url)
+  const { openTimeout } = options
+  if (options.network !== undefined) {
+    return yield* options.network.tcp({ host: address.host, port: address.port, openTimeout })
+  }
+  if (!address.tls) return yield* NodeSocket.makeNet({ host: address.host, port: address.port, openTimeout })
+  // Node's files beside Node's socket: a simulation dials through `network` above and reads none.
+  const tls = yield* readBrokerTls(settings).pipe(Effect.provide(NodeFileSystem.layer))
+  return yield* NodeSocket.makeTls({
+    host: address.host,
+    port: address.port,
+    // The name sent to the broker (SNI) and checked against its certificate. An IP address is no name to send
+    // (RFC 6066 §3): Node then checks the certificate against the address itself.
+    ...(isIP(address.host) === 0 ? { servername: address.host } : {}),
+    ...tls,
+    openTimeout
+  })
+})
 
 export interface MqttPublisherOptions extends Pick<
   MqttClientOptions,
@@ -138,12 +289,10 @@ export const MqttPublisher = (
           Effect.annotateLogs({ broker: `${address.host}:${address.port}`, tls: address.tls })
         )
       }
-      const openTimeout = options.connectTimeout ?? "10 seconds"
-      const socket = options.network
-        ? yield* options.network.tcp({ host: address.host, port: address.port, openTimeout })
-        : address.tls
-          ? yield* NodeSocket.makeTls({ host: address.host, port: address.port, servername: address.host, openTimeout })
-          : yield* NodeSocket.makeNet({ host: address.host, port: address.port, openTimeout })
+      const socket = yield* brokerSocket(settings, {
+        network: options.network,
+        openTimeout: options.connectTimeout ?? "10 seconds"
+      })
       const { health, network: _network, onConnected, ...clientOptions } = options
       // The latest retained payload per topic, tagged with the connection it went out on.
       const retained = new Map<string, { readonly payload: string; readonly connection: number }>()

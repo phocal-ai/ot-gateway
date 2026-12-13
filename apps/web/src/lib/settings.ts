@@ -28,6 +28,7 @@ const labels: Readonly<Record<string, string>> = {
   username: "User name",
   passwordEnv: "Password from variable",
   version: "MQTT version",
+  tls: "TLS certificates",
   path: "File",
   maxRows: "Holds up to",
   retentionDays: "Keeps",

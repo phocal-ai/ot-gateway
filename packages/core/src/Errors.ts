@@ -77,6 +77,39 @@ const systemErrorText = (error: Error): string | undefined => {
   return undefined
 }
 
+/** OpenSSL's verify results for a certificate no trusted CA signed, as Node names them in `code`. */
+const untrustedCodes = new Set([
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT"
+])
+
+/**
+ * A failed TLS handshake in words. Node's own text advises a Node flag (`--use-system-ca`) nobody running a
+ * gateway can pass, or is OpenSSL's error queue (`…:SSL routines:ssl3_read_bytes:tlsv13 alert certificate
+ * required:…`). A server that turns the client's certificate away says so in an alert (RFC 8446 §6.2), under
+ * TLS 1.3 only after the handshake, so it arrives as a failed read.
+ */
+const tlsErrorText = (error: Error): string | undefined => {
+  const code = field(error, "code")
+  if (code !== undefined && untrustedCodes.has(code)) {
+    return "the server's certificate is not signed by a CA that is trusted here"
+  }
+  if (code === "CERT_HAS_EXPIRED") return "the server's certificate has expired"
+  if (code === "CERT_NOT_YET_VALID") return "the server's certificate is not valid yet"
+  if (code === "ERR_TLS_CERT_ALTNAME_INVALID") {
+    // `Hostname/IP does not match certificate's altnames: Host: a.test. is not in the cert's altnames: DNS:b.test`
+    const names = /is not in the cert's (?:altnames|list): (.*)$/.exec(error.message)?.[1]
+    return `the server's certificate is for another name${names === undefined ? "" : ` (${names})`}`
+  }
+  const alert = /:(?:tlsv1\d*|sslv3) alert ([a-z ]+):/.exec(error.message)?.[1]
+  if (alert !== undefined) return `the server refused the TLS connection: ${alert}`
+  if (code === "ERR_SSL_WRONG_VERSION_NUMBER") return "the server does not speak TLS on this port"
+  return undefined
+}
+
 /**
  * The most specific text in a Node error. Dialing a name with several
  * addresses (`localhost` is `::1` and `127.0.0.1`) fails with an
@@ -84,7 +117,7 @@ const systemErrorText = (error: Error): string | undefined => {
  */
 export const causeText = (cause: unknown): string | undefined => {
   if (!(cause instanceof Error)) return undefined
-  const plain = systemErrorText(cause)
+  const plain = systemErrorText(cause) ?? tlsErrorText(cause)
   if (plain !== undefined) return plain
   if (cause.message !== "") return cause.message
   if (cause instanceof AggregateError) {

@@ -35,6 +35,56 @@ describe("describeSocketError", () => {
     ).toBe("timed out opening the connection")
   })
 
+  it("says in words why a TLS handshake failed, instead of Node's advice or OpenSSL's error queue", () => {
+    const untrusted = "could not connect: the server's certificate is not signed by a CA that is trusted here"
+    expect(
+      open(
+        system(
+          "unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca",
+          { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }
+        )
+      )
+    ).toBe(untrusted)
+    expect(open(system("self-signed certificate in certificate chain", { code: "SELF_SIGNED_CERT_IN_CHAIN" }))).toBe(
+      untrusted
+    )
+    expect(open(system("certificate has expired", { code: "CERT_HAS_EXPIRED" }))).toBe(
+      "could not connect: the server's certificate has expired"
+    )
+    expect(open(system("certificate is not yet valid", { code: "CERT_NOT_YET_VALID" }))).toBe(
+      "could not connect: the server's certificate is not valid yet"
+    )
+    expect(
+      open(
+        system(
+          "Hostname/IP does not match certificate's altnames: Host: broker.lan. is not in the cert's altnames: DNS:broker.example.com",
+          { code: "ERR_TLS_CERT_ALTNAME_INVALID" }
+        )
+      )
+    ).toBe("could not connect: the server's certificate is for another name (DNS:broker.example.com)")
+    expect(
+      open(
+        system(
+          "C0B7:error:0A00010B:SSL routines:ssl3_get_record:wrong version number:../deps/openssl/openssl/ssl/record/ssl3_record.c:355:\n",
+          { code: "ERR_SSL_WRONG_VERSION_NUMBER" }
+        )
+      )
+    ).toBe("could not connect: the server does not speak TLS on this port")
+    // An alert from the server, under TLS 1.3 on the first read after the handshake.
+    const alert = system(
+      "404D:error:0A00045C:SSL routines:ssl3_read_bytes:tlsv13 alert certificate required:../deps/openssl/openssl/ssl/record/rec_layer_s3.c:918:SSL alert number 116\n",
+      { code: "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED" }
+    )
+    expect(describeSocketError(new SocketError({ reason: new SocketReadError({ cause: alert }) }))).toBe(
+      "read failed: the server refused the TLS connection: certificate required"
+    )
+    const unknownCa = system(
+      "0A000418:SSL routines:ssl3_read_bytes:tlsv1 alert unknown ca:x.c:1:SSL alert number 48",
+      {}
+    )
+    expect(open(unknownCa)).toBe("could not connect: the server refused the TLS connection: unknown ca")
+  })
+
   it("says in words who refused or did not answer, when Node names the address", () => {
     expect(
       open(system("connect ECONNREFUSED 127.0.0.1:5020", { code: "ECONNREFUSED", address: "127.0.0.1", port: 5020 }))

@@ -42,7 +42,7 @@ export const pageIssues = (candidate: GatewayConfig, running: GatewayConfig): Re
 /** The file the running config came from, and how its relative paths were resolved at start. */
 export interface ConfigFileSource {
   readonly path: string
-  /** The config as the gateway runs it: `buffer.path` and `history.path` resolved as `loadConfig` does. */
+  /** The config as the gateway runs it: its file paths (`buffer.path`, `mqtt.tls`) resolved as `loadConfig` does. */
   readonly resolve: (config: GatewayConfig) => GatewayConfig
 }
 
