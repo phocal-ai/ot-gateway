@@ -361,7 +361,8 @@ export type BacnetSettings = typeof BacnetSettings.Type
 /**
  * The local status page and its read-only API (`GET /api/status`). Off unless
  * the block is present. It listens on this machine only by default; set
- * `bindAddress` to `0.0.0.0` to open it to the LAN. It never takes commands.
+ * `bindAddress` to `0.0.0.0` to open it to the LAN, where another machine must
+ * sign in with the page password (`OT_GATEWAY_PAGE_PASSWORD`). It never takes commands.
  */
 export const StatusSettings = Schema.Struct({
   bindAddress: Ipv4Address.pipe(Schema.withDecodingDefaultKey(Effect.succeed("127.0.0.1"))),

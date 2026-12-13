@@ -7,6 +7,7 @@
 import type { GatewayStatus, PointReading } from "@ot-gateway/api"
 import { useEffect, useRef, useState } from "react"
 import { schedulePoll } from "@/lib/poll"
+import { SESSION_CHECK_EVENT } from "@/lib/session"
 import { Badge } from "@/components/ui/badge"
 import { eventsAfter, type KnownEvents, mergeEvents } from "@/lib/events"
 import { withReadings } from "@/lib/points"
@@ -55,6 +56,7 @@ export const useStatus = () => {
           return last === undefined ? { _tag: "unreachable" } : { _tag: "unreachable", last }
         })
         if (result._tag === "Success") await askEvents(result.success.since)
+        else window.dispatchEvent(new Event(SESSION_CHECK_EVENT))
         if (cancelled) return
         stop = schedulePoll(() => void poll(), POLL_MS)
       })
