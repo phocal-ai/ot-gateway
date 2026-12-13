@@ -103,13 +103,23 @@ const call = (port: number, method: string, path: string, init: { body?: unknown
 const pageHeaders = (port: number) => ({ origin: `http://127.0.0.1:${port}`, [EDIT_HEADER]: EDIT_HEADER_VALUE })
 
 /** A gateway started from `ot-gateway.json` in a folder of its own, with its status page on a free port. */
-const startGateway = (options: { readonly brokerUp: boolean; readonly bacnet?: Record<string, unknown> }) =>
+const startGateway = (options: {
+  readonly brokerUp: boolean
+  readonly bacnet?: Record<string, unknown>
+  readonly passwordEnv?: string
+}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const folder = yield* fs.makeTempDirectoryScoped()
     const path = `${folder}/ot-gateway.json`
     const port = yield* freePort
-    yield* fs.writeFileString(path, configText(port, options.bacnet === undefined ? {} : { bacnet: options.bacnet }))
+    yield* fs.writeFileString(
+      path,
+      configText(port, {
+        ...(options.bacnet === undefined ? {} : { bacnet: options.bacnet }),
+        ...(options.passwordEnv === undefined ? {} : { passwordEnv: options.passwordEnv })
+      })
+    )
     const network = makeMemoryNetwork()
     const control = makeBrokerControl()
     const startBroker = Effect.gen(function* () {
@@ -138,6 +148,148 @@ const eventTypes = (port: number) =>
 
 const topicsUnder = (control: BrokerControl, prefix: string) =>
   control.messages.filter((message) => message.topic.startsWith(prefix))
+
+/** A variable no environment sets, so the gateway starts without its broker password. */
+const PASSWORD_VARIABLE = "OT_GATEWAY_TEST_PAGE_PASSWORD"
+
+const saveWithPassword = (port: number, text: string, etag: unknown, password: string) =>
+  call(port, "PUT", "/api/config/file", { body: { text, etag, password }, headers: pageHeaders(port) })
+
+describe("the broker password set from the status page", () => {
+  it.effect("starts without it, says so, and connects once the page sets it", () =>
+    Effect.gen(function* () {
+      const { fs, folder, path, port, control, running } = yield* startGateway({
+        brokerUp: true,
+        passwordEnv: PASSWORD_VARIABLE
+      })
+      const text = configText(port, { passwordEnv: PASSWORD_VARIABLE })
+      // No password yet: the gateway runs, its page answers, and the broker card says why there is no connection.
+      expect(control.connects).toHaveLength(0)
+      const before = yield* call(port, "GET", "/api/status?points=none", {})
+      expect(before.body["broker"]).toMatchObject({
+        connected: false,
+        lastError: expect.stringContaining(`${PASSWORD_VARIABLE} is not set`)
+      })
+      const edit = yield* call(port, "GET", "/api/config/edit", {})
+      expect(edit.body).toMatchObject({
+        password: { variable: PASSWORD_VARIABLE, set: false },
+        envFile: `${folder}/ot-gateway.env`
+      })
+      const file = yield* read(port)
+      const saved = yield* saveWithPassword(port, text, file.body["etag"], "s3cret word")
+      expect(saved.status).toBe(200)
+      expect(saved.body).toMatchObject({ etag: file.body["etag"], applied: { changes: ["broker password changed"] } })
+      // The config file is as it was (no backup of the same text), the env file has the password, the owner's alone.
+      expect(yield* fs.readFileString(path)).toBe(text)
+      expect(yield* fs.exists(`${path}.bak`)).toBe(false)
+      expect(yield* fs.readFileString(`${folder}/ot-gateway.env`)).toBe(`${PASSWORD_VARIABLE}='s3cret word'\n`)
+      expect((yield* fs.stat(`${folder}/ot-gateway.env`)).mode & 0o777).toBe(0o600)
+      expect(control.connects.at(-1)).toMatchObject({ clientId: "gw", hasPassword: true })
+      const after = yield* call(port, "GET", "/api/config/edit", {})
+      expect(after.body).toMatchObject({ password: { variable: PASSWORD_VARIABLE, set: true } })
+      const status = yield* call(port, "GET", "/api/status?points=none", {})
+      expect(status.body["broker"]).toMatchObject({ connected: true })
+      // The password is in no answer and no log line.
+      const logs = yield* call(port, "GET", "/api/logs", {})
+      expect(JSON.stringify([saved.body, after.body, status.body, logs.body])).not.toContain("s3cret")
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("takes a password the broker refuses back: the file and the running gateway as before", () =>
+    Effect.gen(function* () {
+      const { fs, folder, port, control, running } = yield* startGateway({
+        brokerUp: true,
+        passwordEnv: PASSWORD_VARIABLE
+      })
+      const text = configText(port, { passwordEnv: PASSWORD_VARIABLE })
+      const file = yield* read(port)
+      const first = yield* saveWithPassword(port, text, file.body["etag"], "right")
+      expect(first.status).toBe(200)
+      // Bad user name or password (MQTT 5 §3.2.2.2).
+      control.connackReason = 0x86
+      const refused = yield* saveWithPassword(port, text, file.body["etag"], "wrong")
+      expect(refused.status).toBe(422)
+      expect(refused.body).toMatchObject({
+        _tag: "ConfigApplyFailed",
+        message: expect.stringMatching(/bad user name or password.*The broker password is the one from before again/s)
+      })
+      expect(yield* fs.readFileString(`${folder}/ot-gateway.env`)).toBe(`${PASSWORD_VARIABLE}=right\n`)
+      // The previous config dials again with the previous password once the broker takes logins again.
+      control.connackReason = 0
+      yield* settle(40)
+      const status = yield* call(port, "GET", "/api/status?points=none", {})
+      expect(status.body["broker"]).toMatchObject({ connected: true })
+      expect(JSON.stringify(refused.body)).not.toContain("wrong")
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("names the password variable with the password, on a gateway that had no login", () =>
+    Effect.gen(function* () {
+      const { fs, folder, path, port, control, running } = yield* startGateway({ brokerUp: true })
+      const file = yield* read(port)
+      const text = configText(port, { passwordEnv: "MQTT_PASSWORD" })
+      // Without a password in the same save, another variable is still refused.
+      expect((yield* save(port, text, file.body["etag"])).status).toBe(400)
+      const checked = yield* call(port, "POST", "/api/config/check", {
+        body: { text, withPassword: true },
+        headers: pageHeaders(port)
+      })
+      expect(checked.body).toMatchObject({ valid: true })
+      // Only under the usual name: any other would let a save set that variable for the next start.
+      for (const variable of ["NODE_OPTIONS", "OT_GATEWAY_EDIT_TOKEN", PASSWORD_VARIABLE]) {
+        const other = yield* saveWithPassword(port, configText(port, { passwordEnv: variable }), file.body["etag"], "x")
+        expect(other.status).toBe(400)
+        expect(other.body).toMatchObject({ _tag: "ConfigInvalid", issues: [{ path: ["mqtt", "passwordEnv"] }] })
+      }
+      expect(yield* fs.exists(`${folder}/ot-gateway.env`)).toBe(false)
+      const saved = yield* saveWithPassword(port, text, file.body["etag"], "pw")
+      expect(saved.status).toBe(200)
+      expect(saved.body).toMatchObject({ applied: { changes: ["broker: passwordEnv", "broker password changed"] } })
+      expect(yield* fs.readFileString(path)).toBe(text)
+      expect(yield* fs.readFileString(`${folder}/ot-gateway.env`)).toBe("MQTT_PASSWORD=pw\n")
+      expect(control.connects.at(-1)).toMatchObject({ hasPassword: true })
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("refuses a password an env file cannot hold, before anything is written", () =>
+    Effect.gen(function* () {
+      const { fs, folder, port, running } = yield* startGateway({ brokerUp: true, passwordEnv: PASSWORD_VARIABLE })
+      const file = yield* read(port)
+      const text = configText(port, { passwordEnv: PASSWORD_VARIABLE })
+      const refused = yield* saveWithPassword(port, text, file.body["etag"], "it's")
+      expect(refused.status).toBe(400)
+      expect(refused.body).toMatchObject({ _tag: "ConfigInvalid", issues: [{ path: ["mqtt", "password"] }] })
+      expect(yield* fs.exists(`${folder}/ot-gateway.env`)).toBe(false)
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("tests the broker with a typed password and keeps it nowhere", () =>
+    Effect.gen(function* () {
+      const { fs, folder, port, control, running } = yield* startGateway({
+        brokerUp: true,
+        passwordEnv: PASSWORD_VARIABLE
+      })
+      const text = configText(port, { passwordEnv: PASSWORD_VARIABLE })
+      const unset = yield* call(port, "POST", "/api/test/broker", { body: { text }, headers: pageHeaders(port) })
+      expect(unset.body).toMatchObject({ ok: false, error: expect.stringContaining("is not set") })
+      yield* settle(2)
+      const tested = yield* call(port, "POST", "/api/test/broker", {
+        body: { text, password: "typed" },
+        headers: pageHeaders(port)
+      })
+      expect(tested.body).toMatchObject({ ok: true })
+      expect(control.connects.at(-1)).toMatchObject({ hasPassword: true })
+      expect(yield* fs.exists(`${folder}/ot-gateway.env`)).toBe(false)
+      const edit = yield* call(port, "GET", "/api/config/edit", {})
+      expect(edit.body).toMatchObject({ password: { set: false } })
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
 
 describe("applying a config saved from the status page", () => {
   it.effect("runs the saved config without a restart, and keeps the previous file as .bak", () =>

@@ -7,7 +7,7 @@
  * broker test connects with a client id of its own and sends one message to itself; a device test reads the chosen
  * points once over a connection of its own. One test runs at a time, each within a short deadline, and the same
  * device or broker is not asked again within a moment, so a page cannot hammer a device. The broker password comes
- * from the variable the config names, as for the gateway, never from the request.
+ * from the variable the config names, as for the gateway, or from the request when the form has a new one typed in.
  *
  * BACnet discovery (`/api/discover/devices`, then `/api/discover/objects` for the device picked) sends Who-Is and
  * reads a device's object list, names, units and present values, as `ot-gateway discover` does, from a UDP socket of
@@ -18,6 +18,7 @@
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 import {
+  BrokerPassword,
   ConfigApplyFailed,
   ConfigChange,
   ConfigConflict,
@@ -328,7 +329,11 @@ export class SetupGroup extends HttpApiGroup.make("setup")
   .add(HttpApiEndpoint.get("pointsListFormat", "/api/points/format", { success: PointsListFormat }))
   .add(
     HttpApiEndpoint.post("testBroker", "/api/test/broker", {
-      payload: Schema.Struct({ text: CandidateText }),
+      payload: Schema.Struct({
+        text: CandidateText,
+        /** A password typed into the form and not saved yet: this test logs in with it, and nothing keeps it. */
+        password: Schema.optionalKey(BrokerPassword)
+      }),
       success: BrokerTest,
       error: [EditingDisabled, TestBusy, TestInvalid]
     })

@@ -11,6 +11,7 @@ const pages = [
   { href: "/", label: "Status" },
   { href: "/points/", label: "Points" },
   { href: "/messages/", label: "Messages" },
+  { href: "/logs/", label: "Logs" },
   { href: "/settings/", label: "Settings" }
 ] as const
 
@@ -25,7 +26,7 @@ export interface ListCount {
   readonly total: number
   /** How many the page's filter leaves, when it filters. */
   readonly matching: number | undefined
-  readonly noun: "point" | "topic"
+  readonly noun: "point" | "topic" | "line"
 }
 
 export const PageHeader = ({

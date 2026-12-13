@@ -8,6 +8,7 @@ import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, type Scope } from "effect"
 import { describeConfigChange } from "../src/ConfigChange.ts"
 import { makeConfigEditor } from "../src/ConfigEditor.ts"
+import { makePageSecrets } from "../src/PageSecrets.ts"
 
 const device = {
   id: "meter",
@@ -35,6 +36,7 @@ const setup = (text: string) =>
       file: { path, resolve: (config) => config },
       bindAddress: "127.0.0.1",
       running: () => running,
+      secrets: yield* makePageSecrets({ configPath: path }),
       apply: (next) =>
         Effect.sync(() => {
           const change = describeConfigChange(running, next)

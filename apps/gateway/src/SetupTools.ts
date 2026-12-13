@@ -42,10 +42,10 @@ import {
 } from "@ot-gateway/core"
 import { endpointOf, endpointText, makeModbusClient, makeModbusDriverFromClient } from "@ot-gateway/modbus"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { Duration, Effect, type FileSystem, Option, type Path, Result, Schema, Semaphore } from "effect"
+import { ConfigProvider, Duration, Effect, type FileSystem, Option, type Path, Result, Schema, Semaphore } from "effect"
 import { dirname } from "node:path"
 import { checkBroker } from "./Broker.ts"
-import { type ConfigEditor, pageIssues } from "./ConfigEditor.ts"
+import { type ConfigEditor, pageIssues, passwordIssue } from "./ConfigEditor.ts"
 import { resolveTlsPaths } from "./LoadConfig.ts"
 import { checkConfigText } from "./ConfigStore.ts"
 import { pointsListFromText } from "./Import.ts"
@@ -64,7 +64,8 @@ const MODBUS_CONNECT_TIMEOUT = Duration.seconds(3)
 const MODBUS_REQUEST_TIMEOUT = Duration.seconds(2)
 
 export interface SetupTools {
-  readonly testBroker: (text: string) => Effect.Effect<BrokerTest, TestBusy | TestInvalid>
+  /** `password`: typed into the form and not saved; the test logs in with it instead of the variable's value. */
+  readonly testBroker: (text: string, password?: string) => Effect.Effect<BrokerTest, TestBusy | TestInvalid>
   readonly testRead: (
     text: string,
     device: number,
@@ -371,15 +372,27 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
   // Profiles are read from the gateway's library on disk.
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
 
-  const testBroker = Effect.fn("Setup.testBroker")(function* (text: string) {
+  const testBroker = Effect.fn("Setup.testBroker")(function* (text: string, password?: string) {
     const candidate = yield* candidateBroker(text)
     // The certificate files are found from the config's folder, as when the gateway starts.
     const config = { ...candidate, mqtt: resolveTlsPaths(candidate.mqtt, dirname(deps.configPath)) }
-    const refused = pageIssues(config, deps.running())
+    const typed = password === undefined ? undefined : passwordIssue(password)
+    const refused = [
+      ...pageIssues(config, deps.running(), password !== undefined),
+      ...(typed === undefined ? [] : [typed])
+    ]
     if (refused.length > 0) return yield* new TestInvalid({ message: "Fix the fields marked first.", issues: refused })
+    const variable = config.mqtt.passwordEnv
+    // The typed password, for this test only: read where the variable's value would be, kept nowhere.
+    const provider = yield* ConfigProvider.ConfigProvider
+    const withTyped =
+      password === undefined || variable === undefined
+        ? provider
+        : ConfigProvider.orElse(ConfigProvider.fromEnvRecord({ [variable]: password }), provider)
     return yield* gate(
       `the broker at ${config.mqtt.url}`,
       checkBroker(config, deps.network).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, withTyped),
         Effect.map((report): BrokerTest => ({
           ok: report.ok,
           broker: report.broker,
