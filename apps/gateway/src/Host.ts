@@ -323,8 +323,11 @@ export const hostHealth = (snapshot: HostSnapshot): HostHealth => ({
 })
 
 export interface HostMonitorOptions {
-  /** The outbox's file: its filesystem's free space is reported. */
-  readonly bufferPath?: string
+  /**
+   * The outbox's file: its filesystem's free space is reported. A function is asked at every sample, so a buffer
+   * the status page turns on, moves or turns off is watched from the next sample on, not from the next start.
+   */
+  readonly bufferPath?: string | (() => string | undefined)
   /** The gateway's version, for `ot_gateway_process_start_time_seconds`. */
   readonly version: string
   readonly intervalMs?: number
@@ -372,8 +375,8 @@ export const makeHostMonitor = Effect.fnUntraced(function* (sources: HostSources
     const openFds = yield* sources.openFds
     const temperatureC = yield* sources.temperatureC
     const throttled = yield* sources.throttling
-    const diskFreeBytes =
-      options.bufferPath === undefined ? undefined : yield* sources.diskFreeBytes(options.bufferPath)
+    const bufferPath = typeof options.bufferPath === "function" ? options.bufferPath() : options.bufferPath
+    const diskFreeBytes = bufferPath === undefined ? undefined : yield* sources.diskFreeBytes(bufferPath)
 
     yield* gauge(processMemory, { kind: "rss" }, memory.rss)
     yield* gauge(processMemory, { kind: "heap" }, memory.heap)

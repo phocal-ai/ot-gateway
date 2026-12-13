@@ -12,6 +12,12 @@
 //   opened") and the file keeps the CLI's 45000.
 // - rollback: the BACnet/IP form with a port another process holds (--taken-port: the simulated BACnet device's),
 //   Save and apply: the page says it was not applied, the file keeps the port before and the gateway runs on.
+// - blocks: the Buffer card's Edit, "Holds up to (messages)" set to 50000 (60000 when the file holds that), Save and
+//   apply: the file holds it and /api/config runs it. Then the History card's Edit and Turn off (its confirmation
+//   accepted): the file has no history block and the card offers Turn on.
+// - undo: after blocks. The saved note's Undo names what going back changes ("history added"), "Go back and apply"
+//   puts the text from before the last save back into the file, and the Gateway card's "Undo the last change…" then
+//   offers the change again ("history removed"), closed without taking it.
 //
 // Exit 1 when a step fails. Playwright: see playwright.mjs.
 import { spawnSync } from "node:child_process"
@@ -27,7 +33,7 @@ const takenPort = option("--taken-port")
 const steps = rest.filter((arg, index) => !arg.startsWith("--") && !rest[index - 1]?.startsWith("--"))
 if (url === undefined || prefix === undefined || configPath === undefined || steps.length === 0) {
   process.stderr.write(
-    "usage: node settings.mjs <url> <evidence-prefix> --config <gateway.json> <save|conflict|rollback…>\n"
+    "usage: node settings.mjs <url> <evidence-prefix> --config <gateway.json> <save|conflict|blocks|undo|rollback…>\n"
   )
   process.exit(2)
 }
@@ -137,6 +143,69 @@ const drive = {
     )
     await dialog.getByRole("button", { name: "Cancel" }).click()
   },
+  blocks: async () => {
+    await page.goto(new URL("/settings/", url).href)
+    await page.getByRole("heading", { name: "Devices", level: 2 }).waitFor({ timeout: 15_000 })
+    const rows = readJson(configPath).buffer?.maxRows === 50000 ? 60000 : 50000
+    await page.locator("#settings-edit-buffer").click()
+    const buffer = page.getByRole("dialog", { name: "Buffer settings" })
+    await buffer.waitFor({ timeout: 10_000 })
+    await buffer.getByRole("textbox", { name: /^Holds up to \(messages\)/ }).fill(String(rows))
+    const save = buffer.getByRole("button", { name: "Save and apply" })
+    await page.waitForFunction((button) => !button.disabled, await save.elementHandle(), { timeout: 10_000 })
+    await capture("4-buffer-form", buffer)
+    await save.click()
+    const saved = await visible(page.getByText(/^Saved and applied.*buffer changed/), 20_000)
+    const runs = (await running())["buffer.maxRows"]
+    step(
+      "buffer",
+      saved && readJson(configPath).buffer?.maxRows === rows && runs === rows,
+      `the page ${saved ? "says saved and applied: buffer changed" : "shows no saved note"}; the file holds buffer.maxRows ${readJson(configPath).buffer?.maxRows}, /api/config runs ${runs}`
+    )
+    await page.locator("#settings-edit-history").click()
+    const history = page.getByRole("dialog", { name: "History settings" })
+    await history.waitFor({ timeout: 10_000 })
+    const turnOff = history.getByRole("button", { name: "Turn off" })
+    await turnOff.waitFor({ timeout: 10_000 })
+    await capture("4-history-form", history)
+    let asked = ""
+    page.once("dialog", (confirm) => {
+      asked = confirm.message()
+      void confirm.accept()
+    })
+    await turnOff.click()
+    const off = await visible(page.getByText(/^Saved and applied.*history removed.*after a restart/), 20_000)
+    const turnOn = await visible(page.getByRole("button", { name: "Turn on" }))
+    await capture("4-history-off")
+    step(
+      "history off",
+      off && turnOn && readJson(configPath).history === undefined && asked.startsWith("Turn the history off?"),
+      `asked "${asked.slice(0, 40)}…"; the page ${off ? "says history removed, after a restart" : "shows no saved note"}; the card ${turnOn ? "offers Turn on" : "has no Turn on"}; the file ${readJson(configPath).history === undefined ? "has no history block" : "still has history"}`
+    )
+  },
+  undo: async () => {
+    const before = readFileSync(`${configPath}.bak`, "utf8")
+    const replaced = readFileSync(configPath, "utf8")
+    await page.getByRole("button", { name: "Undo", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Undo the last change" })
+    await dialog.waitFor({ timeout: 10_000 })
+    const names = await visible(dialog.getByRole("listitem").filter({ hasText: /^history added$/ }))
+    await capture("5-undo", dialog)
+    step("undo names the change", names, names ? "going back changes: history added" : 'no "history added" listed')
+    await dialog.getByRole("button", { name: "Go back and apply" }).click()
+    const went = await visible(page.getByText(/^Went back to the config from before the last change/), 20_000)
+    await capture("5-undone")
+    step(
+      "undo",
+      went && readFileSync(configPath, "utf8") === before && readFileSync(`${configPath}.bak`, "utf8") === replaced,
+      `the page ${went ? "says it went back" : "shows no note"}; the file ${readFileSync(configPath, "utf8") === before ? "holds the text from before the last save" : "differs from the text before"}, .bak ${readFileSync(`${configPath}.bak`, "utf8") === replaced ? "what it replaced" : "something else"}`
+    )
+    await page.getByRole("button", { name: "Undo the last change…" }).click()
+    const again = page.getByRole("dialog", { name: "Undo the last change" })
+    const redo = await visible(again.getByRole("listitem").filter({ hasText: /^history removed$/ }))
+    step("undo again", redo, redo ? "a second undo offers the change back: history removed" : "no change offered")
+    await again.getByRole("button", { name: "Cancel" }).click()
+  },
   rollback: async () => {
     if (takenPort === undefined) return step("rollback", false, "--taken-port names no port")
     const before = readJson(configPath).bacnet?.port
@@ -173,7 +242,9 @@ try {
   await steps.reduce(
     (previous, name) =>
       previous.then(() =>
-        drive[name] === undefined ? step(name, false, "no such step (save, conflict, rollback)") : drive[name]()
+        drive[name] === undefined
+          ? step(name, false, "no such step (save, conflict, blocks, undo, rollback)")
+          : drive[name]()
       ),
     Promise.resolve()
   )

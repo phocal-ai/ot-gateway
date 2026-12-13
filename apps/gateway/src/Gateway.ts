@@ -713,12 +713,15 @@ export const runGateway = Effect.fn("Gateway")(
     }
     const logs = yield* GatewayLogs
     logs.addSecrets(yield* knownSecrets(config))
+    /** The running config's buffer file, set once the config runs (below); the start config's until then. */
+    let bufferPath = (): string | undefined => config.buffer?.path
     const host =
       options.host === undefined
         ? undefined
         : yield* makeHostMonitor(options.host, {
             version: options.version ?? "unknown",
-            ...(config.buffer === undefined ? {} : { bufferPath: config.buffer.path })
+            // The config running now: one applied from the status page may have turned the buffer on or moved it.
+            bufferPath: () => bufferPath()
           })
     // Open before the devices start, so their first reads are kept; closed after they stop, writing what waits.
     const history = config.history === undefined ? undefined : yield* openHistory(config.history)
@@ -741,6 +744,7 @@ export const runGateway = Effect.fn("Gateway")(
       awaitBacnet: false
     })
     const status = running.status === undefined ? undefined : switchableStatus(running.status)
+    bufferPath = () => running.config.buffer?.path
     if (host !== undefined) yield* keepRunning("host monitor", host.run).pipe(Effect.forkScoped)
 
     // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)

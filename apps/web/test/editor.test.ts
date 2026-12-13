@@ -3,7 +3,16 @@
  * touching anything else, issues put under their field, and the headers every write carries.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { isChanged, issuesByField, savedMessage, valuesFrom, withValues } from "../src/lib/editor.ts"
+import {
+  isChanged,
+  isOff,
+  issuesByField,
+  savedMessage,
+  undoneMessage,
+  valuesFrom,
+  withoutBlock,
+  withValues
+} from "../src/lib/editor.ts"
 import { writeHeaders } from "../src/lib/editor-api.ts"
 
 const file = `${JSON.stringify(
@@ -138,6 +147,67 @@ describe("writes", () => {
     )
     expect(savedMessage({ summary: "nothing to apply", changes: [], restartNeeded: [] })).toBe(
       "Saved. Nothing changed, so nothing had to be applied."
+    )
+  })
+})
+
+describe("the buffer and history blocks", () => {
+  const off = `${JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h:1883" }, devices: [] }, null, 2)}\n`
+  const on = withValues(off, "buffer", valuesFrom(off, "buffer") ?? {}) ?? ""
+
+  it("a block the file leaves out is off, and its form starts with the file init gives it", () => {
+    expect(isOff(off, "buffer")).toBe(true)
+    expect(isOff(off, "mqtt")).toBe(false)
+    expect(valuesFrom(off, "buffer")).toEqual({ path: "./ot-gateway-buffer.sqlite", maxRows: "" })
+    expect(valuesFrom(off, "history")).toEqual({ path: "./ot-gateway-history.sqlite", retentionDays: "" })
+  })
+
+  it("saving the form as it opens turns the block on, with the defaults left to the gateway", () => {
+    expect(isChanged(off, "buffer", valuesFrom(off, "buffer") ?? {})).toBe(true)
+    expect(JSON.parse(on)).toMatchObject({ buffer: { path: "./ot-gateway-buffer.sqlite" } })
+    expect(JSON.parse(on).buffer).not.toHaveProperty("maxRows")
+    expect(isOff(on, "buffer")).toBe(false)
+    expect(isChanged(on, "buffer", valuesFrom(on, "buffer") ?? {})).toBe(false)
+  })
+
+  it("writes a number as a number and keeps the rest of the file", () => {
+    const text = withValues(on, "buffer", { path: "/var/lib/ot-gateway/buffer.sqlite", maxRows: "50000" }) ?? ""
+    expect(JSON.parse(text)).toEqual({
+      ...JSON.parse(off),
+      buffer: { path: "/var/lib/ot-gateway/buffer.sqlite", maxRows: 50000 }
+    })
+    const history = withValues(text, "history", { path: "./h.sqlite", retentionDays: "14" }) ?? ""
+    expect(JSON.parse(history).history).toEqual({ path: "./h.sqlite", retentionDays: 14 })
+    expect(JSON.parse(history).buffer).toEqual(JSON.parse(text).buffer)
+  })
+
+  it("turning a block off takes only that block out", () => {
+    expect(withoutBlock(on, "buffer")).toBe(off)
+    expect(withoutBlock("not json", "buffer")).toBeUndefined()
+  })
+
+  it("puts the gateway's issues under the block's fields", () => {
+    const { byField, elsewhere } = issuesByField(
+      [
+        { path: ["history", "retentionDays"], message: "Expected a value between 1 and 30, got 99" },
+        { path: ["devices", 0, "id"], message: "bad id" }
+      ],
+      "history"
+    )
+    expect(byField).toEqual({ retentionDays: ["Expected a value between 1 and 30, got 99"] })
+    expect(elsewhere).toEqual(["devices.0.id: bad id"])
+  })
+})
+
+describe("undoneMessage", () => {
+  it("says what going back changed, and that a second undo brings it back", () => {
+    expect(
+      undoneMessage({ summary: "device meter removed", changes: ["device meter removed"], restartNeeded: [] }, "13:27")
+    ).toBe(
+      "Went back to the config from before the last change at 13:27: device meter removed. Undo again brings the change back."
+    )
+    expect(undoneMessage({ summary: "nothing to apply", changes: [], restartNeeded: [] })).toContain(
+      "Nothing had to be applied"
     )
   })
 })
