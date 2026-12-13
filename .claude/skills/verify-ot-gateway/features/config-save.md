@@ -20,9 +20,9 @@ The config changes through two doors. The status page's Settings tab saves the f
 
 Preconditions: the baseline.
 
-- **The journey:** `$S journey config-save` (about 75 s: a minute of values after the saves before its check) runs every step below and fails at its end when one did. The Settings page steps are `scripts/settings.mjs` (Playwright, ARIA roles and names).
-- **Saved from the page:** `ok settings save: the page says saved and applied`, `ok settings save card: … every 30 s`, `ok settings save file: the file holds healthIntervalMs 30000, .bak holds the text before`, `ok settings save runs: /api/config runs healthIntervalMs 30000`; `evidence/config-save-1-save-form.png`, `-1-saved.png`.
-- **A conflict:** the form open, `$S cfg config set healthIntervalMs 45000` (transcript kept), Save → `ok settings conflict: the page refuses: the file changed since the form opened`, `ok settings conflict file: the file keeps the CLI's healthIntervalMs 45000`; `evidence/config-save-2-conflict.png`.
+- **The journey:** `$S journey config-save` (about 75 s: a minute of values after the last apply before its check; repeatable on one run) runs every step below and fails at its end when one did. The Settings page steps are `scripts/settings.mjs` (Playwright, ARIA roles and names).
+- **Saved from the page:** (30 s, or 40 when the file already holds 30, so a second journey on the run changes something) `ok settings save: the page says saved and applied`, `ok settings save card: … every 30 s`, `ok settings save file: the file holds healthIntervalMs 30000, .bak holds the text before`, `ok settings save runs: /api/config runs healthIntervalMs 30000`; `evidence/config-save-1-save-form.png`, `-1-saved.png`.
+- **A conflict:** the form open, `ot-gateway config set healthIntervalMs 45000` on the run's config (`evidence/config-save-conflict-cli.txt`), Save → `ok settings conflict: the page refuses: the file changed since the form opened`, `ok settings conflict file: the file keeps the CLI's healthIntervalMs 45000`; `evidence/config-save-2-conflict.png`.
 - **Undo:** the gateway still runs 30000 (the CLI's edit waits for a restart); `$S cfg config undo` → `✓ … is what … .bak was`, then `ok config undo: the file holds healthIntervalMs 30000 again, what the gateway runs`.
 - **Rolled back:** `ok settings rollback: the page says: Not applied: the BACnet/IP port … cannot be opened: … in use by another program. The previous config runs again. …`, `ok settings rollback file: the file holds bacnet.port … and the gateway runs …`; `evidence/config-save-3-rollback.png`; `ok doctor: the gateway runs on, every device ok`.
 - **After:** `check config-save-after --caused config --since <start>` all ok.
@@ -32,5 +32,5 @@ Preconditions: the baseline.
 - An applied config starts the devices' publish windows again: a check within a minute of a save finds no aggregated values yet. The journey waits.
 - The saves raise `config-applied` and `config-apply-failed`; a check after them needs `--caused config` (the journey adds `config` to `CAUSED` in `run.env`).
 - The browser logs the conflict's 409 and the refused save's 422 as failed loads: `settings.mjs` allows those two, any other console error fails it.
-- `OneApplyAtATime`, `FileIsWhole` and `StartsAfterRestart` need two saves in one apply, a power cut or a process killed mid-apply: the ConfigStore and ConfigApply tests, not this journey.
+- `FileIsWhole` and `StartsAfterRestart` need a power cut or a process killed mid-apply: the ConfigStore tests, not this journey. `OneApplyAtATime` needs two saves in one apply, which no test drives yet.
 - Edits are allowed from loopback without a token (the edit guard, R6.2): drive the page at `127.0.0.1`, as `$S` does.

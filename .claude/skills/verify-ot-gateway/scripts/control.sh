@@ -301,7 +301,11 @@ journey_command() {
   prefix=$(node -p 'const c = require(process.argv[1]); `${c.site}/${c.building}`' "$RUN_DIR/gateway.json")
   setpoint=$prefix/heat-pump/setpoint
   flow=$prefix/heat-pump/flow-temp
-  local value=$((16 + RANDOM % 9)).5
+  # A value the device does not hold yet: the setpoint publishes on change, so writing the same one sends nothing.
+  local value held
+  held=$(cmd_cfg read heat-pump/setpoint | grep -oE "setpoint +[0-9.]+" | grep -oE "[0-9.]+$" || true)
+  value=$((16 + RANDOM % 9)).5
+  [[ $value == "$held" ]] && value=$((16 + (${value%.5} - 15) % 9)).5
   logged=$(wc -l <"$RUN_DIR/logs/broker.log")
   note "command: write heat-pump/setpoint $value"
   if cmd_cfg write heat-pump/setpoint "$value"; then :; else failed=1; fi
@@ -353,18 +357,18 @@ journey_command() {
 # over a file it had not read is refused; config undo brings the .bak back; a save that cannot start rolls back.
 journey_config_save() {
   node "$scripts/api.mjs" "$URL" wait ready || die "not ready before the journey: control.sh doctor"
-  local failed=0 config=$RUN_DIR/gateway.json file runs from
+  local failed=0 config=$RUN_DIR/gateway.json file runs from from_last
   from=$(now_ms)
   # The saves apply configs and one fails to: events the check after it allows (check.mjs --caused config).
   [[ ,${CAUSED:-}, == *,config,* ]] || set_env CAUSED "${CAUSED:+$CAUSED,}config"
   note "config-save: a save from the Settings page, then one over an edit by config set"
   node "$scripts/settings.mjs" "$URL" "$RUN_DIR/evidence/config-save" --config "$config" save conflict || failed=1
-  runs=$(node "$scripts/api.mjs" "$URL" get /api/config | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const x of JSON.parse(s).sections)for(const e of x.entries)if(x.key==="gateway"&&e.key==="healthIntervalMs")console.log(e.value)})')
+  runs=$(node "$scripts/api.mjs" "$URL" get /api/config | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const x of JSON.parse(s).sections)for(const e of x.entries)if(x.key==="gateway"&&e.key==="healthIntervalMs")console.log(e.value)})') || failed=1
   echo "      the gateway runs healthIntervalMs $runs; config set's 45000 waits for a restart"
   note "config-save: config undo"
   cmd_cfg config undo || failed=1
-  file=$(node -p 'require(process.argv[1]).healthIntervalMs' "$config")
-  if [[ $file == "$runs" ]]; then
+  file=$(node -p 'require(process.argv[1]).healthIntervalMs' "$config") || failed=1
+  if [[ -n $runs && $file == "$runs" ]]; then
     echo "ok    config undo: the file holds healthIntervalMs $file again, what the gateway runs"
   else
     echo "FAIL  config undo: the file holds $file, the gateway runs $runs"
@@ -372,9 +376,11 @@ journey_config_save() {
   fi
   note "config-save: a save the gateway cannot start (a port the BACnet device holds)"
   node "$scripts/settings.mjs" "$URL" "$RUN_DIR/evidence/config-save" --config "$config" --taken-port "$BACNET_DEVICE_PORT" rollback || failed=1
+  # The rollback applies the previous config again, which starts the publish windows again too.
+  from_last=$(now_ms)
   cmd_doctor >/dev/null && echo "ok    doctor: the gateway runs on, every device ok" || { echo "FAIL  doctor after the rollback"; failed=1; }
   # An applied config starts the devices' publish windows again: the aggregated values come a minute later.
-  local wait=$((65 - ($(now_ms) - from) / 1000))
+  local wait=$((65 - ($(now_ms) - from_last) / 1000))
   ((wait > 0)) && echo "waiting $wait s for a minute of values after the saves" && sleep "$wait"
   cmd_check config-save-after --caused config --since "$from" || failed=1
   ((failed == 0)) || die "config-save: a step failed (see above and $RUN_DIR/evidence)"

@@ -21,7 +21,7 @@ A consumer sets a writable point: `ot-gateway write`, or any MQTT client with `{
 
 Preconditions: the baseline. `scripts/config.mjs` adds `heat-pump/setpoint` to the run's config: an analog value, writable, limits 15 to 25 °C, published on change. The bench leaves a writable point alone, so a value written stays.
 
-- **The journey:** `$S journey command` (about 10 s) runs every step below and fails at its end when one did.
+- **The journey:** `$S journey command` (about 10 s; repeatable on one run, it writes a value the device does not hold yet) runs every step below and fails at its end when one did.
 - **Written:** `$S cfg write heat-pump/setpoint <16.5…24.5>` → `✓ heat-pump/setpoint = … °C (written in … ms)` `[exit 0]`; `ok the broker received the result: …/setpoint/$set/result {"status":"written",…}`; `ok the broker received the new value: …/setpoint {"value":…}`; `ok the device holds … (read)` (`$S cfg read heat-pump/setpoint` reads the device itself, not the gateway).
 - **Refused by the CLI:** `$S cfg write heat-pump/setpoint 30` → `error: heat-pump/setpoint: 30 is outside 15 to 25` `[exit 1]`; `$S cfg write heat-pump/flow-temp 30` → `error: heat-pump/flow-temp is not writable in the config` `[exit 1]`.
 - **Refused by the guard:** `$S cfg publish '<site>/<building>/heat-pump/setpoint/$set' '{"value":30}'` and the same on `flow-temp/$set` → `ok the gateway refused: …/setpoint/$set/result {"status":"rejected","reason":"out-of-range",…}` and `…/flow-temp/$set/result {"status":"rejected","reason":"not-writable",…}` in `logs/broker.log`; `ok the device still holds …`.

@@ -9,8 +9,9 @@
 // - events (since --since, default the run's start): no failure this run did not cause. --caused names the faults
 //   the run caused: broker (broker-disconnected, and health messages not sent while it was down), devices
 //   (device-failing of the Modbus and BACnet devices, the simulator runs inside the gateway) and config (the
-//   config-applied and config-apply-failed of the saves journey config-save makes). Every fault the run recorded
-//   (CAUSED in run.env: control.sh stop and journey config-save add theirs) counts too, for events and messages.
+//   config-applied and config-apply-failed of the saves journey config-save makes). Without --since, every fault the
+//   run recorded (CAUSED in run.env: control.sh stop and journey config-save add theirs) counts too; messages counts
+//   since the gateway started, so it always allows them.
 //
 // Writes evidence/<label>-{status,messages,events}.{txt,json} and evidence/<label>-check.json; exit 1 when one fails.
 import { execFileSync } from "node:child_process"
@@ -151,12 +152,13 @@ const expected = new Set([
   "alarm-flapping",
   "alarm-settled"
 ])
-// Every fault the run recorded (CAUSED in run.env) counts as caused, so a journey after another on the same run
-// does not fail on the first one's events.
+// Counted from the run's start, every fault the run recorded (CAUSED in run.env) is caused, so a journey after another
+// on the same run does not fail on the first one's events; with --since, only the faults --caused names.
+const forgiven = flag("--since") === undefined ? causedInRun : caused
 const ours = (event) =>
-  (causedInRun.has("broker") && event.type === "broker-disconnected") ||
-  (causedInRun.has("config") && (event.type === "config-applied" || event.type === "config-apply-failed")) ||
-  (causedInRun.has("devices") &&
+  (forgiven.has("broker") && event.type === "broker-disconnected") ||
+  (forgiven.has("config") && (event.type === "config-applied" || event.type === "config-apply-failed")) ||
+  (forgiven.has("devices") &&
     event.type === "device-failing" &&
     config.devices.find((device) => device.id === event.device)?.protocol !== "simulator")
 const failures = events.events.filter((event) => event.at >= since && !expected.has(event.type) && !ours(event))
@@ -164,12 +166,12 @@ verdict(
   "no failure we did not cause",
   failures.length === 0,
   failures.length === 0
-    ? `${events.events.filter((event) => event.at >= since).length} event(s) since ${new Date(since).toISOString()}${caused.size > 0 ? `, caused: ${[...caused].join(", ")}` : ""}`
+    ? `${events.events.filter((event) => event.at >= since).length} event(s) since ${new Date(since).toISOString()}${forgiven.size > 0 ? `, caused: ${[...forgiven].join(", ")}` : ""}`
     : failures.map((event) => `${event.atLocal} ${event.type} ${event.device ?? ""} ${event.error ?? ""}`).join("; ")
 )
 
 writeFileSync(
   join(evidence, `${label}-check.json`),
-  JSON.stringify({ label, caused: [...caused], results }, null, 2) + "\n"
+  JSON.stringify({ label, caused: [...forgiven], results }, null, 2) + "\n"
 )
 process.exit(results.every((result) => result.ok) ? 0 : 1)

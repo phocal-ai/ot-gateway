@@ -4,16 +4,17 @@
 //
 //   node settings.mjs <url> <evidence-prefix> --config <gateway.json> [--taken-port <udp port>] <step…>
 //
-// - save: the Gateway card's Edit, "Health message every (s)" set to 30, Save and apply: the page says it saved and
-//   applied it, the Gateway card shows 30 s, the file holds 30000, its .bak the text before, and /api/config runs it.
-// - conflict: Edit opened, then the config changed under it by `ot-gateway config set healthIntervalMs 45000`
-//   (control.sh cfg, so its transcript is kept), then Save: the page refuses ("changed since this form opened") and
-//   the file keeps the CLI's 45000.
+// - save: the Gateway card's Edit, "Health message every (s)" set to 30 (40 when the file already holds 30), Save and
+//   apply: the page says it saved and applied it, the Gateway card shows it, the file holds it, its .bak the text
+//   before, and /api/config runs it.
+// - conflict: Edit opened, then the config changed under it by `ot-gateway config set healthIntervalMs 45000` on the
+//   same file (transcript in <prefix>-conflict-cli.txt), then Save: the page refuses ("changed since this form
+//   opened") and the file keeps the CLI's 45000.
 // - rollback: the BACnet/IP form with a port another process holds (--taken-port: the simulated BACnet device's),
 //   Save and apply: the page says it was not applied, the file keeps the port before and the gateway runs on.
 //
 // Exit 1 when a step fails. Playwright: see playwright.mjs.
-import { execFileSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -30,7 +31,7 @@ if (url === undefined || prefix === undefined || configPath === undefined || ste
   )
   process.exit(2)
 }
-const control = join(dirname(fileURLToPath(import.meta.url)), "control.sh")
+const main = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "apps", "gateway", "src", "main.ts")
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"))
 const running = async () => {
   const response = await fetch(new URL("/api/config", url), { signal: AbortSignal.timeout(5000) })
@@ -81,8 +82,10 @@ const healthField = (dialog) => dialog.getByRole("textbox", { name: /^Health mes
 const drive = {
   save: async () => {
     const before = readFileSync(configPath, "utf8")
+    // A value the file does not hold yet: Save stays disabled while nothing changed.
+    const seconds = JSON.parse(before).healthIntervalMs === 30000 ? 40 : 30
     const dialog = await openGatewayForm()
-    await healthField(dialog).fill("30")
+    await healthField(dialog).fill(String(seconds))
     const save = dialog.getByRole("button", { name: "Save and apply" })
     await save.waitFor({ timeout: 10_000 })
     // Enabled once the gateway's check of the typed value came back without issues.
@@ -91,25 +94,31 @@ const drive = {
     await save.click()
     const saved = await visible(page.getByText(/^Saved and applied/), 20_000)
     step("save", saved, saved ? "the page says saved and applied" : "no saved note")
-    const card = await visible(page.getByRole("definition").filter({ hasText: /^30 s$/ }))
-    step("save card", card, card ? "the Gateway card shows a health message every 30 s" : "the card does not show 30 s")
+    const card = await visible(page.getByRole("definition").filter({ hasText: new RegExp(`^${seconds} s$`) }))
+    step(
+      "save card",
+      card,
+      card ? `the Gateway card shows a health message every ${seconds} s` : `the card does not show ${seconds} s`
+    )
     await capture("1-saved")
     const file = readJson(configPath)
     const bak = readFileSync(`${configPath}.bak`, "utf8")
     step(
       "save file",
-      file.healthIntervalMs === 30000 && bak === before,
+      file.healthIntervalMs === seconds * 1000 && bak === before,
       `the file holds healthIntervalMs ${file.healthIntervalMs}, .bak ${bak === before ? "holds the text before" : "differs from the text before"}`
     )
     const runs = (await running())["gateway.healthIntervalMs"]
-    step("save runs", runs === 30000, `/api/config runs healthIntervalMs ${runs}`)
+    step("save runs", runs === seconds * 1000, `/api/config runs healthIntervalMs ${runs}`)
   },
   conflict: async () => {
     const dialog = await openGatewayForm()
     await healthField(dialog).fill("20")
-    execFileSync(control, ["cfg", "config", "set", "healthIntervalMs", "45000"], {
-      stdio: ["ignore", "inherit", "inherit"]
-    })
+    const args = ["config", "set", "healthIntervalMs", "45000", "--config", configPath]
+    const cli = spawnSync(process.execPath, [main, ...args], { encoding: "utf8" })
+    const transcript = `$ pnpm -s ot-gateway ${args.join(" ")}\n${cli.stdout}${cli.stderr}[exit ${cli.status}]\n`
+    writeFileSync(`${prefix}-conflict-cli.txt`, transcript)
+    process.stdout.write(transcript)
     const save = dialog.getByRole("button", { name: "Save and apply" })
     await page.waitForFunction((button) => !button.disabled, await save.elementHandle(), { timeout: 10_000 })
     await save.click()
@@ -138,15 +147,17 @@ const drive = {
     const save = dialog.getByRole("button", { name: "Save and apply" })
     await page.waitForFunction((button) => !button.disabled, await save.elementHandle(), { timeout: 10_000 })
     await save.click()
-    const refused = await visible(dialog.getByText(/^(Not applied|Refused): /), 20_000)
-    const message = refused
-      ? await dialog
-          .getByText(/^(Not applied|Refused): /)
-          .first()
-          .textContent()
-      : "no message"
+    // "Refused: " would mean the save never got as far as an apply; a rollback says the previous config runs again.
+    const notApplied = dialog.getByText(/^Not applied: .*The previous config runs again/)
+    const rolledBack = await visible(notApplied, 20_000)
+    const shown = rolledBack ? notApplied : dialog.getByText(/^(Not applied|Refused): /)
+    const message =
+      (await shown
+        .first()
+        .textContent({ timeout: 1000 })
+        .catch(() => null)) ?? "no message"
     await capture("3-rollback", dialog)
-    step("rollback", refused, refused ? `the page says: ${message}` : "no refusal shown")
+    step("rollback", rolledBack, `the page says: ${message}`)
     const file = readJson(configPath).bacnet?.port
     const runs = (await running())["bacnet.port"]
     step(
@@ -168,10 +179,10 @@ try {
   )
 } catch (error) {
   step("drive", false, String(error))
-  await page.screenshot({ path: `${prefix}-failed.png`, fullPage: true }).catch(() => undefined)
+  await page.screenshot({ path: `${prefix}-${steps.join("-")}-failed.png`, fullPage: true }).catch(() => undefined)
 } finally {
   step("no page or console errors", errors.length === 0, errors.length === 0 ? "none" : errors.join("; "))
-  writeFileSync(`${prefix}-settings.json`, JSON.stringify({ url, steps, results }, null, 2) + "\n")
+  writeFileSync(`${prefix}-${steps.join("-")}-settings.json`, JSON.stringify({ url, steps, results }, null, 2) + "\n")
   await browser.close()
 }
 process.exit(results.every((result) => result.ok) ? 0 : 1)
