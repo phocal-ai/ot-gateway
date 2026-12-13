@@ -105,6 +105,21 @@ const scriptedDocker = (respond: (args: ReadonlyArray<string>) => DockerResult |
   return { calls, layer }
 }
 
+/**
+ * A `docker` that also notes the release compose.yaml names each time the container is started: a start reads the
+ * file, so the file must name the release to run before it (test/tla/upgrade RollbackFileFirst).
+ */
+const dockerNotingStarts = (directory: string, respond: (args: ReadonlyArray<string>) => DockerResult = () => ok()) => {
+  const started: Array<string | undefined> = []
+  const docker = scriptedDocker((args) => {
+    if (args.join(" ").endsWith(" up -d")) {
+      started.push(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8")))
+    }
+    return respond(args)
+  })
+  return { ...docker, started }
+}
+
 const lockPath = (directory: string) => join(directory, upgradeLockName)
 /** This machine's boot id, as the lock reads it ("" where there is none). */
 const boot = existsSync("/proc/sys/kernel/random/boot_id")
@@ -593,7 +608,7 @@ describe("upgrade", () => {
         "}",
         ""
       ].join("\n")
-      const docker = scriptedDocker((args) => (args.includes("logs") ? ok(log) : ok()))
+      const docker = dockerNotingStarts(directory, (args) => (args.includes("logs") ? ok(log) : ok()))
       // The old release has values, before and after; the new one never answers.
       const fetchSnapshot: FetchSnapshot = (url) =>
         Effect.suspend(() =>
@@ -614,6 +629,8 @@ describe("upgrade", () => {
       )
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
       expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      // The rollback's start found the old release in compose.yaml already.
+      expect(docker.started).toEqual(["v0.16.0", "v0.15.0"])
       expect(deployRecord(directory)).toMatchObject({ by: "rollback", from: "v0.16.0", to: "v0.15.0" })
       expect(deployRecord(directory)?.reason).toBeDefined()
     }).pipe(Effect.provide(NodeServices.layer))
@@ -695,7 +712,7 @@ describe("upgrade", () => {
   it.effect("puts the old release back when stopped (Ctrl-C) after the write, and lets go of the lock", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
-      const docker = scriptedDocker()
+      const docker = dockerNotingStarts(directory)
       // The new release never answers, so the upgrade waits for it until it is stopped.
       const fetchSnapshot: FetchSnapshot = (url) =>
         Effect.suspend(() =>
@@ -718,6 +735,8 @@ describe("upgrade", () => {
       yield* Fiber.interrupt(fiber)
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
       expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
+      // The Ctrl-C handler's start found the old release in compose.yaml already.
+      expect(docker.started).toEqual(["v0.16.0", "v0.15.0"])
       expect(existsSync(lockPath(directory))).toBe(false)
       expect(deployRecord(directory)).toMatchObject({ by: "recovery", from: "v0.16.0", to: "v0.15.0" })
     }).pipe(Effect.provide(NodeServices.layer))

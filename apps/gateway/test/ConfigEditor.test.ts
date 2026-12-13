@@ -54,6 +54,9 @@ const untilFileHolds = (read: Effect.Effect<string, unknown>, expected: string) 
     expect(yield* read).toBe(expected)
   })
 
+/** The file system is real: give a write that must not happen 200 ms of real time to happen. */
+const settle = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
+
 describe("ConfigEditor.save", () => {
   it.effect("puts the previous text back when a slow apply fails after the request gave up", () =>
     Effect.gen(function* () {
@@ -88,8 +91,52 @@ describe("ConfigEditor.save", () => {
       yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
       yield* untilFileHolds(read, newText)
       yield* TestClock.adjust("70 seconds")
-      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
+      yield* settle
       expect(yield* read).toBe(newText)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  // test/tla/config-save OneApplyAtATime: the editor's permit holds a second save back, the gateway's queue aside.
+  it.effect("applies a second save only once the first apply has ended", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const path = `${directory}/ot-gateway.json`
+      yield* fs.writeFileString(path, oldText)
+      const runningConfig = yield* parseConfig(oldText)
+      const applies = { now: 0, most: 0, sites: [] as Array<string> }
+      const editor = yield* makeConfigEditor({
+        file: { path, resolve: (config) => config },
+        bindAddress: "127.0.0.1",
+        running: () => runningConfig,
+        // An apply that takes a minute and has no queue of its own, so only the editor keeps two apart.
+        apply: (config) =>
+          Effect.gen(function* () {
+            applies.now += 1
+            applies.most = Math.max(applies.most, applies.now)
+            applies.sites.push(config.site)
+            yield* Effect.sleep("60 seconds")
+            applies.now -= 1
+            return change
+          })
+      })
+      const read = fs.readFileString(path)
+      const laterText = configText("later")
+
+      yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
+      yield* untilFileHolds(read, newText)
+      // A second tab saves over what the first wrote, while the first is still being applied.
+      yield* Effect.forkChild(editor.save(laterText, etagOf(newText)))
+      yield* TestClock.adjust("30 seconds")
+      yield* settle
+      // It has neither written the file nor started: it waits for the first.
+      expect(yield* read).toBe(newText)
+      expect(applies).toMatchObject({ now: 1, sites: ["new"] })
+
+      yield* TestClock.adjust("40 seconds")
+      yield* untilFileHolds(read, laterText)
+      yield* TestClock.adjust("70 seconds")
+      expect(applies).toEqual({ now: 0, most: 1, sites: ["new", "later"] })
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })

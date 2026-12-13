@@ -14,7 +14,7 @@ import {
   PublishError,
   withMetricAttributes
 } from "@ot-gateway/core"
-import { Context, Effect, Exit, FileSystem, Layer, Metric, Scope, Tracer } from "effect"
+import { Context, Deferred, Effect, Exit, FileSystem, Layer, Metric, Scope, Tracer } from "effect"
 import { SqlClient } from "effect/sql"
 import { BufferedPublisher, type BufferedPublisherOptions } from "../src/index.ts"
 
@@ -38,7 +38,7 @@ const makeBroker = () => {
 /** A buffered publisher over `broker`, in `scope`, on `path`. */
 const openBuffer = (
   path: string,
-  broker: ReturnType<typeof makeBroker>,
+  broker: { readonly layer: Layer.Layer<Publisher> },
   scope: Scope.Scope,
   maxRows = 1000,
   options: BufferedPublisherOptions = {}
@@ -182,6 +182,46 @@ describe("BufferedPublisher", () => {
       yield* eventually(() => broker.state.delivered.length === 3)
       expect(broker.state.delivered).toEqual(["3", "4", "5"])
     }).pipe(withMetricAttributes({ test: "overflow" }))
+  )
+
+  // test/tla/outbox OverflowSparesInFlight: overflow while a batch is out drops newer rows, never the batch's.
+  it.live("spares the rows being delivered when the outbox overflows during a drain", () =>
+    Effect.gen(function* () {
+      const state = { up: false, started: 0, delivered: [] as Array<string> }
+      const release = yield* Deferred.make<void>()
+      // A broker that takes the batch and answers only once the test lets it.
+      const broker = {
+        state,
+        layer: Layer.succeed(Publisher, {
+          publish: (topic, payload) =>
+            Effect.suspend(() => {
+              if (!state.up) {
+                return Effect.fail(new PublishError({ topic, reason: "unavailable", message: "broker down" }))
+              }
+              state.started += 1
+              return Effect.map(Deferred.await(release), () => {
+                state.delivered.push(payload)
+              })
+            })
+        })
+      }
+      const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 3)
+
+      yield* Effect.forEach(["1", "2", "3"], (value) => publisher.publish("t", value), { discard: true })
+      state.up = true
+      yield* eventually(() => state.started > 0)
+      // The batch 1, 2, 3 is out and unanswered; two more values take the outbox past maxRows.
+      yield* Effect.forEach(["4", "5"], (value) => publisher.publish("t", value), { discard: true })
+      const dropped = yield* counter(bufferDropped, { test: "overflow-in-flight", reason: "overflow" })
+      expect(dropped).toBeGreaterThan(0)
+
+      yield* Deferred.succeed(release, undefined)
+      yield* eventually(() => state.delivered.length === 5 - dropped)
+      // Every row of the batch arrived, once, and what was dropped is counted: nothing is unaccounted for.
+      expect(state.delivered.slice(0, 3)).toEqual(["1", "2", "3"])
+      expect(new Set(state.delivered).size).toBe(state.delivered.length)
+      expect(yield* counter(bufferDropped, { test: "overflow-in-flight", reason: "overflow" })).toBe(dropped)
+    }).pipe(withMetricAttributes({ test: "overflow-in-flight" }))
   )
 
   it.live("drops a row that no longer decodes instead of stopping forwarding", () =>
