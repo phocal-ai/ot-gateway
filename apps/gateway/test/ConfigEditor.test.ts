@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { parseConfig } from "@ot-gateway/core"
-import { Effect, FileSystem, Fiber } from "effect"
+import { Effect, FileSystem, Fiber, Queue } from "effect"
 import { TestClock } from "effect/testing"
 import { etagOf } from "../src/ConfigStore.ts"
 import { makeConfigEditor } from "../src/ConfigEditor.ts"
@@ -90,6 +90,56 @@ describe("ConfigEditor.save", () => {
       yield* TestClock.adjust("70 seconds")
       yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
       expect(yield* read).toBe(newText)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  // test/tla/config-save OneApplyAtATime: the editor's permit holds a second save back, the gateway's queue aside.
+  it.effect("applies a second save only once the first apply has ended", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const path = `${directory}/ot-gateway.json`
+      yield* fs.writeFileString(path, oldText)
+      const runningConfig = yield* parseConfig(oldText)
+      const applies = { now: 0, most: 0, sites: [] as Array<string> }
+      // The file system is real and the clock is not: the test moves the clock only once an apply said where it is.
+      const steps = yield* Queue.unbounded<string>()
+      const editor = yield* makeConfigEditor({
+        file: { path, resolve: (config) => config },
+        bindAddress: "127.0.0.1",
+        running: () => runningConfig,
+        // An apply that takes a minute and has no queue of its own, so only the editor keeps two apart.
+        apply: (config) =>
+          Effect.gen(function* () {
+            applies.now += 1
+            applies.most = Math.max(applies.most, applies.now)
+            applies.sites.push(config.site)
+            yield* Queue.offer(steps, `${config.site} started`)
+            yield* Effect.sleep("60 seconds")
+            applies.now -= 1
+            yield* Queue.offer(steps, `${config.site} ended`)
+            return change
+          })
+      })
+      const read = fs.readFileString(path)
+      const laterText = configText("later")
+
+      yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
+      expect(yield* Queue.take(steps)).toBe("new started")
+      // A second tab saves over what the first wrote, while the first is still being applied.
+      yield* Effect.forkChild(editor.save(laterText, etagOf(newText)))
+      // Without the permit it would write the file now, in real time: no signal says that a write did not happen.
+      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
+      expect(yield* read).toBe(newText)
+      expect(applies).toMatchObject({ now: 1, sites: ["new"] })
+
+      yield* TestClock.adjust("60 seconds")
+      expect(yield* Queue.take(steps)).toBe("new ended")
+      expect(yield* Queue.take(steps)).toBe("later started")
+      expect(yield* read).toBe(laterText)
+      yield* TestClock.adjust("60 seconds")
+      expect(yield* Queue.take(steps)).toBe("later ended")
+      expect(applies).toEqual({ now: 0, most: 1, sites: ["new", "later"] })
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })
