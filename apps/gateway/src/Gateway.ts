@@ -695,7 +695,12 @@ export const runGateway = Effect.fn("Gateway")(
     const deploy =
       options.deployFile === undefined || options.version === undefined
         ? Option.none()
-        : yield* readDeployRecord(options.deployFile, options.version, startedAt)
+        : yield* readDeployRecord(
+            options.deployFile,
+            options.version,
+            startedAt,
+            Option.getOrUndefined(previousRun)?.started
+          )
     events.started(
       options.version ?? "unknown",
       config.devices.length,

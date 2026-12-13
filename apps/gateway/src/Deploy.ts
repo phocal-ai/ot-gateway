@@ -1113,8 +1113,10 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
   )
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      if (tag !== from) yield* replaceFile(paths.compose, withComposeTag(text, from))
-      yield* recordDeploy(paths, { by: "recovery", from: to ?? tag ?? from, to: from })
+      if (tag !== from) {
+        yield* replaceFile(paths.compose, withComposeTag(text, from))
+        yield* recordDeploy(paths, { by: "recovery", from: to ?? tag ?? from, to: from })
+      }
       yield* composeUp(paths, options, false)
     })
   )
@@ -1503,9 +1505,11 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
     Effect.catchTag("DeployFailed", rollback),
     // Stopped halfway (Ctrl-C): compose.yaml and the running gateway go back to the release they had.
     Effect.onInterrupt(() =>
-      Effect.andThen(replaceFile(paths.compose, text), composeUp(paths, options, false)).pipe(
-        Effect.catch((error) => Console.error(`could not go back to ${versionName(current)}: ${error.message}`))
-      )
+      Effect.gen(function* () {
+        yield* replaceFile(paths.compose, text)
+        yield* recordDeploy(paths, { by: "recovery", from: release.tag, to: current })
+        yield* composeUp(paths, options, false)
+      }).pipe(Effect.catch((error) => Console.error(`could not go back to ${versionName(current)}: ${error.message}`)))
     )
   )
   return {

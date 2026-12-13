@@ -5,8 +5,9 @@
  *
  * The CLI writes `.ot-gateway-deploy.json` next to compose.yaml just before it starts a release: `upgrade` before
  * the new one, a rollback before the old one again, a recovery before the release it puts back. The gateway reads
- * it as it starts and tells it only when it names the gateway's own release and was written in the last
- * `DEPLOY_RECORD_FRESH_MS`, so a restart days later does not tell the upgrade again.
+ * it as it starts and tells it only when it names the gateway's own release, was written in the last
+ * `DEPLOY_RECORD_FRESH_MS` and no run of the gateway started since (its run file, PreviousRun.ts), so a restart
+ * later does not tell the upgrade again.
  *
  * Best effort on both sides: a file that cannot be written or read costs the line in `events`, never an upgrade or
  * the gateway's start. Each read and write has a deadline, as the run file's do (PreviousRun.ts).
@@ -47,15 +48,22 @@ export const writeDeployRecord = (file: string, record: DeployRecord) =>
     Effect.catch((error) => Effect.logDebug(`could not write ${file}: ${error.message}`))
   )
 
-/** The record that started this release, when it names it and is fresh; none otherwise or when it cannot be read. */
-export const readDeployRecord = (file: string, version: string, startedAt: number) =>
+/**
+ * The record that started this release, when it names it, is fresh and no run since has told it (`previousStart`,
+ * when the run before this one started: after the record, that run was the one it started); none otherwise or when
+ * it cannot be read.
+ */
+export const readDeployRecord = (file: string, version: string, startedAt: number, previousStart?: number) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const record = decodeRecord(yield* fs.readFileString(file))
     return Option.filter(
       record,
       (each) =>
-        sameRelease(each.to, version) && each.at <= startedAt + 60_000 && startedAt - each.at <= DEPLOY_RECORD_FRESH_MS
+        sameRelease(each.to, version) &&
+        each.at <= startedAt + 60_000 &&
+        startedAt - each.at <= DEPLOY_RECORD_FRESH_MS &&
+        (previousStart === undefined || previousStart < each.at)
     )
   }).pipe(
     Effect.timeoutOrElse({ duration: DEADLINE, orElse: () => Effect.succeedNone }),

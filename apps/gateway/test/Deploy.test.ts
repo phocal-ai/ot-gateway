@@ -719,6 +719,7 @@ describe("upgrade", () => {
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.15.0")
       expect(docker.calls.filter((call) => call.endsWith(" up -d"))).toHaveLength(2)
       expect(existsSync(lockPath(directory))).toBe(false)
+      expect(deployRecord(directory)).toMatchObject({ by: "recovery", from: "v0.16.0", to: "v0.15.0" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

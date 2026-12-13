@@ -24,6 +24,9 @@ describe("the deploy record", () => {
       // Another release, or a restart long after, does not tell it.
       expect(Option.isNone(yield* readDeployRecord(file, "0.26.1", startedAt))).toBe(true)
       expect(Option.isNone(yield* readDeployRecord(file, "0.27.0", startedAt + DEPLOY_RECORD_FRESH_MS))).toBe(true)
+      // The first run after the upgrade told it; a restart minutes later, whose run before started after it, does not.
+      expect(Option.isSome(yield* readDeployRecord(file, "0.27.0", startedAt, startedAt - 60_000))).toBe(true)
+      expect(Option.isNone(yield* readDeployRecord(file, "0.27.0", startedAt + 300_000, startedAt))).toBe(true)
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

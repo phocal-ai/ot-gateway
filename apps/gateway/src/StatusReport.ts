@@ -864,13 +864,15 @@ export const deployText = (
   },
   time: (at: number) => string
 ) => {
+  const from = withoutControls(deploy.from)
+  const to = withoutControls(deploy.to)
   switch (deploy.by) {
     case "upgrade":
-      return `; upgraded from ${deploy.from} at ${time(deploy.at)}`
+      return `; upgraded from ${from} at ${time(deploy.at)}`
     case "rollback":
-      return `; back on ${deploy.to} at ${time(deploy.at)} after ${deploy.from} failed${deploy.reason === undefined ? "" : `: ${withoutControls(deploy.reason)}`}`
+      return `; back on ${to} at ${time(deploy.at)} after ${from} failed${deploy.reason === undefined ? "" : `: ${withoutControls(deploy.reason)}`}`
     case "recovery":
-      return `; back on ${deploy.to} at ${time(deploy.at)}: an upgrade to ${deploy.from} was stopped halfway`
+      return `; back on ${to} at ${time(deploy.at)}: an upgrade to ${from} was stopped halfway`
   }
 }
 
