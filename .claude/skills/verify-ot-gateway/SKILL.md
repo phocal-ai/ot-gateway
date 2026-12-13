@@ -11,7 +11,7 @@ $S launch                    # broker, devices and gateway; waits until every de
 $S doctor                    # is this run's instance worth driving?
 $S check                     # status, messages, events, with verdicts
 $S page                      # the status page with Playwright
-$S journey broker-outage     # or device-outage
+$S journey broker-outage     # or device-outage, command, config-save
 $S cleanup                   # always, also after a failure
 ```
 
@@ -21,7 +21,7 @@ Read [features/README.md](features/README.md) before driving: it maps each user-
 
 `$S launch` does what `scripts/soak.sh` does, at speed 1 and without its timers:
 
-- writes `.verify/<run-id>/gateway.json`: `examples/gateway.json` with the MQTT broker, the Modbus device, the BACnet device, the gateway's own BACnet port and the status page on free ports the kernel gave this run, the buffer and history in `.verify/<run-id>/data/`, and `cov` on for the BACnet device (`scripts/config.mjs`);
+- writes `.verify/<run-id>/gateway.json`: `examples/gateway.json` with the MQTT broker, the Modbus device, the BACnet device, the gateway's own BACnet port and the status page on free ports the kernel gave this run, the buffer and history in `.verify/<run-id>/data/`, `cov` on for the BACnet device, and a writable `heat-pump/setpoint` (15 to 25 °C) for commands (`scripts/config.mjs`);
 - starts three processes from it: `bench.ts --only broker`, `bench.ts --only devices` and `main.ts` (the gateway), logs in `.verify/<run-id>/logs/`, PIDs and ports in `.verify/<run-id>/run.env`;
 - builds the status page first when `apps/web/out` has none (`turbo run build --filter=@ot-gateway/web`, cached);
 - is ready when `/api/status` answers, the broker is connected and every device reports `ok` (90 s at most, usually 2 s).
@@ -40,8 +40,11 @@ It refuses to start while the run in `.verify/current` still has processes: run 
   - `events` since the start shows no failure the run did not cause; `--caused` names the faults it caused.
 - `$S page [label] [--expect ok|broker-down]` drives the status page with Playwright (`scripts/page.mjs`): the Status cards (Broker, Devices, Buffer, one card per device), the heat-pump dialog, the Points table and the Messages table, by ARIA role and accessible name. Not the Chrome tools: a script any session can run.
 - `$S cli <command> [args…]` runs any `ot-gateway` command with `--url` set to this run's gateway, keeps the transcript and exits with the command's exit code: use it to exercise the change itself.
+- `$S cfg <command> [args…]` does the same with `--config` set to this run's `gateway.json`, for the commands that read or edit the config rather than ask the gateway: `write`, `publish`, `read`, `config set|undo`.
 - `$S stop broker|devices` and `$S start broker|devices` are the faults, by recorded PID only; `start` refuses while that process still runs.
 - `$S journey broker-outage`: waits for the first minute of values after launch, then before (check), stop the broker, the gateway reports it gone, values wait in the outbox (status page shows it), start it, the outbox drains, then nothing lost: the rows the drain delivered equal the value messages stamped from the outage to the end of the drain that the broker's log received (`scripts/outbox.mjs`), and the check after it. About 2 minutes (`VERIFY_OUTAGE_SECONDS`, default 75: longer than the one-minute publish interval, so values queue).
+- `$S journey command`: a guarded command on the setpoint: `write` with its result and the new value at the broker and on the device, `write` refusing out of range and not writable, raw `$set` messages the gateway's guard rejects with their reason, and `events` listing them ([features/commands.md](features/commands.md)). About 10 s.
+- `$S journey config-save`: the Settings page saves and applies, refuses a save over a `config set` edit, `config undo` brings the `.bak` back, and a save that cannot start rolls back (`scripts/settings.mjs`, [features/config-save.md](features/config-save.md)), then a check a minute later. About 75 s.
 - `$S journey device-outage`: stop the devices, the Modbus and BACnet devices go failing (the simulator runs inside the gateway and stays ok), start them, every device is ok again, the restarted BACnet device holds COV subscriptions again (the bench logs `COV subscription(s) held` in `logs/devices.log`), then the check. About a minute.
 
 Disk faults (a full disk under the buffer) are not driven here: they need a size-limited filesystem, which `SOAK_DISK_FAULT=1 scripts/soak.sh` sets up (a tmpfs with root on Linux, a disk image on macOS). Say so when a change touches the buffer's disk handling, and run that instead.

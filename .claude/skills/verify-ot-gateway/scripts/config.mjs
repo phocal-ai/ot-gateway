@@ -63,9 +63,25 @@ config.buffer = { ...config.buffer, path: join(dataDir, "buffer.sqlite") }
 config.history = { ...config.history, path: join(dataDir, "history.sqlite") }
 config.status = { ...config.status, bindAddress: "127.0.0.1", port: ports.STATUS_PORT }
 config.bacnet = { ...config.bacnet, bindAddress: "127.0.0.1", port: ports.BACNET_PORT, broadcastAddress: "127.0.0.1" }
+// The heat pump's setpoint takes commands (15 to 25 °C), so a run can drive a guarded command: `write` and the `$set`
+// topic, a write the device takes and writes the guard refuses. The bench leaves a writable point alone, so a value
+// written stays.
+const setpoint = {
+  id: "setpoint",
+  name: "Heat pump flow setpoint",
+  unit: "unit:DEG_C",
+  publish: { mode: "change" },
+  objectType: "analog-value",
+  instance: 1,
+  writable: true,
+  limits: { min: 15, max: 25 }
+}
 config.devices = config.devices.map((device) => {
   if (device.protocol === "modbus-tcp") return { ...device, host: "127.0.0.1", port: ports.MODBUS_PORT }
-  if (device.protocol === "bacnet-ip") return { ...device, address: `127.0.0.1:${ports.BACNET_DEVICE_PORT}`, cov: true }
+  if (device.protocol === "bacnet-ip") {
+    const points = device.id === "heat-pump" ? [...device.points, setpoint] : device.points
+    return { ...device, address: `127.0.0.1:${ports.BACNET_DEVICE_PORT}`, cov: true, points }
+  }
   return device
 })
 writeFileSync(join(runDir, "gateway.json"), JSON.stringify(config, null, 2) + "\n")

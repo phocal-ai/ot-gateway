@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // The checks of the old verify skill, through the CLI a person runs, with their transcripts kept as evidence:
 //
-//   node check.mjs <url> <run-dir> <label> [--caused broker,devices] [--since <unix-ms>]
+//   node check.mjs <url> <run-dir> <label> [--caused broker,devices,config] [--since <unix-ms>]
 //
 // - status: exits 0, lists every device of the config as ok, the broker connected and the buffer near empty;
 // - messages: every point's value topic and its retained $meta, and the retained $gateway/<id>/health, with
 //   "reached the broker" equal to "sent";
 // - events (since --since, default the run's start): no failure this run did not cause. --caused names the faults
-//   the run caused: broker (broker-disconnected, and health messages not sent while it was down) and devices
-//   (device-failing of the Modbus and BACnet devices, the simulator runs inside the gateway). messages counts since
-//   the gateway started, so it also allows what every earlier fault of the run explains (CAUSED in run.env).
+//   the run caused: broker (broker-disconnected, and health messages not sent while it was down), devices
+//   (device-failing of the Modbus and BACnet devices, the simulator runs inside the gateway) and config (the
+//   config-applied and config-apply-failed of the saves journey config-save makes). Every fault the run recorded
+//   (CAUSED in run.env: control.sh stop and journey config-save add theirs) counts too, for events and messages.
 //
 // Writes evidence/<label>-{status,messages,events}.{txt,json} and evidence/<label>-check.json; exit 1 when one fails.
 import { execFileSync } from "node:child_process"
@@ -18,7 +19,9 @@ import { join } from "node:path"
 
 const [url, runDir, label, ...rest] = process.argv.slice(2)
 if (url === undefined || runDir === undefined || label === undefined) {
-  process.stderr.write("usage: node check.mjs <url> <run-dir> <label> [--caused broker,devices] [--since <unix-ms>]\n")
+  process.stderr.write(
+    "usage: node check.mjs <url> <run-dir> <label> [--caused broker,devices,config] [--since <unix-ms>]\n"
+  )
   process.exit(2)
 }
 const flag = (name) => {
@@ -148,9 +151,12 @@ const expected = new Set([
   "alarm-flapping",
   "alarm-settled"
 ])
+// Every fault the run recorded (CAUSED in run.env) counts as caused, so a journey after another on the same run
+// does not fail on the first one's events.
 const ours = (event) =>
-  (caused.has("broker") && event.type === "broker-disconnected") ||
-  (caused.has("devices") &&
+  (causedInRun.has("broker") && event.type === "broker-disconnected") ||
+  (causedInRun.has("config") && (event.type === "config-applied" || event.type === "config-apply-failed")) ||
+  (causedInRun.has("devices") &&
     event.type === "device-failing" &&
     config.devices.find((device) => device.id === event.device)?.protocol !== "simulator")
 const failures = events.events.filter((event) => event.at >= since && !expected.has(event.type) && !ours(event))
