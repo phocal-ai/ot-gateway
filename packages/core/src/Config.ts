@@ -146,6 +146,17 @@ const port = "(6553[0-5]|655[0-2]\\d|65[0-4]\\d\\d|6[0-4]\\d{3}|[1-5]\\d{4}|[1-9
 /** An IPv4 address, optionally with a port: `192.168.1.20` or `192.168.1.20:47809`. */
 const Ipv4Endpoint = Schema.String.pipe(Schema.check(Schema.isPattern(new RegExp(`^${ipv4}(:${port})?$`))))
 
+const hexByte = "[0-9a-fA-F]{2}"
+
+/**
+ * A device's MAC address on a BACnet network behind a router (clause 6.2.2, DADR), as the points list and `discover`
+ * write it: one byte in decimal (`12`, an MS/TP station), two to seven bytes in hex with colons (`00:1a:2b:3c:4d:5e`),
+ * or `ip:port` for a device on another BACnet/IP network (six bytes).
+ */
+export const BacnetMac = Schema.String.pipe(
+  Schema.check(Schema.isPattern(new RegExp(`^(${octet}|${hexByte}(:${hexByte}){1,6}|${ipv4}:${port})$`)))
+)
+
 export const BacnetDevice = Schema.Struct({
   protocol: Schema.Literal("bacnet-ip"),
   id: Slug,
@@ -157,6 +168,15 @@ export const BacnetDevice = Schema.Struct({
    * address only (to learn the largest request the device accepts).
    */
   address: Schema.optionalKey(Ipv4Endpoint),
+  /**
+   * For a device behind a BACnet router (an MS/TP controller, a device on
+   * another BACnet network): the number of its network, 1 to 65534, with
+   * `mac`. `address` is then the router's. Without the two, a device at an
+   * `address` is on the gateway's own BACnet/IP network.
+   */
+  network: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 1, maximum: 65_534 })))),
+  /** The device's MAC address on `network`: `12` (an MS/TP station, decimal), hex bytes with colons, or `ip:port`. */
+  mac: Schema.optionalKey(BacnetMac),
   /** Use change-of-value subscriptions where the device supports them. */
   cov: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   pollIntervalMs,
@@ -173,6 +193,23 @@ export const BacnetDevice = Schema.Struct({
       !device.points.some((point) => point.writable) || {
         path: ["address"],
         issue: "a device with writable points needs a fixed address, so a spoofed I-Am cannot redirect its writes"
+      }
+  ),
+  // A network number alone names no device, a MAC alone no network, and the two reach nothing without their router.
+  Schema.makeFilter(
+    (device) =>
+      (device.network === undefined) === (device.mac === undefined) || {
+        path: [device.network === undefined ? "network" : "mac"],
+        issue:
+          "a device behind a BACnet router needs both: network (the number of its network) and mac (its address there)"
+      }
+  ),
+  Schema.makeFilter(
+    (device) =>
+      device.network === undefined ||
+      device.address !== undefined || {
+        path: ["address"],
+        issue: "a device behind a BACnet router (network and mac) needs address: the router's IP address"
       }
   )
 )
@@ -393,6 +430,22 @@ export const BacnetSettings = Schema.Struct({
    * forwarded answer or COV notification from any other host is dropped.
    */
   bbmdAddress: Schema.optionalKey(Ipv4Endpoint),
+  /**
+   * Register with `bbmdAddress` as a foreign device (Annex J.5.2, default
+   * false): for a gateway on a subnet without a BBMD of its own (an isolated
+   * VLAN, a VPN), whose broadcasts reach no device. The BBMD then passes the
+   * gateway's Who-Is on to its networks and their broadcasts to the gateway.
+   * The BBMD must accept foreign devices; one that refuses is logged.
+   */
+  foreignDevice: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /**
+   * How long the BBMD keeps a registration (default 300 s). The gateway
+   * registers again at half of it, so one lost registration costs nothing.
+   */
+  foreignDeviceTtlSeconds: Schema.Int.pipe(
+    Schema.check(Schema.isBetween({ minimum: 30, maximum: 65_535 })),
+    Schema.withDecodingDefaultKey(Effect.succeed(300))
+  ),
   /** How long to wait for an answer before resending (default 3 s). */
   requestTimeoutMs: Schema.Int.pipe(
     Schema.check(Schema.isBetween({ minimum: 100, maximum: 60_000 })),
@@ -413,7 +466,16 @@ export const BacnetSettings = Schema.Struct({
     Schema.check(Schema.isBetween({ minimum: 10, maximum: 86_400 })),
     Schema.withDecodingDefaultKey(Effect.succeed(300))
   )
-})
+}).check(
+  Schema.makeFilter(
+    (settings) =>
+      !settings.foreignDevice ||
+      settings.bbmdAddress !== undefined || {
+        path: ["bbmdAddress"],
+        issue: "foreignDevice needs bbmdAddress: the BBMD to register with"
+      }
+  )
+)
 export type BacnetSettings = typeof BacnetSettings.Type
 
 /**

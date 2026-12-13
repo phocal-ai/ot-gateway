@@ -19,7 +19,7 @@
  * Nothing is written to a device or the broker beyond `broker`'s own round-trip message.
  */
 import { type DeviceStatus, type GatewayStatus, gatewayPortHintFor, isDeviceLate, whatToCheck } from "@ot-gateway/api"
-import { makeBacnetNetwork, parseDeviceAddress } from "@ot-gateway/bacnet"
+import { makeBacnetNetwork, parseDeviceAddress, parseMac } from "@ot-gateway/bacnet"
 import type { Device, GatewayConfig, Network } from "@ot-gateway/core"
 import { pointWidth } from "@ot-gateway/modbus"
 import { Clock, Effect, FileSystem, Option, Result, Schema } from "effect"
@@ -416,6 +416,30 @@ const askBacnet = Effect.fnUntraced(function* (
     }
     return findings
   }
+  // A gateway that registers with a BBMD as a foreign device finds nothing by broadcast while that fails.
+  const registration = yield* asked.foreignDevice
+  if (registration._tag === "Registered") {
+    findings.push({
+      check: "network",
+      status: "ok",
+      subject: "bacnet.foreignDevice",
+      message: `registered with the BBMD at ${registration.bbmd} as a foreign device`
+    })
+  } else if (registration._tag !== "Off") {
+    const refused = registration._tag === "Refused"
+    findings.push({
+      check: "network",
+      status: "fail",
+      subject: "bacnet.foreignDevice",
+      message: refused
+        ? `the BBMD at ${registration.bbmd} refused the foreign device registration`
+        : `the BBMD at ${registration.bbmd} did not answer the foreign device registration${registration.error === undefined ? "" : `: ${registration.error}`}`,
+      code: refused ? "bbmd-refused" : "bbmd-no-answer",
+      hint: refused
+        ? "allow foreign devices in the BBMD's settings (its table may also be full), or give each device its address"
+        : "check that bacnet.bbmdAddress is a BBMD, its port (47808 unless it says), and that no firewall drops UDP to it"
+    })
+  }
   const located = yield* Effect.forEach(
     devices,
     (device): Effect.Effect<Finding> => {
@@ -423,10 +447,22 @@ const askBacnet = Effect.fnUntraced(function* (
       if (address !== undefined && Result.isFailure(address)) {
         return Effect.succeed(deviceFailure(device, "configuration", address.failure, nextOf(device)))
       }
-      const where = device.address === undefined ? "by broadcast" : `at ${device.address}`
+      const mac = device.mac === undefined ? undefined : parseMac(device.mac)
+      if (mac !== undefined && Result.isFailure(mac)) {
+        return Effect.succeed(deviceFailure(device, "configuration", mac.failure, nextOf(device)))
+      }
+      // Behind a router: asked through it, at its network and MAC address there.
+      const routed =
+        device.network === undefined || mac === undefined
+          ? {}
+          : { network: { network: device.network, address: mac.success } }
+      const where =
+        device.address === undefined
+          ? "by broadcast"
+          : `at ${device.address}${device.network === undefined ? "" : ` on network ${device.network}, mac ${device.mac ?? ""}`}`
       const notFound = `device ${device.deviceInstance} not found ${where}: no I-Am answered`
       return asked
-        .locate(device.deviceInstance, address === undefined ? {} : { target: { address: address.success } })
+        .locate(device.deviceInstance, address === undefined ? {} : { target: { address: address.success, ...routed } })
         .pipe(
           Effect.map((found): Finding => ({
             check: "device",
@@ -521,7 +557,8 @@ const askDevices = Effect.fnUntraced(function* (
   const devices = [...modbusFindings, ...bacnetFindings.filter((f) => f.check === "device"), ...simulated].toSorted(
     (a, b) => (order.get(a.subject ?? "") ?? 0) - (order.get(b.subject ?? "") ?? 0)
   )
-  return { devices, port: bacnetFindings.filter((finding) => finding.check === "bacnet-port") }
+  // With the port: what else the BACnet endpoint itself found, a foreign device registration for one.
+  return { devices, port: bacnetFindings.filter((finding) => finding.check !== "device") }
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -587,6 +624,16 @@ export const networkConfigFindings = (
   }
   if (lans.length === 0) {
     const through = links.map((link) => link.name).join(", ")
+    // A foreign device needs no broadcast of its own: its Who-Is goes to the BBMD, which sends it on.
+    if (unlocated.length > 0 && config.bacnet.foreignDevice) {
+      return [
+        {
+          check: "network",
+          status: "ok",
+          message: `no LAN here, only point-to-point links (${through}): devices without an address are found through the BBMD this gateway registers with`
+        }
+      ]
+    }
     return unlocated.length === 0
       ? [
           {

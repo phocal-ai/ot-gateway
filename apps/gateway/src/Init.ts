@@ -498,6 +498,8 @@ export const discoverInteractively = Effect.fn("discoverInteractively")(function
     /** This machine's networks: Who-Is goes to each (see `DiscoverOptions.lans`). */
     readonly lans?: ReadonlyArray<LanInterface> | undefined
     readonly interface?: string | undefined
+    /** A BBMD to register with as a foreign device for the Who-Is (see `DiscoverOptions.bbmd`). */
+    readonly bbmd?: string | undefined
     /** The config saved into and the CLI as it was run: for the command that updates a moved device's address. */
     readonly configPath?: string | undefined
     readonly command?: string | undefined
@@ -550,6 +552,7 @@ export const interactiveOptions = (
     readonly wait?: number | undefined
     readonly lans?: ReadonlyArray<LanInterface> | undefined
     readonly interface?: string | undefined
+    readonly bbmd?: string | undefined
     readonly configPath?: string | undefined
     readonly command?: string | undefined
   },
@@ -557,7 +560,7 @@ export const interactiveOptions = (
 ): DiscoverOptions => {
   const named = { configPath: start.configPath, command: start.command }
   return address === undefined
-    ? { wait: start.wait, lans: start.lans, interface: start.interface, ...named }
+    ? { wait: start.wait, lans: start.lans, interface: start.interface, bbmd: start.bbmd, ...named }
     : { address, wait: start.wait, lans: start.lans, ...named }
 }
 
@@ -929,7 +932,9 @@ export const initNext = (
 /** What a device of the config is, in a few words, for the summary a person reads. */
 const deviceLine = (device: GatewayConfig["devices"][number]) => {
   const writable = device.points.filter((point) => point.writable).length
-  const where = "address" in device && device.address !== undefined ? ` at ${device.address}` : ""
+  const routed =
+    "network" in device && device.network !== undefined ? ` (network ${device.network}, mac ${device.mac ?? "?"})` : ""
+  const where = "address" in device && device.address !== undefined ? ` at ${device.address}${routed}` : ""
   const points = `${device.points.length} point${device.points.length === 1 ? "" : "s"}`
   return `${device.id}${where}: ${points}${writable === 0 ? "" : `, ${writable} writable`}`
 }

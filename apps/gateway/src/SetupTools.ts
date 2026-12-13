@@ -263,13 +263,17 @@ const testBacnet = Effect.fnUntraced(function* (
   return { read, onOwnPort }
 }, Effect.scoped)
 
+/** ` (network 2001, mac 12)` for a device behind a BACnet router, whose address is the router's. */
+const routedText = (device: { readonly network?: number | undefined; readonly mac?: string | undefined }) =>
+  device.network === undefined ? "" : ` (network ${device.network}, mac ${device.mac ?? "?"})`
+
 /** Where a device is asked, in the page's words. */
 export const targetOf = (device: Device) => {
   switch (device.protocol) {
     case "modbus-tcp":
       return `${endpointText(device)}, unit ${device.unitId}`
     case "bacnet-ip":
-      return `device ${device.deviceInstance}${device.address === undefined ? " (found by broadcast)" : ` at ${device.address}`}`
+      return `device ${device.deviceInstance}${device.address === undefined ? " (found by broadcast)" : ` at ${device.address}${routedText(device)}`}`
     case "simulator":
       return "simulated"
   }
@@ -359,7 +363,7 @@ const empty = (format: ImportCheck["format"], notes: ReadonlyArray<string>, erro
 const listedAddress = (device: PointsListDevice) =>
   device.protocol === "modbus-tcp"
     ? `${device.host}${device.port === undefined ? "" : `:${device.port}`}, unit ${device.unitId ?? 1}`
-    : `device ${device.deviceInstance}${device.address === undefined ? "" : ` at ${device.address}`}`
+    : `device ${device.deviceInstance}${device.address === undefined ? "" : ` at ${device.address}${routedText(device)}`}`
 
 export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
   readonly editor: ConfigEditor

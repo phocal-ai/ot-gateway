@@ -292,6 +292,8 @@ export const pointsListColumnNames = [
   "byte_order",
   "device_instance",
   "address",
+  "network",
+  "mac",
   "object_type",
   "object_instance"
 ] as const

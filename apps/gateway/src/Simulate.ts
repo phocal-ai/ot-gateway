@@ -22,11 +22,18 @@
  * TCP.
  */
 import { type LanKind, lanInterfaces } from "./Networks.ts"
-import { makeSimulatedDevice, ObjectType, PropertyId, serveSimulatedDevice, setPresentValue } from "@ot-gateway/bacnet"
+import {
+  makeSimulatedDevice,
+  ObjectType,
+  parseMac,
+  PropertyId,
+  serveSimulatedDevice,
+  setPresentValue
+} from "@ot-gateway/bacnet"
 import type { SimulatedDevice } from "@ot-gateway/bacnet"
 import { describeDatagramSocketError, monotonicMillis, type Network } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
-import { Console, Deferred, Effect, Schedule, Schema } from "effect"
+import { Console, Deferred, Effect, Result, Schedule, Schema } from "effect"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { networkInterfaces } from "node:os"
 
@@ -177,6 +184,13 @@ export interface SimulateOptions {
   readonly port: number
   /** Answer like an older device: ReadProperty only, no ReadPropertyMultiple or SubscribeCOV. */
   readonly readPropertyOnly?: boolean
+  /**
+   * Answer as a device behind a BACnet router does: on this network at this MAC address (as config's `mac` writes
+   * it), with this machine as the router. It then answers only what is addressed there, and Who-Is to every network.
+   */
+  readonly behindRouter?: { readonly network: number; readonly mac: string }
+  /** Also be a BBMD that takes foreign devices: Register-Foreign-Device is accepted and their broadcasts answered. */
+  readonly bbmd?: boolean
 }
 
 /** A network of this machine as the banner names it. */
@@ -209,6 +223,16 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
     `  analog-input 3   Heating energy         kWh, a meter's counter`,
     ...(options.readPropertyOnly === true
       ? [`It answers like an older device: ReadProperty and WriteProperty only (no ReadPropertyMultiple, no COV)`]
+      : []),
+    ...(options.behindRouter === undefined
+      ? []
+      : [
+          `It answers as a device behind a BACnet router: network ${options.behindRouter.network}, mac ${options.behindRouter.mac}, with this machine as the router. discover finds it and writes "network" and "mac" beside the address`
+        ]),
+    ...(options.bbmd === true
+      ? [
+          `It is also a BBMD that takes foreign devices: from a subnet whose broadcast does not arrive here, discover --bbmd ${here ?? "<this machine's address>"}${portSuffix}`
+        ]
       : []),
     ...(everyInterface && lans.length > 0
       ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
@@ -306,12 +330,19 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
 ) {
   const device = makeRoomDevice(options.instance, options.readPropertyOnly)
+  const mac = options.behindRouter === undefined ? undefined : parseMac(options.behindRouter.mac)
+  if (mac !== undefined && Result.isFailure(mac)) return yield* new SimulateError({ message: `--mac: ${mac.failure}` })
   const stopped = yield* Deferred.make<never, DatagramSocket.DatagramSocketError>()
   const other = otherPort(options.port)
   const socket = yield* network === undefined
     ? NodeDatagramSocket.make({ bind: { address: options.listen, port: options.port } })
     : network.udp({ address: options.listen, port: options.port })
-  yield* serveSimulatedDevice(socket, device, stopped).pipe(
+  yield* serveSimulatedDevice(socket, device, stopped, {
+    ...(options.behindRouter === undefined || mac === undefined
+      ? {}
+      : { behindRouter: { network: options.behindRouter.network, address: mac.success } }),
+    ...(options.bbmd === true ? { bbmd: {} } : {})
+  }).pipe(
     Effect.catchTag("DatagramSocketError", (error) =>
       Effect.fail(
         new SimulateError({

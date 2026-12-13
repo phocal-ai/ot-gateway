@@ -28,6 +28,8 @@ import {
   type DescribedObject,
   type DeviceAddress,
   describeDevice,
+  formatMac,
+  type ForeignDeviceState,
   type FoundDevice,
   makeBacnetNetwork,
   makeDiscoveryCollector,
@@ -37,6 +39,7 @@ import {
   ObjectType,
   objectTypeNumber,
   parseDeviceAddress,
+  parseMac,
   PropertyId
 } from "@ot-gateway/bacnet"
 import { parseConfig } from "@ot-gateway/core"
@@ -134,14 +137,19 @@ export interface DraftInput {
 }
 
 /**
- * A device's address for the config: only for a device on this network (one
- * behind a router is found by Who-Is), and only when no other address
- * answered for its instance.
+ * Where a device is, for the config: its address, and behind a router the router's address with the device's
+ * network and MAC address there. Only when no other address answered for its instance.
  */
-const addressOf = (device: DraftDevice) => {
-  if (device.network !== undefined || device.conflicts.length > 0) return undefined
+const whereOf = (device: DraftDevice): Pick<BacnetDevice, "address" | "network" | "mac"> => {
+  if (device.conflicts.length > 0) return {}
   const host = NetAddress.formatHost(device.address)
-  return device.address.port === 47808 ? host : `${host}:${device.address.port}`
+  const address = device.address.port === 47808 ? host : `${host}:${device.address.port}`
+  // A network number of 0 or 65535 names no network, and an empty MAC address no device: found by Who-Is then.
+  if (device.network === undefined) return { address }
+  const { network, address: mac } = device.network
+  return network >= 1 && network <= 65_534 && mac.length >= 1 && mac.length <= 7
+    ? { address, network, mac: formatMac(mac) }
+    : {}
 }
 
 /** The objects a configured device has no point for; its points may name types by name or number. */
@@ -160,7 +168,14 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
   return found.map(({ device, described, configured }) => {
     const deviceSlug = slugify(described.name)
     const id = configured?.id ?? unique(deviceIds, deviceSlug || `device-${device.instance}`, String(device.instance))
-    const address = configured === undefined ? addressOf(device) : configured.address
+    const where =
+      configured === undefined
+        ? whereOf(device)
+        : {
+            ...(configured.address === undefined ? {} : { address: configured.address }),
+            ...(configured.network === undefined ? {} : { network: configured.network }),
+            ...(configured.mac === undefined ? {} : { mac: configured.mac })
+          }
     const pointIds = new Set(configured?.points.map((point) => point.id))
     const objects = configured === undefined ? described.objects : notConfigured(configured, described.objects)
     // New points of a device in the config are sent as its others are when it says how (its `publish`), or when it is
@@ -172,7 +187,7 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
       protocol: "bacnet-ip" as const,
       id,
       deviceInstance: device.instance,
-      ...(address === undefined ? {} : { address }),
+      ...where,
       // A device in the config keeps its interval; only its new points are added.
       ...(configured === undefined ? { pollIntervalMs: DRAFT_POLL_INTERVAL_MS } : {}),
       points: objects.map((object) => {
@@ -202,15 +217,13 @@ export const withoutControls = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu
  */
 export const printable = (name: string) => withoutControls(name).slice(0, 120)
 
-const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(":")
-
 /** Where an answer came from, as printed: its IP address and port, and its network behind a router. */
 const sourceText = (source: DeviceAddress) =>
   printable(
     NetAddress.formatInet(source.address) +
       (source.network === undefined
         ? ""
-        : ` (network ${source.network.network}, address ${hex(source.network.address)})`)
+        : ` (network ${source.network.network}, mac ${formatMac(source.network.address)})`)
   )
 
 /** Name every address that answered for the device's instance, and say where its address must come from. */
@@ -298,7 +311,10 @@ export const whoIsOnEachNetwork = Effect.fn("Discover.whoIsOnEachNetwork")(funct
   )
   const opened = yield* Effect.forEach(subnets, (lan) =>
     Effect.map(
-      Effect.result(makeBacnetNetwork({ ...settings, bindAddress: lan.address, port: 0 }, network)),
+      // Only `main` registers with a BBMD as a foreign device: one registration, from the BACnet port.
+      Effect.result(
+        makeBacnetNetwork({ ...settings, bindAddress: lan.address, port: 0, foreignDevice: false }, network)
+      ),
       (client) => ({ lan, client })
     )
   )
@@ -428,7 +444,17 @@ const describeConfiguredAt = (client: BacnetClient, configured: BacnetDevice, ad
     const instance = configured.deviceInstance
     const at = parseDeviceAddress(address)
     if (Result.isFailure(at)) return yield* skip(instance, at.failure)
-    const device: DraftDevice = { address: at.success, instance, conflicts: [] }
+    // One behind a router is asked through it, at its network and MAC address there.
+    const mac = configured.mac === undefined ? undefined : parseMac(configured.mac)
+    if (mac !== undefined && Result.isFailure(mac)) return yield* skip(instance, mac.failure)
+    const device: DraftDevice = {
+      address: at.success,
+      ...(configured.network === undefined || mac === undefined
+        ? {}
+        : { network: { network: configured.network, address: mac.success } }),
+      instance,
+      conflicts: []
+    }
     const described = yield* describeDevice(client, device, instance)
     const missing = notConfigured(configured, described.objects).length
     yield* Console.error(
@@ -485,6 +511,25 @@ export interface DiscoverOptions {
   readonly interface?: string | undefined
   /** How the CLI was run, for the command an error names. */
   readonly command?: string | undefined
+  /**
+   * Register with the BBMD at this `ip` or `ip:port` as a foreign device for this discovery (`discover --bbmd`), as
+   * `bacnet.bbmdAddress` with `bacnet.foreignDevice` does: for a machine on a subnet whose broadcast reaches no device.
+   */
+  readonly bbmd?: string | undefined
+}
+
+/** What stderr says about the foreign device registration a discovery asked with. */
+export const foreignDeviceLine = (state: ForeignDeviceState, cli = "ot-gateway"): string | undefined => {
+  switch (state._tag) {
+    case "Off":
+      return undefined
+    case "Registered":
+      return `  registered with the BBMD at ${state.bbmd} as a foreign device: Who-Is also went to its networks`
+    case "Refused":
+      return `  the BBMD at ${state.bbmd} refused the foreign device registration (${cli} explain bbmd-refused): it takes no foreign devices, or its table is full. Allow foreign devices in its settings, or give each device's address: discover --address ip[:port]`
+    case "NoAnswer":
+      return `  the BBMD at ${state.bbmd} did not answer the foreign device registration (${cli} explain bbmd-no-answer)${state.error === undefined ? "" : `: ${state.error}`}. Check that it is a BBMD, its address and port (47808 unless it says), and that no firewall drops UDP to it`
+  }
 }
 
 /**
@@ -567,11 +612,11 @@ const nothingAnswered = (
     return `No device answered at ${options.address}. Check the address and port, that BACnet/IP is on for the device, and that no firewall drops UDP to it or from it.`
   }
   if (asked.length > 0) {
-    return `No device answered on ${asked.map((lan) => lan.name).join(", ")} (Who-Is to ${whereAsked}). Check that UDP ${config.bacnet.port} is not taken by another BACnet program on this machine, that the devices are on one of these networks (${cli} doctor network lists them and asks each), and that devices on other subnets have a BBMD. With a device's address from a device list: discover --address ip[:port].`
+    return `No device answered on ${asked.map((lan) => lan.name).join(", ")} (Who-Is to ${whereAsked}). Check that UDP ${config.bacnet.port} is not taken by another BACnet program on this machine, that the devices are on one of these networks (${cli} doctor network lists them and asks each), and that devices on other subnets have a BBMD (on a subnet without one, register with theirs: discover --bbmd ip[:port]). With a device's address from a device list: discover --address ip[:port].`
   }
   return options.noConfig === true
     ? `No device answered a broadcast to ${whereAsked}. Without a config, discover asks with the defaults: ${cli} doctor network shows this machine's networks, or ask one device: discover --address ip[:port].`
-    : `No device answered the broadcast to ${whereAsked}. Check bacnet.broadcastAddress (${cli} doctor network says whether it is one of this machine's networks), that UDP ${config.bacnet.port} is not taken by another BACnet program on this machine, and that devices on other subnets have a BBMD. With a device's address from a device list: discover --address ip[:port].`
+    : `No device answered the broadcast to ${whereAsked}. Check bacnet.broadcastAddress (${cli} doctor network says whether it is one of this machine's networks), that UDP ${config.bacnet.port} is not taken by another BACnet program on this machine, and that devices on other subnets have a BBMD (on a subnet without one, register with theirs: discover --bbmd ip[:port]). With a device's address from a device list: discover --address ip[:port].`
 }
 
 /**
@@ -599,7 +644,8 @@ const endpointText = (address: string) => address.replace(/:47808$/, "")
 
 /**
  * The devices in `configured` with a fixed address that answered alone, on this network, from another address. One
- * that several addresses answered for is left to the conflict warning, and one behind a router has no address here.
+ * that several addresses answered for is left to the conflict warning, and one behind a router is not compared: the
+ * address is its router's.
  */
 export const movedDevices = (
   found: ReadonlyArray<DraftDevice>,
@@ -609,7 +655,9 @@ export const movedDevices = (
 ): ReadonlyArray<MovedDevice> =>
   found.flatMap((device) => {
     const known = configured.get(device.instance)
-    const to = addressOf(device)
+    // Behind a router the address is the router's: one that answers from another is left to its own read there.
+    if (device.network !== undefined || known?.network !== undefined) return []
+    const to = whereOf(device).address
     if (known?.address === undefined || to === undefined || endpointText(known.address) === endpointText(to)) return []
     const config =
       configPath === undefined || configPath === "ot-gateway.json" ? "" : ` --config=${shellArgument(configPath)}`
@@ -637,8 +685,16 @@ const movedLine = (device: MovedDevice) =>
  * The BACnet devices that answer: their draft `devices` entries and the name each gave, by instance, with progress
  * and warnings on stderr; through `network` instead of Node's in a simulation.
  */
-export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "udp">, options: DiscoverOptions = {}) =>
+export const discoverFound = (given: GatewayConfig, network?: Pick<Network, "udp">, options: DiscoverOptions = {}) =>
   Effect.gen(function* () {
+    const bbmd = options.bbmd === undefined ? undefined : parseDeviceAddress(options.bbmd)
+    if (bbmd !== undefined && Result.isFailure(bbmd)) {
+      return yield* new DiscoverError({ message: `--bbmd takes ip or ip:port: ${bbmd.failure}` })
+    }
+    const config: GatewayConfig =
+      options.bbmd === undefined
+        ? given
+        : { ...given, bacnet: { ...given.bacnet, bbmdAddress: options.bbmd, foreignDevice: true } }
     const target = options.address === undefined ? undefined : parseDeviceAddress(options.address)
     if (target !== undefined && Result.isFailure(target)) {
       return yield* new DiscoverError({ message: `--address takes ip or ip:port: ${target.failure}` })
@@ -676,10 +732,14 @@ export const discoverFound = (config: GatewayConfig, network?: Pick<Network, "ud
           })
         : client.discover({
             ...window,
-            ...(target === undefined ? {} : { target: { address: target.success } }),
+            // To every network behind the address too: asked at a router, the devices behind it answer.
+            ...(target === undefined ? {} : { target: { address: target.success }, everyNetworkBehind: true }),
             ...(broadcasts.length === 0 ? {} : { broadcastAddresses: broadcasts })
           })
     ).pipe(shown(whereAsked, seconds))
+    const registration =
+      target === undefined ? foreignDeviceLine(yield* client.foreignDevice, options.command) : undefined
+    if (registration !== undefined) yield* Console.error(registration)
     // One device on two of this machine's networks (a cable and Wi-Fi) answers from each: one device, not two.
     const devices = yield* Effect.forEach(answered, (device) => oneDeviceOnSeveralNetworks(clientFor, device, lans), {
       concurrency: 4
@@ -841,8 +901,10 @@ export interface FoundOverview {
   /** The name the device gave (`""` when it gave none, or was not read). */
   readonly name: string
   readonly deviceInstance: number
-  /** Where it answered; null when it is behind a router or more than one address answered for its instance. */
+  /** Where it answered (behind a router, the router's address); null when more than one address answered for it. */
   readonly address: string | null
+  /** Set for a device behind a BACnet router: the number of its network and its MAC address there. */
+  readonly routed?: { readonly network: number; readonly mac: string }
   /** The interface of this machine whose network it answered on (`eth0`, `en7`), when its address is in one. */
   readonly network?: string
   /** The points it has that the config does not have yet: all of them for a device new to the config. */
@@ -871,6 +933,9 @@ export const foundOverview = (
       name: names.get(draft.deviceInstance) ?? "",
       deviceInstance: draft.deviceInstance,
       address: draft.address ?? null,
+      ...(draft.network === undefined || draft.mac === undefined
+        ? {}
+        : { routed: { network: draft.network, mac: draft.mac } }),
       ...(network === undefined ? {} : { network }),
       points: draft.points.length,
       objectTypes,
@@ -892,6 +957,9 @@ export const overviewLines = (found: ReadonlyArray<FoundOverview>) =>
     const name = device.name === "" || slugify(device.name) === device.id ? "" : ` "${device.name}"`
     const where =
       (device.address === null ? "" : ` at ${device.address}`) +
+      (device.routed === undefined
+        ? ""
+        : `, behind it on network ${device.routed.network} at mac ${device.routed.mac}`) +
       (device.network === undefined ? "" : ` on ${device.network}`)
     return `${device.id}${name} (instance ${device.deviceInstance}${where}): ${plural(device.points, "point")}${types === "" ? "" : ` (${types})`}${device.note === undefined ? "" : `; ${device.note}`}`
   })
@@ -951,7 +1019,7 @@ export const discoveredJson = (
   drafts: ReadonlyArray<Draft>,
   names: ReadonlyMap<number, string>,
   configured: ReadonlySet<string>,
-  options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address" | "interface"> & {
+  options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address" | "interface" | "bbmd"> & {
     readonly command?: string | undefined
   } = {},
   networks: ReadonlyMap<number, Pick<LanInterface, "name">> = new Map(),
@@ -964,7 +1032,9 @@ export const discoveredJson = (
       ? ""
       : ` ${shellArgument(options.configPath)}`) +
     (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`) +
-    (options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`)
+    (options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`) +
+    // Found through a BBMD, the devices are found again only through it.
+    (options.bbmd === undefined ? "" : ` --bbmd ${shellArgument(options.bbmd)}`)
   const usable = drafts.filter((draft) => draft.points.length > 0)
   // A device that moved is unreachable until its address is set: that comes first. One that takes commands is a
   // person's decision, so its command stays in `moved` alone.
@@ -973,7 +1043,10 @@ export const discoveredJson = (
     usable.length === 0
       ? []
       : options.noConfig === true
-        ? [`${cli} init . --site <site> --broker <url> --devices none`, `${cli} discover --save all`]
+        ? [
+            `${cli} init . --site <site> --broker <url> --devices none`,
+            `${cli} discover${options.bbmd === undefined ? "" : ` --bbmd ${shellArgument(options.bbmd)}`} --save all`
+          ]
         : [
             `${cli} discover${config} --save all`,
             `${cli} discover${config} --save ${usable.map((draft) => draft.id).join(",")}`
@@ -1041,9 +1114,22 @@ export const draftColumns = [
   "object_instance"
 ]
 
-/** The drafts as points list rows, fields in the order of `draftColumns`. */
-export const draftRows = (drafts: ReadonlyArray<Draft>) =>
-  drafts.flatMap((draft) =>
+/** Whether a draft is of a device behind a BACnet router, which has a network and a MAC address to write. */
+const anyRouted = (drafts: ReadonlyArray<Draft>) => drafts.some((draft) => draft.network !== undefined)
+
+/**
+ * The columns of a list of `drafts`: `draftColumns`, with `network` and `mac` after `address` when a device among
+ * them is behind a BACnet router. A site without one keeps the shorter list.
+ */
+export const draftColumnsFor = (drafts: ReadonlyArray<Draft>) =>
+  anyRouted(drafts)
+    ? draftColumns.flatMap((column) => (column === "address" ? [column, "network", "mac"] : [column]))
+    : draftColumns
+
+/** The drafts as points list rows, fields in the order of `draftColumnsFor(drafts)`. */
+export const draftRows = (drafts: ReadonlyArray<Draft>) => {
+  const routed = anyRouted(drafts)
+  return drafts.flatMap((draft) =>
     draft.points.map((point) => [
       draft.id,
       pointColumn(point),
@@ -1055,13 +1141,15 @@ export const draftRows = (drafts: ReadonlyArray<Draft>) =>
         : String(point.publish.intervalMs / 1000),
       String(draft.deviceInstance),
       draft.address ?? "",
+      ...(routed ? [draft.network === undefined ? "" : String(draft.network), draft.mac ?? ""] : []),
       point.objectType,
       String(point.instance)
     ])
   )
+}
 
 /** The drafts as a points list (PointsSchema.ts): one row per object, to trim and import. */
-export const draftPointsList = (drafts: ReadonlyArray<Draft>) => toCsv([draftColumns, ...draftRows(drafts)])
+export const draftPointsList = (drafts: ReadonlyArray<Draft>) => toCsv([draftColumnsFor(drafts), ...draftRows(drafts)])
 
 /**
  * What `discover --points-list` wrote: the file; the devices and points discovery listed; how many of those points
@@ -1176,7 +1264,7 @@ export const discoverToPointsList = Effect.fn("discoverToPointsList")(function* 
     }
     return written
   }
-  const merged = appendToPointsList(existing, draftColumns, draftRows(fresh))
+  const merged = appendToPointsList(existing, draftColumnsFor(fresh), draftRows(fresh))
   if (Result.isFailure(merged)) {
     return yield* new DiscoverError({ message: `${path}: ${merged.failure}. Nothing was written.` })
   }

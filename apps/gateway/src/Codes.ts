@@ -796,6 +796,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ss -ulpn"
   },
   {
+    code: "bbmd-refused",
+    area: "device",
+    reportedBy: ["doctor", "discover", "logs"],
+    meaning:
+      "The gateway asked the BBMD at bacnet.bbmdAddress (or discover --bbmd) to register it as a foreign device, and the BBMD answered no. Its broadcasts then reach no other subnet, so devices without an address are not found.",
+    fix: "Allow foreign devices in the BBMD's settings; its foreign device table may also be full. Or do without the registration: give each device its address, which needs no broadcast.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "bbmd-no-answer",
+    area: "device",
+    reportedBy: ["doctor", "discover", "logs"],
+    meaning:
+      "The gateway registers as a foreign device (bacnet.foreignDevice, or discover --bbmd), and nothing answered at the BBMD's address. Devices without an address on other subnets are not found until it does; the gateway keeps trying.",
+    fix: "Check that bacnet.bbmdAddress is a BBMD and not just a device, its port (47808 unless it says), that this machine has a route to it, and that no firewall drops UDP to it or its answer.",
+    next: "ot-gateway doctor"
+  },
+  {
     code: "bacnet-port-unavailable",
     area: "device",
     reportedBy: ["doctor", "doctor network"],

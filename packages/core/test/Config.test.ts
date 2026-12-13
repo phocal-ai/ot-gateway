@@ -199,6 +199,8 @@ describe("parseConfig", () => {
         bindAddress: "0.0.0.0",
         port: 47_808,
         broadcastAddress: "255.255.255.255",
+        foreignDevice: false,
+        foreignDeviceTtlSeconds: 300,
         requestTimeoutMs: 3_000,
         retries: 2,
         covLifetimeSeconds: 300
@@ -216,6 +218,10 @@ describe("parseConfig", () => {
         const exit = yield* Effect.exit(parseConfig(JSON.stringify({ ...minimal, devices: [bacnetDevice(address)] })))
         expect(Exit.isFailure(exit)).toBe(true)
       }
+      const foreign = { ...minimal, bacnet: { bbmdAddress: "10.20.0.5", foreignDevice: true } }
+      expect((yield* parseConfig(JSON.stringify(foreign))).bacnet.foreignDeviceTtlSeconds).toBe(300)
+      const noBbmd = yield* Effect.flip(parseConfig(JSON.stringify({ ...minimal, bacnet: { foreignDevice: true } })))
+      expect(noBbmd.message).toContain("foreignDevice needs bbmdAddress")
       const withPort = { ...minimal, bacnet: { broadcastAddress: "192.168.1.255:47809" } }
       expect((yield* parseConfig(JSON.stringify(withPort))).bacnet.broadcastAddress).toBe("192.168.1.255:47809")
       const badBroadcast = { ...minimal, bacnet: { broadcastAddress: "192.168.1.255:99999" } }

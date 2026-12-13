@@ -307,7 +307,7 @@ timeseries(
     w: 8,
     stack: true,
     description:
-      "A healthy link connects once. Repeated ok connects mean it keeps dropping; failed means it cannot connect. $bacnet is the one UDP socket every BACnet device shares."
+      "A healthy link connects once. Repeated ok connects mean it keeps dropping; failed means it cannot connect. $bacnet is the one UDP socket every BACnet device shares, $bacnet-bbmd its foreign device registration with a BBMD."
   }
 )
 timeseries(
