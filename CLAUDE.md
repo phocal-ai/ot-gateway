@@ -165,7 +165,7 @@ git subtree pull --prefix=repos/improve-skill https://github.com/shadcn/improve.
 
 Run `pnpm check`. Add or update tests for new behaviour. Update `README.md` or `docs/` when behaviour or config changes.
 
-The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). Its hooks back this up:
+The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The `standard` hooks back this up:
 
 - After every Write or Edit, oxfmt formats the file and oxlint's findings for it come back to you. Fix them while the file is still in view.
 - At the end of a turn with uncommitted changes, `pnpm check` runs and blocks the stop if it fails.
