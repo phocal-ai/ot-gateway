@@ -26,7 +26,7 @@ This directory is the maintained source for verifying what a person sees of OT G
 
 ## Feature entry contract
 
-Each feature file starts with an H1 title, one paragraph on the user-visible behavior and a **TLA+ rules** line naming the rules of `test/tla/` it shows in the running app (spec and rule name, as in `test/tla/models.json`), or none. It then has a **Budget** line: how long its drive may take, measured on the machine it names. It then has exactly four H2 sections in this order:
+Each feature file starts with an H1 title, one paragraph on the user-visible behavior and a **TLA+ rules** line naming the rules of `test/tla/` it shows in the running app (spec and rule name, as in `test/tla/models.json`), or none. It then has a **Budget** line: the slowest of the measured runs of its drive, on the machine it names. `/verify:maintain` re-times a run over twice its budget, so the budget is a measurement, not a limit with a margin. It then has exactly four H2 sections in this order:
 
 1. `Sub-features`: short IDs, one line each.
 2. `How to get to it (user POV)`: every entry point a person uses.

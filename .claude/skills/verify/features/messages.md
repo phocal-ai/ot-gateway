@@ -4,7 +4,7 @@ A person checks what the gateway sent: `ot-gateway messages` lists every topic s
 
 **TLA+ rules:** `Outbox.tla` `DeliveredNotResent` (no topic counts more reached than sent; see the [map](./README.md#invariants)).
 
-**Budget:** 9 s (`$S check`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+**Budget:** 9 s (`$S check` on a run at least a minute old: before that it first waits for the first minute of values); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
 
 ## Sub-features
 

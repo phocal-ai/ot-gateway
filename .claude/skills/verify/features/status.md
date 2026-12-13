@@ -4,7 +4,7 @@ A person asks the running gateway how it is: `ot-gateway status` names the gatew
 
 **TLA+ rules:** none directly; after a fault, [Broker outage](./broker-outage.md) and [Device outage](./device-outage.md) read the same status.
 
-**Budget:** 9 s (`$S check`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+**Budget:** 9 s (`$S check` on a run at least a minute old: before that it first waits for the first minute of values); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
 
 ## Sub-features
 

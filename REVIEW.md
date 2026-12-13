@@ -28,7 +28,7 @@ Style is Nit at most. Formatting and lint are enforced by `pnpm check`; don't co
 - A behaviour or config change updates `README.md` or `docs/`, and `.claude/skills/setup/SKILL.md` when a command or config changes.
 - A diff that changes a `sourcesHash` in `test/tla/models.json` either changes the model's `.tla` in the same pull request or says in its description why the model still holds (R9.8). A new state machine with two actors, retries or crash recovery has a model (R9.7).
 - Untrusted input (config, env, HTTP payloads, MQTT messages, frames off the wire, database rows) is decoded once, at the boundary that owns it, and code further in does not re-check it.
-- No erased casts (`as unknown as T`). A single `as` carries a `// SAFETY:` comment and a `// Verified by:` line naming a test.
+- No erased casts (`as unknown as T`). A single `as` in new code carries a `// SAFETY:` comment and a `// Verified by:` line naming a test.
 - A bug fix comes with a test that fails without the fix.
 - A user-facing change shows evidence from a real run: the verify skill (`.claude/skills/verify/`), the command and its output, or a screenshot.
 

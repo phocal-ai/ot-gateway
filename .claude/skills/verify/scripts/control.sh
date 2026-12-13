@@ -234,12 +234,13 @@ journey_broker_outage() {
   ((remaining > 0)) && sleep "$remaining"
   node "$scripts/api.mjs" "$URL" get /api/status >"$RUN_DIR/evidence/broker-outage-2-status-during.json"
   # A failure here must not leave the broker down: the rest runs, and the journey fails at its end.
-  local failed=0 exit_code=0
-  cmd_cli status --all >/dev/null || exit_code=$?
-  if ((exit_code == 1)); then
-    note "ok status exits 1 while the broker is down"
+  # Exit 1 alone could also be an unreachable gateway: the transcript must name the broker.
+  local failed=0 exit_code=0 transcript
+  transcript=$(cmd_cli status --all) || exit_code=$?
+  if ((exit_code == 1)) && grep -q "broker not connected" <<<"$transcript"; then
+    note "ok status exits 1 while the broker is down: broker not connected"
   else
-    note "FAIL status exited $exit_code while the broker is down, expected 1"
+    note "FAIL status exited $exit_code while the broker is down, expected 1 with \"broker not connected\""
     failed=1
   fi
   cmd_page broker-outage-2-page-during --expect broker-down || failed=1
