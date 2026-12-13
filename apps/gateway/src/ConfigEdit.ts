@@ -243,30 +243,72 @@ const reportOf = (
       : afterSave(cli, path)
 })
 
-/** Set the key `key` of the config at `path` to `value`, or take it out (`value` undefined: its default applies). */
+/**
+ * `devices.<device>.network` and `.mac` only hold together (a controller behind a BACnet router), so one cannot
+ * be set or taken out alone: the other key of the pair, when `segments` names one of them.
+ */
+const routedPartner = (segments: ReadonlyArray<string>): ReadonlyArray<string> | undefined => {
+  const [devices, device, key, ...more] = segments
+  if (devices !== "devices" || device === undefined || more.length > 0) return undefined
+  return key === "network" ? [devices, device, "mac"] : key === "mac" ? [devices, device, "network"] : undefined
+}
+
+/** A typed value for the key at `segments`: a MAC stays the text it is (`12` is no number there). */
+const wantedAt = (segments: ReadonlyArray<string>, text: string): unknown => {
+  const value = parseValue(text)
+  return routedPartner(segments) !== undefined && segments.at(-1) === "mac" && typeof value === "number" ? text : value
+}
+
+/** `key=value` as typed after `--with`. */
+const parseWith = (text: string): { readonly key: string; readonly value: string } | undefined => {
+  const at = text.indexOf("=")
+  return at <= 0 ? undefined : { key: text.slice(0, at).trim(), value: text.slice(at + 1) }
+}
+
+/**
+ * Set the key `key` of the config at `path` to `value`, or take it out (`value` undefined: its default applies).
+ * `with` is a second `key=value` of the same edit, for two keys the config only takes together; taking out one of
+ * `devices.<device>.network` and `.mac` takes out the other too.
+ */
 export const setConfigValue = Effect.fn("setConfigValue")(function* (
   path: string,
   key: string,
   value: { readonly set: string } | { readonly unset: true },
-  options: { readonly dryRun: boolean; readonly command?: string | undefined }
+  options: { readonly dryRun: boolean; readonly command?: string | undefined; readonly with?: string | undefined }
 ) {
   const cli = options.command ?? "ot-gateway"
   const segments = parsePath(key)
+  const also = options.with === undefined ? undefined : parseWith(options.with)
+  if (options.with !== undefined && (also === undefined || !("set" in value))) {
+    return yield* new ConfigEditFailed({
+      message: `--with takes a second key and its value, as key=value, on config set: ${options.with}`,
+      code: "usage",
+      hint: `${cli} config set devices.<device>.network 2001 --with devices.<device>.mac=12`
+    })
+  }
   const again =
     "set" in value
-      ? `${cli} config set ${shellArgument(key)} ${value.set.startsWith("-") ? `--value=${shellArgument(value.set)}` : shellArgument(value.set)}${configFlag(path)}`
+      ? `${cli} config set ${shellArgument(key)} ${value.set.startsWith("-") ? `--value=${shellArgument(value.set)}` : shellArgument(value.set)}${options.with === undefined ? "" : ` --with=${shellArgument(options.with)}`}${configFlag(path)}`
       : `${cli} config unset ${shellArgument(key)}${configFlag(path)}`
+  const partner = routedPartner(segments)
   const edited = yield* editConfigFile(
     path,
     {
       again,
       refused: `${key} cannot be ${"set" in value ? `set to ${value.set}` : "taken out"}`,
       change: (raw) => {
-        const wanted = "set" in value ? parseValue(value.set) : undefined
-        const changed = withValue(raw, segments, wanted, cli)
-        if (changed instanceof ConfigEditFailed) return changed
+        const wanted = "set" in value ? wantedAt(segments, value.set) : undefined
+        const first = withValue(raw, segments, wanted, cli)
+        if (first instanceof ConfigEditFailed) return first
+        const second =
+          also !== undefined
+            ? withValue(first, parsePath(also.key), wantedAt(parsePath(also.key), also.value), cli)
+            : wanted === undefined && partner !== undefined
+              ? withValue(first, partner, undefined, cli)
+              : first
+        if (second instanceof ConfigEditFailed) return second
         return {
-          raw: changed,
+          raw: second,
           report: (after) => ({
             before: valueAt(raw, segments),
             after: wanted,
@@ -278,6 +320,19 @@ export const setConfigValue = Effect.fn("setConfigValue")(function* (
       allowed: writesStayAsTheyAre(cli)
     },
     options
+  ).pipe(
+    Effect.catchTag("ConfigEditFailed", (error) =>
+      Effect.fail(
+        "set" in value && also === undefined && partner !== undefined && error.code === "invalid-config"
+          ? new ConfigEditFailed({
+              message: error.message,
+              code: error.code,
+              ...(error.issues === undefined ? {} : { issues: error.issues }),
+              hint: `network and mac go into the config together: ${cli} config set ${shellArgument(key)} ${shellArgument(value.set)} --with=${partner.join(".")}=<${partner.at(-1) === "mac" ? "mac" : "network"}>`
+            })
+          : error
+      )
+    )
   )
   return reportOf(path, key, options.dryRun, edited, again, cli, !("set" in value))
 })

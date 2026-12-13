@@ -163,6 +163,13 @@ Every device, whatever its protocol, is read on the clock, as cron runs: `pollIn
 }
 ```
 
+The two only go into the config together, so `config set` takes them in one edit, and taking one out takes out the other:
+
+```bash
+ot-gateway config set devices.vav-3-12.network 2001 --with=devices.vav-3-12.mac=12
+ot-gateway config unset devices.vav-3-12.network    # reached directly again
+```
+
 With the three set, reads, change of value and writes go through the router, and the device is asked which device it is like any other at a fixed address, so its points may be writable. Without `network` and `mac`, a routed device is still found by broadcast and read, but takes no commands.
 
 **On another IP subnet.** A BACnet broadcast stops at an IP router. Three ways around it, the first that fits:

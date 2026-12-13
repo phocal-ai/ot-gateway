@@ -1133,7 +1133,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     ...(network.warning === undefined ? {} : { warnings: [network.warning] }),
     next: options.dryRun
       ? [
-          `${cli} discover${argument}${options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`}${options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`} --save ${shellArgument(selection)}`
+          `${cli} discover${argument}${options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`}${options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`}${options.bbmd === undefined ? "" : ` --bbmd ${shellArgument(options.bbmd)}`} --save ${shellArgument(selection)}`
         ]
       : next
   }
@@ -2190,11 +2190,18 @@ const configSetCommand = Command.make(
       Flag.optional,
       Flag.map(Option.getOrUndefined)
     ),
+    also: Flag.String("with").pipe(
+      Flag.withDescription(
+        "A second key of the same edit, as key=value, for two keys the config only takes together: --with=devices.vav.mac=12"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
     config: configFileFlag,
     dryRun: configDryRun,
     json: jsonFlag
   },
-  ({ key, value, valueFlag, config, dryRun, json }) =>
+  ({ key, value, valueFlag, also, config, dryRun, json }) =>
     Effect.gen(function* () {
       const set = valueFlag ?? value
       if (set === undefined || (value !== undefined && valueFlag !== undefined)) {
@@ -2205,7 +2212,7 @@ const configSetCommand = Command.make(
           hint: "ot-gateway config set <key> <value>, or --value=<value> for one that starts with -"
         })
       }
-      const report = yield* setConfigValue(config, key, { set }, { dryRun, command: yield* invocation })
+      const report = yield* setConfigValue(config, key, { set }, { dryRun, command: yield* invocation, with: also })
       yield* json ? printJson(report) : Console.log(formatConfigChange(report))
     }).pipe(jsonFailure(json, { path: config, key }))
 ).pipe(
@@ -2217,6 +2224,10 @@ const configSetCommand = Command.make(
     {
       command: "ot-gateway config set devices.heat-pump.pollIntervalMs 10000",
       description: "Read a device every 10 s"
+    },
+    {
+      command: "ot-gateway config set devices.vav.network 2001 --with=devices.vav.mac=12",
+      description: "A BACnet controller behind a router: its network and MAC, which only go in together"
     },
     {
       command: "ot-gateway config set devices.heat-pump.points.setpoint.unit unit:DEG_C --dry-run --json",

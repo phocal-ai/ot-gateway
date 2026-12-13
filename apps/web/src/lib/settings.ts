@@ -111,7 +111,9 @@ export const deviceAddress = (protocol: string, entries: ReadonlyArray<ConfigEnt
   if (protocol === "modbus-tcp") return `${get("host") ?? "?"}:${get("port") ?? "502"} · unit ${get("unitId") ?? "?"}`
   if (protocol === "bacnet-ip") {
     const address = get("address")
-    return `device ${get("deviceInstance") ?? "?"}${address === undefined ? ", found by broadcast" : ` at ${address}`}`
+    // Behind a BACnet router the address is the router's: the network and MAC there say which device it is.
+    const routed = get("network") === undefined ? "" : ` (network ${get("network")}, mac ${get("mac") ?? "?"})`
+    return `device ${get("deviceInstance") ?? "?"}${address === undefined ? ", found by broadcast" : ` at ${address}${routed}`}`
   }
   if (protocol === "simulator") return "on this gateway"
   return ""

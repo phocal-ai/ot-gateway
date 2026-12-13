@@ -1019,7 +1019,7 @@ export const discoveredJson = (
   drafts: ReadonlyArray<Draft>,
   names: ReadonlyMap<number, string>,
   configured: ReadonlySet<string>,
-  options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address" | "interface"> & {
+  options: Pick<DiscoverOptions, "configPath" | "noConfig" | "address" | "interface" | "bbmd"> & {
     readonly command?: string | undefined
   } = {},
   networks: ReadonlyMap<number, Pick<LanInterface, "name">> = new Map(),
@@ -1032,7 +1032,9 @@ export const discoveredJson = (
       ? ""
       : ` ${shellArgument(options.configPath)}`) +
     (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`) +
-    (options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`)
+    (options.interface === undefined ? "" : ` --interface ${shellArgument(options.interface)}`) +
+    // Found through a BBMD, the devices are found again only through it.
+    (options.bbmd === undefined ? "" : ` --bbmd ${shellArgument(options.bbmd)}`)
   const usable = drafts.filter((draft) => draft.points.length > 0)
   // A device that moved is unreachable until its address is set: that comes first. One that takes commands is a
   // person's decision, so its command stays in `moved` alone.
@@ -1041,7 +1043,10 @@ export const discoveredJson = (
     usable.length === 0
       ? []
       : options.noConfig === true
-        ? [`${cli} init . --site <site> --broker <url> --devices none`, `${cli} discover --save all`]
+        ? [
+            `${cli} init . --site <site> --broker <url> --devices none`,
+            `${cli} discover${options.bbmd === undefined ? "" : ` --bbmd ${shellArgument(options.bbmd)}`} --save all`
+          ]
         : [
             `${cli} discover${config} --save all`,
             `${cli} discover${config} --save ${usable.map((draft) => draft.id).join(",")}`

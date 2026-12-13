@@ -932,7 +932,9 @@ export const initNext = (
 /** What a device of the config is, in a few words, for the summary a person reads. */
 const deviceLine = (device: GatewayConfig["devices"][number]) => {
   const writable = device.points.filter((point) => point.writable).length
-  const where = "address" in device && device.address !== undefined ? ` at ${device.address}` : ""
+  const routed =
+    "network" in device && device.network !== undefined ? ` (network ${device.network}, mac ${device.mac ?? "?"})` : ""
+  const where = "address" in device && device.address !== undefined ? ` at ${device.address}${routed}` : ""
   const points = `${device.points.length} point${device.points.length === 1 ? "" : "s"}`
   return `${device.id}${where}: ${points}${writable === 0 ? "" : `, ${writable} writable`}`
 }

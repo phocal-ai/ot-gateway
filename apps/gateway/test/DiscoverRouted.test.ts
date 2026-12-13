@@ -54,8 +54,11 @@ const run = Effect.fn("run")(
     yield* Fiber.join(running)
     // The draft is the JSON document; a test's default logger prints the client's log lines beside it.
     const draft = (yield* TestConsole.logLines).map(String).find((line) => line.startsWith("{"))
-    const parsed: { readonly devices: ReadonlyArray<Record<string, unknown>> } = JSON.parse(draft ?? "{}")
-    return { devices: parsed.devices, errors: (yield* TestConsole.errorLines).map(String) }
+    const parsed: {
+      readonly devices: ReadonlyArray<Record<string, unknown>>
+      readonly next: ReadonlyArray<string>
+    } = JSON.parse(draft ?? "{}")
+    return { devices: parsed.devices, next: parsed.next, errors: (yield* TestConsole.errorLines).map(String) }
   },
   Effect.scoped,
   Effect.provide(TestConsole.layer)
@@ -117,7 +120,9 @@ describe("discover and a BBMD on another subnet", () => {
 
   it.effect("with --bbmd, registers as a foreign device and finds the subnet's devices", () =>
     Effect.gen(function* () {
-      const { devices, errors } = yield* run(remoteSubnet(), { bbmd: "10.0.5.1" }, isolated)
+      const { devices, next, errors } = yield* run(remoteSubnet(), { bbmd: "10.0.5.1" }, isolated)
+      // The save asks through the BBMD again: without it nothing would answer.
+      expect(next[0]).toBe("ot-gateway discover --bbmd 10.0.5.1 --save all")
       expect(where(devices)).toEqual([
         [5001, "10.0.5.1", undefined, undefined],
         [5002, "10.0.5.2", undefined, undefined]

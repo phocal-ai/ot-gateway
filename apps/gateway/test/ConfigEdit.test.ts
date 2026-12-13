@@ -184,6 +184,58 @@ describe("config set and unset", () => {
     )
   )
 
+  it.effect("puts a BACnet device behind a router: network and mac in one edit, and out again together", () =>
+    run(
+      Effect.gen(function* () {
+        const { fs, path } = yield* folder
+        const vav = {
+          protocol: "bacnet-ip",
+          id: "vav",
+          deviceInstance: 301012,
+          address: "192.168.1.40",
+          points: [{ id: "temp", name: "Temperature", objectType: "analog-input", instance: 1 }]
+        }
+        yield* fs.writeFileString(path, JSON.stringify({ ...base, devices: [...devices, vav] }))
+
+        // One of the two alone is no valid config: the hint names the edit that takes both.
+        const alone = yield* Effect.flip(setConfigValue(path, "devices.vav.network", { set: "2001" }, write))
+        expect(alone).toMatchObject({
+          code: "invalid-config",
+          hint: expect.stringContaining("config set devices.vav.network 2001 --with=devices.vav.mac=<mac>")
+        })
+
+        const report = yield* setConfigValue(
+          path,
+          "devices.vav.network",
+          { set: "2001" },
+          {
+            ...write,
+            with: "devices.vav.mac=12"
+          }
+        )
+        expect(report).toMatchObject({ before: null, after: 2001, changed: true })
+        const routed = (yield* parseConfig(yield* fs.readFileString(path))).devices[2]
+        // The MAC stays the text it is: 12 is one decimal byte, not a number.
+        expect(routed).toMatchObject({ network: 2001, mac: "12" })
+
+        // The pair is there now, so one of them changes alone.
+        yield* setConfigValue(path, "devices.vav.mac", { set: "13" }, write)
+        expect((yield* parseConfig(yield* fs.readFileString(path))).devices[2]).toMatchObject({ mac: "13" })
+
+        // Taking one out takes the other with it.
+        yield* setConfigValue(path, "devices.vav.mac", { unset: true }, write)
+        const direct = (yield* parseConfig(yield* fs.readFileString(path))).devices[2]
+        expect(direct).not.toHaveProperty("network")
+        expect(direct).not.toHaveProperty("mac")
+
+        const mistyped = yield* Effect.flip(
+          setConfigValue(path, "devices.vav.network", { set: "2001" }, { ...write, with: "devices.vav.mac" })
+        )
+        expect(mistyped).toMatchObject({ code: "usage" })
+      })
+    )
+  )
+
   it.effect("a dry run reports and names the command that writes it, with the config it is for", () =>
     run(
       Effect.gen(function* () {

@@ -624,6 +624,16 @@ export const networkConfigFindings = (
   }
   if (lans.length === 0) {
     const through = links.map((link) => link.name).join(", ")
+    // A foreign device needs no broadcast of its own: its Who-Is goes to the BBMD, which sends it on.
+    if (unlocated.length > 0 && config.bacnet.foreignDevice) {
+      return [
+        {
+          check: "network",
+          status: "ok",
+          message: `no LAN here, only point-to-point links (${through}): devices without an address are found through the BBMD this gateway registers with`
+        }
+      ]
+    }
     return unlocated.length === 0
       ? [
           {

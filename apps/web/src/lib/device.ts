@@ -29,7 +29,11 @@ export const deviceAddress = (device: ConfigDevice): string | undefined => {
       const address = setting(device, "address")
       return address === undefined
         ? `device instance ${instance}, found by broadcast (Who-Is)`
-        : `device instance ${instance} at ${address}`
+        : `device instance ${instance} at ${address}${
+            setting(device, "network") === undefined
+              ? ""
+              : ` (network ${setting(device, "network")}, mac ${setting(device, "mac") ?? "?"})`
+          }`
     }
     case "simulator":
       return "simulated in the gateway"

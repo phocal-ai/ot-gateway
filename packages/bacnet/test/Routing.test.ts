@@ -277,6 +277,61 @@ describe("a foreign device registration with a BBMD", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("asks a BBMD that refuses again only when the retry is due, however many Who-Is go out", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const bbmd = yield* network.host("10.0.5.1").udp({ address: "10.0.5.1", port: 47_808 })
+      const reader = yield* bbmd.reader
+      const writer = yield* bbmd.writer
+      const seen = { registrations: 0, broadcasts: 0 }
+      // A BBMD that takes no foreign devices: a NAK for each registration and each broadcast.
+      yield* Effect.forever(
+        Effect.flatMap(reader.pull, (datagrams) =>
+          Effect.forEach(
+            datagrams,
+            (datagram) => {
+              const bvlc = decodeBvlc(datagram.payload)
+              if (bvlc instanceof Error) return Effect.void
+              const registration = bvlc.fn === BvlcFunction.RegisterForeignDevice
+              if (registration) seen.registrations++
+              else seen.broadcasts++
+              return writer.write({
+                payload: encodeBvlcResult(
+                  registration
+                    ? BvlcResultCode.RegisterForeignDeviceNak
+                    : BvlcResultCode.DistributeBroadcastToNetworkNak
+                ),
+                address: datagram.address
+              })
+            },
+            { discard: true }
+          )
+        )
+      ).pipe(Effect.forkScoped)
+      const socket = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47_808 })
+      const client = yield* makeBacnetClient(socket, {
+        broadcastAddress: at("10.0.0.255", 47_999),
+        bbmdAddress: at("10.0.5.1"),
+        foreignDevice: { ttlSeconds: 300 },
+        requestTimeout: "100 millis",
+        retries: 0
+      })
+      expect((yield* client.foreignDevice)._tag).toBe("Refused")
+      // Five devices looked for, none found: no broadcast goes to the BBMD, and no registration beyond the first.
+      for (const instance of [1, 2, 3, 4, 5]) {
+        const locating = yield* Effect.forkChild(Effect.flip(client.locate(instance)))
+        yield* TestClock.adjust("200 millis")
+        yield* Fiber.join(locating)
+      }
+      expect(seen).toEqual({ registrations: 1, broadcasts: 0 })
+      // The retry comes when its pause is over: 5 s, then 10 s.
+      yield* TestClock.adjust("5 seconds")
+      expect(seen.registrations).toBe(2)
+      yield* TestClock.adjust("10 seconds")
+      expect(seen.registrations).toBe(3)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("says when nothing answers at the BBMD's address, and keeps trying", () =>
     Effect.gen(function* () {
       const { network, client, foreignDevices } = yield* withBbmd({})

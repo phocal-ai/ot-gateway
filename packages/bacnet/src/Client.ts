@@ -598,6 +598,9 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       return registering === undefined ? Effect.void : Deferred.succeed(registering, code)
     }
     if (code === BvlcResultCode.DistributeBroadcastToNetworkNak) {
+      // Only a BBMD that had accepted the registration has forgotten it. One that refuses registrations refuses
+      // broadcasts too, and is asked again when the retry's pause is over, not on every Who-Is.
+      if (foreignState._tag !== "Registered") return Effect.void
       return Deferred.succeed(registerNow, undefined).pipe(
         Effect.andThen(Effect.logDebug("the BBMD refused a broadcast; registering as a foreign device again")),
         Effect.annotateLogs({ bbmd: from })
@@ -1210,8 +1213,6 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     const keepRegistered = Effect.gen(function* () {
       let retryMillis: number = FOREIGN_DEVICE_RETRY.firstMs
       while (true) {
-        const wake = Deferred.makeUnsafe<void>()
-        registerNow = wake
         const now = yield* attempt().pipe(
           Effect.catchTag("BacnetSocketError", (error) =>
             Effect.succeed<ForeignDeviceState>({ _tag: "NoAnswer", bbmd: at, error: error.message })
@@ -1231,6 +1232,9 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
           )
         }
         yield* report(before, now)
+        // Made after the attempt: a refusal that arrives while one is under way does not cut the next pause short.
+        const wake = Deferred.makeUnsafe<void>()
+        registerNow = wake
         yield* Deferred.succeed(firstRegistration, undefined)
         const registered = now._tag === "Registered"
         const pause = registered ? renewAfter : Duration.millis(Math.min(retryMillis, ttlMillis / 2))
@@ -1243,23 +1247,30 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
   // tla:foreign-device end
 
   /**
-   * A broadcast Who-Is: sent as `local` sends it, and, for a foreign device, also to the BBMD to pass on to its
-   * networks (Distribute-Broadcast-To-Network), once the first registration attempt has ended. One of the two that
-   * cannot be sent does not keep the other from being asked; it fails only when neither went out.
+   * A broadcast Who-Is: sent as `local` sends it (nothing is broadcast here without one), and, for a foreign device
+   * the BBMD has registered, also to the BBMD to pass on to its networks (Distribute-Broadcast-To-Network), once the
+   * first registration attempt has ended. A BBMD that has not accepted the registration is sent nothing: it would
+   * only refuse. One of the two that cannot be sent does not keep the other from being asked; it fails only when
+   * neither went out.
    */
-  const alsoThroughBbmd = (whoIs: WhoIs, local: Effect.Effect<void, BacnetSocketError>) => {
-    if (foreign === undefined) return local
+  const alsoThroughBbmd = (whoIs: WhoIs, local: Effect.Effect<void, BacnetSocketError> | undefined) => {
+    if (foreign === undefined) return local ?? Effect.void
     const distributed = Deferred.await(firstRegistration).pipe(
       Effect.andThen(
-        send(
-          encodeFrame(
-            { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
-            { distribute: true, destination: GLOBAL_BROADCAST }
-          ),
-          foreign.bbmd
+        Effect.suspend(() =>
+          foreignState._tag === "Registered"
+            ? send(
+                encodeFrame(
+                  { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+                  { distribute: true, destination: GLOBAL_BROADCAST }
+                ),
+                foreign.bbmd
+              )
+            : Effect.void
         )
       )
     )
+    if (local === undefined) return distributed
     return Effect.gen(function* () {
       const [here, there] = yield* Effect.all([Effect.result(local), Effect.result(distributed)])
       if (Result.isFailure(here) && Result.isFailure(there)) return yield* there.failure
@@ -1267,7 +1278,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       if (failed !== undefined) {
         yield* Effect.logDebug(
           Result.isFailure(here)
-            ? "could not broadcast Who-Is on this network; it went to the BBMD"
+            ? "could not broadcast Who-Is on this network"
             : "could not send Who-Is to the BBMD; it was broadcast on this network"
         ).pipe(Effect.annotateLogs({ error: failed.message }))
       }
@@ -1298,7 +1309,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
     broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
   ): Effect.Effect<void, BacnetSocketError> => {
     if (target !== undefined) return sendWhoIs(whoIs, target)
-    if (broadcasts !== undefined && broadcasts.length === 0) return alsoThroughBbmd(whoIs, Effect.void)
+    if (broadcasts !== undefined && broadcasts.length === 0) return alsoThroughBbmd(whoIs, undefined)
     if (broadcasts === undefined || broadcasts.length <= 1) {
       return alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined, broadcasts?.[0]))
     }
