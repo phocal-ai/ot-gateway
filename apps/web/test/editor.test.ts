@@ -134,6 +134,18 @@ describe("the BACnet/IP card", () => {
     expect(valuesFrom(byHand ?? "", "bacnet")?.["foreignDevice"]).toBe("")
   })
 
+  it("leaves a foreign device value that is no boolean in the file, so the check names it", () => {
+    const wrong = withValues(file, "bacnet", bacnet({ retries: "3" }))?.replace(
+      '"retries": 3',
+      '"foreignDevice": "true"'
+    )
+    const saved = withValues(wrong ?? "", "bacnet", bacnet({ bbmdAddress: "10.20.0.5" })) ?? ""
+    expect(JSON.parse(saved).bacnet).toEqual({ foreignDevice: "true", bbmdAddress: "10.20.0.5" })
+    // Turning the switch on writes the boolean over it.
+    const on = withValues(wrong ?? "", "bacnet", bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" })) ?? ""
+    expect(JSON.parse(on).bacnet).toEqual({ foreignDevice: true, bbmdAddress: "10.20.0.5" })
+  })
+
   it("puts the check's issues under the BACnet field", () => {
     const issues = [{ path: ["bacnet", "port"], message: "must be between 1 and 65535" }]
     expect(issuesByField(issues, "bacnet").byField).toEqual({ port: ["must be between 1 and 65535"] })

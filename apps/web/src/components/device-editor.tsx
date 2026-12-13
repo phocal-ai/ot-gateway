@@ -1080,7 +1080,7 @@ export const DeviceEditor = ({
                 column="address"
                 label="Address"
                 value={draft.address}
-                optional
+                optional={!routed}
                 placeholder="192.168.1.40"
                 hint={
                   routed

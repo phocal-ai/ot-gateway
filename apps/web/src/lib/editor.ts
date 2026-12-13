@@ -146,7 +146,7 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       kind: "text",
       optional: true,
       placeholder: "none",
-      hint: "The BBMD on this subnet that forwards devices on other subnets; leave empty without one."
+      hint: "The BBMD on this subnet that forwards devices on other subnets. With the registration below: the one on the devices' subnet. Leave empty without one."
     },
     {
       key: "foreignDevice",
@@ -154,7 +154,7 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       label: "Register with the BBMD as a foreign device",
       kind: "switch",
       optional: true,
-      hint: "For a gateway on a subnet without a BBMD of its own (an isolated VLAN, a VPN): the BBMD above, on the devices' subnet, then passes the gateway's search on to them. It must accept foreign devices."
+      hint: "For a gateway on a subnet without a BBMD of its own (an isolated VLAN, a VPN): the BBMD above, on the devices' subnet, then passes the gateway's search on to them. It must accept foreign devices; ot-gateway doctor and the log say when it refuses."
     },
     {
       key: "foreignDeviceTtlSeconds",
@@ -335,6 +335,9 @@ export const withValues = (text: string, card: EditCard, values: EditValues): st
     }
     const existing = config[first]
     const section: JsonObject = isObject(existing) ? existing : {}
+    // A switch that is off leaves a value that is no boolean ("true", 1 by hand) in place, so the check names it.
+    const kept = field.kind === "switch" && remove && second in section && typeof section[second] !== "boolean"
+    if (kept) continue
     if (remove) delete section[second]
     else section[second] = fileValue(field, typed)
     // A section left empty (every BACnet/IP setting at its default) goes, as the file had it before.
