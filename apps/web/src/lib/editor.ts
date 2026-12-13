@@ -1,5 +1,5 @@
 /**
- * Editing the gateway and broker settings on the Settings tab, as pure functions over the config file's text: the
+ * Editing the gateway, broker, BACnet/IP, buffer and history settings on the Settings tab, as pure functions over the config file's text: the
  * fields the page edits, their values read from the file, the file with new values written in (everything else, the
  * devices among it, as it was), and the gateway's check issues put next to the field they are about.
  */
@@ -33,10 +33,33 @@ export interface EditField {
   readonly scale?: number
 }
 
-export type EditCard = "gateway" | "mqtt" | "bacnet"
+export type EditCard = "gateway" | "mqtt" | "bacnet" | "buffer" | "history"
 
 export const isEditCard = (key: string | null | undefined): key is EditCard =>
-  key === "gateway" || key === "mqtt" || key === "bacnet"
+  key === "gateway" || key === "mqtt" || key === "bacnet" || key === "buffer" || key === "history"
+
+/**
+ * The blocks a config can leave out, which turns what they do off: the form turns one on (with the file
+ * `ot-gateway init` gives it, to change) and off again, by taking the block out of the file.
+ */
+export type OptionalCard = "buffer" | "history"
+
+export const isOptionalCard = (card: string | null | undefined): card is OptionalCard =>
+  card === "buffer" || card === "history"
+
+/** What an optional block gets when it is turned on, as `ot-gateway init` writes it. */
+const turnedOn: Readonly<Record<OptionalCard, EditValues>> = {
+  buffer: { path: "./ot-gateway-buffer.sqlite" },
+  history: { path: "./ot-gateway-history.sqlite" }
+}
+
+/** What turning a block off means, for the confirmation. */
+export const turnOffQuestion: Readonly<Record<OptionalCard, string>> = {
+  buffer:
+    "Turn the buffer off? Values read while the broker is away are then lost. Its file stays on disk, with what waits in it.",
+  history:
+    "Turn the history off? The point panel then shows no history, from the gateway's next restart on. Its file stays on disk."
+}
 
 export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = {
   gateway: [
@@ -160,6 +183,46 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       placeholder: "300",
       hint: "How long a device sends changes before the gateway renews; it renews at half of this."
     }
+  ],
+  buffer: [
+    {
+      key: "path",
+      path: ["buffer", "path"],
+      label: "File",
+      kind: "text",
+      optional: false,
+      placeholder: "./ot-gateway-buffer.sqlite",
+      hint: "The SQLite file, from the config file's folder unless it starts with /. Messages waiting in another file stay there."
+    },
+    {
+      key: "maxRows",
+      path: ["buffer", "maxRows"],
+      label: "Holds up to (messages)",
+      kind: "number",
+      optional: true,
+      placeholder: "1000000",
+      hint: "Beyond this, the oldest are dropped and counted."
+    }
+  ],
+  history: [
+    {
+      key: "path",
+      path: ["history", "path"],
+      label: "File",
+      kind: "text",
+      optional: false,
+      placeholder: "./ot-gateway-history.sqlite",
+      hint: "The SQLite file, apart from the buffer's; from the config file's folder unless it starts with /."
+    },
+    {
+      key: "retentionDays",
+      path: ["history", "retentionDays"],
+      label: "Keeps per-minute values for (days)",
+      kind: "number",
+      optional: true,
+      placeholder: "7",
+      hint: "From 1 to 30 days. Every single read is kept for the last day."
+    }
   ]
 }
 
@@ -188,10 +251,30 @@ const valueAt = (config: JsonObject, path: EditField["path"]): unknown => {
   return isObject(section) ? section[second] : undefined
 }
 
-/** The fields of `card` as the file has them, or undefined when the file is not a JSON object. */
+/** Whether the file leaves `card`'s block out: the buffer or the history is off. */
+export const isOff = (text: string, card: EditCard) => {
+  const config = parseConfigText(text)
+  return config !== undefined && isOptionalCard(card) && config[card] === undefined
+}
+
+/** The file without `card`'s block: the buffer or the history turned off, everything else as it was. */
+export const withoutBlock = (text: string, card: OptionalCard): string | undefined => {
+  const config = parseConfigText(text)
+  if (config === undefined) return undefined
+  delete config[card]
+  return `${JSON.stringify(config, null, 2)}\n`
+}
+
+/**
+ * The fields of `card` as the file has them, or undefined when the file is not a JSON object. A block that is off
+ * starts with what turning it on writes.
+ */
 export const valuesFrom = (text: string, card: EditCard): EditValues | undefined => {
   const config = parseConfigText(text)
   if (config === undefined) return undefined
+  if (isOptionalCard(card) && config[card] === undefined) {
+    return Object.fromEntries(editFields[card].map((field) => [field.key, turnedOn[card][field.key] ?? ""]))
+  }
   return Object.fromEntries(
     editFields[card].map((field) => {
       const value = valueAt(config, field.path)
@@ -238,14 +321,24 @@ export const withValues = (text: string, card: EditCard, values: EditValues): st
   return `${JSON.stringify(config, null, 2)}\n`
 }
 
-/** Whether the form differs from the file. */
+/** Whether the form differs from the file. A block that is off differs as it is: saving the form turns it on. */
 export const isChanged = (text: string, card: EditCard, values: EditValues) => {
   const before = valuesFrom(text, card)
   return (
     before !== undefined &&
-    editFields[card].some((field) => (before[field.key] ?? "").trim() !== (values[field.key] ?? "").trim())
+    (isOff(text, card) ||
+      editFields[card].some((field) => (before[field.key] ?? "").trim() !== (values[field.key] ?? "").trim()))
   )
 }
+
+/**
+ * What an undo that went through says: what going back changed, and that a second undo brings it back (the config
+ * it replaced is the backup now).
+ */
+export const undoneMessage = (applied: ConfigChange, at?: string) =>
+  applied.changes.length === 0
+    ? "Went back to the config from before the last change. Nothing had to be applied."
+    : `Went back to the config from before the last change${at === undefined ? "" : ` at ${at}`}: ${applied.summary}. Undo again brings the change back.`
 
 /**
  * The check's issues by the field of `card` they are about (`["mqtt", "url"]` → `url`), and the rest: issues

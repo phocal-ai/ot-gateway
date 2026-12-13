@@ -2,8 +2,9 @@
 
 /**
  * The Settings tab: the gateway's running config (`/api/config`), every default filled in. When the gateway lets
- * this page edit (`/api/config/edit`), the Gateway and Broker cards have an Edit button
- * (components/settings-editor.tsx), and the Devices card adds a Modbus TCP or BACnet/IP device, edits or removes one
+ * this page edit (`/api/config/edit`), the Gateway, Broker, Buffer and History cards have an Edit button
+ * (components/settings-editor.tsx; a buffer or history that is off has Turn on), a save's note and the Gateway card
+ * have Undo (components/undo-dialog.tsx: back to the config from before the last change), and the Devices card adds a Modbus TCP or BACnet/IP device, edits or removes one
  * (components/device-editor.tsx), finds BACnet devices and picks their objects (components/discover-panel.tsx), or
  * adds the devices of an uploaded points list or EDE file (components/import-panel.tsx). Every save writes the config
  * file and the gateway applies it without a restart; the saved note stays until it is dismissed or the next edit
@@ -27,6 +28,7 @@ import { DeviceEditor } from "@/components/device-editor"
 import { DiscoverPanel } from "@/components/discover-panel"
 import { ImportPanel } from "@/components/import-panel"
 import { EditDialog } from "@/components/settings-editor"
+import { UndoDialog } from "@/components/undo-dialog"
 import {
   rememberShape,
   SettingsSkeleton,
@@ -232,11 +234,14 @@ interface Saved {
 const SavedNote = ({
   saved,
   card,
-  onDismiss
+  onDismiss,
+  onUndo
 }: {
   readonly saved: Saved | undefined
   readonly card: string
   readonly onDismiss: () => void
+  /** Opens Undo, when the page may edit: what the save replaced is the backup now. */
+  readonly onUndo: (() => void) | undefined
 }) =>
   saved?.card === card ? (
     <div
@@ -255,6 +260,11 @@ const SavedNote = ({
           </>
         ) : null}
       </p>
+      {onUndo === undefined ? null : (
+        <Button size="sm" variant="ghost" className="-my-1 h-7 shrink-0 px-2 text-xs" onClick={onUndo}>
+          Undo
+        </Button>
+      )}
       <Button size="sm" variant="ghost" className="-my-1 h-7 shrink-0 px-2 text-xs" onClick={onDismiss}>
         Dismiss
       </Button>
@@ -266,6 +276,9 @@ const SavedNote = ({
  * opens from Find BACnet devices (and `?bacnet=1`).
  */
 const hidden: ReadonlySet<string> = new Set(["status", "bacnet"])
+
+/** The Gateway card's Undo button: the focus goes back to it when a save's note, which also opens Undo, is gone. */
+const UNDO_BUTTON_ID = "settings-undo"
 
 /** The id of a card's Edit button. */
 const editButtonId = (card: EditCard) => `settings-edit-${card}`
@@ -299,6 +312,8 @@ const SettingsPage = () => {
   const [editing, setEditing] = useState<EditCard | undefined>(undefined)
   const [panel, setPanel] = useState<DevicePanel | undefined>(undefined)
   const [saved, setSaved] = useState<Saved | undefined>(undefined)
+  /** The Undo dialog is open. */
+  const [undoing, setUndoing] = useState(false)
   const reveal = useReveal()
   /** What had the focus when a dialog opened (its Edit button, or Find BACnet devices' button): it gets it back. */
   const opener = useRef<HTMLElement | null>(null)
@@ -404,6 +419,21 @@ const SettingsPage = () => {
     setReload((count) => count + 1)
   }
   const dismissSaved = () => setSaved(undefined)
+  const openUndo = () => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setUndoing(true)
+  }
+  /** Undo closed: what it changed is said on the Gateway card, where its button is. */
+  const closeUndo = (message: string | undefined) => {
+    setUndoing(false)
+    const back = opener.current?.isConnected === true ? opener.current : document.getElementById(UNDO_BUTTON_ID)
+    opener.current = null
+    requestAnimationFrame(() => back?.focus({ preventScroll: true }))
+    if (message === undefined) return
+    setSaved({ card: "gateway", message })
+    setReload((count) => count + 1)
+  }
+  const undo = canEdit ? openUndo : undefined
   return (
     <>
       {/* Why the page may not edit, and what to change: without it, the missing Edit buttons would be a puzzle. */}
@@ -444,7 +474,7 @@ const SettingsPage = () => {
                   ) : null}
                 </CardHeader>
                 <CardContent>
-                  <SavedNote saved={saved} card={section.key} onDismiss={dismissSaved} />
+                  <SavedNote saved={saved} card={section.key} onDismiss={dismissSaved} onUndo={undo} />
                   <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
                     {splitTuning(section.entries).main.map((entry) => (
                       <SettingRow key={entry.key} entry={entry} />
@@ -475,6 +505,15 @@ const SettingsPage = () => {
                     ) : null}
                   </dl>
                   <Advanced entries={splitTuning(section.entries).advanced} />
+                  {section.key === "gateway" && canEdit ? (
+                    // Back to the config from before the last change, whoever made it: the .bak the row above names.
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <Button size="sm" variant="outline" id={UNDO_BUTTON_ID} onClick={openUndo}>
+                        Undo the last change…
+                      </Button>
+                      <span>Shows what going back changes first.</span>
+                    </div>
+                  ) : null}
                 </CardContent>
               </Card>
             )
@@ -483,10 +522,22 @@ const SettingsPage = () => {
           .filter(([key]) => !present.has(key))
           .map(([key, text], index) => (
             <Card data-skeleton={`card-${shownCards + index}`} key={key}>
-              <CardHeader>
+              <CardHeader className="flex items-center justify-between gap-2">
                 <CardTitle>{sectionTitle(key)}</CardTitle>
+                {canEdit && isEditCard(key) ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="-my-2"
+                    id={editButtonId(key)}
+                    onClick={() => openCard(key)}
+                  >
+                    Turn on
+                  </Button>
+                ) : null}
               </CardHeader>
               <CardContent>
+                <SavedNote saved={saved} card={key} onDismiss={dismissSaved} onUndo={undo} />
                 <p className="text-sm text-muted-foreground">{text}</p>
               </CardContent>
             </Card>
@@ -524,7 +575,7 @@ const SettingsPage = () => {
         </div>
         {saved?.card === "devices" ? (
           <div className="px-5 pt-4">
-            <SavedNote saved={saved} card="devices" onDismiss={dismissSaved} />
+            <SavedNote saved={saved} card="devices" onDismiss={dismissSaved} onUndo={undo} />
           </div>
         ) : null}
         {devices.length === 0 ? (
@@ -647,6 +698,7 @@ const SettingsPage = () => {
       {editing !== undefined && edit !== undefined ? (
         <EditDialog card={editing} edit={edit} key={editing} onDone={closeCard(editing)} />
       ) : null}
+      {undoing && edit !== undefined ? <UndoDialog edit={edit} onDone={closeUndo} /> : null}
     </>
   )
 }
