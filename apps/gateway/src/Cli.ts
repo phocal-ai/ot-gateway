@@ -2321,7 +2321,7 @@ const secretSetCommand = Command.make(
   {
     name: Argument.String("secret").pipe(
       Argument.withDescription(
-        "broker-password (the variable mqtt.passwordEnv names), edit-token (the status page's), or a variable's name"
+        "broker-password (the variable mqtt.passwordEnv names), page-password or edit-token (the status page's), or a variable's name"
       )
     ),
     config: configFileFlag,
@@ -2353,6 +2353,10 @@ const secretSetCommand = Command.make(
     {
       command: 'printf %s "$MQTT_PASSWORD" | ot-gateway secret set broker-password',
       description: "From a script or a secret store"
+    },
+    {
+      command: "ot-gateway secret set page-password",
+      description: "The password a status page on the network asks a phone or a laptop for (status.bindAddress)"
     },
     {
       command: "ot-gateway secret set edit-token --generate",

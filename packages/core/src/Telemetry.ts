@@ -305,6 +305,15 @@ export const configApplies = Metric.counter("ot_gateway_config_applies", {
 })
 
 /**
+ * Sign-ins to a status page bound to the network, by `outcome`: `signed-in`, `wrong` (a wrong password) or
+ * `throttled` (refused unread while the sign-in waits after wrong ones). A warning is logged when the waiting starts.
+ */
+export const pageLogins = Metric.counter("ot_gateway_page_logins", {
+  description: "Sign-ins to the status page, by outcome",
+  incremental: true
+})
+
+/**
  * Alarm points' changes, by `transition`: `raised` or `cleared`. Every change counts, also the ones the events leave
  * unlisted while a point flaps; which point is in the events (`ot-gateway events`), not in a label, so a site with
  * hundreds of alarm points still has two series per gateway.

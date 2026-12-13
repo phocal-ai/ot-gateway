@@ -1,0 +1,252 @@
+/**
+ * A status page bound to the network, over real HTTP: closed without a secret, a sign-in with the page password,
+ * the session cookie, a script's bearer, and the wait after wrong passwords. A request counts as another machine's
+ * here by the header a reverse proxy adds, since a test can only connect from loopback.
+ */
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { describe, expect, it } from "@effect/vitest"
+import { makeHealthRegistry, parseConfig } from "@ot-gateway/core"
+import { Effect, Fiber, Option, Redacted, Schedule } from "effect"
+import { request as httpRequest } from "node:http"
+import { createServer } from "node:net"
+import { gatewayEventsLayer } from "../src/Events.ts"
+import { type PageAccess, pageAccess } from "../src/PageLogin.ts"
+import { makeStatusState, serveStatus } from "../src/Status.ts"
+
+const config = parseConfig(
+  JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, status: {}, devices: [] })
+)
+
+const freePort = Effect.promise(
+  () =>
+    new Promise<number>((resolve) => {
+      const probe = createServer()
+      probe.listen(0, "127.0.0.1", () => {
+        const address = probe.address()
+        probe.close(() => resolve(typeof address === "object" && address !== null ? address.port : 0))
+      })
+    })
+)
+
+interface Answer {
+  readonly status: number
+  readonly body: string
+  readonly cookie: string | undefined
+}
+
+/** One request to the page on `port`; `remote` adds a proxy's header, so it counts as another machine's. */
+const ask = (
+  port: number,
+  options: {
+    readonly method?: "GET" | "POST"
+    readonly path: string
+    readonly remote?: boolean
+    readonly headers?: Readonly<Record<string, string>>
+    readonly body?: string
+  }
+) =>
+  Effect.tryPromise(
+    () =>
+      new Promise<Answer>((resolve, reject) => {
+        const sent = httpRequest(
+          {
+            host: "127.0.0.1",
+            port,
+            path: options.path,
+            method: options.method ?? "GET",
+            headers: {
+              ...(options.remote === false ? {} : { "x-forwarded-for": "192.168.1.77" }),
+              ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+              ...options.headers
+            }
+          },
+          (response) => {
+            let body = ""
+            response.setEncoding("utf8")
+            response.on("data", (chunk: string) => (body += chunk))
+            response.on("end", () =>
+              resolve({ status: response.statusCode ?? 0, body, cookie: response.headers["set-cookie"]?.[0] })
+            )
+          }
+        )
+        sent.on("error", reject)
+        sent.end(options.body)
+      })
+  )
+
+/** The page on a free port with `page` as its access, until the test's scope closes; answers once it listens. */
+const served = (page: PageAccess) =>
+  Effect.gen(function* () {
+    const port = yield* freePort
+    const state = makeStatusState(yield* config, makeHealthRegistry([]), 500)
+    const server = yield* serveStatus(
+      { bindAddress: "0.0.0.0", port, webRoot: "/nonexistent" },
+      state,
+      undefined,
+      undefined,
+      undefined,
+      page
+    ).pipe(Effect.provide([NodeServices.layer, gatewayEventsLayer()]), Effect.forkChild)
+    yield* Effect.addFinalizer(() => Fiber.interrupt(server))
+    yield* ask(port, { path: "/api/session" }).pipe(
+      Effect.filterOrFail((answer) => answer.status === 200),
+      Effect.retry({ schedule: Schedule.spaced("50 millis") }),
+      Effect.timeout("5 seconds")
+    )
+    return port
+  })
+
+const fromPage = (port: number) => ({
+  origin: `http://192.168.1.20:${port}`,
+  host: `192.168.1.20:${port}`,
+  "x-ot-gateway": "1"
+})
+
+const login = (port: number, password: string, headers: Readonly<Record<string, string>> = fromPage(port)) =>
+  ask(port, { method: "POST", path: "/api/login", headers, body: JSON.stringify({ password }) })
+
+const secrets = pageAccess("0.0.0.0", Option.some(Redacted.make("a-page-password")), Option.none())
+
+describe("a status page bound to the network", () => {
+  it.live("answers another machine only after it signed in, and this machine always", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      expect(JSON.parse((yield* ask(port, { path: "/api/session" })).body)).toEqual({ state: "login" })
+      for (const path of ["/api/status", "/api/config", "/api/logs", "/api/points", "/api/config/file"]) {
+        const refused = yield* ask(port, { path })
+        expect([path, refused.status, JSON.parse(refused.body)._tag]).toEqual([path, 401, "LoginRequired"])
+      }
+      // The router reads these as /api/status too (case, repeated slashes, percent-escapes): so does the gate.
+      for (const path of [
+        "/API/status",
+        "/Api/config",
+        "//api/status",
+        "/%61pi/status",
+        "/api//logs",
+        "/%41PI/points"
+      ]) {
+        expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
+      }
+      for (const path of ["/API/session", "/api/SESSION", "//api/session"]) {
+        expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
+      }
+      // The page's shell holds no data, and is what shows the sign-in.
+      expect((yield* ask(port, { path: "/" })).status).toBe(200)
+      // The CLI on the gateway, curl, an SSH tunnel: no sign-in.
+      expect((yield* ask(port, { path: "/api/status", remote: false })).status).toBe(200)
+      expect(JSON.parse((yield* ask(port, { path: "/api/session", remote: false })).body)).toEqual({ state: "open" })
+
+      const wrong = yield* login(port, "not-the-password")
+      expect([wrong.status, JSON.parse(wrong.body)._tag, wrong.cookie]).toEqual([401, "LoginFailed", undefined])
+      const signedIn = yield* login(port, "a-page-password")
+      expect([signedIn.status, JSON.parse(signedIn.body)]).toEqual([200, { state: "signed-in" }])
+      expect(signedIn.cookie).toMatch(/^ot_gateway_session=\d+\.[0-9a-f]{64}; .*HttpOnly/)
+      expect(signedIn.cookie).toContain("SameSite=Strict")
+      expect(signedIn.cookie).toContain("Max-Age=2592000")
+      const cookie = (signedIn.cookie ?? "").split(";")[0] ?? ""
+      expect((yield* ask(port, { path: "/api/status", headers: { cookie } })).status).toBe(200)
+      expect(JSON.parse((yield* ask(port, { path: "/api/session", headers: { cookie } })).body)).toEqual({
+        state: "signed-in"
+      })
+      // A script sends the password itself.
+      const bearer = { authorization: "Bearer a-page-password" }
+      expect((yield* ask(port, { path: "/api/status", headers: bearer })).status).toBe(200)
+      expect((yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer no" } })).status).toBe(401)
+
+      const out = yield* ask(port, { method: "POST", path: "/api/logout", headers: { ...fromPage(port), cookie } })
+      expect([out.status, JSON.parse(out.body)]).toEqual([200, { state: "login" }])
+      expect(out.cookie).toMatch(/^ot_gateway_session=;/)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("takes a sign-in only from the page itself, and only as a password in JSON", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      const page = fromPage(port)
+      const elsewhere = yield* login(port, "a-page-password", { ...page, origin: "http://evil.example" })
+      expect([elsewhere.status, elsewhere.cookie]).toEqual([403, undefined])
+      const noHeader = yield* login(port, "a-page-password", { origin: page.origin, host: page.host })
+      expect([noHeader.status, noHeader.cookie]).toEqual([403, undefined])
+      for (const body of ["", "{", "[]", '{"password": 1}', JSON.stringify({ password: "x".repeat(5000) })]) {
+        const refused = yield* ask(port, { method: "POST", path: "/api/login", headers: page, body })
+        expect([body.slice(0, 20), refused.status, refused.cookie]).toEqual([body.slice(0, 20), 400, undefined])
+      }
+      // None of those was a wrong password: the right one still signs in at once.
+      expect((yield* login(port, "a-page-password")).status).toBe(200)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("makes the sign-in wait after five wrong passwords in a row, the right one included", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        expect([attempt, (yield* login(port, `wrong-${attempt}`)).status]).toEqual([attempt, 401])
+      }
+      const throttled = yield* login(port, "a-page-password")
+      expect([throttled.status, JSON.parse(throttled.body)._tag, throttled.cookie]).toEqual([
+        429,
+        "LoginThrottled",
+        undefined
+      ])
+      // A bearer waits like a typed password, the right one too.
+      const bearer = yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer a-page-password" } })
+      expect([bearer.status, JSON.parse(bearer.body)._tag]).toEqual([429, "LoginThrottled"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("counts wrong bearers as wrong passwords, and lets a browser that is signed in read on", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      const signedIn = yield* login(port, "a-page-password")
+      const cookie = (signedIn.cookie ?? "").split(";")[0] ?? ""
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        const wrong = yield* ask(port, { path: "/api/status", headers: { authorization: `Bearer guess-${attempt}` } })
+        expect([attempt, wrong.status]).toEqual([attempt, 401])
+      }
+      const sixth = yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer guess-6" } })
+      expect(sixth.status).toBe(429)
+      expect((yield* login(port, "a-page-password")).status).toBe(429)
+      expect((yield* ask(port, { path: "/api/status", headers: { cookie } })).status).toBe(200)
+      // Asking whether to sign in is no guess: a bearer there is not looked at.
+      expect(
+        JSON.parse((yield* ask(port, { path: "/api/session", headers: { authorization: "Bearer x" } })).body)
+      ).toEqual({
+        state: "login"
+      })
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("judges sign-ins whose bodies arrive late one by one, so only five wrong ones are looked at", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      // Twelve at once: each is judged in one step after its body is read, so the sixth already waits.
+      const answers = yield* Effect.all(
+        Array.from({ length: 12 }, (_, index) => login(port, `wrong-${index}`)),
+        { concurrency: "unbounded" }
+      )
+      const statuses = answers.map((answer) => answer.status)
+      expect(statuses.filter((status) => status === 401).length).toBe(5)
+      expect(statuses.filter((status) => status === 429).length).toBe(7)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("is closed to another machine while the gateway has no secret, and says how to set one", () =>
+    Effect.gen(function* () {
+      const port = yield* served(pageAccess("0.0.0.0", Option.none(), Option.none()))
+      const session = JSON.parse((yield* ask(port, { path: "/api/session" })).body)
+      expect(session).toMatchObject({ state: "closed", message: expect.stringContaining("secret set page-password") })
+      const refused = yield* ask(port, { path: "/api/status" })
+      expect([refused.status, JSON.parse(refused.body)._tag]).toEqual([403, "PageClosed"])
+      expect((yield* login(port, "anything-at-all")).status).toBe(403)
+      expect((yield* ask(port, { path: "/api/status", remote: false })).status).toBe(200)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("stays open when the caller says so (the demo)", () =>
+    Effect.gen(function* () {
+      const port = yield* served({ _tag: "open" })
+      expect((yield* ask(port, { path: "/api/status" })).status).toBe(200)
+      expect(JSON.parse((yield* ask(port, { path: "/api/session" })).body)).toEqual({ state: "open" })
+    }).pipe(Effect.scoped)
+  )
+})

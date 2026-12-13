@@ -220,6 +220,52 @@ export const deviceReadIntervalMs = (device: Device): number =>
 /** Strings in the MQTT CONNECT packet are length-prefixed: keep them well inside the 65,535-byte limit. */
 const ConnectString = Schema.NonEmptyString.pipe(Schema.check(Schema.isMaxLength(1_024)))
 
+/** A file path in the config: whitespace around it is refused rather than trimmed, as for `mqtt.url`. */
+const FilePath = Schema.NonEmptyString.pipe(
+  Schema.check(Schema.makeFilter((path) => path.trim() === path || "must not start or end with whitespace"))
+)
+
+/**
+ * TLS for an `mqtts://` broker beyond the defaults: a private CA to trust, and a client certificate for a broker
+ * that asks for one (mutual TLS). Files, never inline PEM: a key in the config would be printed and saved with it.
+ * Relative paths are resolved against the config's folder.
+ */
+export const MqttTls = Schema.Struct({
+  /** PEM file with the CA certificates the broker's certificate is checked against, instead of the system's. */
+  caFile: Schema.optionalKey(FilePath),
+  /** PEM file with the gateway's client certificate (and its chain), for a broker that asks for one. */
+  certFile: Schema.optionalKey(FilePath),
+  /**
+   * PEM file with the client certificate's private key, not encrypted. Left out, the key is read from `certFile`
+   * (one file with both), which also lets the two be set one after the other.
+   */
+  keyFile: Schema.optionalKey(FilePath),
+  /** The name the broker's certificate is checked against, when `mqtt.url` names the broker another way (an IP). */
+  serverName: Schema.optionalKey(
+    Schema.NonEmptyString.pipe(
+      Schema.check(
+        Schema.isMaxLength(253),
+        // A name, not an address: an address is never sent as the server name (RFC 6066 §3) and needs no override.
+        Schema.makeFilter(
+          (name) =>
+            (/^[A-Za-z0-9.-]+$/.test(name) && !/^[0-9.]+$/.test(name)) ||
+            "must be a host name, such as broker.example.com"
+        )
+      )
+    )
+  )
+}).check(
+  Schema.makeFilter(
+    (tls) =>
+      tls.keyFile === undefined ||
+      tls.certFile !== undefined || {
+        path: ["keyFile"],
+        issue: "needs certFile, the client certificate the key belongs to: set certFile first"
+      }
+  )
+)
+export type MqttTls = typeof MqttTls.Type
+
 export const MqttSettings = Schema.Struct({
   /**
    * `mqtts://host:port` (TLS) or `mqtt://host:port`, without credentials (they
@@ -249,8 +295,20 @@ export const MqttSettings = Schema.Struct({
    * The MQTT spoken: `auto` dials with MQTT 5 and falls back to 3.1.1 for a
    * broker that refuses it; `5` or `3.1.1` speak only that.
    */
-  version: Schema.Literals(["auto", "5", "3.1.1"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("auto" as const)))
-})
+  version: Schema.Literals(["auto", "5", "3.1.1"]).pipe(Schema.withDecodingDefaultKey(Effect.succeed("auto" as const))),
+  /** A private CA and a client certificate for an `mqtts://` broker; see `MqttTls`. */
+  tls: Schema.optionalKey(MqttTls)
+}).check(
+  // Certificates over mqtt:// would be read and never used: the connection they are meant to protect is not there.
+  Schema.makeFilter(
+    (mqtt) =>
+      mqtt.tls === undefined ||
+      URL.parse(mqtt.url)?.protocol !== "mqtt:" || {
+        path: ["tls"],
+        issue: "needs an mqtts:// url: mqtt:// has no TLS, so the certificates would not be used"
+      }
+  )
+)
 export type MqttSettings = typeof MqttSettings.Type
 
 const loopbackIpv4 = new RegExp(`^127(\\.${octet}){3}$`)
@@ -361,7 +419,8 @@ export type BacnetSettings = typeof BacnetSettings.Type
 /**
  * The local status page and its read-only API (`GET /api/status`). Off unless
  * the block is present. It listens on this machine only by default; set
- * `bindAddress` to `0.0.0.0` to open it to the LAN. It never takes commands.
+ * `bindAddress` to `0.0.0.0` to open it to the LAN, where another machine must
+ * sign in with the page password (`OT_GATEWAY_PAGE_PASSWORD`). It never takes commands.
  */
 export const StatusSettings = Schema.Struct({
   bindAddress: Ipv4Address.pipe(Schema.withDecodingDefaultKey(Effect.succeed("127.0.0.1"))),
