@@ -16,7 +16,9 @@ import {
   decodeReadPropertyMultipleAck,
   encodeReadProperty,
   encodeReadPropertyMultiple,
+  encodeSubscribeCov,
   encodeWhoIs,
+  encodeWriteProperty,
   ErrorClass,
   ErrorCode,
   makeSimulatedDevice,
@@ -28,12 +30,13 @@ import {
   UnconfirmedService
 } from "../src/index.ts"
 
-const makeDevice = (maxApdu?: number) =>
+const makeDevice = (maxApdu?: number, readPropertyOnly?: boolean) =>
   makeSimulatedDevice({
     instance: 1001,
     name: "ventilation-1",
     vendorId: 260,
     ...(maxApdu === undefined ? {} : { maxApdu }),
+    ...(readPropertyOnly === undefined ? {} : { readPropertyOnly }),
     objects: [
       {
         objectType: "analog-input",
@@ -271,6 +274,51 @@ describe("rejects", () => {
       invokeId: 7,
       reason: RejectReason.UnrecognizedService
     })
+  })
+})
+
+describe("a ReadProperty-only device", () => {
+  it("rejects ReadPropertyMultiple and SubscribeCOV as unrecognized, as an older device does", () => {
+    const multiple = confirmed(
+      ConfirmedService.ReadPropertyMultiple,
+      encodeReadPropertyMultiple([{ object: supplyTemp, properties: [{ property: PropertyId["present-value"] }] }])
+    )
+    const subscribe = confirmed(
+      ConfirmedService.SubscribeCov,
+      encodeSubscribeCov({ processId: 1, object: supplyTemp, confirmed: false, lifetime: 300 })
+    )
+    const rejected = { _tag: "Reject", invokeId: 7, reason: RejectReason.UnrecognizedService }
+    const simulated = makeDevice(undefined, true)
+    expect(answer(simulated, multiple)).toEqual(rejected)
+    expect(answer(simulated, subscribe)).toEqual(rejected)
+    expect(simulated.subscriptions.size).toBe(0)
+  })
+
+  it("still answers Who-Is, ReadProperty and WriteProperty", () => {
+    const simulated = makeDevice(undefined, true)
+    expect(answer(simulated, whoIs())).toMatchObject({ _tag: "UnconfirmedRequest", service: UnconfirmedService.IAm })
+    expect(valuesOf(answer(simulated, readProperty(supplyTemp, PropertyId["present-value"])))).toEqual(
+      Result.succeed([{ type: "real", value: 18.5 }])
+    )
+    const fan = { objectType: ObjectType["binary-output"], instance: 2 }
+    expect(
+      answer(
+        simulated,
+        confirmed(
+          ConfirmedService.WriteProperty,
+          encodeWriteProperty({
+            object: fan,
+            property: PropertyId["present-value"],
+            value: { type: "enumerated", value: 0 },
+            priority: 8
+          })
+        )
+      )
+    ).toEqual({ _tag: "SimpleAck", invokeId: 7, service: ConfirmedService.WriteProperty })
+  })
+
+  it("answers everything by default", () => {
+    expect(makeDevice().readPropertyOnly).toBe(false)
   })
 })
 

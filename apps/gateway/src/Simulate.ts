@@ -13,7 +13,8 @@
  * setpoint itself moves through 21, 22 and 20 °C in turn every 7 minutes (`SETPOINT_PROGRAM`), another one. Power and
  * energy are there to try what a meter's points want: the power as a minute's average, the counter as its reading
  * once a minute. It answers Who-Is,
- * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts) on UDP `port` of `listen`,
+ * ReadProperty, ReadPropertyMultiple, SubscribeCOV and WriteProperty (Simulator.ts), or with `--read-property-only`
+ * only ReadProperty and WriteProperty, as an older device does, on UDP `port` of `listen`,
  * every interface by default, so a broadcast Who-Is reaches it (on Linux a socket bound to one address does not
  * receive broadcasts). Unlike the bench's devices it is meant for the LAN, and it prints each write it takes.
  *
@@ -109,11 +110,12 @@ const DEGREES_CELSIUS = 62
 const KILOWATTS = 48
 const KILOWATT_HOURS = 19
 
-/** The simulated room device, at `START`. */
-export const makeRoomDevice = (instance: number): SimulatedDevice =>
+/** The simulated room device, at `START`; `readPropertyOnly` makes it an older device (Simulator.ts). */
+export const makeRoomDevice = (instance: number, readPropertyOnly = false): SimulatedDevice =>
   makeSimulatedDevice({
     instance,
     name: "Demo room",
+    readPropertyOnly,
     objects: [
       {
         ...ROOM_OBJECTS.temperature,
@@ -173,6 +175,8 @@ export interface SimulateOptions {
   readonly listen: string
   /** The UDP port; 47808 to be found by a broadcast Who-Is. */
   readonly port: number
+  /** Answer like an older device: ReadProperty only, no ReadPropertyMultiple or SubscribeCOV. */
+  readonly readPropertyOnly?: boolean
 }
 
 /** A network of this machine as the banner names it. */
@@ -203,6 +207,9 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
     `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
     `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
     `  analog-input 3   Heating energy         kWh, a meter's counter`,
+    ...(options.readPropertyOnly === true
+      ? [`It answers like an older device: ReadProperty and WriteProperty only (no ReadPropertyMultiple, no COV)`]
+      : []),
     ...(everyInterface && lans.length > 0
       ? [`This machine on ${lans.length === 1 ? "its network" : "its networks"}:`, ...lans.map(networkLine)]
       : []),
@@ -298,7 +305,7 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   network?: Pick<Network, "udp">,
   lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
 ) {
-  const device = makeRoomDevice(options.instance)
+  const device = makeRoomDevice(options.instance, options.readPropertyOnly)
   const stopped = yield* Deferred.make<never, DatagramSocket.DatagramSocketError>()
   const other = otherPort(options.port)
   const socket = yield* network === undefined
