@@ -6,7 +6,7 @@ name: CI
 #
 # - A pull request into dev runs quality and test-arm64 always (RULES.md R9.6) and the rest only when the change can
 #   affect them: size when it changes more than Markdown, macos for the platform tests it touches, tla (quick) when it changes a model,
-#   page when it changes the status page, the HTTP API or the gateway.
+#   page when it changes the status page, the gateway or a package it runs (or the dependencies, the example config, the verify scripts).
 # - A pull request from dev into main, the release, and a manual start run everything: all macOS tests, the deep models.
 # - A push to dev, a merged pull request, runs quality again on the merge (and fills the remote cache), plus the deep
 #   models when they changed. The rest already ran on the pull request. A push to main runs nothing here: the pull
@@ -68,8 +68,9 @@ jobs:
             echo "code=$code" >> "$GITHUB_OUTPUT"
             if grep -qE '^(test/tla/|\.github/workflows/ci\.yml$)' <<< "$changed"; then tla=true; else tla=false; fi
             echo "tla=$tla" >> "$GITHUB_OUTPUT"
-            # The status page in a browser: what it shows comes from the page, the API contract and the gateway behind it.
-            if [ "$EVENT" = pull_request ] && grep -qE '^(apps/web/|packages/api/|apps/gateway/|\.claude/skills/verify-ot-gateway/scripts/|\.github/workflows/ci\.yml$)' <<< "$changed"; then page=true; else page=false; fi
+            # The status page in a browser: what it shows comes from the page, the gateway and every package it runs from
+            # source, the example config the run starts from and the dependencies.
+            if [ "$EVENT" = pull_request ] && grep -qE '^(apps/web/|apps/gateway/|packages/|examples/gateway\.json$|package\.json$|pnpm-lock\.yaml$|\.nvmrc$|\.claude/skills/verify-ot-gateway/scripts/|\.github/workflows/ci\.yml$)' <<< "$changed"; then page=true; else page=false; fi
             echo "page=$page" >> "$GITHUB_OUTPUT"
             if [ "$EVENT" != pull_request ]; then
               macos=
@@ -224,6 +225,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The browser download is cached by version; the system libraries Chromium needs are installed every run (apt).
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Playwright and Chromium
         run: |
           set -euo pipefail
@@ -233,6 +239,9 @@ jobs:
           pnpm add "playwright@$PLAYWRIGHT_VERSION"
           pnpm exec playwright install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$PWD/node_modules/playwright" >> "$GITHUB_ENV"
+      # Its own step, so a failing build shows its output here (launch builds quietly when the page is missing).
+      - name: Build the status page
+        run: pnpm exec turbo run build --filter=@ot-gateway/web
       - name: Launch, doctor, page
         run: |
           set -euo pipefail
@@ -245,7 +254,7 @@ jobs:
         run: |
           [ -f .verify/current ] || exit 0
           .claude/skills/verify-ot-gateway/scripts/control.sh cleanup
-      - if: failure()
+      - if: ${{ !success() }}
         uses: actions/upload-artifact@v7
         with:
           name: status-page-evidence

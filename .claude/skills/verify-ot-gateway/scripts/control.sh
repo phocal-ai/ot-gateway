@@ -101,7 +101,7 @@ cmd_launch() {
     fi
   fi
   [[ -f $repo/apps/web/out/index.html ]] ||
-    pnpm exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only >/dev/null
+    pnpm exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only
   local id=${1:-$(date +%Y%m%dT%H%M%S)-$$}
   RUN_DIR=$verify/$id
   mkdir -p "$RUN_DIR/logs" "$RUN_DIR/evidence"

@@ -97,7 +97,9 @@ const errors = []
 page.on("pageerror", (error) => errors.push(String(error)))
 // A console error is a failure too: a failed fetch, a React warning raised as an error, a missing asset.
 page.on("console", (message) => {
-  if (message.type() === "error") errors.push(`console: ${message.text()}`)
+  if (message.type() !== "error") return
+  const { url: source, lineNumber } = message.location()
+  errors.push(`console: ${message.text()}${source ? ` (${source}:${lineNumber})` : ""}`)
 })
 const capture = async (name, scope = page.locator("body")) => {
   await page.screenshot({ path: `${prefix}-${name}.png`, fullPage: true })
