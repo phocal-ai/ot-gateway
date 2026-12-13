@@ -5,12 +5,15 @@
  Every confirmed request takes an invoke ID (one byte, clause 20.1.2.3) of the device it goes to, each device with
  IDs of its own, and registers it as pending there. The receive loop looks an answer up among the IDs of the device
  it came from (address and network) and completes the pending request only when the answer is about that request's
- question (its service, and for data its object and property); anything else is dropped and the request waits on.
+ question (its service, and for data its objects, properties and array indexes). An answer about the question of the
+ request that held the ID before is a late or repeated answer to it: dropped, and the request waits on. An answer
+ about neither fails the request at once with no value (the device answers wrongly; the code: invalid_response).
  A request is resent with the same ID after each timeout, ends by its deadline (waiting for a permit or an ID
  counts), and on its end deletes its pending entry. An ID rests (is quarantined) for Q ticks after a request that
  was sent and got no answer, or was sent more than once, since the answer to another attempt can still arrive; a
  resting ID is never taken early, so a request that finds every ID of its device busy or resting waits, within its
- deadline. Each device has its own permits, so requests waiting on one device's IDs hold up no other device.
+ deadline. Each device has its own permits, so requests waiting on one device's IDs hold up no other device (the COV
+ pool, not modelled, is taken once a request has its ID, which it holds meanwhile).
 
  Small constants stand in for the real ones: N IDs and P permits per device instead of 256 each, NReq requests to two devices, T ticks per attempt, Attempts attempts, a deadline of D = Attempts * T ticks,
  answers delayed up to L ticks, lost or (with Duplicates) delivered twice, one answer from another host on any ID
@@ -92,10 +95,11 @@ VARIABLES
     answers,   \* per request: answers it took
     pending,   \* per device and ID: the request registered on it, None when free
     quar,      \* per device and ID: ticks of quarantine left
+    prevQ,     \* per device and ID: the question of the last request that was sent on it, "none" before
     wire,      \* answers on the way: [id, dev, req, q (the question it answers), age]
     strayed    \* the stray answer was sent
 
-vars == <<st, id, phase, sent, timer, left, elapsed, got, answers, pending, quar, wire, strayed>>
+vars == <<st, id, phase, sent, timer, left, elapsed, got, answers, pending, quar, prevQ, wire, strayed>>
 
 Messages == [id : Ids, dev : Devs \cup {"x"}, req : Reqs \cup {Stray}, q : Qs, age : 0..L]
 
@@ -111,6 +115,7 @@ TypeOK ==
     /\ answers \in [Reqs -> 0..2]
     /\ pending \in [Devs -> [Ids -> Reqs \cup {None}]]
     /\ quar \in [Devs -> [Ids -> 0..Q]]
+    /\ prevQ \in [Devs -> [Ids -> Qs \cup {"none"}]]
     /\ wire \subseteq Messages
     /\ strayed \in BOOLEAN
 
@@ -126,6 +131,7 @@ Init ==
     /\ answers = [r \in Reqs |-> 0]
     /\ pending = [d \in Devs |-> [i \in Ids |-> None]]
     /\ quar = [d \in Devs |-> [i \in Ids |-> 0]]
+    /\ prevQ = [d \in Devs |-> [i \in Ids |-> "none"]]
     /\ wire = {}
     /\ strayed = FALSE
 
@@ -147,7 +153,7 @@ Start(r) ==
     /\ st[r] = "idle"
     /\ st' = [st EXCEPT ![r] = "waiting"]
     /\ left' = [left EXCEPT ![r] = D]
-    /\ UNCHANGED <<id, phase, sent, timer, elapsed, got, answers, pending, quar, wire>>
+    /\ UNCHANGED <<id, phase, sent, timer, elapsed, got, answers, pending, quar, wire, prevQ>>
 
 \* A permit and a rested ID before the deadline: exchangeOnce's acquire takes the ID and registers it,
 \* uninterruptibly. A request without one waits, woken when a release frees an ID or a rest ends.
@@ -162,14 +168,14 @@ Acquire(r) ==
         /\ pending' = [pending EXCEPT ![Dev(r)][i] = r]
         /\ quar' = [quar EXCEPT ![Dev(r)][i] = 0]
         /\ left' = IF Bug = "deadline-at-permit" THEN [left EXCEPT ![r] = D] ELSE left
-    /\ UNCHANGED <<sent, timer, elapsed, got, answers, wire>>
+    /\ UNCHANGED <<sent, timer, elapsed, got, answers, wire, prevQ>>
 
 \* No permit or no ID by the deadline: noFreeInvokeId, a timeout. Nothing was sent.
 GiveUp(r) ==
     /\ st[r] = "waiting"
     /\ left[r] = 0
     /\ st' = [st EXCEPT ![r] = "done"]
-    /\ UNCHANGED <<id, phase, sent, timer, left, elapsed, got, answers, pending, quar, wire>>
+    /\ UNCHANGED <<id, phase, sent, timer, left, elapsed, got, answers, pending, quar, wire, prevQ>>
 
 \* The release of acquireUseRelease: delete the pending entry; the ID rests if it was sent and not answered, or
 \* sent more than once.
@@ -184,6 +190,7 @@ Release(r) ==
     /\ st' = [st EXCEPT ![r] = "done"]
     /\ pending' = IF Bug = "keep-pending" THEN pending ELSE [pending EXCEPT ![d][i] = None]
     /\ quar' = IF Rests(r) THEN [quar EXCEPT ![d][i] = Q] ELSE quar
+    /\ prevQ' = IF sent[r] > 0 THEN [prevQ EXCEPT ![d][i] = Question(r)] ELSE prevQ
 
 \* An attempt: the budget is the request timeout or what is left of the deadline; none starts after it. The device
 \* answers on the wire (Lose drops the answer, or the request, which looks the same from here).
@@ -198,7 +205,7 @@ Send(r) ==
             /\ sent' = [sent EXCEPT ![r] = @ + 1]
             /\ timer' = [timer EXCEPT ![r] = Min(T, left[r])]
             /\ wire' = wire \cup {[id |-> id[r], dev |-> Dev(r), req |-> r, q |-> Question(r), age |-> 0]}
-            /\ UNCHANGED <<st, id, left, elapsed, got, answers, pending, quar>>
+            /\ UNCHANGED <<st, id, left, elapsed, got, answers, pending, quar, prevQ>>
 
 \* The attempt timed out: resend with the same ID (clause 5.4.4.1), or end with a timeout after the last.
 Timeout(r) ==
@@ -213,9 +220,9 @@ Timeout(r) ==
                     /\ id' = [id EXCEPT ![r] = j]
                     /\ pending' = [[pending EXCEPT ![Dev(r)][id[r]] = None] EXCEPT ![Dev(r)][j] = r]
                     /\ quar' = [quar EXCEPT ![Dev(r)][j] = 0]
-                    /\ UNCHANGED <<st, sent, timer, left, elapsed, got, answers, wire>>
+                    /\ UNCHANGED <<st, sent, timer, left, elapsed, got, answers, wire, prevQ>>
             ELSE /\ phase' = [phase EXCEPT ![r] = "send"]
-                 /\ UNCHANGED <<st, id, sent, timer, left, elapsed, got, answers, pending, quar, wire>>
+                 /\ UNCHANGED <<st, id, sent, timer, left, elapsed, got, answers, pending, quar, wire, prevQ>>
        ELSE /\ Release(r)
             /\ UNCHANGED <<id, phase, sent, timer, left, elapsed, got, answers, wire>>
 
@@ -231,40 +238,46 @@ Interrupt(r) ==
     /\ st[r] \in {"waiting", "active"}
     /\ IF st[r] = "waiting"
        THEN /\ st' = [st EXCEPT ![r] = "done"]
-            /\ UNCHANGED <<pending, quar>>
+            /\ UNCHANGED <<pending, quar, prevQ>>
        ELSE Release(r)
     /\ UNCHANGED <<id, phase, sent, timer, left, elapsed, got, answers, wire>>
 
 \* The receive loop: the pending request on the answer's ID among the IDs of the device that answered takes it, if
-\* the answer is about its question (Deferred.succeed, which does nothing the second time). An answer from a host we
-\* asked nothing has no IDs to look in. "id-only" looks among any device's.
+\* the answer is about its question (Deferred.succeed, which does nothing the second time). One about the question
+\* of the request that held the ID before is dropped (a late or repeated answer to it); one about neither fails the
+\* request, without a value. An answer from a host we asked nothing has no IDs to look in. "id-only" looks among any
+\* device's.
 Lookup(m) == IF Bug = "id-only" THEN Devs ELSE IF m.dev \in Devs THEN {m.dev} ELSE {}
 
 Deliver(m) ==
     /\ m \in wire
     /\ \E d \in Lookup(m) :
         LET p == pending[d][m.id] IN
-        IF /\ p # None
-           /\ Bug = "no-check" \/ m.q = Question(p)
-           /\ answers[p] = 0 \/ Bug = "answer-twice"
+        IF p = None \/ (answers[p] > 0 /\ Bug # "answer-twice")
+        THEN UNCHANGED <<answers, got>>
+        ELSE IF Bug = "no-check" \/ m.q = Question(p)
         THEN /\ answers' = [answers EXCEPT ![p] = Min(@ + 1, 2)]
              /\ got' = IF answers[p] = 0 \/ got[p] = p THEN [got EXCEPT ![p] = m.req] ELSE got
-        ELSE UNCHANGED <<answers, got>>
+        ELSE IF m.q = prevQ[d][m.id]
+        THEN UNCHANGED <<answers, got>>
+        \* about neither: the device answers wrongly, and the request fails at once (invalid_response)
+        ELSE /\ answers' = [answers EXCEPT ![p] = Min(@ + 1, 2)]
+             /\ UNCHANGED got
     /\ \/ wire' = wire \ {m}
        \/ Duplicates /\ wire' = wire
-    /\ UNCHANGED <<st, id, phase, sent, timer, left, elapsed, pending, quar>>
+    /\ UNCHANGED <<st, id, phase, sent, timer, left, elapsed, pending, quar, prevQ>>
 
 \* Another host sends an answer with an ID of its choosing (a device that mixes up its peers, or a spoofer).
 StrayAnswer(i) ==
     /\ Strays /\ ~strayed
     /\ strayed' = TRUE
     /\ wire' = wire \cup {[id |-> i, dev |-> "x", req |-> Stray, q |-> "a", age |-> 0]}
-    /\ UNCHANGED <<st, id, phase, sent, timer, left, elapsed, got, answers, pending, quar>>
+    /\ UNCHANGED <<st, id, phase, sent, timer, left, elapsed, got, answers, pending, quar, prevQ>>
 
 Lose(m) ==
     /\ m \in wire
     /\ wire' = wire \ {m}
-    /\ UNCHANGED <<st, id, phase, sent, timer, left, elapsed, got, answers, pending, quar>>
+    /\ UNCHANGED <<st, id, phase, sent, timer, left, elapsed, got, answers, pending, quar, prevQ>>
 
 \* Steps the code takes at once, before time goes on: a write after the ID, the end after an answer or the last
 \* timeout, the give-up at the deadline.
@@ -283,7 +296,7 @@ Tick ==
     /\ elapsed' = [r \in Reqs |-> IF r \in Running THEN elapsed[r] + 1 ELSE elapsed[r]]
     /\ quar' = [d \in Devs |-> [i \in Ids |-> IF quar[d][i] > 0 THEN quar[d][i] - 1 ELSE 0]]
     /\ wire' = {[m EXCEPT !.age = m.age + 1] : m \in {n \in wire : n.age < L}}
-    /\ UNCHANGED <<st, id, phase, sent, got, answers, pending>>
+    /\ UNCHANGED <<st, id, phase, sent, got, answers, pending, prevQ>>
 
 \* Every request has ended and nothing is left on the wire or in quarantine: the model stops here on purpose.
 Finished ==
