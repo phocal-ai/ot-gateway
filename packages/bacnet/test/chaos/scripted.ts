@@ -221,17 +221,18 @@ export const settle = TestClock.adjust("1 millis")
 /** Every log line written while `effect` runs, by level and message. */
 export const captureLogs = () => {
   const lines: Array<{ readonly level: string; readonly message: string }> = []
-  const layer = Logger.layer([
+  const loggers = [
     Logger.make((options) => {
       lines.push({ level: options.logLevel, message: String(options.message) })
     })
-  ])
+  ]
+  const layer = Logger.layer(loggers)
   const count = (from = 0) => {
     const byMessage: Record<string, number> = {}
     for (const line of lines.slice(from)) byMessage[line.message] = (byMessage[line.message] ?? 0) + 1
     return byMessage
   }
-  return { lines, layer, count }
+  return { lines, layer, loggers, count }
 }
 
 /**

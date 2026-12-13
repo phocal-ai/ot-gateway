@@ -5,20 +5,23 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { BacnetDevice, BacnetPoint, Reading } from "@ot-gateway/core"
 import { makeMemoryPublisher, runDevice } from "@ot-gateway/core"
-import { Clock, Effect, Fiber, Result, Stream } from "effect"
+import { Clock, Effect, Fiber, Logger, References, Result, Stream } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { TestClock } from "effect/testing"
 import {
   type BacnetClient,
+  BacnetDeviceError,
   BacnetTimeout,
   covTimingFor,
   type DeviceAddress,
+  describeObjects,
   ErrorClass,
   ErrorCode,
   makeBacnetDriverFromClient,
   ObjectType,
   parseDeviceAddress,
-  PropertyId
+  PropertyId,
+  RejectReason
 } from "../src/index.ts"
 import { captureLogs } from "./chaos/scripted.ts"
 
@@ -62,12 +65,19 @@ const scriptedClient = () => {
     reads: 0,
     /** Subscriptions time out although reads are answered. */
     subscriptionsTimeOut: false,
+    /** Subscriptions are rejected, as by a device without SubscribeCOV. */
+    subscriptionsRejected: false,
     subscribes: [] as Array<{ readonly at: string; readonly instance: number; readonly cancel: boolean }>,
     listener: undefined as
       | ((notification: Parameters<NotificationListener>[0], from: DeviceAddress) => void)
       | undefined
   }
   const timeout = new BacnetTimeout({ message: "no answer" })
+  const unrecognized = new BacnetDeviceError({
+    kind: "reject",
+    code: RejectReason.UnrecognizedService,
+    message: "rejected: UnrecognizedService"
+  })
   const client: BacnetClient = {
     confirmed: () => Effect.die("not scripted"),
     writeProperty: () => Effect.die("not scripted"),
@@ -109,13 +119,14 @@ const scriptedClient = () => {
           : Effect.succeed({ instance, address: state.at, maxApdu: 1476, segmentation: 3, vendorId: 1 })
       ),
     subscribeCov: (target, request) =>
-      Effect.suspend(() => {
+      Effect.suspend((): Effect.Effect<void, BacnetTimeout | BacnetDeviceError> => {
         state.subscribes.push({
           at: NetAddress.formatInet(target.address),
           instance: request.object.instance,
           cancel: request.lifetime === undefined
         })
-        return state.offline || state.subscriptionsTimeOut ? Effect.fail(timeout) : Effect.void
+        if (state.offline || state.subscriptionsTimeOut) return Effect.fail(timeout)
+        return state.subscriptionsRejected && request.lifetime !== undefined ? Effect.fail(unrecognized) : Effect.void
       }),
     newProcessId: Effect.succeed(1),
     onCovNotification: (_processId, listener) =>
@@ -175,6 +186,27 @@ const start = Effect.fnUntraced(function* (
   return { ...scripted, driver, pushed, received, poll, firstPoll }
 })
 
+const analog = (instance: number) => ({ objectType: ObjectType["analog-input"], instance })
+
+describe("describeObjects", () => {
+  it("names few objects by type and instance, whatever order they came in", () => {
+    expect(describeObjects([analog(3), { objectType: ObjectType["binary-input"], instance: 1 }, analog(1)])).toEqual({
+      objects: "analog-input:1, analog-input:3, binary-input:1"
+    })
+  })
+
+  it("names the first ten of many and counts them all", () => {
+    const many = Array.from({ length: 12 }, (_, index) => analog(12 - index))
+    expect(describeObjects(many.slice(2))).toEqual({
+      objects: Array.from({ length: 10 }, (_, index) => `analog-input:${index + 1}`).join(", ")
+    })
+    expect(describeObjects(many)).toEqual({
+      objects: `${Array.from({ length: 10 }, (_, index) => `analog-input:${index + 1}`).join(", ")}, …`,
+      count: 12
+    })
+  })
+})
+
 describe("change of value, over time", () => {
   it.effect("renews a subscription, and polls the object again once it goes quiet", () =>
     Effect.gen(function* () {
@@ -191,6 +223,53 @@ describe("change of value, over time", () => {
       // The device acknowledged the renewal but sent nothing since: after a lifetime it is polled again.
       yield* TestClock.adjust("150 seconds")
       expect(yield* poll).toEqual(["supply-temp", "ai-type"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("logs one line for a device that refuses every subscription, not one per object, and polls them", () =>
+    Effect.gen(function* () {
+      const logs = captureLogs()
+      const annotations = new Map<string, Record<string, unknown>>()
+      yield* Effect.gen(function* () {
+        const points = [supplyTemp, point("return-temp", 2), point("outside-temp", 3)]
+        const scripted = scriptedClient()
+        scripted.state.subscriptionsRejected = true
+        const driver = yield* makeBacnetDriverFromClient(deviceConfig(points, "10.0.0.5"), scripted.client, {
+          cov: { ...timing, refusedRetryMs: 3_600_000 }
+        })
+        const poll = Effect.map(driver.readAll, ids)
+        yield* poll
+        if (driver.changes !== undefined) yield* Stream.runDrain(driver.changes).pipe(Effect.forkScoped)
+        yield* settle
+        expect(scripted.subscribed()).toHaveLength(3)
+        expect(yield* poll).toEqual(["supply-temp", "return-temp", "outside-temp"])
+        const refused = "device refused COV subscriptions, polling those objects instead"
+        expect(logs.count()[refused]).toBe(1)
+        expect(annotations.get(refused)).toEqual({
+          objects: "analog-input:1, analog-input:2, analog-input:3",
+          reason: "rejected: UnrecognizedService"
+        })
+        // Asked again an hour later and refused for the same reason: nothing new to say.
+        yield* TestClock.adjust("1 hour")
+        expect(scripted.subscribed()).toHaveLength(6)
+        expect(logs.count()[refused]).toBe(1)
+        // Once it accepts them, one line says so.
+        scripted.state.subscriptionsRejected = false
+        yield* TestClock.adjust("1 hour")
+        expect(logs.count()["COV subscriptions accepted again"]).toBe(1)
+        expect(annotations.get("COV subscriptions accepted again")).toEqual({
+          objects: "analog-input:1, analog-input:2, analog-input:3"
+        })
+      }).pipe(
+        Effect.provide(
+          Logger.layer([
+            ...logs.loggers,
+            Logger.make((options) => {
+              annotations.set(String(options.message), { ...options.fiber.getRef(References.CurrentLogAnnotations) })
+            })
+          ])
+        )
+      )
     }).pipe(Effect.scoped)
   )
 

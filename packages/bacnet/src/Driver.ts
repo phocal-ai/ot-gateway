@@ -366,6 +366,22 @@ const describeObject = (object: ObjectId) => `${nameOf(ObjectType, object.object
 
 const OTHER_DEVICE = "for another device"
 
+/** Objects named in one log line at most; the rest are counted. */
+const LOGGED_OBJECTS = 10
+
+/**
+ * A log field for some objects, by type and instance (attempts finish in any order): every one when few, else the
+ * first `LOGGED_OBJECTS` and how many in all.
+ */
+export const describeObjects = (objects: ReadonlyArray<ObjectId>) => {
+  const names = objects
+    .toSorted((left, right) => left.objectType - right.objectType || left.instance - right.instance)
+    .map(describeObject)
+  return names.length <= LOGGED_OBJECTS
+    ? { objects: names.join(", ") }
+    : { objects: `${names.slice(0, LOGGED_OBJECTS).join(", ")}, …`, count: names.length }
+}
+
 // tla:cov begin (the gateway's state per object, live, AttemptSend and AttemptAnswer, Deliver, Stop, resync)
 /** One subscribed object and the present-value points it feeds. */
 interface CovObject {
@@ -381,6 +397,15 @@ interface CovObject {
   refused: string | undefined
   /** Attempts in a row that got no answer (or a busy abort); each one waits twice as long as the last. */
   silent: number
+}
+
+/** One round of subscribing: answers in a row that did not come, and what changed, logged once at its end. */
+interface CovRound {
+  silentInARow: number
+  /** Objects the device started refusing this round, by reason. */
+  readonly refused: Map<string, Array<ObjectId>>
+  /** Objects it accepted this round after refusing them. */
+  readonly accepted: Array<ObjectId>
 }
 
 /**
@@ -443,7 +468,7 @@ const makeCovSubscriptions = (deps: {
     entry: CovObject,
     location: DeviceAddress,
     processId: number,
-    round: { silentInARow: number }
+    round: CovRound
   ) {
     const moved = entry.subscribedAt !== undefined && !sameAddress(entry.subscribedAt, location)
     const outcome = yield* client
@@ -473,9 +498,8 @@ const makeCovSubscriptions = (deps: {
         entry.nextAttemptAt = now + timing.renewMs
         if (entry.refused === undefined) return
         entry.refused = undefined
-        return yield* Effect.log("COV subscription accepted").pipe(
-          Effect.annotateLogs({ object: describeObject(entry.object) })
-        )
+        round.accepted.push(entry.object)
+        return
       }
       case "Refused": {
         round.silentInARow = 0
@@ -484,9 +508,8 @@ const makeCovSubscriptions = (deps: {
         entry.nextAttemptAt = now + timing.refusedRetryMs
         if (entry.refused === outcome.reason) return
         entry.refused = outcome.reason
-        return yield* Effect.logWarning("device refused a COV subscription, polling the object instead").pipe(
-          Effect.annotateLogs({ object: describeObject(entry.object), reason: outcome.reason })
-        )
+        round.refused.set(outcome.reason, [...(round.refused.get(outcome.reason) ?? []), entry.object])
+        return
       }
       case "Silent":
         // No answer: the subscription may still be live; it lapses on its own if the device stays silent.
@@ -520,7 +543,7 @@ const makeCovSubscriptions = (deps: {
           (left, right) =>
             Number(left.silent > 0) - Number(right.silent > 0) || left.nextAttemptAt - right.nextAttemptAt
         )
-      const round = { silentInARow: 0 }
+      const round: CovRound = { silentInARow: 0, refused: new Map(), accepted: [] }
       yield* Effect.forEach(
         due,
         (entry) =>
@@ -528,8 +551,23 @@ const makeCovSubscriptions = (deps: {
             round.silentInARow >= COV_SILENT_IN_A_ROW ? Effect.void : attempt(entry, location, processId, round)
           ),
         { concurrency: COV_CONCURRENCY, discard: true }
+      ).pipe(
+        // Logged however the round ends: each object's change is recorded once, so a line skipped here never comes.
+        Effect.ensuring(Effect.suspend(() => logRound(round)))
       )
     })
+
+  /** One line per device and round, not per object: a device without COV refuses every object at once. */
+  const logRound = Effect.fnUntraced(function* (round: CovRound) {
+    for (const [reason, refused] of round.refused) {
+      yield* Effect.logWarning("device refused COV subscriptions, polling those objects instead").pipe(
+        Effect.annotateLogs({ ...describeObjects(refused), reason })
+      )
+    }
+    if (round.accepted.length > 0) {
+      yield* Effect.log("COV subscriptions accepted again").pipe(Effect.annotateLogs(describeObjects(round.accepted)))
+    }
+  })
 
   /** The readings a notification carries, or why it does not count. */
   /** `now` is monotonic, for the subscription's bookkeeping; `timestamp` is wall time, for the readings. */
