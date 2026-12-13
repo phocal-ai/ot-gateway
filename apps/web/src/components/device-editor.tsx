@@ -884,6 +884,8 @@ export const DeviceEditor = ({
   const pending = candidate !== undefined && checked?.candidate !== candidate
   const issues = checked !== undefined && checked.candidate === candidate ? checked.issues : []
   const byField = visibleIssues(deviceIssues(issues, form.index, draft), draft, touched, false)
+  // Behind a BACnet router: the address is then the router's.
+  const routed = draft.network.trim() !== "" || draft.mac.trim() !== ""
   const changed = isDeviceChanged(draft)
   const busy = saving._tag === "saving"
   const testing = deviceTest?._tag === "running" || Object.values(pointTests).some((test) => test._tag === "running")
@@ -1080,9 +1082,38 @@ export const DeviceEditor = ({
                 value={draft.address}
                 optional
                 placeholder="192.168.1.40"
-                hint="Left empty, the gateway finds it by broadcast in its own subnet."
+                hint={
+                  routed
+                    ? "The BACnet router's IP address: the device is on the network behind it."
+                    : "Left empty, the gateway finds it by broadcast in its own subnet."
+                }
                 issues={byField.device["address"]}
                 onChange={set("address")}
+                disabled={busy}
+              />
+              <TextField
+                id={deviceField("network")}
+                column="network"
+                label="Network behind a router"
+                value={draft.network}
+                optional
+                numeric
+                placeholder="2001"
+                hint="Only for a device behind a BACnet router (an MS/TP controller): the number of its network, 1 to 65534, from the router's settings."
+                issues={byField.device["network"]}
+                onChange={set("network")}
+                disabled={busy}
+              />
+              <TextField
+                id={deviceField("mac")}
+                column="mac"
+                label="MAC address on that network"
+                value={draft.mac}
+                optional
+                placeholder="12"
+                hint="With a network: the MS/TP station address (12), hex bytes with colons, or ip:port on another BACnet/IP network."
+                issues={byField.device["mac"]}
+                onChange={set("mac")}
                 disabled={busy}
               />
             </>

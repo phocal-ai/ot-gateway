@@ -33,6 +33,7 @@ import {
   passwordTravelsInClear,
   savedMessage,
   splitPasswordIssues,
+  SWITCH_ON,
   turnOffQuestion,
   valuesFrom,
   withoutBlock,
@@ -285,6 +286,36 @@ const EditForm = ({
     const id = `edit-${card}-${field.key}`
     const fieldIssues = byField[field.key] ?? []
     const value = form.values[field.key] ?? ""
+    if (field.kind === "switch") {
+      return (
+        <div className="grid gap-1.5" key={field.key}>
+          <div className="flex items-start gap-2">
+            <input
+              id={id}
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0"
+              checked={value === SWITCH_ON}
+              onChange={(event) => setValue(field.key, event.target.checked ? SWITCH_ON : "")}
+              disabled={busy}
+              aria-describedby={field.hint === undefined ? undefined : `${id}-hint`}
+            />
+            <label className="text-sm font-medium" htmlFor={id}>
+              {field.label}
+            </label>
+          </div>
+          {field.hint === undefined ? null : (
+            <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+              {field.hint}
+            </p>
+          )}
+          {fieldIssues.map((issue) => (
+            <p key={issue} className="text-xs text-destructive" role="alert">
+              {issue}
+            </p>
+          ))}
+        </div>
+      )
+    }
     return (
       <div className="grid gap-1.5" key={field.key}>
         <label className="text-sm font-medium" htmlFor={id}>

@@ -95,6 +95,8 @@ const bacnet = (values: Record<string, string>) => ({
   port: "",
   broadcastAddress: "",
   bbmdAddress: "",
+  foreignDevice: "",
+  foreignDeviceTtlSeconds: "",
   bindAddress: "",
   requestTimeoutMs: "",
   retries: "",
@@ -115,6 +117,21 @@ describe("the BACnet/IP card", () => {
     expect(valuesFrom(withBlock, "bacnet")).toEqual(bacnet({ retries: "3" }))
     expect(JSON.parse(withValues(withBlock, "bacnet", bacnet({})) ?? "")).not.toHaveProperty("bacnet")
     expect(isChanged(withBlock, "bacnet", bacnet({ retries: "3" }))).toBe(false)
+  })
+
+  it("turns the foreign device registration on as true, and off by taking the key out", () => {
+    const on = withValues(file, "bacnet", bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" })) ?? ""
+    expect(JSON.parse(on).bacnet).toEqual({ bbmdAddress: "10.20.0.5", foreignDevice: true })
+    expect(valuesFrom(on, "bacnet")).toEqual(bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" }))
+    expect(isChanged(on, "bacnet", bacnet({ bbmdAddress: "10.20.0.5", foreignDevice: "true" }))).toBe(false)
+    const off = withValues(on, "bacnet", bacnet({ bbmdAddress: "10.20.0.5" })) ?? ""
+    expect(JSON.parse(off).bacnet).toEqual({ bbmdAddress: "10.20.0.5" })
+    // Written as false in the file by hand: off in the form.
+    const byHand = withValues(file, "bacnet", bacnet({ retries: "3" }))?.replace(
+      '"retries": 3',
+      '"foreignDevice": false'
+    )
+    expect(valuesFrom(byHand ?? "", "bacnet")?.["foreignDevice"]).toBe("")
   })
 
   it("puts the check's issues under the BACnet field", () => {
