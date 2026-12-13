@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// The status page, driven with Playwright the way a person uses it, with a screenshot and an ARIA snapshot of
+// each step:
+//
+//   node page.mjs <url> <evidence-prefix> [--expect ok|broker-down]
+//
+// 1. Status: the header names the gateway, the Broker card says connected (or, with --expect broker-down, not
+//    connected and values waiting in the Buffer card), the Devices card 3/3 answering, one card per device.
+// 2. A device: opening heat-pump shows its dialog, Answering, with its three points; Esc closes it.
+// 3. Points: the nav link opens the points table with a row per point of the config.
+// 4. Messages: the nav link opens the topics table with the retained health topic and every $meta.
+//
+// Playwright is not a dependency of this repository: a cloud session has it installed globally (NODE_PATH); on a
+// laptop install it once with `pnpm add -g playwright && pnpm dlx playwright install chromium`. Exit 1 when a step fails.
+import { createRequire } from "node:module"
+import { execFileSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+const [url, prefix, ...rest] = process.argv.slice(2)
+if (url === undefined || prefix === undefined) {
+  process.stderr.write("usage: node page.mjs <url> <evidence-prefix> [--expect ok|broker-down]\n")
+  process.exit(2)
+}
+const expect = rest[rest.indexOf("--expect") + 1] ?? "ok"
+/** Playwright from NODE_PATH (a cloud session) or from pnpm's global packages (`pnpm add -g playwright`). */
+const loadPlaywright = () => {
+  try {
+    return createRequire(import.meta.url)("playwright")
+  } catch {
+    try {
+      const root = execFileSync("pnpm", ["root", "-g"], { encoding: "utf8" }).trim()
+      return createRequire(join(root, "noop.js"))("playwright")
+    } catch {
+      process.stderr.write(
+        "Playwright is not installed: pnpm add -g playwright && pnpm dlx playwright install chromium\n"
+      )
+      process.exit(1)
+    }
+  }
+}
+const playwright = loadPlaywright()
+
+const results = []
+const step = (name, ok, detail) => {
+  results.push({ step: name, ok, detail })
+  process.stdout.write(`${ok ? "ok  " : "FAIL"}  page ${name}: ${detail}\n`)
+}
+const browser = await playwright.chromium.launch(
+  process.env.PLAYWRIGHT_CHROMIUM === undefined ? {} : { executablePath: process.env.PLAYWRIGHT_CHROMIUM }
+)
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+const errors = []
+page.on("pageerror", (error) => errors.push(String(error)))
+const capture = async (name, scope = page.locator("body")) => {
+  await page.screenshot({ path: `${prefix}-${name}.png`, fullPage: true })
+  writeFileSync(`${prefix}-${name}.aria.yml`, (await scope.ariaSnapshot()) + "\n")
+}
+const visible = (locator) =>
+  locator
+    .first()
+    .waitFor({ timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false)
+
+try {
+  // 1. Status
+  await page.goto(url)
+  await page.getByRole("heading", { name: "OT Gateway", level: 1 }).waitFor({ timeout: 15_000 })
+  const brokerName = expect === "broker-down" ? /^Broker: (?!connected)/ : /^Broker: connected/
+  const broker = await visible(page.getByRole("button", { name: brokerName }))
+  step(
+    "status broker card",
+    broker,
+    broker
+      ? `${expect === "broker-down" ? "not connected" : "connected"}, as expected`
+      : `no Broker card matching ${brokerName}`
+  )
+  if (expect === "broker-down") {
+    const waiting = await visible(page.getByRole("button", { name: /^Buffer: (?!Nothing waiting)/ }))
+    step(
+      "status buffer card",
+      waiting,
+      waiting ? "values waiting for the broker" : "the Buffer card says nothing waits"
+    )
+  }
+  const devices = await visible(page.getByRole("button", { name: /^Devices: 3\/3/ }))
+  step("status devices card", devices, devices ? "3/3 devices answering" : "the Devices card does not say 3/3")
+  const deviceIds = ["pv-inverter", "energy-meter", "heat-pump"]
+  const shown = await Promise.all(
+    deviceIds.map((id) => visible(page.getByRole("button", { name: new RegExp(`^${id} .* ok\\b`) })))
+  )
+  const cards = deviceIds.filter((_, index) => shown[index])
+  step("status device cards", cards.length === 3, `ok: ${cards.join(", ") || "none"}`)
+  await capture("1-status")
+
+  // 2. A device's dialog
+  await page.getByRole("button", { name: /^heat-pump / }).click()
+  const dialog = page.getByRole("dialog", { name: "heat-pump" })
+  const opened = await visible(dialog)
+  const answering = opened && (await visible(dialog.getByText("Answering")))
+  const pointLinks = opened ? await dialog.getByRole("listitem").count() : 0
+  step(
+    "device dialog",
+    answering && pointLinks === 3,
+    `heat-pump dialog ${opened ? "opened" : "did not open"}, ${answering ? "Answering" : "not Answering"}, ${pointLinks} point(s)`
+  )
+  if (opened) await capture("2-device-heat-pump", dialog)
+  await page.keyboard.press("Escape")
+  step(
+    "device dialog closes",
+    await dialog.waitFor({ state: "hidden", timeout: 5000 }).then(
+      () => true,
+      () => false
+    ),
+    "Esc"
+  )
+
+  // 3. Points
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Points" }).click()
+  await page.getByRole("searchbox", { name: "Search points" }).waitFor({ timeout: 10_000 })
+  const pointIds = [
+    "ac-power",
+    "energy-today",
+    "active-power",
+    "energy",
+    "breaker-tripped",
+    "flow-temp",
+    "return-temp",
+    "compressor-running"
+  ]
+  const rows = await Promise.all(
+    pointIds.map((id) => visible(page.getByRole("row").filter({ hasText: new RegExp(`\\b${id} ·`) })))
+  )
+  const missingPoints = pointIds.filter((_, index) => !rows[index])
+  step(
+    "points table",
+    missingPoints.length === 0,
+    missingPoints.length === 0 ? `${pointIds.length} rows` : `missing: ${missingPoints.join(", ")}`
+  )
+  await capture("3-points")
+
+  // 4. Messages
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Messages" }).click()
+  await page.getByRole("searchbox", { name: "Search messages" }).waitFor({ timeout: 10_000 })
+  const health = await visible(
+    page.getByRole("button", { name: "Earlier messages on demo-site/building-a/$gateway/main/health" })
+  )
+  const metas = await page.getByRole("button", { name: /^Earlier messages on .*\/\$meta$/ }).count()
+  step(
+    "messages table",
+    health && metas === pointIds.length,
+    `health topic ${health ? "listed" : "missing"}, ${metas} $meta topic(s)`
+  )
+  await capture("4-messages")
+} catch (error) {
+  step("drive", false, String(error))
+  await page.screenshot({ path: `${prefix}-failed.png`, fullPage: true }).catch(() => undefined)
+} finally {
+  step("no page errors", errors.length === 0, errors.length === 0 ? "none" : errors.join("; "))
+  writeFileSync(`${prefix}-page.json`, JSON.stringify({ url, expect, results }, null, 2) + "\n")
+  await browser.close()
+}
+process.exit(results.every((result) => result.ok) ? 0 : 1)

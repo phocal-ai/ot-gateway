@@ -8,7 +8,8 @@ import {
   benchEnergyOf,
   benchEnergyTotal,
   benchSpread,
-  benchValue
+  benchValue,
+  covSubscriptionsLine
 } from "../src/TestBench.ts"
 
 const sweep = (unit: string | undefined) => Array.from({ length: 240 }, (_, second) => benchValue(unit, second, 0))
@@ -117,5 +118,14 @@ describe("benchEnergyOf", () => {
     expect(benchEnergyTotal(energy, BENCH_ENERGY_EPOCH_MS / 1000 - 3600, 1)).toBe(BENCH_ENERGY_START)
     // At a faster pace a simulated second is the clock's seconds times the speed, counted from the same moment.
     expect(benchEnergyTotal(energy, nowSeconds * 60, 60)).toBeGreaterThan(beforeRestart)
+  })
+})
+
+describe("covSubscriptionsLine", () => {
+  it("says how many COV subscriptions a simulated device holds when the number changes, and nothing otherwise", () => {
+    expect(covSubscriptionsLine("heat-pump", 0, 3)).toBe(
+      "BACnet simulator for heat-pump: 3 COV subscription(s) held (was 0)"
+    )
+    expect(covSubscriptionsLine("heat-pump", 3, 3)).toBeUndefined()
   })
 })

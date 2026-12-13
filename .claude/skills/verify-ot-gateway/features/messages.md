@@ -1,0 +1,31 @@
+# Messages
+
+A person checks what the gateway sent: `ot-gateway messages` lists every topic since the gateway started, how many messages were sent on it and how many reached the broker, which are retained, and the latest payload. In the baseline every point has its value topic and its retained `$meta`, the gateway its retained `$gateway/main/health`, and every message sent reached the broker.
+
+**TLA+ rules:** `Outbox.tla` `DeliveredNotResent` (no topic counts more reached than sent; see the [map](./README.md#invariants)).
+
+## Sub-features
+
+- `messages-values`: one topic per point, `site/building/device/point`.
+- `messages-meta`: one retained `…/$meta` per point.
+- `messages-health`: the retained `$gateway/main/health`.
+- `messages-delivered`: "reached the broker" equal to "sent" on every topic, 0 lost.
+
+## How to get to it (user POV)
+
+- `pnpm ot-gateway messages` (`--json`, `--since 10m`).
+- The status page's Messages tab (see [Status page](./status-page.md)).
+- At the broker itself: `ot-gateway watch <config>`, or in a run `logs/broker.log`, every message the test broker received.
+
+## Driving it with control.sh
+
+Preconditions: the baseline, at least a minute after launch.
+
+- **Every topic:** `$S check` → `ok every point's value topic: 8 topics`, `ok every point's retained $meta: 8 topics`, `ok retained health`.
+- **Delivered:** the same run → `ok "reached the broker" equals "sent": N sent, N reached the broker, 0 lost`. Transcripts: `evidence/check-messages.txt` and `.json`.
+- **At the broker:** `grep -c "^demo-site/building-a/" .verify/<run-id>/logs/broker.log` grows with the totals.
+
+## Gotchas
+
+- Aggregated points publish once a minute: in the first minute their value topics are missing. That is the clock.
+- After a broker outage, health messages published while it was down count as not sent (health is not buffered); `check --caused broker` allows that for health only.
