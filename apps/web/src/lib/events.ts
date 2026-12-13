@@ -101,6 +101,18 @@ export const counterChange = (event: ValueEvent) => {
 export const counterNote = (event: ValueEvent, now: number) =>
   `At ${clockTime(event.at, now)} the counter ${counterChange(event)}`
 
+/** What started this release, after "Gateway started": an upgrade, a rollback or a recovery. */
+const deployText = (deploy: NonNullable<Extract<GatewayEvent, { type: "gateway-started" }>["deploy"]>, now: number) => {
+  switch (deploy.by) {
+    case "upgrade":
+      return `; upgraded from ${deploy.from} at ${clockTime(deploy.at, now)}`
+    case "rollback":
+      return `; back on ${deploy.to} at ${clockTime(deploy.at, now)} after ${deploy.from} failed${deploy.reason === undefined ? "" : `: ${deploy.reason}`}`
+    case "recovery":
+      return `; back on ${deploy.to} at ${clockTime(deploy.at, now)}: an upgrade to ${deploy.from} was stopped halfway`
+  }
+}
+
 /**
  * What happened, in words, without the event's time: "energy-meter answering again: no data 18:33:03–18:35:23
  * (2 min 20 s)". `names` names the point of an alarm or counter event; `now` (the gateway's time) decides whether a
@@ -118,7 +130,7 @@ export const eventSentence = (event: PageEvent, names?: PointNames, now: number 
           : event.previousRun.stopped === undefined
             ? `; the run before (started ${clockTime(event.previousRun.started, now)}) did not stop cleanly: a crash, a power cut or the OOM killer`
             : `; the run before stopped cleanly at ${clockTime(event.previousRun.stopped, now)}`
-      }`
+      }${event.deploy === undefined ? "" : deployText(event.deploy, now)}`
     case "device-failing":
       return `${event.device} stopped answering: ${event.error === "" ? event.reason : plainError(event.error)}${
         event.lastReadAt === undefined ? "" : `, last read ${clockTime(event.lastReadAt, now)}`

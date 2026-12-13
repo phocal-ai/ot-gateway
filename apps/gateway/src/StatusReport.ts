@@ -853,6 +853,27 @@ const subjectOf = (event: AnyEvent) => {
 /** A point's value in an alarm line: `true`, `0`, `1.5`. */
 const valueText = (value: number | boolean) => String(value)
 
+/** What started this release, after the started event: an upgrade, a rollback or a recovery. */
+export const deployText = (
+  deploy: {
+    readonly by: "upgrade" | "rollback" | "recovery"
+    readonly from: string
+    readonly to: string
+    readonly at: number
+    readonly reason?: string
+  },
+  time: (at: number) => string
+) => {
+  switch (deploy.by) {
+    case "upgrade":
+      return `; upgraded from ${deploy.from} at ${time(deploy.at)}`
+    case "rollback":
+      return `; back on ${deploy.to} at ${time(deploy.at)} after ${deploy.from} failed${deploy.reason === undefined ? "" : `: ${withoutControls(deploy.reason)}`}`
+    case "recovery":
+      return `; back on ${deploy.to} at ${time(deploy.at)}: an upgrade to ${deploy.from} was stopped halfway`
+  }
+}
+
 /**
  * What happened, after the subject: `failing: could not connect: …`, `answering again: no data 18:33:03–18:35:23
  * (2 min 20 s), detected 18:33:11`.
@@ -869,7 +890,7 @@ const describeEvent = (event: AnyEvent, now: number) => {
           : event.previousRun.stopped === undefined
             ? `; the run before (started ${localTime(event.previousRun.started, now)}) did not stop cleanly: a crash, a power cut or the OOM killer`
             : `; the run before stopped cleanly at ${localTime(event.previousRun.stopped, now)}`
-      }`
+      }${event.deploy === undefined ? "" : deployText(event.deploy, (at) => localTime(at, now))}`
     case "device-failing":
       return `failing: ${withoutControls(event.error === "" ? event.reason : event.error)}${event.lastReadAt === undefined ? "" : ` (last read ${localTime(event.lastReadAt, now)})`}`
     case "device-recovered":
