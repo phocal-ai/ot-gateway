@@ -79,6 +79,7 @@ const scriptedClient = () => {
     message: "rejected: UnrecognizedService"
   })
   const client: BacnetClient = {
+    foreignDevice: Effect.succeed({ _tag: "Off" }),
     confirmed: () => Effect.die("not scripted"),
     writeProperty: () => Effect.die("not scripted"),
     // Only the driver's question at a fixed address: which device is this?

@@ -73,6 +73,7 @@ describe("secret names", () => {
       const withLogin = yield* parseConfig(JSON.stringify(config()))
       expect(secretVariable("broker-password", withLogin)).toBe("MQTT_PASSWORD")
       expect(secretVariable("edit-token", withLogin)).toBe("OT_GATEWAY_EDIT_TOKEN")
+      expect(secretVariable("page-password", withLogin)).toBe("OT_GATEWAY_PAGE_PASSWORD")
       expect(secretVariable("OTEL_EXPORTER_OTLP_HEADERS", withLogin)).toBe("OTEL_EXPORTER_OTLP_HEADERS")
       expect(secretVariable("not a name", withLogin)).toMatchObject({ code: "usage" })
       // A name the config takes and no env file can hold is said, not written or made a pattern of.
@@ -101,11 +102,13 @@ describe("secret names", () => {
           needed: true,
           set: false
         },
+        expect.objectContaining({ secret: "page-password", needed: false, set: false }),
         expect.objectContaining({ secret: "edit-token", needed: false, set: false })
       ])
       // The time zone init writes is a setting, not a secret; any other variable of the file is listed by name.
       expect(secretStatuses(local, "TZ=UTC\nAPI_KEY=x\n", {}).map((each) => each.secret)).toEqual([
         "broker-password",
+        "page-password",
         "edit-token",
         "API_KEY"
       ])
@@ -113,7 +116,15 @@ describe("secret names", () => {
       const statuses = secretStatuses(lan, "", { MQTT_PASSWORD: "from the shell" })
       expect(statuses.map((each) => [each.secret, each.needed, each.set])).toEqual([
         ["broker-password", true, true],
+        ["page-password", true, false],
         ["edit-token", true, false]
+      ])
+      // The edit token signs in too, so a page with one opens without a password of its own.
+      const withToken = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=t\n", {})
+      expect(withToken.map((each) => [each.secret, each.needed, each.set])).toEqual([
+        ["broker-password", true, false],
+        ["page-password", false, false],
+        ["edit-token", true, true]
       ])
     })
   )
@@ -160,6 +171,27 @@ describe("secret set", () => {
         expect(token).toMatch(/^[0-9a-f]{64}$/)
         expect(JSON.stringify(report)).not.toContain(token)
         expect(statSync(envFile).mode & 0o777).toBe(0o600)
+      })
+    )
+  )
+
+  it.effect("takes a page password of eight characters or more, and writes no shorter one", () =>
+    run(
+      Effect.gen(function* () {
+        const { fs, path, envFile } = yield* folder()
+        expect(yield* Effect.flip(setSecret(path, "page-password", { value: "1234567" }))).toMatchObject({
+          _tag: "SecretFailed",
+          code: "page-password-too-short"
+        })
+        // A script sends it in an HTTP header, which holds printable ASCII only.
+        expect(yield* Effect.flip(setSecret(path, "page-password", { value: "Heizungskeller-Tür" }))).toMatchObject({
+          _tag: "SecretFailed",
+          code: "secret-not-writable"
+        })
+        expect(yield* fs.exists(envFile)).toBe(false)
+        const report = yield* setSecret(path, "page-password", { value: "plant room 4" })
+        expect(report).toMatchObject({ variable: "OT_GATEWAY_PAGE_PASSWORD", replaced: false })
+        expect(parseEnv(yield* fs.readFileString(envFile))).toEqual({ OT_GATEWAY_PAGE_PASSWORD: "plant room 4" })
       })
     )
   )

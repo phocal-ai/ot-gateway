@@ -13,6 +13,7 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { randomBytes } from "node:crypto"
 import { parseEnv } from "node:util"
 import { EDIT_TOKEN_VARIABLE, isLoopbackAddress } from "./EditGuard.ts"
+import { MIN_PAGE_PASSWORD_LENGTH, PAGE_PASSWORD_VARIABLE } from "./PageLogin.ts"
 import { envFileName } from "./EnvFile.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
@@ -29,7 +30,7 @@ const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
  * The variable a secret's name stands for: `broker-password` is the one the config's `mqtt.passwordEnv` names,
- * `edit-token` the status page's, and a variable's own name is itself.
+ * `page-password` and `edit-token` the status page's, and a variable's own name is itself.
  */
 export const secretVariable = (name: string, config: GatewayConfig, cli = "ot-gateway"): string | SecretFailed => {
   if (name === "broker-password") {
@@ -51,11 +52,12 @@ export const secretVariable = (name: string, config: GatewayConfig, cli = "ot-ga
           hint: `${cli} config set mqtt.passwordEnv MQTT_PASSWORD, then this again`
         })
   }
+  if (name === "page-password") return PAGE_PASSWORD_VARIABLE
   if (name === "edit-token") return EDIT_TOKEN_VARIABLE
   return VARIABLE.test(name)
     ? name
     : new SecretFailed({
-        message: `${name} is not broker-password, edit-token or a variable's name (letters, digits and _)`,
+        message: `${name} is not broker-password, page-password, edit-token or a variable's name (letters, digits and _)`,
         code: "usage",
         hint: `${cli} secret set broker-password`
       })
@@ -110,9 +112,89 @@ export const envFileOf = Effect.fn("envFileOf")(function* (configPath: string) {
   return paths.join(paths.dirname(configPath), envFileName)
 })
 
+/**
+ * The value of `name` in an env file's text, when its line is in a form `envValue` writes: plain, or in single
+ * quotes. Docker Compose, systemd and Node read exactly those the same way; a line written by hand with a `#`, a
+ * `$` or double quotes in it may mean one thing to Compose and another to Node, so it has no value here.
+ */
+export const envFileValue = (text: string, name: string): string | undefined => {
+  const own = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`)
+  const raw = text
+    .split("\n")
+    .map((line) => own.exec(line.replace(/\r$/, ""))?.[1])
+    .findLast((value) => value !== undefined)
+  if (raw === undefined) return undefined
+  if (PLAIN.test(raw)) return raw
+  return /^'[^']*'$/.test(raw) ? raw.slice(1, -1) : undefined
+}
+
+/** The variable's name as an env file takes it: letters, digits and _. */
+export const isVariableName = (name: string) => VARIABLE.test(name)
+
+/** What a write of one variable changed: whether the file had a value for it, and the file's text before. */
+export interface EnvFileWrite {
+  readonly replaced: boolean
+  /** The file's text before the write; undefined when there was no file. */
+  readonly previous: string | undefined
+  /** The text the file holds now. */
+  readonly text: string
+}
+
+const notWritten = (what: string, file: string) => (error: { readonly message: string }) =>
+  new SecretFailed({
+    message: `could not ${what} ${file}: ${error.message}`,
+    code: "secret-not-writable",
+    hint: `the user running this must be able to write ${file} and its folder`
+  })
+
+/**
+ * Replaces the env file's text: written beside it, the owner's alone from the first byte, then moved over it, so
+ * there is never half a file of secrets.
+ */
+export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, text: string) {
+  const fs = yield* FileSystem.FileSystem
+  const temporary = `${file}.tmp`
+  yield* Effect.gen(function* () {
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fs.open(temporary, { flag: "w", mode: 0o600 })
+        yield* handle.writeAll(new TextEncoder().encode(text))
+        yield* handle.sync
+      })
+    )
+    yield* fs.chmod(temporary, 0o600)
+    yield* fs.rename(temporary, file)
+  }).pipe(
+    Effect.mapError(notWritten("write", file)),
+    Effect.tapError(() => Effect.ignore(fs.remove(temporary)))
+  )
+})
+
+/** The env file's text, or undefined when there is no file. */
+export const readEnvFile = Effect.fn("readEnvFile")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* fs.readFileString(file).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
+    Effect.mapError(notWritten("read", file))
+  )
+})
+
+/** Sets `variable` to `written` (a value as `envValue` spells it) in the env file `file`; every other line stays. */
+export const writeEnvVariable = Effect.fn("writeEnvVariable")(function* (
+  file: string,
+  variable: string,
+  written: string
+) {
+  const previous = yield* readEnvFile(file)
+  const before = previous ?? ""
+  const text = envFileWith(before, variable, written)
+  yield* writeEnvFile(file, text)
+  return { replaced: (parseEnv(before)[variable] ?? "") !== "", previous, text } satisfies EnvFileWrite
+})
+
 export interface SecretSetReport {
   readonly ok: true
-  /** The name as asked: broker-password, edit-token or a variable. */
+  /** The name as asked: broker-password, page-password, edit-token or a variable. */
   readonly secret: string
   readonly variable: string
   readonly file: string
@@ -140,7 +222,6 @@ export const setSecret = Effect.fn("setSecret")(function* (
   value: { readonly value: string } | { readonly generate: true },
   options: { readonly command?: string | undefined } = {}
 ) {
-  const fs = yield* FileSystem.FileSystem
   const cli = options.command ?? "ot-gateway"
   const { config, variable } = yield* secretTarget(configPath, name, cli)
   const secret = "generate" in value ? randomBytes(32).toString("hex") : value.value
@@ -151,36 +232,27 @@ export const setSecret = Effect.fn("setSecret")(function* (
       hint: `the person who has it runs ${cli} secret set ${name} in a terminal and types it there (an agent does not ask for it), or a script pipes it in: printf %s "$VALUE" | ${cli} secret set ${name}`
     })
   }
+  // The gateway takes no shorter page password: said here, not by a page that stays closed after the restart.
+  if (variable === PAGE_PASSWORD_VARIABLE && secret.length < MIN_PAGE_PASSWORD_LENGTH) {
+    return yield* new SecretFailed({
+      message: `the page password must be ${MIN_PAGE_PASSWORD_LENGTH} characters or more: nothing was written`,
+      code: "page-password-too-short",
+      hint: `a few words are easier to type on a phone than a short jumble: ${cli} secret set ${name} again`
+    })
+  }
+  // A script sends it in an HTTP header (Authorization: Bearer), which holds printable ASCII only.
+  if (variable === PAGE_PASSWORD_VARIABLE && !/^[\x20-\x7e]+$/.test(secret)) {
+    return yield* new SecretFailed({
+      message:
+        "the page password can hold letters, digits, spaces and the signs of a US keyboard only (no accents, no emoji): nothing was written",
+      code: "secret-not-writable",
+      hint: `the CLI and scripts send it in an HTTP header, which takes no other characters: ${cli} secret set ${name} again`
+    })
+  }
   const written = envValue(secret)
   if (written instanceof SecretFailed) return yield* written
   const file = yield* envFileOf(configPath)
-  const notWritten = (what: string) => (error: { readonly message: string }) =>
-    new SecretFailed({
-      message: `could not ${what} ${file}: ${error.message}`,
-      code: "secret-not-writable",
-      hint: `the user running this must be able to write ${file} and its folder`
-    })
-  const text = yield* fs.readFileString(file).pipe(
-    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")),
-    Effect.mapError(notWritten("read"))
-  )
-  const replaced = (parseEnv(text)[variable] ?? "") !== ""
-  const temporary = `${file}.tmp`
-  // Written beside it, the owner's alone from the first byte, then moved over it: never half a file of secrets.
-  yield* Effect.gen(function* () {
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* fs.open(temporary, { flag: "w", mode: 0o600 })
-        yield* handle.writeAll(new TextEncoder().encode(envFileWith(text, variable, written)))
-        yield* handle.sync
-      })
-    )
-    yield* fs.chmod(temporary, 0o600)
-    yield* fs.rename(temporary, file)
-  }).pipe(
-    Effect.mapError(notWritten("write")),
-    Effect.tapError(() => Effect.ignore(fs.remove(temporary)))
-  )
+  const { replaced } = yield* writeEnvVariable(file, variable, written)
   const at = configPath === defaultConfigPath ? "" : ` ${shellArgument(configPath)}`
   return {
     ok: true,
@@ -235,6 +307,13 @@ export const secretStatuses = (
     ...(passwordEnv === undefined
       ? []
       : [{ secret: "broker-password", variable: passwordEnv, what: "the MQTT broker password", needed: true }]),
+    {
+      secret: "page-password",
+      variable: PAGE_PASSWORD_VARIABLE,
+      what: "the password the status page asks another machine (a phone, a laptop) for",
+      // The edit token signs in too: with it the page opens without a password of its own.
+      needed: lan && !isSet(EDIT_TOKEN_VARIABLE)
+    },
     {
       secret: "edit-token",
       variable: EDIT_TOKEN_VARIABLE,

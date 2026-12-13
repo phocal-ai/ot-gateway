@@ -163,7 +163,8 @@ export const driverRefusals = Metric.counter("ot_gateway_driver_refusals", {
 /**
  * Connection attempts to a device, by `outcome`: `ok` or `failed`. A rising `ok` count means the link keeps
  * dropping. Devices behind one Modbus gateway share a connection; it is counted under the device whose request
- * opened it.
+ * opened it. `$bacnet` is the BACnet/IP socket every BACnet device shares, and `$bacnet-bbmd` the foreign device
+ * registration with a BBMD: `ok` when one is accepted after none was, `failed` for each attempt that is not.
  */
 export const driverConnects = Metric.counter("ot_gateway_driver_connects", {
   description: "Connection attempts to field devices, by outcome",
@@ -301,6 +302,15 @@ export const commands = Metric.counter("ot_gateway_commands", {
  */
 export const configApplies = Metric.counter("ot_gateway_config_applies", {
   description: "Configs applied without a restart, by outcome",
+  incremental: true
+})
+
+/**
+ * Sign-ins to a status page bound to the network, by `outcome`: `signed-in`, `wrong` (a wrong password) or
+ * `throttled` (refused unread while the sign-in waits after wrong ones). A warning is logged when the waiting starts.
+ */
+export const pageLogins = Metric.counter("ot_gateway_page_logins", {
+  description: "Sign-ins to the status page, by outcome",
   incremental: true
 })
 

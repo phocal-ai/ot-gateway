@@ -9,7 +9,8 @@ import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Fiber, Queue } from "effect"
 import { TestClock } from "effect/testing"
 import { etagOf } from "../src/ConfigStore.ts"
-import { makeConfigEditor } from "../src/ConfigEditor.ts"
+import { makeConfigEditor, pageIssues } from "../src/ConfigEditor.ts"
+import { makePageSecrets } from "../src/PageSecrets.ts"
 
 const configText = (site: string) =>
   `${JSON.stringify({ site, building: "b", mqtt: { url: "mqtt://127.0.0.1:1883" }, devices: [] }, null, 2)}\n`
@@ -31,6 +32,7 @@ const setup = (outcome: "fail" | "succeed") =>
       file: { path, resolve: (config) => config },
       bindAddress: "127.0.0.1",
       running: () => runningConfig,
+      secrets: yield* makePageSecrets({ configPath: path }),
       apply: () =>
         Effect.sleep("60 seconds").pipe(
           Effect.flatMap(() =>
@@ -108,6 +110,7 @@ describe("ConfigEditor.save", () => {
         file: { path, resolve: (config) => config },
         bindAddress: "127.0.0.1",
         running: () => runningConfig,
+        secrets: yield* makePageSecrets({ configPath: path }),
         // An apply that takes a minute and has no queue of its own, so only the editor keeps two apart.
         apply: (config) =>
           Effect.gen(function* () {
@@ -141,5 +144,23 @@ describe("ConfigEditor.save", () => {
       expect(yield* Queue.take(steps)).toBe("later ended")
       expect(applies).toEqual({ now: 0, most: 1, sites: ["new", "later"] })
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
+
+const mqttConfig = (mqtt: Record<string, unknown>) =>
+  parseConfig(JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h:1883", ...mqtt }, devices: [] }))
+
+describe("pageIssues without a password", () => {
+  it.effect("lets the usual variable come back by name while its password is set (Undo), and no other", () =>
+    Effect.gen(function* () {
+      const without = yield* mqttConfig({})
+      const usual = yield* mqttConfig({ username: "u", passwordEnv: "MQTT_PASSWORD" })
+      const other = yield* mqttConfig({ username: "u", passwordEnv: "OT_GATEWAY_EDIT_TOKEN" })
+      expect(pageIssues(usual, without, false, true)).toEqual([])
+      expect(pageIssues(usual, without)[0]?.message).toMatch(/needs its password/)
+      expect(pageIssues(without, usual)).toEqual([])
+      expect(pageIssues(other, without, false, true)[0]?.message).toMatch(/no password variable/)
+      expect(pageIssues(usual, other)[0]?.message).toMatch(/OT_GATEWAY_EDIT_TOKEN/)
+    })
   )
 })

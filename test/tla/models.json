@@ -100,11 +100,11 @@
         },
         {
           "file": "apps/gateway/src/ConfigEditor.ts",
-          "sourcesHash": "801394611521921ef6805f36bf48f0aec16d1775f644c84c51f56f0fa85a5680"
+          "sourcesHash": "d84664730cd17e23317f438a37c6ec37ac6f13c39cf9182dc52cda846c13c941"
         },
         {
           "file": "apps/gateway/src/Gateway.ts",
-          "sourcesHash": "344fb9bfd9827508c105d0f15105d06915bcab9edb3059058838de6d18dbca56"
+          "sourcesHash": "de9752d1ead43d9834f7ca993bbbb51d28f5f47666effccc4f92d0a67d1892c5"
         },
         {
           "file": "apps/gateway/src/ConfigFileEdit.ts",
@@ -265,6 +265,30 @@
           "name": "IdsReturned",
           "rule": "A request that ended, answered, timed out or interrupted, leaves no pending invoke ID behind.",
           "checkedInCode": ["packages/bacnet/test/Client.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "foreign-device",
+      "folder": "test/tla/foreign-device",
+      "spec": "ForeignDevice.tla",
+      "guarantee": "A gateway that registers with a BBMD as a foreign device says it is registered only while the BBMD holds its entry, through registrations and answers lost or late, and no longer than one renewal after a BBMD restart.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/Client.ts",
+          "sourcesHash": "9ac862b6f11cf5eb2be7816da19668fd1d95046f3494595ec857ca69eddc1cbb"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "ClaimedIsHeld",
+          "rule": "While the BBMD has not restarted, the gateway says it is registered only while the BBMD holds its entry: it registers again at half the time-to-live, waits for the answer at most a quarter of it, and drops the claim when a registration goes unanswered.",
+          "checkedInCode": ["packages/bacnet/test/Routing.test.ts"]
+        },
+        {
+          "name": "RestartNoticed",
+          "rule": "After a BBMD restart the gateway says it is registered without an entry only until its next registration has ended.",
+          "checkedInCode": ["packages/bacnet/test/Routing.test.ts"]
         }
       ]
     }

@@ -6,7 +6,8 @@
  *
  * Every request that is not a GET (check and save) must come from the page itself: an `Origin` that matches the
  * `Host`, the `X-OT-Gateway: 1` header and, when `OT_GATEWAY_EDIT_TOKEN` is set, `Authorization: Bearer <token>`.
- * The broker password is never part of this: the page sees only whether the variable the config names is set.
+ * The broker password only ever goes one way: a save may carry a new one (`password`), which the gateway writes
+ * into `ot-gateway.env` and dials the broker with; the page never gets it back, only whether the variable is set.
  */
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
@@ -34,7 +35,9 @@ export const EditStatus = Schema.Struct({
   /** The config file the gateway runs from and saves to. */
   path: Schema.String,
   /** The variable `mqtt.passwordEnv` names, and whether it is set; its value never leaves the gateway. */
-  password: Schema.optionalKey(Schema.Struct({ variable: Schema.String, set: Schema.Boolean }))
+  password: Schema.optionalKey(Schema.Struct({ variable: Schema.String, set: Schema.Boolean })),
+  /** The file a password set from the page is written into; absent from a gateway before v0.29. */
+  envFile: Schema.optionalKey(Schema.String)
 })
 export type EditStatus = typeof EditStatus.Type
 
@@ -124,20 +127,38 @@ export class ConfigApplyFailed extends Schema.TaggedError<ConfigApplyFailed>()(
   { httpApiStatus: 422 }
 ) {}
 
+/** The longest broker password a save or a broker test may carry. */
+export const MAX_BROKER_PASSWORD_LENGTH = 1024
+
+/** A broker password typed into the page: bounded, and only ever sent to the gateway. */
+export const BrokerPassword = Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_BROKER_PASSWORD_LENGTH)))
+
 export class ConfigEditGroup extends HttpApiGroup.make("editor")
   .add(HttpApiEndpoint.get("editStatus", "/api/config/edit", { success: EditStatus }))
   .add(HttpApiEndpoint.get("file", "/api/config/file", { success: ConfigFile, error: ConfigUnreadable }))
   .add(HttpApiEndpoint.get("previous", "/api/config/previous", { success: ConfigPrevious, error: ConfigUnreadable }))
   .add(
     HttpApiEndpoint.post("check", "/api/config/check", {
-      payload: Schema.Struct({ text: Schema.String }),
+      payload: Schema.Struct({
+        text: Schema.String,
+        /** The save will carry a broker password: the candidate may then name the variable it goes into. */
+        withPassword: Schema.optionalKey(Schema.Boolean)
+      }),
       success: ConfigCheck,
       error: EditingDisabled
     })
   )
   .add(
     HttpApiEndpoint.put("save", "/api/config/file", {
-      payload: Schema.Struct({ text: Schema.String, etag: Schema.String }),
+      payload: Schema.Struct({
+        text: Schema.String,
+        etag: Schema.String,
+        /**
+         * A new broker password: written into `ot-gateway.env` under the variable `mqtt.passwordEnv` names and used
+         * at once. The broker must take it, or it is taken back with the rest of the save.
+         */
+        password: Schema.optionalKey(BrokerPassword)
+      }),
       success: ConfigSaved,
       error: [EditingDisabled, ConfigConflict, ConfigInvalid, ConfigUnreadable, ConfigWriteFailed, ConfigApplyFailed]
     })

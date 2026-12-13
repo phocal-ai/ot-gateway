@@ -131,6 +131,42 @@ export const parseDeviceAddress = (text: string): Result.Result<NetAddress.InetA
   return Result.mapError(address, () => `invalid address "${text}"`)
 }
 
+const macBytes = (text: string): ReadonlyArray<number> => {
+  if (/^\d{1,3}$/.test(text)) return [Number(text)]
+  if (!text.includes(":")) return [NaN]
+  if (!text.includes("."))
+    return text.split(":").map((byte) => (/^[0-9a-fA-F]{2}$/.test(byte) ? parseInt(byte, 16) : NaN))
+  // A device on another BACnet/IP network: its four address bytes and its port (Annex J.1.2).
+  const [host = "", port = ""] = text.split(":")
+  const octets = host.split(".")
+  const portNumber = /^\d{1,5}$/.test(port) ? Number(port) : NaN
+  if (octets.length !== 4 || !(portNumber >= 1 && portNumber <= 65_535)) return [NaN]
+  return [...octets.map((octet) => (/^\d{1,3}$/.test(octet) ? Number(octet) : NaN)), portNumber >> 8, portNumber & 0xff]
+}
+
+/**
+ * A device's MAC address on a BACnet network behind a router, from config (`mac`): `12` is one byte in decimal (an
+ * MS/TP station), `00:1a:2b:3c:4d:5e` two to seven bytes in hex, `192.168.5.20:47808` a device on another BACnet/IP
+ * network (six bytes).
+ */
+export const parseMac = (text: string): Result.Result<Uint8Array, string> => {
+  const bytes = macBytes(text.trim())
+  return bytes.length >= 1 &&
+    bytes.length <= 7 &&
+    bytes.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    ? Result.succeed(Uint8Array.from(bytes))
+    : Result.fail(`invalid mac "${text}": one byte in decimal (12), hex bytes with colons (00:1a:2b), or ip:port`)
+}
+
+/** A MAC address as config takes it: one byte in decimal, more in hex with colons. */
+export const formatMac = (mac: Uint8Array): string =>
+  mac.length === 1 ? String(mac[0]) : Array.from(mac, (byte) => byte.toString(16).padStart(2, "0")).join(":")
+
+/** Where a device is, as logs and errors say it: its address, and its network and MAC behind a router. */
+export const formatDeviceAddress = (target: DeviceAddress): string =>
+  NetAddress.formatInet(target.address) +
+  (target.network === undefined ? "" : ` (network ${target.network.network}, mac ${formatMac(target.network.address)})`)
+
 /** The point's value from the property's values, or why it has none OT Gateway can publish. */
 export const toPointValue = (
   resolved: Pick<ResolvedPoint, "binary">,
@@ -737,7 +773,15 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
   if (parsedAddress !== undefined && Result.isFailure(parsedAddress)) {
     return yield* configurationError(parsedAddress.failure)
   }
-  const fixedAddress = parsedAddress?.success
+  const parsedMac = device.mac === undefined ? undefined : parseMac(device.mac)
+  if (parsedMac !== undefined && Result.isFailure(parsedMac)) return yield* configurationError(parsedMac.failure)
+  /** Where a device with an `address` is asked: there, or through the router there on its `network` at its `mac`. */
+  const fixedTarget: DeviceAddress | undefined =
+    parsedAddress === undefined
+      ? undefined
+      : device.network === undefined || parsedMac === undefined
+        ? { address: parsedAddress.success }
+        : { address: parsedAddress.success, network: { network: device.network, address: parsedMac.success } }
 
   // State of this device's one polling fiber; nothing else touches it.
   let location: Location | undefined
@@ -797,7 +841,9 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
           instance: device.deviceInstance,
           address: NetAddress.formatInet(found.address),
           maxApdu: found.maxApdu,
-          ...(found.network === undefined ? {} : { network: found.network.network })
+          ...(found.network === undefined
+            ? {}
+            : { network: found.network.network, mac: formatMac(found.network.address) })
         })
       )
     })
@@ -875,7 +921,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * one that says nothing either way lets the reads go ahead.
    */
   const identify = Effect.fnUntraced(function* (target: DeviceAddress) {
-    const at = NetAddress.formatInet(target.address)
+    const at = formatDeviceAddress(target)
     const configured = device.deviceInstance
     const any = yield* readDeviceInstance(target, WILDCARD_DEVICE)
     if (any._tag === "Instance") {
@@ -906,11 +952,10 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * hour while the device answers (every 10 minutes while the size is only
    * assumed), so one missed Who-Is does not cost it forever.
    */
-  const locateFixed = Effect.fnUntraced(function* (address: NetAddress.InetAddress) {
+  const locateFixed = Effect.fnUntraced(function* (target: DeviceAddress) {
     const now = yield* monotonicMillis
     // While the device does not answer, asking costs only more waiting.
     if (location !== undefined && (now < recheckAt || lostCycles > 0)) return location
-    const target = { address }
     // A device found before that misses the hourly question is read on; one never found is not read unasked.
     const identity = yield* identify(target).pipe(
       Effect.catchTag("BacnetTimeout", (error) =>
@@ -952,7 +997,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * only after several cycles timed out.
    */
   const locate: Effect.Effect<Location, BacnetTimeout | BacnetSocketError | DriverError> = Effect.gen(function* () {
-    if (fixedAddress !== undefined) return yield* locateFixed(fixedAddress)
+    if (fixedTarget !== undefined) return yield* locateFixed(fixedTarget)
     if (location === undefined || lostCycles >= LOST_AFTER_CYCLES) {
       const found = yield* broadcastLocate
       if (found !== undefined) {
@@ -1509,6 +1554,9 @@ export const makeBacnetNetwork = Effect.fn("makeBacnetNetwork")(function* (
     broadcastAddress,
     requestTimeout: Duration.millis(settings.requestTimeoutMs),
     retries: settings.retries,
-    ...(bbmdAddress === undefined ? {} : { bbmdAddress })
+    ...(bbmdAddress === undefined ? {} : { bbmdAddress }),
+    ...(settings.foreignDevice && bbmdAddress !== undefined
+      ? { foreignDevice: { ttlSeconds: settings.foreignDeviceTtlSeconds } }
+      : {})
   })
 })

@@ -82,6 +82,10 @@ invoke-id InvokeId invoke-id-mutation-fresh-id NoMisdelivery
 invoke-id InvokeId invoke-id-mutation-answer-twice OneAnswer
 invoke-id InvokeId invoke-id-mutation-deadline-at-permit EndsByDeadline
 invoke-id InvokeId invoke-id-mutation-keep-pending IdsReturned
+foreign-device ForeignDevice foreign-device -
+foreign-device ForeignDevice foreign-device-mutation-renew-at-expiry ClaimedIsHeld
+foreign-device ForeignDevice foreign-device-mutation-wait-long ClaimedIsHeld
+foreign-device ForeignDevice foreign-device-mutation-keep-claim RestartNoticed
 '
 
 quick=false

@@ -116,6 +116,7 @@ export const scriptedClient = () => {
     }
   }
   const client: BacnetClient = {
+    foreignDevice: Effect.succeed({ _tag: "Off" }),
     confirmed: () => Effect.die("not scripted"),
     writeProperty: () => Effect.die("not scripted"),
     readProperty: (_target, request) =>

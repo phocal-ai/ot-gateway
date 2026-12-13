@@ -8,6 +8,7 @@ import {
   type EventLog,
   type GatewayStatus,
   isDeviceLate,
+  type LogPage,
   type Messages,
   OtGatewayApi,
   type PointCatalog,
@@ -143,6 +144,17 @@ export const fetchPoints: Effect.Effect<PointCatalog, StatusUnavailable> = gatew
 export const fetchEvents = (after: number | undefined): Effect.Effect<EventLog, StatusUnavailable> =>
   gateway.pipe(
     Effect.flatMap((client) => client.status.events({ query: after === undefined ? {} : { after } })),
+    Effect.provide(FetchHttpClient.layer),
+    withinThreeSeconds
+  )
+
+/**
+ * The gateway's log lines (`/api/logs`): all it keeps, or only those after the line id `after`, which is what the
+ * Logs tab asks for each time, so it is usually an empty list.
+ */
+export const fetchLogs = (after: number | undefined): Effect.Effect<LogPage, StatusUnavailable> =>
+  gateway.pipe(
+    Effect.flatMap((client) => client.logs.logs({ query: after === undefined ? {} : { after } })),
     Effect.provide(FetchHttpClient.layer),
     withinThreeSeconds
   )

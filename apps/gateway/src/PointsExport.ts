@@ -278,6 +278,8 @@ const bacnetRows = (device: BacnetDevice, { notes, details, everyPoint }: RowCon
         ...commonColumns(device, point, notes, details !== undefined),
         device_instance: device.deviceInstance,
         ...(device.address === undefined ? {} : { address: device.address }),
+        ...(device.network === undefined ? {} : { network: device.network }),
+        ...(device.mac === undefined ? {} : { mac: device.mac }),
         object_type: point.objectType,
         object_instance: point.instance,
         ...(details === undefined

@@ -11,7 +11,7 @@
  * A section that cannot be filled (no config, no gateway running) says why, and the rest are still written: a bundle
  * is most needed when something is broken. The file is Markdown, readable in an issue and by an agent.
  *
- * Redacted: the broker password (the variable `mqtt.passwordEnv` names), `OT_GATEWAY_EDIT_TOKEN`, the values in
+ * Redacted: the broker password (the variable `mqtt.passwordEnv` names), `OT_GATEWAY_EDIT_TOKEN`, `OT_GATEWAY_PAGE_PASSWORD`, the values in
  * the `ot-gateway.env` next to the config whose names say they are secret (`*PASSWORD*`, `*TOKEN*`, `*KEY*`, …), the OTLP headers, credentials in a URL, and config keys that hold a
  * secret. Device addresses, ids and names stay: they are what a report is about, so the person attaching it reads it
  * first.
@@ -93,7 +93,7 @@ export const secretsOf = (
       : Object.entries(parseEnv(envFileText))
           .filter(([name]) => secretVariable.test(name) || name === passwordEnv)
           .map(([, value]) => value)
-  const named = [passwordEnv, "MQTT_PASSWORD", "OT_GATEWAY_EDIT_TOKEN"].flatMap((name) => {
+  const named = [passwordEnv, "MQTT_PASSWORD", "OT_GATEWAY_EDIT_TOKEN", "OT_GATEWAY_PAGE_PASSWORD"].flatMap((name) => {
     const value = name === undefined ? undefined : env[name]
     return value === undefined || value === "" ? [] : [value]
   })

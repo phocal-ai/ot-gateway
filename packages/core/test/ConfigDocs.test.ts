@@ -17,6 +17,7 @@ import {
   ModbusPoint,
   Publish,
   MqttSettings,
+  MqttTls,
   PointFields,
   Scaling,
   Semantics,
@@ -49,6 +50,7 @@ const own = (fields: object) => Object.keys(fields).filter((key) => !common.incl
 const sections: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["Gateway", Object.keys(GatewayConfig.fields)],
   ["mqtt", Object.keys(MqttSettings.fields)],
+  ["tls", Object.keys(MqttTls.fields)],
   ["buffer", Object.keys(BufferSettings.fields)],
   ["history", Object.keys(HistorySettings.fields)],
   ["status", Object.keys(StatusSettings.fields)],

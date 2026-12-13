@@ -779,6 +779,12 @@ describe("the network check of a config", () => {
         status: "warn",
         code: "no-lan"
       })
+      // A foreign device has no broadcast to send: the BBMD sends its Who-Is on.
+      const foreign = yield* parsed({ bbmdAddress: "10.9.9.1", foreignDevice: true }, [{ deviceInstance: 2001 }])
+      expect(networkConfigFindings(foreign, [], { ...options, links })[0]).toMatchObject({
+        status: "ok",
+        message: expect.stringContaining("through the BBMD")
+      })
       expect(networkConfigFindings(located, [], options)[0]).toMatchObject({ status: "fail", code: "no-network" })
     })
   )
