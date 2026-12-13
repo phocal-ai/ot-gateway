@@ -68,7 +68,12 @@ describe("ConfigEditor.previous", () => {
         const file = yield* editor.file
         yield* editor.save(withBuffer, file.etag)
         const previous = yield* editor.previous
-        expect(previous).toMatchObject({ available: true, text: withDevice, changes: ["buffer removed"] })
+        expect(previous).toMatchObject({
+          available: true,
+          text: withDevice,
+          changes: ["buffer removed"],
+          restartNeeded: []
+        })
         expect(previous.etag).toBe((yield* editor.file).etag)
 
         const undone = yield* editor.save(previous.text ?? "", previous.etag ?? "")

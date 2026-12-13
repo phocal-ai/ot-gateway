@@ -81,7 +81,9 @@ export const UndoDialog = ({
         {load._tag === "loading" ? (
           <p className="text-muted-foreground">Reading the config from before the last change…</p>
         ) : load._tag === "failed" ? (
-          <p className="break-words text-destructive">The gateway did not answer: {load.message}</p>
+          <p className="break-words text-destructive">
+            The config from before the last change could not be read: {load.message}
+          </p>
         ) : previous?.available !== true ? (
           <p className="break-words">{previous?.reason ?? "There is nothing to go back to."}</p>
         ) : (
@@ -103,8 +105,10 @@ export const UndoDialog = ({
               </ul>
             )}
             <p className="text-xs text-muted-foreground">
-              The gateway applies it without a restart, as it does a save, and the config it replaces becomes the
-              backup: a second undo brings the change back.
+              {(previous.restartNeeded ?? []).length === 0
+                ? "The gateway applies it without a restart, as it does a save."
+                : `It is saved now; the ${(previous.restartNeeded ?? []).join(" and ")} takes effect when the gateway restarts, the rest at once.`}{" "}
+              The config it replaces becomes the backup: a second undo brings the change back.
             </p>
             {edit.auth === "token" ? (
               <div className="grid gap-1.5">

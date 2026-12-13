@@ -192,7 +192,7 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       kind: "text",
       optional: false,
       placeholder: "./ot-gateway-buffer.sqlite",
-      hint: "The SQLite file, from the config file's folder unless it starts with /. Messages waiting in another file stay there."
+      hint: "The SQLite file. A path that does not start with / is in the gateway's data folder: the config file's folder, or /var/lib/ot-gateway under Docker. Messages waiting in another file stay there."
     },
     {
       key: "maxRows",
@@ -212,7 +212,7 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       kind: "text",
       optional: false,
       placeholder: "./ot-gateway-history.sqlite",
-      hint: "The SQLite file, apart from the buffer's; from the config file's folder unless it starts with /."
+      hint: "The SQLite file, apart from the buffer's. A path that does not start with / is in the gateway's data folder: the config file's folder, or /var/lib/ot-gateway under Docker."
     },
     {
       key: "retentionDays",

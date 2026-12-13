@@ -152,13 +152,13 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       )
     // A file that is not valid now (a hand edit) is the one most in need of the previous one: it only cannot be compared.
     const current = yield* store.check(file.text)
+    const change = Result.isSuccess(current) ? describeConfigChange(current.success, restored.success) : undefined
     return {
       available: true,
       text: kept.value,
       etag: file.etag,
-      changes: Result.isSuccess(current)
-        ? describeConfigChange(current.success, restored.success).changes
-        : [`${store.path} is not a valid config now`]
+      changes: change?.changes ?? [`${store.path} is not a valid config now`],
+      restartNeeded: change?.restartNeeded ?? []
     } satisfies ConfigPrevious
   }).pipe(Effect.withSpan("ConfigEditor.previous"))
 

@@ -73,7 +73,9 @@ export const ConfigPrevious = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   etag: Schema.optionalKey(Schema.String),
   /** What going back changes, part by part, as a save reports it. */
-  changes: Schema.Array(Schema.String)
+  changes: Schema.Array(Schema.String),
+  /** The sections among them that are saved but take effect only when the gateway restarts (the history). */
+  restartNeeded: Schema.optionalKey(Schema.Array(Schema.String))
 })
 export type ConfigPrevious = typeof ConfigPrevious.Type
 

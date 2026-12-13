@@ -43,7 +43,7 @@ import { isEditableProtocol } from "@/lib/device-editor"
 import { type DevicePanel, panelFromLink, panelTitle } from "@/lib/device-panel"
 import { type EditCard, isEditCard } from "@/lib/editor"
 import { guideStarted } from "@/lib/first-run"
-import { fetchEditStatus } from "@/lib/editor-api"
+import { fetchEditStatus, fetchPrevious } from "@/lib/editor-api"
 import { formatNumber } from "@/lib/format"
 import {
   deviceAddress,
@@ -175,6 +175,25 @@ const useEditStatus = (reload: number) => {
     }
   }, [reload])
   return { edit, asked }
+}
+
+/**
+ * Whether there is a config to go back to (a `.bak` that differs from the file), asked for after each save: a
+ * save's note offers Undo only then. The first save over the config `ot-gateway init` wrote keeps no backup.
+ */
+const useUndoAvailable = (reload: number, canEdit: boolean) => {
+  const [available, setAvailable] = useState(false)
+  useEffect(() => {
+    if (!canEdit) return setAvailable(false)
+    let cancelled = false
+    void settle(fetchPrevious).then((result) => {
+      if (!cancelled) setAvailable(result._tag === "Success" && result.success.available)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [reload, canEdit])
+  return available
 }
 
 /** Blocks a config can leave out, and what that means. */
@@ -309,6 +328,7 @@ const SettingsPage = () => {
   const [reload, setReload] = useState(0)
   const load = useConfig(reload)
   const { edit, asked } = useEditStatus(reload)
+  const undoAvailable = useUndoAvailable(reload, edit?.enabled === true)
   const [editing, setEditing] = useState<EditCard | undefined>(undefined)
   const [panel, setPanel] = useState<DevicePanel | undefined>(undefined)
   const [saved, setSaved] = useState<Saved | undefined>(undefined)
@@ -426,14 +446,16 @@ const SettingsPage = () => {
   /** Undo closed: what it changed is said on the Gateway card, where its button is. */
   const closeUndo = (message: string | undefined) => {
     setUndoing(false)
-    const back = opener.current?.isConnected === true ? opener.current : document.getElementById(UNDO_BUTTON_ID)
+    // After an undo its note moves to the Gateway card, and the note whose Undo opened this is gone: the focus goes
+    // to the Gateway card's button, which stays.
+    const opened = message === undefined && opener.current?.isConnected === true ? opener.current : null
     opener.current = null
-    requestAnimationFrame(() => back?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => (opened ?? document.getElementById(UNDO_BUTTON_ID))?.focus({ preventScroll: true }))
     if (message === undefined) return
     setSaved({ card: "gateway", message })
     setReload((count) => count + 1)
   }
-  const undo = canEdit ? openUndo : undefined
+  const undo = canEdit && undoAvailable ? openUndo : undefined
   return (
     <>
       {/* Why the page may not edit, and what to change: without it, the missing Edit buttons would be a puzzle. */}

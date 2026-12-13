@@ -116,6 +116,32 @@ const count = (metric: Metric.Counter<number>, attributes: Record<string, string
   Effect.map(Metric.value(Metric.withAttributes(metric, attributes)), (state) => state.count)
 
 describe("host monitor", () => {
+  it.effect("watches the disk of the buffer the running config has now", () =>
+    Effect.gen(function* () {
+      const { sources } = fakeHost()
+      const asked: Array<string> = []
+      let path: string | undefined = undefined
+      const monitor = yield* makeHostMonitor(
+        { ...sources, diskFreeBytes: (file) => Effect.sync(() => (asked.push(file), 5e9)) },
+        { version: "v9.9.9", bufferPath: () => path }
+      )
+      const fiber = yield* monitor.run.pipe(Effect.forkChild)
+      yield* Effect.yieldNow
+      // No buffer yet: nothing is asked and the snapshot has no free space.
+      yield* TestClock.adjust(SAMPLE_INTERVAL_MS)
+      expect(asked).toEqual([])
+      expect(monitor.latest()).not.toHaveProperty("diskFreeBytes")
+      // Turned on from the status page, then moved: the next sample asks the file it has now.
+      path = "/data/buffer.sqlite"
+      yield* TestClock.adjust(SAMPLE_INTERVAL_MS)
+      expect(monitor.latest()?.diskFreeBytes).toBe(5e9)
+      path = "/mnt/other/buffer.sqlite"
+      yield* TestClock.adjust(SAMPLE_INTERVAL_MS)
+      expect([...new Set(asked)]).toEqual(["/data/buffer.sqlite", "/mnt/other/buffer.sqlite"])
+      yield* Fiber.interrupt(fiber)
+    })
+  )
+
   it.effect("exports the process and the machine, and logs each problem when it starts and when it ends", () =>
     Effect.gen(function* () {
       const lines: Array<string> = []
