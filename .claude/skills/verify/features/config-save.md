@@ -2,7 +2,7 @@
 
 The config changes through two doors. The status page's Settings tab saves the file and applies it at once; `ot-gateway config set` saves it for the next restart. Either keeps the text before as `.bak`, which `config undo` brings back, and so does the page's Undo, as a save of that text. A page save over a file that changed since its form opened is refused, and a save the gateway cannot start is rolled back: the previous config runs again and the file holds it.
 
-**TLA+ rules:** `ConfigSave.tla` `NoSilentOverwrite`, `PreviousInBak`, `FileSaysWhatRuns`, `PreviousRunsAgain` (see the [map](./README.md#invariants)).
+**TLA+ rules:** `ConfigSave.tla` `NoSilentOverwrite`, `PreviousInBak`, `RolledBackKeepsBak`, `FileSaysWhatRuns`, `PreviousRunsAgain` (see the [map](./README.md#invariants)).
 
 **Budget:** 84 s (`$S journey config-save`); a Claude Code cloud container (Linux x86_64, 4 vCPUs): 78 s as the slowest of three runs on 2026-12-13, plus the buffer, history and undo steps, measured once since (81 s).
 
@@ -13,7 +13,7 @@ The config changes through two doors. The status page's Settings tab saves the f
 - `cli-undo`: `config set` saved a value the gateway does not run yet (it waits for a restart); `config undo` brings the `.bak` back, which is what the gateway runs.
 - `blocks`: the Buffer card's form saves "Holds up to (messages)" and the gateway runs it; the History card's form turns the history off after a confirmation (saved now, applied by a restart) and the card offers Turn on.
 - `page-undo`: the saved note's Undo names what going back changes ("history added"), "Go back and apply" puts the text from before the last save back and its `.bak` holds what it replaced; a second undo offers the change again.
-- `save-rolled-back`: the BACnet/IP form with a port another process holds: "Not applied: … The previous config runs again", the file and the gateway on the port before, every device ok.
+- `save-rolled-back`: the BACnet/IP form with a port another process holds: "Not applied: … The previous config runs again", the file and the gateway on the port before, every device ok, and `.bak` as it was before that save.
 
 ## How to get to it (user POV)
 
@@ -30,7 +30,7 @@ Preconditions: the baseline.
 - **Undo:** the gateway still runs 30000 (the CLI's edit waits for a restart); `$S cfg config undo` → `✓ … is what … .bak was`, then `ok config undo: the file holds healthIntervalMs 30000 again, what the gateway runs`.
 - **Buffer and history:** `ok settings buffer: the page says saved and applied: buffer changed; the file holds buffer.maxRows 50000, /api/config runs 50000`, `ok settings history off: asked "Turn the history off? …"; the page says history removed, after a restart; the card offers Turn on; the file has no history block`; `evidence/config-save-4-buffer-form.png`, `-4-history-form.png`, `-4-history-off.png`.
 - **Undo from the page:** `ok settings undo names the change: going back changes: history added`, `ok settings undo: the page says it went back; the file holds the text from before the last save, .bak what it replaced`, `ok settings undo again: a second undo offers the change back: history removed`; `evidence/config-save-5-undo.png`, `-5-undone.png`.
-- **Rolled back:** `ok settings rollback: the page says: Not applied: the BACnet/IP port … cannot be opened: … in use by another program. The previous config runs again. …`, `ok settings rollback file: the file holds bacnet.port … and the gateway runs …`; `evidence/config-save-3-rollback.png`; `ok doctor: the gateway runs on, every device ok`.
+- **Rolled back:** `ok settings rollback: the page says: Not applied: the BACnet/IP port … cannot be opened: … in use by another program. The previous config runs again. …`, `ok settings rollback file: the file holds bacnet.port … and the gateway runs …`, `ok settings rollback backup: .bak is as it was before the save that did not start (the same text)`; `evidence/config-save-3-rollback.png`; `ok doctor: the gateway runs on, every device ok`.
 - **After:** `check config-save-after --caused config --since <start>` all ok.
 
 ## Gotchas

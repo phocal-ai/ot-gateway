@@ -4,6 +4,7 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
+import { ConfigApplyFailed } from "@ot-gateway/api"
 import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, type Scope } from "effect"
 import { describeConfigChange } from "../src/ConfigChange.ts"
@@ -31,18 +32,23 @@ const setup = (text: string) =>
     const path = `${directory}/ot-gateway.json`
     yield* fs.writeFileString(path, text)
     let running = yield* parseConfig(text)
+    let failing = false
     const editor = yield* makeConfigEditor({
       file: { path, resolve: (config) => config },
       bindAddress: "127.0.0.1",
       running: () => running,
       apply: (next) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
+          if (failing) {
+            failing = false
+            return Effect.fail(new ConfigApplyFailed({ message: "did not start. The previous config runs again." }))
+          }
           const change = describeConfigChange(running, next)
           running = next
-          return change
+          return Effect.succeed(change)
         })
     })
-    return { editor, path, fs }
+    return { editor, path, fs, failNext: () => void (failing = true) }
   })
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>) =>
@@ -82,6 +88,21 @@ describe("ConfigEditor.previous", () => {
 
         const again = yield* editor.previous
         expect(again).toMatchObject({ available: true, text: withBuffer, changes: ["buffer added"] })
+      })
+    )
+  )
+
+  it.effect("an undo that does not start can be tried again: the config to go back to is still the backup", () =>
+    run(
+      Effect.gen(function* () {
+        const { editor, failNext } = yield* setup(withDevice)
+        yield* editor.save(withBuffer, (yield* editor.file).etag)
+        const previous = yield* editor.previous
+        failNext()
+        const error = yield* editor.save(previous.text ?? "", previous.etag ?? "").pipe(Effect.flip)
+        expect(error._tag).toBe("ConfigApplyFailed")
+        expect((yield* editor.file).text).toBe(withBuffer)
+        expect(yield* editor.previous).toMatchObject({ available: true, text: withDevice, etag: previous.etag })
       })
     )
   )

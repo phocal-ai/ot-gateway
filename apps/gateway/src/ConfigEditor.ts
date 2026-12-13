@@ -193,8 +193,9 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     }
     const failed = applied.failure
     // The previous config runs again: so the file says what runs, it gets the previous text back, unless the file
-    // changed since this save (an edit from the CLI), which is kept.
-    const restored = yield* Effect.result(store.restore(saved.previous, text))
+    // changed since this save (an edit from the CLI), which is kept. And .bak gets back what it held before this
+    // save, so undo still goes back to the config from before the last change that took.
+    const restored = yield* Effect.result(store.restore(saved.previous, text, saved.backupBefore))
     return yield* new ConfigApplyFailed({
       message: Result.isSuccess(restored)
         ? restored.success === "restored"

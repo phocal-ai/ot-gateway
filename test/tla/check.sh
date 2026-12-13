@@ -48,6 +48,7 @@ config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
 config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite
 config-save ConfigSave config-save-mutation-blind-restore NoSilentOverwrite
 config-save ConfigSave config-save-mutation-bak-after-file PreviousInBak
+config-save ConfigSave config-save-mutation-bak-not-restored RolledBackKeepsBak
 config-save ConfigSave config-save-mutation-no-restore FileSaysWhatRuns
 config-save ConfigSave config-save-mutation-no-temp FileIsWhole
 config-save ConfigSave config-save-mutation-no-permit OneApplyAtATime
