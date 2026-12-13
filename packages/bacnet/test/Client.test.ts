@@ -142,6 +142,29 @@ const presentValueAck = (request: Apdu, value: number): Apdu => ({
   )
 })
 
+/** A ReadProperty answer carrying `value` as present value at array index `index`. */
+const indexedAck = (request: Apdu, value: number, index: number): Apdu => ({
+  _tag: "ComplexAck",
+  invokeId: invokeIdOf(request),
+  service: 12,
+  // AI:1 present-value[index] = real `value`
+  body: Uint8Array.of(
+    0x0c,
+    0,
+    0,
+    0,
+    1,
+    0x19,
+    0x55,
+    0x29,
+    index,
+    0x3e,
+    0x44,
+    ...new Uint8Array(Float32Array.of(value).buffer).toReversed(),
+    0x3f
+  )
+})
+
 /** Requests counted under `device`; each test uses its own, so the counts do not add up across tests. */
 const countOf = (device: string, outcome: string) =>
   Metric.value(Metric.withAttributes(driverRequests, { device, outcome })).pipe(Effect.map((state) => state.count))
@@ -394,16 +417,16 @@ describe("BACnet/IP client", () => {
   )
 
   // A late or repeated answer to an earlier request on the same invoke ID is not taken for this one's.
-  it.live("drops an answer about another object than was asked, waits for its own, and says why it ended", () =>
+  it.live("refuses at once an answer about another object than was asked", () =>
     Effect.gen(function* () {
       const peer = yield* startPeer((request) => ({ apdu: presentValueAck(request, 1) }))
-      const client = yield* startClient(peer.target.address, { ...short, retries: 0 })
+      const client = yield* startClient(peer.target.address, short)
       const error = yield* client.readProperty(peer.target, { object: fan, property: presentValue }).pipe(Effect.flip)
-      // Its own never came: a timeout, which says what came instead.
-      expect(error).toMatchObject({ _tag: "BacnetTimeout" })
-      expect(error.message).toContain(
-        "about another question (answer is for another object or property than was asked)"
-      )
+      expect(error).toMatchObject({
+        _tag: "BacnetCodecError",
+        message: "answer is for another object or property than was asked"
+      })
+      expect(peer.invokeIds).toHaveLength(1)
     })
   )
 
@@ -422,24 +445,17 @@ describe("BACnet/IP client", () => {
     })
   )
 
-  it.live("drops an answer for another service on the request's invoke ID, and takes its own after it", () =>
+  it.live("refuses at once an answer for another service on the request's invoke ID", () =>
     Effect.gen(function* () {
       const peer = yield* startPeer((request) => ({
-        before: [
-          encodeFrame({ _tag: "SimpleAck", invokeId: invokeIdOf(request), service: 15 }),
-          encodeFrame({
-            _tag: "Error",
-            invokeId: invokeIdOf(request),
-            service: 15,
-            body: Uint8Array.of(0x91, 2, 0x91, 31)
-          })
-        ],
-        apdu: presentValueAck(request, 1)
+        apdu: { _tag: "SimpleAck", invokeId: invokeIdOf(request), service: 15 }
       }))
       const client = yield* startClient(peer.target.address, short)
-      expect(yield* client.readProperty(peer.target, { object: supplyTemp, property: presentValue })).toEqual([
-        { type: "real", value: 1 }
-      ])
+      const error = yield* client
+        .readProperty(peer.target, { object: supplyTemp, property: presentValue })
+        .pipe(Effect.flip)
+      expect(error).toMatchObject({ _tag: "BacnetCodecError", message: "answer is for service 15, not 12" })
+      expect(peer.invokeIds).toHaveLength(1)
     })
   )
 
@@ -670,7 +686,11 @@ describe("invoke IDs under the test clock", () => {
    * records each confirmed request's invoke ID and answers it with a present value of 1 after the milliseconds
    * `answerAfter(count)` gives, or never for undefined.
    */
-  const setUp = Effect.fnUntraced(function* (answerAfter: (count: number) => number | undefined, retries: number) {
+  const setUp = Effect.fnUntraced(function* (
+    answerAfter: (count: number) => number | undefined,
+    retries: number,
+    respond: (request: Apdu, count: number) => ReadonlyArray<Apdu> = (request) => [presentValueAck(request, 1)]
+  ) {
     const network = makeMemoryNetwork()
     const peerSocket = yield* network.host("10.0.2.9").udp({ address: "10.0.2.9", port: 47_808 })
     const reader = yield* peerSocket.reader
@@ -682,8 +702,14 @@ describe("invoke IDs under the test clock", () => {
       invokeIds.push(frame.success.apdu.invokeId)
       const after = answerAfter(invokeIds.length)
       if (after === undefined) return Effect.void
-      const payload = encodeFrame(presentValueAck(frame.success.apdu, 1))
-      return Effect.sleep(after).pipe(Effect.andThen(writer.write({ payload, address: datagram.address })))
+      const answers = respond(frame.success.apdu, invokeIds.length)
+      return Effect.sleep(after).pipe(
+        Effect.andThen(
+          Effect.forEach(answers, (apdu) => writer.write({ payload: encodeFrame(apdu), address: datagram.address }), {
+            discard: true
+          })
+        )
+      )
     }
     yield* Effect.forever(Effect.flatMap(reader.pull, (datagrams) => Effect.forEach(datagrams, handle))).pipe(
       Effect.forkScoped
@@ -708,7 +734,7 @@ describe("invoke IDs under the test clock", () => {
         yield* TestClock.adjust(`${seconds} seconds`)
         yield* Fiber.join(fiber)
       })
-    return { invokeIds, readPeer, readDevice, readPeerMany }
+    return { client, invokeIds, readPeer, readDevice, readPeerMany }
   })
 
   // The answer to one attempt can still be on its way when the other attempt's answer ended the request.
@@ -776,6 +802,25 @@ describe("invoke IDs under the test clock", () => {
       expect(yield* Fiber.join(last)).toEqual([{ type: "real", value: 1 }])
       expect(yield* Fiber.join(reading)).toEqual([{ type: "real", value: 1 }])
       expect(invokeIds.at(-1)).toBe(invokeIds[255])
+    }).pipe(Effect.scoped)
+  )
+
+  // The ID's previous request was answered on its only attempt, so the ID did not rest; the network repeats that answer.
+  it.effect("drops a repeated answer to the invoke ID's previous request, and takes its own after it", () =>
+    Effect.gen(function* () {
+      const { client, invokeIds, readPeerMany } = yield* setUp(
+        () => 0,
+        0,
+        (request, count) =>
+          count <= 256 ? [presentValueAck(request, 1)] : [presentValueAck(request, 1), indexedAck(request, 2, 1)]
+      )
+      yield* readPeerMany(256, 0)
+      const read = yield* client.readProperty(
+        { address: at("10.0.2.9") },
+        { object: supplyTemp, property: presentValue, arrayIndex: 1 }
+      )
+      expect(invokeIds.at(-1)).toBe(0)
+      expect(read).toEqual([{ type: "real", value: 2 }])
     }).pipe(Effect.scoped)
   )
 
