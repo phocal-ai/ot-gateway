@@ -4,6 +4,8 @@ The Modbus and BACnet devices go away and come back, as when a controller loses 
 
 **TLA+ rules:** `Cov.tla` `PolledOrPushed`, `StopClears`, `BacksOff`; `InvokeId.tla` `EndsByDeadline`, `IdsReturned` (see the [map](./README.md#invariants)).
 
+**Budget:** 29 s (`$S journey device-outage`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+
 ## Sub-features
 
 - `devices-failing`: `device-failing` for `energy-meter` (connection refused) and `heat-pump` (no reply within 3 s), with a shared-cause hint; `pv-inverter` stays ok.

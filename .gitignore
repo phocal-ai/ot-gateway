@@ -42,5 +42,5 @@ next-env.d.ts
 # The setup eval's results (evals/setup/run.sh)
 /evals/setup/results/
 
-# Verification runs (.claude/skills/verify-ot-gateway): logs, evidence and scratch data
+# Verification runs (.claude/skills/verify): logs, evidence and scratch data
 /.verify/

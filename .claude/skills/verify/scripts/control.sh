@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The control script of the verify-ot-gateway skill: one verification run of OT Gateway, driven like a user.
+# The control script of the verify skill: one verification run of OT Gateway, driven like a user.
 #
 #   control.sh launch                 # broker, devices and gateway as three processes; waits until every device is ok
 #   control.sh doctor                 # read-only: is this run's instance worth driving?
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
-scripts=$repo/.claude/skills/verify-ot-gateway/scripts
+scripts=$repo/.claude/skills/verify/scripts
 verify=$repo/.verify
 cd "$repo"
 
@@ -173,7 +173,7 @@ cmd_cfg() {
   run_cli --config "$RUN_DIR/gateway.json" -- "$@"
 }
 
-# check [label] [--caused broker,devices] [--since <unix-ms>]
+# check [label] [--caused broker,devices,config] [--since <unix-ms>]
 cmd_check() {
   load_run
   wait_first_minute
@@ -233,9 +233,15 @@ journey_broker_outage() {
   local remaining=$((outage - ($(now_ms) - down_at) / 1000))
   ((remaining > 0)) && sleep "$remaining"
   node "$scripts/api.mjs" "$URL" get /api/status >"$RUN_DIR/evidence/broker-outage-2-status-during.json"
-  cmd_cli status --all >/dev/null || true
   # A failure here must not leave the broker down: the rest runs, and the journey fails at its end.
-  local failed=0
+  local failed=0 exit_code=0
+  cmd_cli status --all >/dev/null || exit_code=$?
+  if ((exit_code == 1)); then
+    note "ok status exits 1 while the broker is down"
+  else
+    note "FAIL status exited $exit_code while the broker is down, expected 1"
+    failed=1
+  fi
   cmd_page broker-outage-2-page-during --expect broker-down || failed=1
   note "outbox before the broker returns: $(node "$scripts/api.mjs" "$URL" get /api/status | node "$scripts/outbox.mjs" rows) row(s)"
   cmd_start broker

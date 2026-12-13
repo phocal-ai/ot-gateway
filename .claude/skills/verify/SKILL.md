@@ -1,12 +1,12 @@
 ---
-name: verify-ot-gateway
+name: verify
 description: Prove a change works in the running OT Gateway, not just in the gate. Launches the MQTT test broker, the simulated devices and the gateway as three processes on ports this run owns, checks status, messages, events and the status page (Playwright) as a person sees them, and drives broker and device outages. Use after a change to drivers, the pipeline, MQTT, the buffer, the HTTP API, the CLI or the status page, or for "verify", "does it work", "check it in the real app", "prove it".
 ---
 
 Unit tests use our own broker and simulators in one process; this runs the gateway as it runs in the field, beside a broker and devices that can go away, and checks it the way a person would: the CLI, the status page and the broker's own log. Everything goes through `scripts/control.sh`, which starts processes, records their PIDs and keeps the evidence.
 
 ```bash
-S=.claude/skills/verify-ot-gateway/scripts/control.sh
+S=.claude/skills/verify/scripts/control.sh
 $S launch                    # broker, devices and gateway; waits until every device is ok
 $S doctor                    # is this run's instance worth driving?
 $S check                     # status, messages, events, with verdicts
@@ -26,6 +26,8 @@ Read [features/README.md](features/README.md) before driving: it maps each user-
 - builds the status page first when `apps/web/out` has none (`turbo run build --filter=@ot-gateway/web`, cached);
 - is ready when `/api/status` answers, the broker is connected and every device reports `ok` (90 s at most, usually 2 s).
 
+**Budgets:** launch 16 s with the status page to build, 3 s with it built; cleanup 6 s (a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13). Each drive's budget is at the top of its feature file. `/verify:maintain` times runs against them on the same kind of machine.
+
 It refuses to start while the run in `.verify/current` still has processes: run `$S cleanup` first. Do not use `pnpm demo` for verification: it runs everything in one process, so the broker and the devices cannot go away on their own.
 
 ## Doctor
@@ -34,7 +36,7 @@ It refuses to start while the run in `.verify/current` still has processes: run 
 
 ## Drive
 
-- `$S check [label] [--caused broker,devices] [--since <unix-ms>]` runs `status`, `messages` and `events` against this run, keeps each transcript (text and `--json`) and checks:
+- `$S check [label] [--caused broker,devices,config] [--since <unix-ms>]` runs `status`, `messages` and `events` against this run, keeps each transcript (text and `--json`) and checks:
   - `status` exits 0 and lists `pv-inverter`, `energy-meter` and `heat-pump` as `ok`, the broker connected, the buffer near empty;
   - `messages` has every point's value topic and its retained `$meta`, plus the retained `$gateway/main/health`, with "reached the broker" equal to "sent". The aggregated points publish once a minute, so `check` first waits until the run is a minute old;
   - `events` since the start shows no failure the run did not cause; `--caused` names the faults it caused.
@@ -42,10 +44,10 @@ It refuses to start while the run in `.verify/current` still has processes: run 
 - `$S cli <command> [args…]` runs any `ot-gateway` command with `--url` set to this run's gateway, keeps the transcript and exits with the command's exit code: use it to exercise the change itself.
 - `$S cfg <command> [args…]` does the same with `--config` set to this run's `gateway.json`, for the commands that read or edit the config rather than ask the gateway: `write`, `publish`, `read`, `config set|undo`.
 - `$S stop broker|devices` and `$S start broker|devices` are the faults, by recorded PID only; `start` refuses while that process still runs.
-- `$S journey broker-outage`: waits for the first minute of values after launch, then before (check), stop the broker, the gateway reports it gone, values wait in the outbox (status page shows it), start it, the outbox drains, then nothing lost: the rows the drain delivered equal the value messages stamped from the outage to the end of the drain that the broker's log received (`scripts/outbox.mjs`), and the check after it. About 2 minutes (`VERIFY_OUTAGE_SECONDS`, default 75: longer than the one-minute publish interval, so values queue).
+- `$S journey broker-outage`: waits for the first minute of values after launch, then before (check), stop the broker, the gateway reports it gone, values wait in the outbox (status page shows it), start it, the outbox drains, then nothing lost: the rows the drain delivered equal the value messages stamped from the outage to the end of the drain that the broker's log received (`scripts/outbox.mjs`), and the check after it. About 3 minutes with the wait for the first minute (`VERIFY_OUTAGE_SECONDS`, default 75: longer than the one-minute publish interval, so values queue).
 - `$S journey command`: a guarded command on the setpoint: `write` with its result and the new value at the broker and on the device, `write` refusing out of range and not writable, raw `$set` messages the gateway's guard rejects with their reason, and `events` listing them ([features/commands.md](features/commands.md)). About 10 s.
 - `$S journey config-save`: the Settings page saves and applies, refuses a save over a `config set` edit, `config undo` brings the `.bak` back, and a save that cannot start rolls back (`scripts/settings.mjs`, [features/config-save.md](features/config-save.md)), then a check a minute later. About 75 s.
-- `$S journey device-outage`: stop the devices, the Modbus and BACnet devices go failing (the simulator runs inside the gateway and stays ok), start them, every device is ok again, the restarted BACnet device holds COV subscriptions again (the bench logs `COV subscription(s) held` in `logs/devices.log`), then the check. About a minute.
+- `$S journey device-outage`: stop the devices, the Modbus and BACnet devices go failing (the simulator runs inside the gateway and stays ok), start them, every device is ok again, the restarted BACnet device holds COV subscriptions again (the bench logs `COV subscription(s) held` in `logs/devices.log`), then the check. About 30 s.
 
 Disk faults (a full disk under the buffer) are not driven here: they need a size-limited filesystem, which `SOAK_DISK_FAULT=1 scripts/soak.sh` sets up (a tmpfs with root on Linux, a disk image on macOS). Say so when a change touches the buffer's disk handling, and run that instead.
 

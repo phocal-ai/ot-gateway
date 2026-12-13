@@ -70,7 +70,7 @@ jobs:
             echo "tla=$tla" >> "$GITHUB_OUTPUT"
             # The status page in a browser: what it shows comes from the page, the gateway and every package it runs from
             # source, the example config the run starts from and the dependencies.
-            if [ "$EVENT" = pull_request ] && grep -qE '^(apps/web/|apps/gateway/|packages/|examples/gateway\.json$|package\.json$|pnpm-lock\.yaml$|\.nvmrc$|\.claude/skills/verify-ot-gateway/scripts/|\.github/workflows/ci\.yml$)' <<< "$changed"; then page=true; else page=false; fi
+            if [ "$EVENT" = pull_request ] && grep -qE '^(apps/web/|apps/gateway/|packages/|examples/gateway\.json$|package\.json$|pnpm-lock\.yaml$|\.nvmrc$|\.claude/skills/verify/scripts/|\.github/workflows/ci\.yml$)' <<< "$changed"; then page=true; else page=false; fi
             echo "page=$page" >> "$GITHUB_OUTPUT"
             if [ "$EVENT" != pull_request ]; then
               macos=
@@ -204,7 +204,7 @@ jobs:
           fi
           { echo "### What ships"; echo; scripts/size.sh report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The status page as a person sees it: the verify-ot-gateway baseline (.claude/skills/verify-ot-gateway) launches the
+  # The status page as a person sees it: the verify skill's baseline (.claude/skills/verify) launches the
   # test broker, the simulated devices and the gateway as three processes, then drives the page with Playwright: the
   # Status cards, a device dialog, the Points and Messages tables, and no page or console error. Playwright is not a
   # dependency of the repository, so it is installed beside it, pinned. The screenshots and logs are kept on a failure.
@@ -245,7 +245,7 @@ jobs:
       - name: Launch, doctor, page
         run: |
           set -euo pipefail
-          S=.claude/skills/verify-ot-gateway/scripts/control.sh
+          S=.claude/skills/verify/scripts/control.sh
           $S launch ci
           $S doctor
           $S page ci | tee -a "$GITHUB_STEP_SUMMARY"
@@ -253,7 +253,7 @@ jobs:
         if: always()
         run: |
           [ -f .verify/current ] || exit 0
-          .claude/skills/verify-ot-gateway/scripts/control.sh cleanup
+          .claude/skills/verify/scripts/control.sh cleanup
       - if: ${{ !success() }}
         uses: actions/upload-artifact@v7
         with:

@@ -27,10 +27,35 @@ Style is Nit at most. Formatting and lint are enforced by `pnpm check`; don't co
 - Logs record transitions (failing, recovered), not states, at the coarsest level that is true.
 - A behaviour or config change updates `README.md` or `docs/`, and `.claude/skills/setup/SKILL.md` when a command or config changes.
 - A diff that changes a `sourcesHash` in `test/tla/models.json` either changes the model's `.tla` in the same pull request or says in its description why the model still holds (R9.8). A new state machine with two actors, retries or crash recovery has a model (R9.7).
+- Untrusted input (config, env, HTTP payloads, MQTT messages, frames off the wire, database rows) is decoded once, at the boundary that owns it, and code further in does not re-check it.
+- No erased casts (`as unknown as T`). A single `as` carries a `// SAFETY:` comment and a `// Verified by:` line naming a test.
+- A bug fix comes with a test that fails without the fix.
+- A user-facing change shows evidence from a real run: the verify skill (`.claude/skills/verify/`), the command and its output, or a screenshot.
+
+## Reliability checklist
+
+Check only the items whose trigger the diff matches, and name the items that matched. Each item says when it applies, what to check, and where it came from. `/standard:learn` adds items from incidents, reverts and repeated review comments, and proposes removing items this repository added that stopped catching anything.
+
+- **When** a stored or wire type gains, renames or drops a field: **check** that data written before the change still decodes, with an optional field or a default. (Seeded from the standard.)
+- **When** a migration is added: **check** that it can run twice safely and that the pull request says how to roll it back. (Seeded from the standard.)
+- **When** a retry is added or changed: **check** that it is capped and jittered, retries only transient failures, and is not doubled at another layer for the same call. (Seeded from the standard.)
+- **When** code acquires a socket, file, handle or subscription: **check** that every exit path releases it, interruption included. (Seeded from the standard.)
+- **When** a config or environment key is added: **check** that it is decoded at startup, with a default or a clear failure, and documented where the other keys are. (Seeded from the standard.)
+- **When** a CI workflow, `REVIEW.md`, `CLAUDE.md` or anything under `.claude/` changes: **check** that the change does not loosen a check, skip a path or lower a severity without saying why in the pull request, since it changes the rules that judge other changes. (Seeded from the standard.)
+
+## Skip
+
+- What the gate already enforces (format, lint, types, `pnpm rules`, the standard's drift check): CI reports it.
+- `pnpm-lock.yaml`, `repos/` (vendored sources), `apps/site/content/` (generated from `docs/`) and `apps/gateway/src/main.mjs` (a bundle).
 
 ## Keep it quiet
 
 - At most five Nits.
-- Skip `pnpm-lock.yaml`, `repos/`, `apps/site/content/` (generated from `docs/`) and `apps/gateway/src/main.mjs` (a bundle).
 - A claim about behaviour names a file and line.
+- Report a problem that repeats once, with every location.
+- Start the summary with the count of Important findings, and say plainly when there is nothing to fix.
 - A pull request against `main` that is not a release or a hotfix is Important; one against `dev` is normal.
+
+## Rules this repository learned
+
+Add a rule here only when a diff can show the problem and it showed up on at least two pull requests, or caused a revert or an incident. A person approves the pull request that adds the rule. Delete a rule once it stops catching anything. `/standard:learn` proposes both.

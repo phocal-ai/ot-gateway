@@ -4,6 +4,8 @@ A person asks what broke: `ot-gateway events` lists what happened since the gate
 
 **TLA+ rules:** none directly; the events are how [Broker outage](./broker-outage.md) and [Device outage](./device-outage.md) see the gateway notice a fault.
 
+**Budget:** 9 s (`$S check`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13.
+
 ## Sub-features
 
 - `events-start`: `gateway-started`, `broker-connected`.
@@ -21,7 +23,7 @@ A person asks what broke: `ot-gateway events` lists what happened since the gate
 Preconditions: the baseline.
 
 - **No failure we did not cause:** `$S check` → `ok no failure we did not cause: N event(s) since <launch>`. Transcripts: `evidence/check-events.txt` and `.json`.
-- **After a fault:** the journeys call `check --caused broker` or `--caused devices --since <fault>`; any other failure type fails the check with its time, device and error.
+- **After a fault:** the journeys call `check --caused broker`, `--caused devices --since <fault>` or `--caused config` (config-save: `config-applied` and `config-apply-failed`); any other failure type fails the check with its time, device and error.
 
 ## Gotchas
 
