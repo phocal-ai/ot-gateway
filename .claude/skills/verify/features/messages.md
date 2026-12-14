@@ -1,6 +1,6 @@
 # Messages
 
-A person checks what the gateway sent: `ot-gateway messages` lists every topic since the gateway started, how many messages were sent on it and how many reached the broker, which are retained, and the latest payload. In the baseline every point has its value topic and its retained `$meta`, the gateway its retained `$gateway/main/health`, and every message sent reached the broker.
+A person checks what the gateway sent: `ot-gateway messages` lists every topic since the gateway started, how many messages were sent on it and how many reached the broker, which are retained, and the latest payload. In the baseline every point has its value topic and its retained `$meta`, the gateway its retained `<prefix>/$gateway/main/health` (the prefix is `v1/{site}/{building}` unless the config sets `topicPrefix`), and every message sent reached the broker.
 
 **TLA+ rules:** `Outbox.tla` `DeliveredNotResent` (no topic counts more reached than sent; see the [map](./README.md#invariants)).
 
@@ -10,7 +10,7 @@ A person checks what the gateway sent: `ot-gateway messages` lists every topic s
 
 - `messages-values`: one topic per point, `v1/site/building/device/point`.
 - `messages-meta`: one retained `…/$meta` per point.
-- `messages-health`: the retained `$gateway/main/health`.
+- `messages-health`: the retained `<prefix>/$gateway/main/health` (`v1/demo-site/building-a/$gateway/main/health` in the run config).
 - `messages-delivered`: "reached the broker" equal to "sent" on every topic, 0 lost.
 
 ## How to get to it (user POV)
