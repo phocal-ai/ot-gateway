@@ -10,11 +10,9 @@ import {
 
 describe("parseStatusShape", () => {
   it("reads back what the page kept", () => {
-    expect(parseStatusShape(JSON.stringify({ devices: 7, events: 0, alarms: 2 }))).toEqual({
-      devices: 7,
-      events: 0,
-      alarms: 2
-    })
+    expect(parseStatusShape(JSON.stringify({ devices: 7, events: 0 }))).toEqual({ devices: 7, events: 0 })
+    // A shape kept before alarms moved to the header: its alarm lines are left behind.
+    expect(parseStatusShape(JSON.stringify({ devices: 7, events: 0, alarms: 2 }))).toEqual({ devices: 7, events: 0 })
   })
 
   it("gives the default shape for nothing kept, or something unreadable", () => {
@@ -24,11 +22,8 @@ describe("parseStatusShape", () => {
   })
 
   it("takes each count on its own: a bad one falls back, a huge one is capped", () => {
-    expect(parseStatusShape(JSON.stringify({ devices: -1, events: 2.5, alarms: 1e9 }))).toEqual({
-      devices: defaultStatusShape.devices,
-      events: defaultStatusShape.events,
-      alarms: 20
-    })
+    expect(parseStatusShape(JSON.stringify({ devices: -1, events: 2.5 }))).toEqual(defaultStatusShape)
+    expect(parseStatusShape(JSON.stringify({ devices: 1e9, events: 0 }))).toEqual({ devices: 20, events: 0 })
   })
 })
 
