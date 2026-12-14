@@ -30,7 +30,7 @@ const pause = (ms: number) => Effect.promise(() => new Promise((resolve) => setT
  * `FILE_WAIT_LIMIT_MS` at most. Two looks, since a save is a chain (open, write, fsync, close, chmod, rename): between
  * one finishing and the gateway asking for the next, a single look would see none.
  */
-const fileWorkDone = Effect.gen(function* () {
+export const fileWorkDone = Effect.gen(function* () {
   const deadline = performance.now() + FILE_WAIT_LIMIT_MS
   let quiet = 0
   while (quiet < 2 && performance.now() < deadline) {

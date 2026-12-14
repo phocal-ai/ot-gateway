@@ -59,6 +59,7 @@ import {
 import { DEPLOY_FILE, DeployRecord } from "../src/DeployRecord.ts"
 import { composeTemplatePath } from "../src/Folder.ts"
 import { GatewayUnreachable } from "../src/StatusReport.ts"
+import { fileWorkDone } from "./support/VirtualTime.ts"
 
 const config = {
   site: "s",
@@ -207,12 +208,17 @@ const driveClock = <A, E>(fiber: Fiber.Fiber<A, E>) =>
     Fiber.join(fiber)
   )
 
-/** Moves the test clock a second at a time, letting real file I/O in between happen, until `done` (at most 600 s). */
+/**
+ * Moves the test clock a second at a time until `done` (at most 600 s), each step only once no file operation is in
+ * flight. A fixed real-time beat raced the disk: on a slow arm64 runner the deploy record's write outlasted the five
+ * beats in which its 5-second deadline passed, so the rollback wrote no record and the test failed.
+ */
 const stepClock = (done: () => boolean) =>
   Effect.gen(function* () {
     for (let second = 0; second < 600 && !done(); second += 1) {
-      yield* TestClock.adjust("1 second")
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
+      yield* fileWorkDone
+      yield* TestClock.adjust("1 second")
     }
   })
 

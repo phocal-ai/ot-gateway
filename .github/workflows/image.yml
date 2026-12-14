@@ -289,6 +289,8 @@ jobs:
           subject-name: ghcr.io/phocal-ai/ot-gateway
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          # No artifact storage record: it needs artifact-metadata: write, and without it v4 only logs warnings.
+          create-storage-record: false
 
   # The preview: every push to dev that changes the image, once both architectures passed their smoke tests.
   # Tags :dev (it moves) and :dev-<short sha> (to pin one build); never :latest or a v* tag.
