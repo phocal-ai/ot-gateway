@@ -28,6 +28,8 @@ export const missingFromEnv = (text: string, env: Readonly<Record<string, string
  */
 export const isRefusedFromFile = (name: string) =>
   /^(DOCKER_|COMPOSE_|BUILDKIT_|BUILDX_|LD_|DYLD_)/.test(name) ||
+  // What decides whom the CLI trusts and through which proxy it talks: never the gateway's own file's to say.
+  /^(https?|all|no)_proxy$/i.test(name) ||
   [
     "PATH",
     "HOME",
@@ -37,6 +39,15 @@ export const isRefusedFromFile = (name: string) =>
     "NODE_OPTIONS",
     "NODE_PATH",
     "NODE_COMPILE_CACHE",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_ENV_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    // report send runs gh with the CLI's environment: which host and account it files as is the person's.
+    "GH_HOST",
+    "GH_TOKEN",
+    "GH_CONFIG_DIR",
     "OT_GATEWAY_TAG",
     "OT_GATEWAY_IMAGE"
   ].includes(name)

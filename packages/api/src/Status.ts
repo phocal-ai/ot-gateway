@@ -658,7 +658,8 @@ export const HistorySeries = Schema.Struct({
   point: Schema.String,
   from: Schema.Number,
   to: Schema.Number,
-  stepMs: Schema.Number,
+  // A bucket's width: positive and finite, so a reader that walks from `from` to `to` in steps ends.
+  stepMs: Schema.Number.pipe(Schema.check(Schema.isFinite(), Schema.isGreaterThan(0))),
   resolution: Schema.Literals(["read", "minute"]),
   live: Schema.optionalKey(Schema.Boolean),
   buckets: Schema.Array(HistoryBucket),

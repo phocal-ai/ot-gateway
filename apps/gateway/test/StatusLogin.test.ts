@@ -183,6 +183,11 @@ describe("a status page bound to the network", () => {
       const out = yield* ask(port, { method: "POST", path: "/api/logout", headers: { ...fromPage(port), cookie } })
       expect([out.status, JSON.parse(out.body)]).toEqual([200, { state: "login" }])
       expect(out.cookie).toMatch(/^ot_gateway_session=;/)
+      // A copy of the cookie kept elsewhere is refused from now on, though it has not expired.
+      expect((yield* ask(port, { path: "/api/status", headers: { cookie } })).status).toBe(401)
+      expect(JSON.parse((yield* ask(port, { path: "/api/session", headers: { cookie } })).body)).toEqual({
+        state: "login"
+      })
     }).pipe(Effect.scoped)
   )
 

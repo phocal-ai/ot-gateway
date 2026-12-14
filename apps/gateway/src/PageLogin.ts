@@ -62,6 +62,8 @@ export type PageAccess =
       readonly _tag: "login"
       readonly secrets: ReadonlyArray<Redacted.Redacted>
       readonly sessionKey: Uint8Array
+      /** Sessions signed out before they expired: refused from then on, though their signature holds. */
+      readonly signedOut?: SignedOut
     }
   /** Bound to the network without a secret: nothing is served to it. */
   | { readonly _tag: "closed"; readonly message: string }
@@ -73,6 +75,39 @@ export const closedMessage = (bindAddress: string) =>
 
 /** A key for signing sessions: 32 random bytes, drawn once for each start of the gateway. */
 export const makeSessionKey = (): Uint8Array => randomBytes(32)
+
+/** The most signed-out sessions kept: past it the oldest goes (it still expires on its own within 30 days). */
+export const MAX_SIGNED_OUT = 1024
+
+/** Cookies signed out before they expired, each until its own expiry; at most `MAX_SIGNED_OUT`, in memory. */
+export interface SignedOut {
+  readonly add: (cookie: string, nowMs: number) => void
+  readonly has: (cookie: string, nowMs: number) => boolean
+}
+
+/** A session cookie's expiry, the Unix ms before its dot. */
+const expiryOf = (cookie: string) => Number(cookie.slice(0, Math.max(cookie.indexOf("."), 0)))
+
+export const makeSignedOut = (): SignedOut => {
+  const cookies = new Map<string, number>()
+  const prune = (nowMs: number) => {
+    for (const [cookie, expiresAt] of cookies) if (expiresAt <= nowMs) cookies.delete(cookie)
+  }
+  return {
+    add: (cookie, nowMs) => {
+      prune(nowMs)
+      if (cookies.size >= MAX_SIGNED_OUT) {
+        const oldest = cookies.keys().next()
+        if (oldest.done !== true) cookies.delete(oldest.value)
+      }
+      cookies.set(cookie, expiryOf(cookie))
+    },
+    has: (cookie, nowMs) => {
+      const expiresAt = cookies.get(cookie)
+      return expiresAt !== undefined && expiresAt > nowMs
+    }
+  }
+}
 
 export const pageAccess = (
   bindAddress: string,
@@ -86,7 +121,7 @@ export const pageAccess = (
   const secrets = [...Option.toArray(password), ...Option.toArray(token)]
   return secrets.length === 0
     ? { _tag: "closed", message: closedMessage(bindAddress) }
-    : { _tag: "login", secrets, sessionKey }
+    : { _tag: "login", secrets, sessionKey, signedOut: makeSignedOut() }
 }
 
 /** A peer address of this machine itself: `127.x.x.x`, `::1`, or the first as an IPv4-mapped IPv6 address. */
@@ -198,7 +233,8 @@ export const LOGIN_REQUIRED_MESSAGE =
 export const readRefusal = (access: PageAccess, request: ReadRequest, nowMs: number): ReadRefusal | undefined => {
   if (access._tag === "open" || request.local) return undefined
   if (access._tag === "closed") return { _tag: "PageClosed", message: access.message }
-  if (isValidSession(request.session, access.secrets, access.sessionKey, nowMs)) return undefined
+  const signedOut = request.session !== undefined && access.signedOut?.has(request.session, nowMs) === true
+  if (!signedOut && isValidSession(request.session, access.secrets, access.sessionKey, nowMs)) return undefined
   return { _tag: "LoginRequired", message: LOGIN_REQUIRED_MESSAGE }
 }
 

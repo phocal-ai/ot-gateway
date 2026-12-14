@@ -304,7 +304,9 @@ export const MqttPublisher = (
         yield* client.publish(topic, payload, { retain: true })
         // A PUBACK arrives on the connection the message went out on, and a dropped
         // connection fails its publishes, so the current connection is the right one.
-        retained.set(topic, { payload, connection })
+        // An empty retained message clears the topic: replaying it on each reconnect would only grow the map.
+        if (payload === "") retained.delete(topic)
+        else retained.set(topic, { payload, connection })
       })
 
       // Each message on its own: one the broker refuses must not keep the others off it.

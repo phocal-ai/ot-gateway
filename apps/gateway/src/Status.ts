@@ -52,6 +52,7 @@ import {
   bearerOf,
   isLocalRequest,
   issueSession,
+  isValidSession,
   type LoginThrottle,
   type EditThrottle,
   makeEditThrottle,
@@ -1118,13 +1119,18 @@ const sessionRoutes = (login: PageLogin) => {
     })
   )
   const logout = HttpRouter.add("POST", LOGOUT_PATH, (request) =>
-    Effect.sync(() =>
-      fromPage(request)
+    Effect.map(Clock.currentTimeMillis, (nowMs) => {
+      // The cookie stops working on the gateway too, not only in this browser: a copy of it is refused from now on.
+      const cookie = request.cookies[SESSION_COOKIE]
+      if (fromPage(request) && page._tag === "login" && cookie !== undefined) {
+        if (isValidSession(cookie, page.secrets, page.sessionKey, nowMs)) page.signedOut?.add(cookie, nowMs)
+      }
+      return fromPage(request)
         ? sessionAnswer({ state: page._tag === "open" ? "open" : "login" }).pipe(
             HttpServerResponse.expireCookieUnsafe(SESSION_COOKIE, { httpOnly: true, sameSite: "strict", path: "/" })
           )
         : notFromPage
-    )
+    })
   )
   return Layer.mergeAll(session, signIn, logout)
 }

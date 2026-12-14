@@ -89,10 +89,13 @@ const SignInForm = ({ onSignedIn }: { readonly onSignedIn: () => void }) => {
 export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
   const [session, setSession] = useState<Session>({ state: "checking" })
   const check = useCallback(() => {
-    void fetchSession().then((next) =>
+    void fetchSession().then((next) => {
+      // A session that ended (30 days, a restart, a new password) takes this tab's edit token with it, as signing out
+      // does: whoever signs in next starts without it.
+      if (next.state === "login" || next.state === "closed") storeToken(undefined)
       // A check that got no answer changes nothing once the page knows: the status poll says "unreachable" itself.
       setSession((previous) => (next.state === "unknown" && previous.state !== "checking" ? previous : next))
-    )
+    })
   }, [])
   useEffect(() => {
     check()
@@ -108,7 +111,17 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
     }
   }, [check])
 
-  if (session.state === "login") return <SignInForm onSignedIn={() => setSession({ state: "signed-in" })} />
+  if (session.state === "login") {
+    return (
+      <SignInForm
+        onSignedIn={() => {
+          // A new session starts without an edit token kept from an earlier one in this tab.
+          storeToken(undefined)
+          setSession({ state: "signed-in" })
+        }}
+      />
+    )
+  }
   if (session.state === "closed") {
     return (
       <Centered>
