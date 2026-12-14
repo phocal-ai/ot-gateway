@@ -384,7 +384,8 @@ const PointsList = () => {
                           <MiddleCut className="font-mono md:hidden" keep={4} text={`${point.device}/`} />
                           <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
                           {point.brick === undefined ? null : (
-                            <span className="min-w-0 truncate">&nbsp;· {point.brick}</span>
+                            // whitespace-pre keeps the space before the dot, a plain one, in the row's accessible name too.
+                            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{` · ${point.brick}`}</span>
                           )}
                         </p>
                       </TableCell>
