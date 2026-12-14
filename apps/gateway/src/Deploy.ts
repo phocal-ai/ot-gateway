@@ -54,7 +54,7 @@ import {
   folderConfigPath,
   isComposeConfig
 } from "./Folder.ts"
-import { gatewayVersionOf, parseRelease, versionName } from "./GatewayRelease.ts"
+import { compareReleases, gatewayVersionOf, parseRelease, type Release, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
@@ -307,11 +307,27 @@ export const composeTag = (text: string) => tagPattern.exec(text)?.[2]
 /** A compose tag without the digest upgrade pins it to: `v0.31.0@sha256:…` is `v0.31.0`. */
 export const releaseOf = (tag: string) => tag.split("@")[0] ?? tag
 
+/** An image name as Docker shortens it: `docker.io/library/node` is `node`, `docker.io/acme/x` is `acme/x`. */
+const shortImageName = (image: string) =>
+  image.replace(/^(?:docker\.io|index\.docker\.io)\//, "").replace(/^library\//, "")
+
 /** The image's digest from `docker image inspect`'s RepoDigests (`ghcr.io/…/ot-gateway@sha256:…`), for `image`. */
 export const digestOf = (repoDigests: ReadonlyArray<string>, image: string) =>
   repoDigests
     .map((reference) => /^(.+)@(sha256:[0-9a-f]{64})$/.exec(reference))
-    .find((match) => match !== null && match[1] === image)?.[2]
+    .find((match) => match !== null && shortImageName(match[1] ?? "") === shortImageName(image))?.[2]
+
+/** The first release whose CLI reads a tag pinned to a digest (`v0.31.0@sha256:…`) as its release. */
+export const PINNED_SINCE: Release = [0, 31, 0]
+
+/**
+ * Whether upgrade pins `tag` to its digest: a release (not `dev`, `latest` or another tag that is meant to move)
+ * from PINNED_SINCE on, so going back to an older release leaves a tag its own CLI reads.
+ */
+export const isPinnedRelease = (tag: string) => {
+  const release = parseRelease(tag)
+  return release !== undefined && compareReleases(release, PINNED_SINCE) >= 0
+}
 
 /** compose.yaml with its release set to `tag`. */
 export const withComposeTag = (text: string, tag: string) => text.replace(tagPattern, `$1${tag}$3`)
@@ -1162,13 +1178,18 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
     Effect.gen(function* () {
       if (composed !== releaseOf(from)) {
         yield* replaceFile(paths.compose, withComposeTag(text, from))
-        yield* recordDeploy(paths, { by: "recovery", from: to ?? tag ?? from, to: from })
+        // The record names releases, as the gateway reports its own: the digest stays in compose.yaml.
+        yield* recordDeploy(paths, {
+          by: "recovery",
+          from: releaseOf(to ?? tag ?? from),
+          to: releaseOf(from)
+        })
       }
       yield* composeUp(paths, options, false)
     })
   )
   yield* Console.log(`✓ ${versionName(releaseOf(from))} is back in compose.yaml and started`)
-  return from
+  return releaseOf(from)
 })
 // tla:upgrade end
 
@@ -1459,24 +1480,10 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
   const pulled = yield* docker.run(["pull", "-q", taggedImage], { timeout: COMPOSE_TIMEOUT })
   // The digest the registry gave for the tag: compose.yaml names it beside the tag, so a tag moved on the registry
   // later (or a registry that answers with another image) never changes what this folder runs, and the release's
-  // check below runs the very image that will start. A copy loaded by hand has none, and keeps the tag alone.
-  let pinned: string = release.tag
-  if (pulled.exitCode === 0) {
-    const inspected = yield* docker.run(["image", "inspect", "--format", "{{json .RepoDigests}}", taggedImage], {
-      timeout: "1 minute"
-    })
-    const digests =
-      inspected.exitCode === 0
-        ? Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(inspected.stdout.trim())
-        : Option.none()
-    const digest = Option.isSome(digests) ? digestOf(digests.value, image) : undefined
-    if (digest === undefined) {
-      yield* Console.log(`✓ pulled ${taggedImage} (no digest from the registry, so compose.yaml keeps the tag alone)`)
-    } else {
-      pinned = `${release.tag}@${digest}`
-      yield* Console.log(`✓ pulled ${taggedImage}, pinned to ${digest}`)
-    }
-  } else {
+  // check below runs the very image that will start. A copy loaded by hand (docker load) has none, and keeps the
+  // tag alone; so do a moving tag (dev, latest), which is meant to move, and a release older than PINNED_SINCE,
+  // whose CLI would read the digest as part of its release.
+  if (pulled.exitCode !== 0) {
     // A site without internet may have loaded the image by hand (docker load): the copy here does.
     const local = yield* docker.run(["image", "inspect", "--format", "{{.Id}}", taggedImage], { timeout: "1 minute" })
     if (local.exitCode !== 0) {
@@ -1484,6 +1491,27 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
     }
     yield* Console.log(`! could not pull ${taggedImage} (${lastLine(pulled)}); using the copy on this machine`)
   }
+  const pinnable = isPinnedRelease(release.tag)
+  const inspected = pinnable
+    ? yield* docker.run(["image", "inspect", "--format", "{{json .RepoDigests}}", taggedImage], {
+        timeout: "1 minute"
+      })
+    : undefined
+  const digests =
+    inspected !== undefined && inspected.exitCode === 0
+      ? Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(inspected.stdout.trim())
+      : Option.none()
+  const digest = Option.isSome(digests) ? digestOf(digests.value, image) : undefined
+  const pinned = digest === undefined ? release.tag : `${release.tag}@${digest}`
+  yield* Console.log(
+    digest !== undefined
+      ? `✓ ${pulled.exitCode === 0 ? "pulled" : "found"} ${taggedImage}, pinned to ${digest}`
+      : pulled.exitCode !== 0
+        ? `! the copy on this machine names no digest from ${image}, so compose.yaml keeps the tag alone`
+        : pinnable
+          ? `✓ pulled ${taggedImage} (Docker named no digest for ${image}, so compose.yaml keeps the tag alone)`
+          : `✓ pulled ${taggedImage}`
+  )
   const newImage = `${image}:${pinned}`
 
   // The new release's own check, on this folder, read-only and without a network: a key it no longer takes, or one
