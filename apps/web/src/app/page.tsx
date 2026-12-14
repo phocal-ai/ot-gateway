@@ -1052,7 +1052,7 @@ const AllEvents = ({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
           <p>{query.trim() === "" ? "No event of this kind." : "No event matches."}</p>
           <button
-            className="font-medium text-foreground underline-offset-4 hover:underline"
+            className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
             onClick={() => {
               setFilter("all")
               setQuery("")

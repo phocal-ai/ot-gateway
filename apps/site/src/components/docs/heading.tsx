@@ -2,7 +2,8 @@
 /**
  * A docs heading that links to itself, with a button to copy that link on hover. Fumadocs' own heading puts the
  * button in the Tab order while it is invisible, and its name ("Copy Anchor Link") into the heading's. Here the
- * heading's own link is the way in for a keyboard (and its URL the one to copy), so the button is for the mouse only.
+ * heading's own link is the way in for a keyboard (and its URL the one to copy), so the button is a
+ * shortcut for the mouse and the finger, hidden from the accessibility tree and out of the Tab order.
  */
 import { Check, Link as LinkIcon } from "lucide-react"
 import type * as React from "react"
@@ -36,7 +37,7 @@ export const AnchorHeading = ({
       {/* Shown on hover, and always on a touch screen, where there is no hover. Out of the tab order: the heading
           itself is the link a keyboard reaches. */}
       <button
-        aria-label="Copy the link to this heading"
+        aria-hidden="true"
         className="not-prose text-fd-muted-foreground hover:bg-fd-accent inline-flex size-6 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover/heading:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-100 [&_svg]:size-3.5"
         onClick={copy}
         tabIndex={-1}

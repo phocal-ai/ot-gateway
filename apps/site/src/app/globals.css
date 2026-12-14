@@ -132,7 +132,7 @@
 /* Press feedback on the site's buttons and tabs: a small give under the finger, out of the way under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .press {
-    transition-property: transform, color, background-color;
+    transition-property: transform;
     transition-duration: 100ms;
     transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
@@ -191,7 +191,12 @@
  * (Fumadocs' own), since the layout gives no class to hook.
  */
 @media (pointer: coarse) {
-  button:is([aria-label="Open Search"], [aria-label="Toggle Menu"], [aria-label="Open Sidebar"]) {
+  button:is(
+    [aria-label="Open Search"],
+    [aria-label="Toggle Menu"],
+    [aria-label="Open Sidebar"],
+    [aria-label="Close Sidebar"]
+  ) {
     min-width: 2.75rem;
     min-height: 2.75rem;
   }

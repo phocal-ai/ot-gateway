@@ -56,7 +56,7 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
               <button
                 aria-controls={`${id}-panel`}
                 aria-selected={index === selected}
-                className={`border-r px-4 py-2.5 text-sm font-medium whitespace-nowrap ${
+                className={`border-r px-4 py-2.5 text-sm pointer-coarse:py-3 font-medium whitespace-nowrap ${
                   index === selected
                     ? "bg-fd-background text-fd-foreground"
                     : "text-fd-muted-foreground hover:text-fd-foreground"

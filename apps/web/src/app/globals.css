@@ -119,6 +119,10 @@
     position: absolute;
     inset: -0.5rem -0.25rem;
   }
+  /* An open summary's hit area stops at its own box, so it never covers the content below it. */
+  details[open] > summary::after {
+    bottom: 0;
+  }
 }
 
 /* A value that just changed lights up and fades back (PointValue; motion-safe only). */

@@ -359,7 +359,7 @@ const MessagesPage = () => {
               </p>
               {filtered ? (
                 <button
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
                   onClick={() => setFilter({ query: "", kind: "all" })}
                   type="button"
                 >
