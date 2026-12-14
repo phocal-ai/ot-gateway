@@ -9,12 +9,11 @@ import { gatewaySideFailure } from "./Hints.ts"
 export const SHARED_CAUSE_WINDOW_MS = 10_000
 
 /**
- * How far apart two devices may be called failing and still share a cause by their data: each is called failing only
- * after its poll interval and its timeouts and retries, which differ by protocol (a refused Modbus connection fails
- * at once, a silent BACnet device after several timeouts). Their data stopping before either was called failing is
- * the evidence; this caps how far that reaches, so a device read every hour does not join every outage.
+ * How long after its last good read a device may be called failing and still be grouped by its data
+ * (`stoppedTogether`): a poll interval and the timeouts and retries of one protocol. A device read less often than
+ * this says too little about when its data stopped to join a group that way.
  */
-export const SHARED_CAUSE_DETECTION_MS = 120_000
+export const SHARED_CAUSE_DETECTION_MS = 60_000
 
 /** `12 s`, `4 min`, `3 h`, `2 d`: a duration as coarse as a glance needs. */
 export const roughDuration = (milliseconds: number) => {
@@ -128,19 +127,25 @@ export interface DeviceFailure {
 }
 
 /**
- * Whether devices called failing at `at` stopped together: within `SHARED_CAUSE_WINDOW_MS` of each other, or, when
- * every one read fine before, all their data had stopped before the first was called failing, within
- * `SHARED_CAUSE_DETECTION_MS`: the outages began in one span of time, and only their detection took longer for some.
+ * Whether two devices called failing at `at` stopped together. Called failing within `SHARED_CAUSE_WINDOW_MS` of each
+ * other, they did. Otherwise their data says so: both read fine before, their last good reads came within
+ * `SHARED_CAUSE_WINDOW_MS` of each other and before either was called failing, and each was called failing within
+ * `SHARED_CAUSE_DETECTION_MS` of its last read. A refused connection is called failing at the next poll, a silent
+ * device only after its timeouts, so two devices that lost power together can be called failing 15 s apart.
  */
 export const stoppedTogether = (
-  failures: ReadonlyArray<{ readonly at: number; readonly lastReadAt?: number | undefined }>
+  first: { readonly at: number; readonly lastReadAt?: number | undefined },
+  next: { readonly at: number; readonly lastReadAt?: number | undefined }
 ) => {
-  const times = failures.map((failure) => failure.at)
-  const spread = Math.max(...times) - Math.min(...times)
-  if (spread <= SHARED_CAUSE_WINDOW_MS) return true
-  if (spread > SHARED_CAUSE_DETECTION_MS) return false
-  const lastReads = failures.map((failure) => failure.lastReadAt)
-  return lastReads.every((read) => read !== undefined && read <= Math.min(...times))
+  if (Math.abs(next.at - first.at) <= SHARED_CAUSE_WINDOW_MS) return true
+  if (first.lastReadAt === undefined || next.lastReadAt === undefined) return false
+  const firstCalled = Math.min(first.at, next.at)
+  return (
+    Math.abs(next.lastReadAt - first.lastReadAt) <= SHARED_CAUSE_WINDOW_MS &&
+    Math.max(first.lastReadAt, next.lastReadAt) <= firstCalled &&
+    first.at - first.lastReadAt <= SHARED_CAUSE_DETECTION_MS &&
+    next.at - next.lastReadAt <= SHARED_CAUSE_DETECTION_MS
+  )
 }
 
 /**
@@ -164,8 +169,8 @@ export interface SharedCause {
 }
 
 /**
- * The shared causes among `failures` (oldest first): consecutive failures within `SHARED_CAUSE_WINDOW_MS` of the
- * first of a group form it, and a group of one device (that failed twice, say) is none. With `hostOf`, a group whose
+ * The shared causes among `failures` (oldest first): consecutive failures that stopped together with the first of a
+ * group (`stoppedTogether`) form it, and a group of one device (that failed twice, say) is none. With `hostOf`, a group whose
  * devices all sit on one host says so; with `broker`, a broker on that same host (loopback in every spelling is one
  * host) that went away within the window joins the group's line.
  */
@@ -184,14 +189,20 @@ export const sharedCauses = (
     let end = index + 1
     while (end < devicesSide.length) {
       const next = devicesSide[end]
-      if (next === undefined || !stoppedTogether(devicesSide.slice(index, end + 1))) break
+      // Judged against the group's first failure, so a member without a last read does not keep others out.
+      if (next === undefined || !stoppedTogether(first, next)) break
       end++
     }
     const group = devicesSide.slice(index, end)
     const devices = [...new Set(group.map((failure) => failure.device))]
     if (devices.length >= 2) {
       const host = commonHost(devices, hostOf)
-      const lost = brokerWith(first.at, host, broker?.host, broker?.disconnects ?? [])
+      // The broker drops at once, at the outage's start: near the first failure, or near the first's last read.
+      const lost =
+        brokerWith(first.at, host, broker?.host, broker?.disconnects ?? []) ??
+        (first.lastReadAt === undefined
+          ? undefined
+          : brokerWith(first.lastReadAt, host, broker?.host, broker?.disconnects ?? []))
       const times = [...group.map((failure) => failure.at), ...(lost === undefined ? [] : [lost.at])]
       const spread = Math.max(...times) - Math.min(...times)
       const who = `${devices.length} devices (${firstNames(devices)})${lost === undefined ? "" : " and the broker"}`
