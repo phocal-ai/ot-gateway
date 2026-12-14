@@ -257,7 +257,7 @@ export const DeviceSheet = ({
               className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               href={`/settings/?edit=${encodeURIComponent(device.id)}`}
             >
-              Edit and test its settings →
+              Edit and test its settings
             </Link>
           ) : null}
         </div>
@@ -271,7 +271,7 @@ export const DeviceSheet = ({
               className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               href={allPoints}
             >
-              All points of this device →
+              All points of this device
             </Link>
           </div>
           {points === undefined ? (

@@ -255,7 +255,7 @@ const MessagesPage = () => {
         <div className="relative min-w-0 flex-1 basis-64">
           <input
             aria-label="Search messages"
-            className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+            className={`h-9 w-full rounded-md border bg-background px-3 text-base outline-none md:text-sm focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
             maxLength={MAX_MESSAGES_QUERY}
             onChange={(event) => setFilter({ ...filter, query: event.target.value })}
             placeholder="Search topics and payloads…"
@@ -306,8 +306,15 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
+  // Until the status names the prefix, the note's line is kept with a typical prefix, invisible, so the list below
+  // does not jump down when it comes (a slow load showed a 64 px shift on a phone).
   const prefixNote =
-    prefix === "" ? null : (
+    prefix === "" ? (
+      <p aria-hidden="true" className="invisible text-sm">
+        Every topic starts with <code className="font-mono text-xs break-all">v1/site/building/</code>; the rows leave
+        that part out.
+      </p>
+    ) : (
       <p className="text-sm text-muted-foreground">
         Every topic starts with <code className="font-mono text-xs break-all text-foreground">{prefix}</code>; the rows
         leave that part out.
