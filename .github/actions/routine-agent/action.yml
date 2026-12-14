@@ -42,6 +42,25 @@ runs:
     # both, except .git, .github and .claude, which only the runner user may change:
     # .github and .claude hold the scripts and settings the runner user executes
     # (.github/scripts/routine-sandbox-perms.sh).
+    #
+    # Before any code from the checkout or npm runs, the runner user installs Claude Code
+    # and copies the hooks and the prompt script into $RUNNER_TEMP, out of the sandbox's
+    # reach: the agent step then reads nothing from the workspace that sandboxed code
+    # could have planted (a node_modules or .npmrc that npx would honour, a hook script).
+    - name: Tools out of the sandbox's reach
+      shell: bash
+      env:
+        CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
+        ROUTINE: ${{ inputs.routine }}
+      run: |
+        tools="$RUNNER_TEMP/routine-tools"
+        mkdir -p "$tools/bin"
+        cp ".github/prompts/$ROUTINE.md" "$tools/prompt.md"
+        cp .github/scripts/routine-bash-guard.sh .github/scripts/routine-clock.sh .github/scripts/routine-prompt.sh "$tools/bin/"
+        (cd "$tools" && npm install --prefix "$tools" --userconfig /dev/null --no-fund --no-audit --no-save \
+          "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}")
+        test -x "$tools/node_modules/.bin/claude"
+
     - name: Sandbox
       shell: bash
       run: |
@@ -52,6 +71,11 @@ runs:
           dir=$(dirname "$dir")
         done
         "$GITHUB_WORKSPACE/.github/scripts/routine-sandbox-perms.sh" "$GITHUB_WORKSPACE"
+        # The root is sticky (routine-sandbox-perms.sh): pnpm replaces package.json and pnpm-lock.yaml by renaming
+        # a new file over them, which there only the file's owner may do. The sandbox user owns the files at the
+        # root (their content was already its to write); the folders, .git, .github and .claude among them, stay
+        # the runner user's.
+        sudo find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -type f -exec chown ot-routine {} +
         # The workflow's inputs to the agent stay out of the change.
         mkdir -p .routine
         echo "/.routine/" >> .git/info/exclude
@@ -66,7 +90,6 @@ runs:
       env:
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.oauth-token }}
         ROUTINE: ${{ inputs.routine }}
-        CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
         CLAUDE_MODEL: ${{ inputs.model }}
         ROUTINE_MINUTES: ${{ inputs.minutes || '45' }}
       run: |
@@ -92,21 +115,22 @@ runs:
           "Read(./.git/**)" "Read(//proc/**)" "Read(//sys/**)" "Read(/$RUNNER_TEMP/**)" "Read(~/.config/**)"
           "Edit(./.git/**)" "Edit(./.github/**)" "Edit(./.claude/**)" "Edit(./repos/**)" "Edit(./packaging/install.sh)"
         )
-        settings=$(jq -cn --arg routine "$ROUTINE" '{
+        tools_dir="$RUNNER_TEMP/routine-tools"
+        settings=$(jq -cn --arg routine "$ROUTINE" --arg tools "$tools_dir" '{
           permissions: { blockReadsOutsideWorkingDirectories: true },
           hooks: { PreToolUse: [ { matcher: "Bash", hooks: [
-            { type: "command", command: ("\"$CLAUDE_PROJECT_DIR\"/.github/scripts/routine-bash-guard.sh " + $routine), timeout: 10 }
+            { type: "command", command: ("\"" + $tools + "/bin/routine-bash-guard.sh\" " + $routine), timeout: 10 }
           ] } ],
           PostToolUse: [ { hooks: [
-            { type: "command", command: "\"$CLAUDE_PROJECT_DIR\"/.github/scripts/routine-clock.sh", timeout: 5 }
+            { type: "command", command: ("\"" + $tools + "/bin/routine-clock.sh\""), timeout: 5 }
           ] } ] }
         }')
         export ROUTINE_PROBLEMS="$RUNNER_TEMP/problems.md" ROUTINE_STARTED
         ROUTINE_STARTED=$(date +%s)
         # The agent is told the limit (routine-prompt.sh) and sees the minutes used after each
         # tool call (routine-clock.sh); timeout stops it there, before the job's own limit.
-        timeout --kill-after=30s "${ROUTINE_MINUTES}m" npx -y "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-          -p "$(.github/scripts/routine-prompt.sh ".github/prompts/$ROUTINE.md" "$ROUTINE_MINUTES")" \
+        timeout --kill-after=30s "${ROUTINE_MINUTES}m" "$tools_dir/node_modules/.bin/claude" \
+          -p "$("$tools_dir/bin/routine-prompt.sh" "$tools_dir/prompt.md" "$ROUTINE_MINUTES")" \
           --model "$CLAUDE_MODEL" \
           --strict-mcp-config \
           --settings "$settings" \

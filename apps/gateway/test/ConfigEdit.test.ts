@@ -250,6 +250,23 @@ describe("config set and unset", () => {
     )
   )
 
+  it.effect("never moves the page's web root, or a database out of the data folder, and writes nothing", () =>
+    run(
+      Effect.gen(function* () {
+        const { fs, path } = yield* folder
+        const root = yield* Effect.flip(setConfigValue(path, "status.webRoot", { set: "/etc/ot-gateway" }, write))
+        expect(root).toMatchObject({ code: "path-not-here" })
+        const outside = yield* Effect.flip(setConfigValue(path, "buffer.path", { set: "ot-gateway.env" }, write))
+        expect(outside).toMatchObject({ code: "path-not-here" })
+        const up = yield* Effect.flip(setConfigValue(path, "buffer.path", { set: "../x.sqlite" }, write))
+        expect(up).toMatchObject({ code: "path-not-here" })
+        expect(yield* fs.readFileString(path)).toBe(text)
+        const named = yield* setConfigValue(path, "buffer.path", { set: "./data/outbox.sqlite" }, write)
+        expect(named).toMatchObject({ changed: true })
+      })
+    )
+  )
+
   it.effect("refuses what the schema refuses, each issue with its path, and writes nothing", () =>
     run(
       Effect.gen(function* () {

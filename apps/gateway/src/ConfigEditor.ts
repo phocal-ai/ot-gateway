@@ -24,6 +24,7 @@ import {
 import type { GatewayConfig, MqttSettings } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
 import { describeConfigChange } from "./ConfigChange.ts"
+import { pathIssues } from "./ConfigPaths.ts"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { type EditAccess, editAccess, editToken } from "./EditGuard.ts"
 import { type HeldSecret, MAX_PASSWORD_LENGTH, type PageSecretsShape } from "./PageSecrets.ts"
@@ -229,7 +230,10 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     store.check(text).pipe(
       Effect.map((result): ConfigCheck => {
         if (Result.isFailure(result)) return { valid: false, issues: result.failure }
-        const issues = pageIssues(result.success, deps.running(), withPassword)
+        const issues = [
+          ...pageIssues(result.success, deps.running(), withPassword),
+          ...pathIssues(result.success, deps.file.resolve(result.success), deps.running())
+        ]
         return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues }
       })
     )
@@ -250,6 +254,12 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     if (Result.isFailure(restored)) {
       return none(
         `${backup} is not a config this release reads, so the page does not go back to it: ${describeIssues(restored.failure).slice(0, 3).join("; ")}`
+      )
+    }
+    const moved = pathIssues(restored.success, deps.file.resolve(restored.success), deps.running())
+    if (moved.length > 0) {
+      return none(
+        `Undo cannot go back to the config from before from this page, as it moves a file path (${describeIssues(moved).join("; ")}). Edit ot-gateway.json by hand to go back.`
       )
     }
     const refused = pageIssues(restored.success, deps.running(), false)
@@ -282,6 +292,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       const typed = newPassword === undefined ? undefined : passwordIssue(newPassword)
       const issues = [
         ...pageIssues(candidate.success, deps.running(), newPassword !== undefined),
+        ...pathIssues(candidate.success, deps.file.resolve(candidate.success), deps.running()),
         ...(typed === undefined ? [] : [typed])
       ]
       if (issues.length > 0) {
