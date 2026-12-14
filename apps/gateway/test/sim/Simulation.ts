@@ -528,6 +528,8 @@ const runFileInMemory =
       },
       writeFileString: (path, data, options) =>
         ours(path) ? Effect.sync(() => void files.set(path, data)) : fs.writeFileString(path, data, options),
+      // The run file's temporary is removed before each write: in `files` too, never on the real disk.
+      remove: (path, options) => (ours(path) ? Effect.sync(() => void files.delete(path)) : fs.remove(path, options)),
       rename: (from, to) => {
         if (!ours(from)) return fs.rename(from, to)
         const data = files.get(from)
