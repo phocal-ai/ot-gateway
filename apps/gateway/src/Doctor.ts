@@ -38,6 +38,7 @@ import {
   type PointToPoint,
   pointToPointInterfaces
 } from "./Networks.ts"
+import { composeFolderOf } from "./Folder.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
@@ -848,7 +849,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
         }
         return { finding, status: undefined, mode: "unknown" as GatewayMode }
       }
-      const compose = join(dirname(resolve(path)), "compose.yaml")
+      const compose = join(composeFolderOf(resolve(path)), "compose.yaml")
       const hasCompose = yield* fs.exists(compose).pipe(Effect.orElseSucceed(() => false))
       const finding: Finding = {
         check: "gateway",

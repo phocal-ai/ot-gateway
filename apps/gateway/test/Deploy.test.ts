@@ -19,7 +19,17 @@ import {
   Scope
 } from "effect"
 import { TestClock } from "effect/testing"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
@@ -74,11 +84,12 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-/** A folder with ot-gateway.json, and compose.yaml at `tag` unless `compose` is false. */
+/** A folder with config/ot-gateway.json, and compose.yaml at `tag` unless `compose` is false. */
 const folder = (options: { readonly compose?: false | string; readonly name?: string } = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "ot-gateway-deploy-"))
   directories.push(directory)
-  writeFileSync(join(directory, options.name ?? "ot-gateway.json"), JSON.stringify(config))
+  mkdirSync(join(directory, "config"))
+  writeFileSync(join(directory, "config", options.name ?? "ot-gateway.json"), JSON.stringify(config))
   if (options.compose !== false) {
     writeFileSync(join(directory, "compose.yaml"), withComposeTag(composeText, options.compose ?? pinned))
   }
@@ -208,7 +219,7 @@ const context = { cli: "ot-gateway", platform: "linux", timeout: "30 seconds" } 
 
 /** What the last upgrade, rollback or recovery wrote for the release it started, or undefined. */
 const deployRecord = (directory: string) => {
-  const file = join(directory, DEPLOY_FILE)
+  const file = join(directory, "config", DEPLOY_FILE)
   return existsSync(file)
     ? Schema.decodeUnknownSync(Schema.fromJsonString(DeployRecord))(readFileSync(file, "utf8"))
     : undefined
@@ -454,7 +465,7 @@ describe("up", () => {
       }
       // A config that is there but not valid is said first too.
       const broken = folder()
-      writeFileSync(join(broken, "ot-gateway.json"), "{ not json")
+      writeFileSync(join(broken, "config", "ot-gateway.json"), "{ not json")
       const invalid = yield* up(broken, { ...context, cwd: broken, recreate: false, platform: "darwin" }).pipe(
         Effect.provide(docker.layer),
         Effect.flip
@@ -472,18 +483,35 @@ describe("up", () => {
         Effect.provide(docker.layer),
         Effect.flip
       )
-      expect(desktop).toMatchObject({ code: "docker-desktop", next: `ot-gateway start ${directory}/ot-gateway.json` })
+      expect(desktop).toMatchObject({
+        code: "docker-desktop",
+        next: `ot-gateway start ${directory}/config/ot-gateway.json`
+      })
       const windows = yield* up(directory, { ...context, cwd: directory, recreate: false, platform: "win32" }).pipe(
         Effect.provide(docker.layer),
         Effect.flip
       )
-      expect(windows).toMatchObject({ code: "docker-desktop", next: `ot-gateway run ${directory}/ot-gateway.json` })
+      expect(windows).toMatchObject({
+        code: "docker-desktop",
+        next: `ot-gateway run ${directory}/config/ot-gateway.json`
+      })
       const named = folder({ name: "site.json" })
-      const misnamed = yield* up(join(named, "site.json"), { ...context, cwd: named, recreate: false }).pipe(
+      const misnamed = yield* up(join(named, "config", "site.json"), { ...context, cwd: named, recreate: false }).pipe(
         Effect.provide(docker.layer),
         Effect.flip
       )
       expect(misnamed).toMatchObject({ code: "compose-config-name" })
+      // A folder from before config/: told to move its files down, since Compose mounts only config/.
+      const older = folder({ compose: false })
+      renameSync(join(older, "config", "ot-gateway.json"), join(older, "ot-gateway.json"))
+      const moved = yield* up(older, { ...context, cwd: older, recreate: false }).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(moved).toMatchObject({
+        code: "compose-config-name",
+        next: expect.stringContaining("mv ot-gateway.json* ot-gateway.env config/")
+      })
       expect(docker.calls).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))
   )
@@ -595,7 +623,7 @@ describe("upgrade", () => {
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
       expect(docker.calls).toEqual([
         "pull -q ghcr.io/phocal-ai/ot-gateway:v0.16.0",
-        `run --rm --network none -v ${directory}:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.16.0 check /etc/ot-gateway/ot-gateway.json`,
+        `run --rm --network none -v ${directory}/config:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.16.0 check /etc/ot-gateway/ot-gateway.json`,
         `compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`
       ])
       // The new release tells it in its started event.

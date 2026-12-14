@@ -1,5 +1,5 @@
 /**
- * The gateway's folder: `init` writes compose.yaml and ot-gateway.env next to ot-gateway.json, never replaces
+ * The gateway's folder: `init` writes ot-gateway.env next to config/ot-gateway.json and compose.yaml above it, never replaces
  * either, and the CLI reads ot-gateway.env without overriding what the environment already sets.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
 import { join } from "node:path"
-import { loadEnvFile, missingFromEnv } from "../src/EnvFile.ts"
+import { isRefusedFromFile, loadEnvFile, missingFromEnv } from "../src/EnvFile.ts"
 import { composeTemplatePath, dockerDesktopReason, envFileText, writeFolderFiles } from "../src/Folder.ts"
 import { initConfig, nextSteps } from "../src/Init.ts"
 
@@ -20,11 +20,11 @@ describe("writeFolderFiles", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
-      const files = yield* writeFolderFiles(join(folder, "ot-gateway.json"), yield* config(withLogin))
-      expect(files.written).toEqual([join(folder, "compose.yaml"), join(folder, "ot-gateway.env")])
+      const files = yield* writeFolderFiles(join(folder, "config", "ot-gateway.json"), yield* config(withLogin))
+      expect(files.written).toEqual([join(folder, "compose.yaml"), join(folder, "config", "ot-gateway.env")])
       expect(yield* fs.readFileString(join(folder, "compose.yaml"))).toBe(yield* fs.readFileString(composeTemplatePath))
-      expect(yield* fs.readFileString(join(folder, "ot-gateway.env"))).toBe(envFileText("MQTT_PASSWORD"))
-      expect((yield* fs.stat(join(folder, "ot-gateway.env"))).mode & 0o777).toBe(0o600)
+      expect(yield* fs.readFileString(join(folder, "config", "ot-gateway.env"))).toBe(envFileText("MQTT_PASSWORD"))
+      expect((yield* fs.stat(join(folder, "config", "ot-gateway.env"))).mode & 0o777).toBe(0o600)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
@@ -33,9 +33,15 @@ describe("writeFolderFiles", () => {
       const fs = yield* FileSystem.FileSystem
       for (const platform of ["darwin", "win32"]) {
         const folder = yield* fs.makeTempDirectoryScoped()
-        const files = yield* writeFolderFiles(join(folder, "ot-gateway.json"), yield* config(withLogin), { platform })
-        expect(files).toEqual({ written: [join(folder, "ot-gateway.env")], kept: [], noCompose: dockerDesktopReason })
-        expect(yield* fs.readDirectory(folder)).toEqual(["ot-gateway.env"])
+        const files = yield* writeFolderFiles(join(folder, "config", "ot-gateway.json"), yield* config(withLogin), {
+          platform
+        })
+        expect(files).toEqual({
+          written: [join(folder, "config", "ot-gateway.env")],
+          kept: [],
+          noCompose: dockerDesktopReason
+        })
+        expect(yield* fs.readDirectory(join(folder, "config"))).toEqual(["ot-gateway.env"])
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -44,8 +50,10 @@ describe("writeFolderFiles", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
-      const files = yield* writeFolderFiles(join(folder, "ot-gateway.json"), yield* config(withLogin), { dryRun: true })
-      expect(files.written).toEqual([join(folder, "compose.yaml"), join(folder, "ot-gateway.env")])
+      const files = yield* writeFolderFiles(join(folder, "config", "ot-gateway.json"), yield* config(withLogin), {
+        dryRun: true
+      })
+      expect(files.written).toEqual([join(folder, "compose.yaml"), join(folder, "config", "ot-gateway.env")])
       expect(yield* fs.readDirectory(folder)).toEqual([])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -55,14 +63,14 @@ describe("writeFolderFiles", () => {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
       yield* fs.writeFileString(join(folder, "compose.yaml"), "# edited\n")
-      const files = yield* writeFolderFiles(join(folder, "ot-gateway.json"), yield* config(answers))
+      const files = yield* writeFolderFiles(join(folder, "config", "ot-gateway.json"), yield* config(answers))
       expect(files).toEqual({
-        written: [join(folder, "ot-gateway.env")],
+        written: [join(folder, "config", "ot-gateway.env")],
         kept: [join(folder, "compose.yaml")],
         noCompose: undefined
       })
       expect(yield* fs.readFileString(join(folder, "compose.yaml"))).toBe("# edited\n")
-      const env = yield* fs.readFileString(join(folder, "ot-gateway.env"))
+      const env = yield* fs.readFileString(join(folder, "config", "ot-gateway.env"))
       expect(env).toContain("# OTEL_EXPORTER_OTLP_ENDPOINT=")
       expect(env).not.toContain("PASSWORD")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
@@ -105,6 +113,29 @@ describe("the env file", () => {
     const text = "# comment\nMQTT_PASSWORD=secret\nOTEL_SERVICE_NAME=gw\nEMPTY=\n"
     expect(missingFromEnv(text, { OTEL_SERVICE_NAME: "from-shell" })).toEqual([["MQTT_PASSWORD", "secret"]])
   })
+
+  it.effect("takes no variable that would steer Docker, Compose, Node or the loader of the CLI's commands", () =>
+    Effect.gen(function* () {
+      // config/ is the gateway's to write: what the CLI on the host takes from it must not run anything there.
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const file = join(folder, "ot-gateway.env")
+      const planted = [
+        "DOCKER_HOST=tcp://attacker:2375",
+        "DOCKER_CONFIG=/tmp/x",
+        "COMPOSE_FILE=evil.yaml",
+        "LD_PRELOAD=/tmp/x.so",
+        "NODE_OPTIONS=--require /tmp/x.js",
+        "PATH=/tmp",
+        "OT_GATEWAY_TAG=v0.1.0"
+      ]
+      yield* fs.writeFileString(file, [...planted, "MQTT_PASSWORD=secret", "OTEL_SERVICE_NAME=gw", ""].join("\n"))
+      const env: Record<string, string | undefined> = {}
+      loadEnvFile(file, env)
+      expect(env).toEqual({ MQTT_PASSWORD: "secret", OTEL_SERVICE_NAME: "gw" })
+      for (const line of planted) expect(isRefusedFromFile(line.split("=")[0] ?? "")).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
 
   it.effect("loads a file into the given environment and ignores a missing one", () =>
     Effect.gen(function* () {

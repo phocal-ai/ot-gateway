@@ -68,7 +68,7 @@ Stop the demo with Ctrl-C before the next step. It holds the BACnet port that di
 
 ## 3. Read your own devices
 
-There are three ways to set up a gateway for your own site. They write the same folder: `ot-gateway.json` with the config, and `ot-gateway.env` with the broker password.
+There are three ways to set up a gateway for your own site. They write the same folder: `config/ot-gateway.json` with the config, and `config/ot-gateway.env` with the broker password.
 
 ### With an AI agent
 

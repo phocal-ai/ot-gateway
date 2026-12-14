@@ -31,6 +31,7 @@ import { LOW_DISK_BYTES } from "../src/Host.ts"
 import { type LanInterface, lanInterfaces } from "../src/Networks.ts"
 import { printableNetworkReport, runNetworkDoctor } from "../src/NetworkDoctor.ts"
 import { pidsIn } from "../src/PortHolders.ts"
+import { defaultConfigPath } from "../src/Import.ts"
 
 const configJson = (extra: { readonly modbusHost?: string; readonly bacnetInstance?: number } = {}) => ({
   site: "s",
@@ -705,7 +706,7 @@ const parsed = (bacnet: object, devices: ReadonlyArray<object>) =>
   parseConfig(JSON.stringify(bacnetConfig(bacnet, devices)))
 
 describe("the network check of a config", () => {
-  const options = { cli: "otg", path: "ot-gateway.json" }
+  const options = { cli: "otg", path: defaultConfigPath }
 
   it.effect(
     "warns about devices without an address on a machine with several networks, and names the address heard",

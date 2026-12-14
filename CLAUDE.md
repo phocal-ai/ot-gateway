@@ -18,9 +18,9 @@ pnpm test
 pnpm rules            # the checks behind RULES.md (tools/rules); --write lowers the test-sleep baseline and writes the TLA+ hashes and docs tables, hash "<term>" adds a public term
 pnpm demo             # the gateway, a test broker and simulated devices in one process (status page on :8080)
 pnpm gateway          # build the status page (cached), then run apps/gateway with examples/gateway.json (with pnpm bench)
-pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml out (the CLI: apps/gateway/src/Cli.ts)
+pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), config/ot-gateway.json, config/ot-gateway.env and, on Linux, compose.yaml out (Compose mounts config/ alone) (the CLI: apps/gateway/src/Cli.ts)
 pnpm ot-gateway init . --yes --site s --broker mqtt://host:1883 --points points.csv   # the same without questions
-pnpm ot-gateway check ot-gateway.json      # validate a config without connecting
+pnpm ot-gateway check config/ot-gateway.json   # validate a config without connecting
 pnpm ot-gateway doctor ot-gateway.json     # every check in order (config, broker, gateway, network (bacnet.broadcastAddress against this machine's networks), devices, BACnet port (another ot-gateway holding it is a warning), disk, clock), one line each and the next command (--json: findings with code, hint, next; exit 1 when one fails)
 pnpm ot-gateway doctor network             # this machine's networks (LAN, link-local = a direct cable, VPN = no broadcast), one Who-Is to each and the BACnet devices that answered; no config needed, with one its bacnet block too (apps/gateway/src/NetworkDoctor.ts)
 pnpm ot-gateway up                         # the folder's gateway under Docker Compose (compose.yaml written when missing), until every point has a value (down, restart; exit 1 with code, hint, next)

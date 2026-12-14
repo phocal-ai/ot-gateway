@@ -151,10 +151,10 @@ Then let it ask for the site, the broker and the devices, and write the folder:
 ot-gateway init .
 ```
 
-It writes `ot-gateway.json`, `compose.yaml` and `ot-gateway.env`. Three things matter on a Pi:
+It writes `compose.yaml`, and `config/ot-gateway.json` and `config/ot-gateway.env` below it. Three things matter on a Pi:
 
 - `mqtt.url` and every device's address must be reachable from the Pi. `localhost` means the Pi itself, not your laptop.
-- Secrets go in `ot-gateway.env`, never in the config: the broker password after `MQTT_PASSWORD=` when the broker needs a login, and the telemetry variables, commented out until you fill them in. `nano ot-gateway.env` edits it; it stays readable by you only.
+- Secrets go in `ot-gateway.env`, never in the config: the broker password after `MQTT_PASSWORD=` when the broker needs a login, and the telemetry variables, commented out until you fill them in. `nano config/ot-gateway.env` edits it; it stays readable by you only.
 - Devices come from discovery or a points list: `ot-gateway discover` finds BACnet devices (or scans a range for Modbus TCP ones) and saves the points you pick, `ot-gateway points template > points.csv` starts a list, and `ot-gateway import points.csv` adds it to the config ([first-building.md](first-building.md) walks through it).
 - The broker password goes in with `ot-gateway secret set broker-password`, which asks for it without showing it.
 

@@ -18,6 +18,7 @@ import {
   secretVariable,
   setSecret
 } from "../src/Secret.ts"
+import { dirname } from "node:path"
 
 const config = (extra: Readonly<Record<string, unknown>> = {}) => ({
   site: "s",
@@ -153,7 +154,7 @@ describe("secret set", () => {
         expect(yield* fs.readFileString(envFile)).toBe("# mine\nMQTT_PASSWORD='p@ss w$rd'\n")
         // A file others could read is closed with the write.
         expect(statSync(envFile).mode & 0o777).toBe(0o600)
-        expect(yield* fs.exists(`${envFile}.tmp`)).toBe(false)
+        expect((yield* fs.readDirectory(dirname(envFile))).filter((name) => name.endsWith(".tmp"))).toEqual([])
         const again = yield* setSecret(path, "broker-password", { value: "second" })
         expect(again.replaced).toBe(true)
         expect(parseEnv(yield* fs.readFileString(envFile))).toEqual({ MQTT_PASSWORD: "second" })

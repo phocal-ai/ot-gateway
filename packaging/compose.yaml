@@ -1,9 +1,12 @@
 # The gateway as a container, for a Raspberry Pi or any Linux edge box with Docker (amd64 or arm64).
-# Put this file in a folder of its own, with the config next to it:
+# Put this file in a folder of its own, with the gateway's files in config/ below it:
 #
 #   curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/main/packaging/compose.yaml
-#   # ot-gateway.json next to it, and ot-gateway.env for secrets if the config names any
+#   # config/ot-gateway.json, and config/ot-gateway.env for secrets if the config names any
 #   docker compose up -d
+#
+# Compose mounts config/ alone. The gateway can change its config there, and nothing else in this folder: not this
+# file, and no compose.override.yaml or .env beside it, which Compose would read at the next `up`.
 #
 # No sudo and no folders to make: the outbox and the history live in the `ot-gateway_data` volume. The image
 # resolves relative paths in the config (`./ot-gateway-buffer.sqlite`, as `ot-gateway init` writes them) against
@@ -28,16 +31,16 @@ services:
     # The volume, where releases before OT_GATEWAY_DATA_DIR resolved relative paths (their working directory).
     # The entrypoint is absolute, so this is safe.
     working_dir: /var/lib/ot-gateway
-    # The config in this folder. The image's default (/etc/ot-gateway/gateway.json) is for compose files that
-    # mounted the file alone, read-only.
+    # The config in config/. The image's default (/etc/ot-gateway/gateway.json) is for compose files that mounted
+    # the file alone, read-only.
     command: [/etc/ot-gateway/ot-gateway.json]
     volumes:
-      # This folder, writable: the status page's Settings tab saves ot-gateway.json here (written to a new file and
-      # renamed over it, which a file mounted alone does not allow) and keeps the previous one as
-      # ot-gateway.json.bak. The gateway runs as user 1000, the first user of a Pi; a folder that user may not
-      # write keeps the page read-only, and the page says why.
+      # config/, writable: the status page's Settings tab saves ot-gateway.json here (written to a new file and
+      # renamed over it, which a file mounted alone does not allow), keeps the previous one as ot-gateway.json.bak
+      # and the broker password in ot-gateway.env. The gateway runs as user 1000, the first user of a Pi; a folder
+      # that user may not write keeps the page read-only, and the page says why. Never this whole folder: see the top.
       - type: bind
-        source: .
+        source: ./config
         target: /etc/ot-gateway
         bind:
           create_host_path: false
@@ -46,7 +49,7 @@ services:
     # Secrets (the broker password the config's mqtt.passwordEnv names) and OTEL_* variables. Compose reads the
     # file as you, so it can stay readable by you only (chmod 600).
     env_file:
-      - path: ./ot-gateway.env
+      - path: ./config/ot-gateway.env
         required: false
     # Docker keeps container logs forever by default, on the SD card. Three files of 10 MB at most,
     # and the gateway logs transitions, not states, so that is days to weeks of history.

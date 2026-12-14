@@ -194,6 +194,15 @@ describe("pageIssues without a password", () => {
       expect(clear).toMatchObject([{ path: ["mqtt", "url"], message: expect.stringMatching(/without TLS/) }])
       // Typed into the same request, the password is the one for the new broker: no issue.
       expect(pageIssues(yield* at("mqtts://attacker.example:8883"), running, true)).toEqual([])
+      // Another CA or certificate name decides who may answer as the broker: typed again too.
+      const withCa = yield* mqttConfig({
+        url: "mqtts://broker.site:8883",
+        username: "u",
+        passwordEnv: "MQTT_PASSWORD",
+        tls: { caFile: "attacker-ca.pem", serverName: "attacker.example" }
+      })
+      expect(pageIssues(withCa, running)[0]?.message).toMatch(/TLS settings/)
+      expect(pageIssues(withCa, running, true)).toEqual([])
       // No password at all: nothing to send anywhere.
       expect(pageIssues(yield* mqttConfig({ url: "mqtt://attacker.example" }), running)).toEqual([])
     })

@@ -102,7 +102,7 @@ A copied skill stays at the version you copied. The MCP server's guide always ma
 
 ## Where the agent works
 
-The MCP server runs in whatever folder your agent starts it in, and finds `ot-gateway.json` there as the CLI does. The guide it serves tells the agent to give `init` the gateway's folder and every tool after it that folder's config as an absolute path, so it works from any folder.
+The MCP server runs in whatever folder your agent starts it in, and finds `config/ot-gateway.json` there as the CLI does. The guide it serves tells the agent to give `init` the gateway's folder and every tool after it that folder's config as an absolute path, so it works from any folder.
 
 On a Raspberry Pi or another Linux box without Node.js, the guide uses the Docker wrapper instead of `npx` ([The CLI](../.claude/skills/setup/SKILL.md#the-cli)). Run the agent on that machine, or over SSH from it, so it reaches the devices on the building network.
 

@@ -6,6 +6,7 @@
  * Values are never logged.
  */
 import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { parseEnv } from "node:util"
 
 export const envFileName = "ot-gateway.env"
@@ -16,6 +17,27 @@ export const envFileName = "ot-gateway.env"
  */
 export const missingFromEnv = (text: string, env: Readonly<Record<string, string | undefined>>) =>
   Object.entries(parseEnv(text)).filter(([name, value]) => value !== "" && env[name] === undefined)
+
+/**
+ * Variables an env file may not set for the CLI. The file is in config/, which the gateway's container may write,
+ * and the CLI starts `docker` and `docker compose` with its own environment: a variable that points Docker at
+ * another daemon, plugin folder or compose file, loads a library into a program, runs code in Node or picks the
+ * image's tag would let a compromised gateway run what it likes as the person at the next `up` or `upgrade`.
+ * Compose still passes the whole file into the container, where the gateway reads it.
+ */
+export const isRefusedFromFile = (name: string) =>
+  /^(DOCKER_|COMPOSE_|BUILDKIT_|BUILDX_|LD_|DYLD_)/.test(name) ||
+  [
+    "PATH",
+    "HOME",
+    "SHELL",
+    "ENV",
+    "BASH_ENV",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "OT_GATEWAY_TAG",
+    "OT_GATEWAY_IMAGE"
+  ].includes(name)
 
 /** What each env file put into an environment: the variable and the value it had there. */
 const fromFiles = new WeakMap<object, Map<string, { readonly file: string; readonly value: string }>>()
@@ -40,12 +62,17 @@ export const loadEnvFile = (file = envFileName, env: Record<string, string | und
   const own = Object.fromEntries(
     Object.entries(env).filter(([name, value]) => {
       const before = set.get(name)
-      return !(before !== undefined && before.file === file && before.value === value)
+      return !(before !== undefined && before.file === resolve(file) && before.value === value)
     })
   )
   for (const [name, value] of missingFromEnv(text, own)) {
     if (value === undefined) continue
+    if (isRefusedFromFile(name)) {
+      // Said without the value: the file is the gateway's, and the variable stays as the shell has it.
+      process.stderr.write(`ot-gateway: ${file} sets ${name}, which the CLI does not take from an env file\n`)
+      continue
+    }
     env[name] = value
-    set.set(name, { file, value })
+    set.set(name, { file: resolve(file), value })
   }
 }

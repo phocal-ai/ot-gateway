@@ -135,10 +135,10 @@ import {
   undoConfig
 } from "./ConfigEdit.ts"
 import { formatPointCommands, setPointCommands } from "./PointCommands.ts"
-import { loadEnvFile } from "./EnvFile.ts"
+import { envFileName, loadEnvFile } from "./EnvFile.ts"
 import { formatSecretList, formatSecretSet, listSecrets, SecretFailed, secretTarget, setSecret } from "./Secret.ts"
 import { defaultConfigPath, describeUnits, importPointsList, pointsListSource } from "./Import.ts"
-import { writeFolderFiles } from "./Folder.ts"
+import { composeFolderOf, configFolderName, writeFolderFiles } from "./Folder.ts"
 import {
   discoverInteractively,
   initNext,
@@ -543,7 +543,7 @@ const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfi
   return yield* human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
 })
 
-const DEFAULT_CONFIG = "ot-gateway.json"
+const DEFAULT_CONFIG = defaultConfigPath
 
 const configPath = Argument.String("config").pipe(
   Argument.withDescription("Path of the gateway's JSON config"),
@@ -597,9 +597,13 @@ const run = Command.make(
 const checkNext = Effect.fn("checkNext")(function* (path: string, config: GatewayConfig) {
   const fs = yield* FileSystem.FileSystem
   const folder = dirname(path)
+  const top = composeFolderOf(path)
   const present = yield* Effect.forEach(["compose.yaml", "ot-gateway.env", "points.csv"], (file) =>
-    fs.exists(join(folder, file)).pipe(
-      Effect.map((exists) => (exists ? [join(folder, file)] : [])),
+    Effect.gen(function* () {
+      // compose.yaml and points.csv are in the folder above config/, the env file next to the config.
+      const at = join(file === "ot-gateway.env" ? folder : top, file)
+      return (yield* fs.exists(at)) ? [at] : []
+    }).pipe(
       // Not knowing leaves the file out of the advice (run rather than Compose), which still works.
       Effect.catchTag("PlatformError", (error) =>
         Effect.as(Effect.logDebug(`check: could not look for ${file}`, error.message), [])
@@ -2832,7 +2836,7 @@ const publishCommand = Command.make(
     ),
     config: Flag.String("config").pipe(
       Flag.withDescription("Path of the gateway's JSON config"),
-      Flag.withDefault("ot-gateway.json")
+      Flag.withDefault(DEFAULT_CONFIG)
     ),
     retain: Flag.Boolean("retain").pipe(
       Flag.withDescription(
@@ -4089,7 +4093,10 @@ const mcpCommand = Command.make("mcp", {}, (): Effect.Effect<void, never, NodeSe
       // The server outlives a `secret set` the user runs beside it: each call reads the folder's env file again.
       run: (argv): Effect.Effect<unknown, unknown, NodeServices> =>
         Effect.andThen(
-          Effect.sync(() => loadEnvFile()),
+          Effect.sync(() => {
+            loadEnvFile()
+            loadEnvFile(join(configFolderName, envFileName))
+          }),
           runCli(argv)
         ),
       log

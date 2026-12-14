@@ -109,7 +109,7 @@ fi
 
 # up, down, restart and upgrade drive Docker Compose for the folder: the CLI in the container gets this machine's
 # docker command, its Compose plugin and its socket, and the folder at the same path as here, since Compose hands
-# the daemon absolute paths (compose.yaml mounts its own folder). The docker command links only libc, which the
+# the daemon absolute paths (compose.yaml mounts its config/ folder). The docker command links only libc, which the
 # image's Debian has; Compose is static. Docker Desktop's VM reaches no devices on the LAN, so not there.
 deploy=
 case ${1:-} in up | down | restart | upgrade)

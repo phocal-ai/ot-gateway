@@ -18,6 +18,7 @@ import { envFileName } from "./EnvFile.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
+import { temporaryBeside } from "./TempFile.ts"
 
 /** Why a secret was not set; the file is as it was. */
 export class SecretFailed extends Schema.TaggedError<SecretFailed>()("SecretFailed", {
@@ -153,11 +154,11 @@ const notWritten = (what: string, file: string) => (error: { readonly message: s
  */
 export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, text: string) {
   const fs = yield* FileSystem.FileSystem
-  const temporary = `${file}.tmp`
+  const temporary = temporaryBeside(file)
   yield* Effect.gen(function* () {
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const handle = yield* fs.open(temporary, { flag: "w", mode: 0o600 })
+        const handle = yield* fs.open(temporary, { flag: "wx", mode: 0o600 })
         yield* handle.writeAll(new TextEncoder().encode(text))
         yield* handle.sync
       })

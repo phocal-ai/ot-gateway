@@ -41,8 +41,8 @@ export const mcpPreface = [
   "shell command such as uname or docker compose version), run it only if you can, and otherwise ask the user.",
   "Steps about the repository checkout or `pnpm` do not apply. This server runs in the folder your client started",
   "it in, which need not be the gateway's: give init a directory as an absolute path (the user's choice, or an",
-  "ot-gateway folder in their home), and every command after it that folder's ot-gateway.json as config, also as",
-  "an absolute path.",
+  "ot-gateway folder in their home), and every command after it that folder's config/ot-gateway.json (the path init",
+  "returns) as config, also as an absolute path.",
   ""
 ].join("\n")
 

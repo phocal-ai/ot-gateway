@@ -24,6 +24,7 @@ import { Console, Context, Duration, Effect, FileSystem, Layer, Option, Schema, 
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { basename, dirname, join, resolve } from "node:path"
 import { DeployFailed, deployPaths, type FetchSnapshot, liveSnapshot, valuesFlowLine, waitForValues } from "./Deploy.ts"
+import { defaultConfigIn, folderConfigName } from "./Folder.ts"
 import { gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
@@ -34,7 +35,7 @@ export const PID_FILE = ".ot-gateway.pid"
 /** The pid file of the config at `config`: one per config, so two configs in a folder never share one. */
 export const pidFileOf = (config: string) => {
   const name = basename(config)
-  return join(dirname(resolve(config)), name === "ot-gateway.json" ? PID_FILE : `.${name}.pid`)
+  return join(dirname(resolve(config)), name === folderConfigName ? PID_FILE : `.${name}.pid`)
 }
 
 /** What `.ot-gateway.pid` holds: the process, the config it runs, and when it started (wall time, for people). */
@@ -222,7 +223,7 @@ export interface StartReport {
 
 /** How a command names the config: nothing in its folder when it is ot-gateway.json, else its path. */
 const configArgument = (config: string, cwd: string) =>
-  resolve(cwd, config) === resolve(cwd, "ot-gateway.json") ? "" : ` ${shellArgument(config)}`
+  resolve(cwd, config) === resolve(cwd, defaultConfigIn(cwd)) ? "" : ` ${shellArgument(config)}`
 
 const notAService =
   "It runs until stop, a crash or a reboot: on a machine that must keep it running, use up (Docker Compose) on Linux"

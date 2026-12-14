@@ -22,6 +22,7 @@ import {
 import { formatStatus } from "../src/StatusReport.ts"
 import { formatSummary } from "../src/Watch.ts"
 import { count, named, nounFor, plural } from "../src/Words.ts"
+import { defaultConfigPath } from "../src/Import.ts"
 
 const ids = (prefix: string, how: number) =>
   Array.from({ length: how }, (_, index) => `${prefix}-${String(index + 1).padStart(3, "0")}`)
@@ -58,7 +59,7 @@ describe("doctor with many devices", () => {
       next: `ot-gateway probe ${id}`
     }))
   ]
-  const doctor = report("ot-gateway.json", [
+  const doctor = report(defaultConfigPath, [
     { check: "config", status: "ok", message: "s/b gateway main, 212 devices" },
     ...devices,
     { check: "clock", status: "ok", message: "fine" }
@@ -88,7 +89,7 @@ describe("doctor with many devices", () => {
   })
 
   it("sums up one device too, and lists it with --all", () => {
-    const one = report("ot-gateway.json", [
+    const one = report(defaultConfigPath, [
       { check: "device", status: "ok", subject: "demo-room", message: "bacnet-ip device 1001: answered" }
     ])
     expect(formatDoctor(one, { brief: true })).toBe("✓ devices  1 device, all ok\n\nNo problems.")

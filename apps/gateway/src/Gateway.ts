@@ -112,7 +112,7 @@ export interface GatewayOptions {
   readonly configFile?: ConfigFileSource
   /** What the start put right before the config was read (`ConfigStore.recoverPending`): an event and a warning. */
   readonly recovered?: string
-  /** `.ot-gateway-deploy.json` next to compose.yaml: what started this release, told in the started event. */
+  /** `.ot-gateway-deploy.json` next to the config: what started this release, told in the started event. */
   readonly deployFile?: string
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
