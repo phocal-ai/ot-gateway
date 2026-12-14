@@ -7,7 +7,7 @@ Every gateway already keeps two kinds of retained messages on its broker: its he
 flowchart LR
   subgraph sites["Your sites"]
     direction TB
-    a["site-1/building-a/main"]
+    a["v1/site-1/building-a/main"]
     b["site-1/building-b/main"]
     c["site-2/plant/main<br/>last will: offline"]
   end
@@ -40,7 +40,7 @@ A gateway that is gone for good stays on the list as offline, because the broker
 
 ```text
 3 gateways on mqtts://broker.example:8883
-  site-1/building-a/main  online      3 devices: 3 ok, up since 08:12:40, heartbeat 21 s ago
+  v1/site-1/building-a/main  online      3 devices: 3 ok, up since 08:12:40, heartbeat 21 s ago
   site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
   site-2/plant/main       offline     connection-lost
 ```
@@ -70,7 +70,7 @@ A terminal lists only the failing devices and the writable points, the first few
 
 ## Why it needs nothing else
 
-The topics are the source of truth. A gateway publishes its health retained on `site/building/$gateway/<id>/health` when it connects, every minute and within a second of a device changing status, and the broker publishes `offline` for it as its MQTT last will when it disappears. Each point's `$meta` is retained too and names the gateway that owns it. A command that subscribes to `+/+/$gateway/+/health` and `+/+/+/+/$meta` therefore gets the state of the whole fleet in one round trip, from the broker alone. [The MQTT contract](mqtt-contract.md) defines both messages.
+The topics are the source of truth. A gateway publishes its health retained on `v1/site/building/$gateway/<id>/health` when it connects, every minute and within a second of a device changing status, and the broker publishes `offline` for it as its MQTT last will when it disappears. Each point's `$meta` is retained too and names the gateway that owns it. A command that subscribes to `v1/+/+/$gateway/+/health` and `+/+/+/+/$meta` therefore gets the state of the whole fleet in one round trip, from the broker alone. [The MQTT contract](mqtt-contract.md) defines both messages.
 
 That means:
 
@@ -103,7 +103,7 @@ Two of three need a look:
   the device connects and does not answer. Check it is powered and its BACnet settings unchanged.
 - site-2/plant/main went offline with connection-lost: the gateway, its machine or its network went away.
   On that machine, ot-gateway status says which.
-site-1/building-a/main is fine: 3 of 3 devices ok.
+v1/site-1/building-a/main is fine: 3 of 3 devices ok.
 ```
 
 Each tool returns the command's `--json`, so the agent reads the same fields you would. The commands take `--broker` and `--username` (the password still comes from `OT_GATEWAY_BROKER_PASSWORD`), and they only read: nothing in them can change a gateway or a device. [Headless setup](headless.md#as-mcp-tools) lists every tool.
@@ -115,7 +115,7 @@ Each tool returns the command's `--json`, so the agent reads the same fields you
 | `no-broker`         | No `--broker`, and no config in this folder to take one from.                                                   |
 | `subscribe-refused` | The login may not read the health or `$meta` topics: grant read on the two filters.                             |
 | `gateway-not-found` | No gateway of that name keeps its health on this broker: `gateways list` shows names.                           |
-| `gateway-ambiguous` | Several gateways share that id: name it as `site/building/id`.                                                  |
+| `gateway-ambiguous` | Several gateways share that id: name it as `v1/site/building/id`.                                               |
 | `gateway-offline`   | `gateways status`: the gateway stopped (`shutdown`) or went away (`connection-lost`).                           |
 | `gateway-unhealthy` | `gateways status`: the gateway runs and a device fails; the report says which and why.                          |
 | `health-unreadable` | Its health is not a message this CLI reads: a newer release, or something else publishes there. Update the CLI. |

@@ -17,7 +17,7 @@ import {
   gatewayOf,
   gatewayPoints,
   gatewayStatus,
-  healthFilter,
+  healthFilters,
   listGateways,
   parseGatewayRef,
   pickGateway,
@@ -49,8 +49,20 @@ describe("gatewayOf", () => {
     const gateway = gatewayOf(
       healthOf("s/b/main", online({ meter: { status: "ok", lastSuccess: now }, ahu: { status: "starting" } }))
     )
-    expect(gateway).toMatchObject({ name: "s/b/main", site: "s", building: "b", id: "main", status: "online" })
+    expect(gateway).toMatchObject({ name: "s/b/main", prefix: "s/b", id: "main", status: "online" })
     expect(gateway?.devices.map((device) => device.id)).toEqual(["ahu", "meter"])
+  })
+
+  it("reads a gateway under any prefix, and one of contract 1.x whose health names none", () => {
+    const v2 = JSON.stringify({ ...JSON.parse(online({})), contract: "2.0", prefix: "acme/ot/plant-3" })
+    expect(gatewayOf(healthOf("acme/ot/plant-3/main", v2))).toMatchObject({
+      name: "acme/ot/plant-3/main",
+      prefix: "acme/ot/plant-3",
+      status: "online"
+    })
+    expect(gatewayOf(healthOf("v1/s/b/main", online({})))).toMatchObject({ prefix: "v1/s/b", status: "online" })
+    expect(gatewayOf({ topic: "$gateway/main/health", payload: v2 })).toBeUndefined()
+    expect(gatewayOf({ topic: "a/$x/$gateway/main/health", payload: v2 })).toBeUndefined()
   })
 
   it("reads an offline gateway with its reason, and an unreadable one as such", () => {
@@ -67,13 +79,19 @@ describe("gatewayOf", () => {
 })
 
 describe("gateway names", () => {
-  it("takes site/building/id or an id alone, and refuses anything else", () =>
+  it("takes prefix/id or an id alone, and refuses anything else", () =>
     Effect.gen(function* () {
-      expect(yield* parseGatewayRef("s/b/main")).toEqual({ site: "s", building: "b", id: "main" })
+      expect(yield* parseGatewayRef("v1/s/b/main")).toEqual({ prefix: "v1/s/b", id: "main" })
+      expect(yield* parseGatewayRef("acme/main")).toEqual({ prefix: "acme", id: "main" })
       expect(yield* parseGatewayRef("main")).toEqual({ id: "main" })
-      expect((yield* Effect.flip(parseGatewayRef("s/main"))).code).toBe("gateway-not-found")
+      expect((yield* Effect.flip(parseGatewayRef("s/+/main"))).code).toBe("gateway-not-found")
+      expect((yield* Effect.flip(parseGatewayRef("s//main"))).code).toBe("gateway-not-found")
       expect((yield* Effect.flip(parseGatewayRef("+"))).code).toBe("gateway-not-found")
-      expect(healthFilter({ id: "main" })).toBe("+/+/$gateway/main/health")
+      expect(healthFilters({ prefix: "v1/s/b", id: "main" })).toEqual(["v1/s/b/$gateway/main/health"])
+      const anywhere = healthFilters({ id: "main" })
+      expect(anywhere).toHaveLength(8)
+      expect(anywhere[0]).toBe("+/$gateway/main/health")
+      expect(anywhere[2]).toBe("+/+/+/$gateway/main/health")
     }).pipe(Effect.runSync))
 
   it("says when an id alone names two gateways", () =>
@@ -85,7 +103,7 @@ describe("gateway names", () => {
       const error = yield* Effect.flip(pickGateway(gateways, { id: "main" }, "main"))
       expect(error.code).toBe("gateway-ambiguous")
       expect(error.message).toContain("s/a/main, s/b/main")
-      expect((yield* pickGateway(gateways, { site: "s", building: "b", id: "main" }, "s/b/main")).name).toBe("s/b/main")
+      expect((yield* pickGateway(gateways, { prefix: "s/b", id: "main" }, "s/b/main")).name).toBe("s/b/main")
     }).pipe(Effect.runSync))
 })
 
@@ -273,7 +291,7 @@ describe("refusals", () => {
     Effect.gen(function* () {
       const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 })
       const control = makeBrokerControl()
-      control.refusedFilters.add("+/+/$gateway/+/health")
+      control.refusedFilters.add("+/+/+/$gateway/+/health")
       yield* serveMqtt(server, control).pipe(Effect.forkScoped)
       const port = server.address._tag === "UnixPathAddress" ? 0 : server.address.port
       const settings = yield* brokerSettings(`mqtt://127.0.0.1:${port}`, undefined)

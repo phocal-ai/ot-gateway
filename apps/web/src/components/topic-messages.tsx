@@ -59,7 +59,7 @@ export const TopicMessagesDialog = ({
   readonly topic: string
   /** How many messages the row counts in the tab's range; undefined when the row is not listed now. */
   readonly count: number | undefined
-  /** `site/building/`, left out of the title. */
+  /** The topic prefix and its `/`, left out of the title. */
   readonly prefix: string
   /** Unix ms the tab's range starts at, undefined since the start. */
   readonly since: number | undefined

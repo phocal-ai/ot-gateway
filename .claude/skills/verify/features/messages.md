@@ -8,7 +8,7 @@ A person checks what the gateway sent: `ot-gateway messages` lists every topic s
 
 ## Sub-features
 
-- `messages-values`: one topic per point, `site/building/device/point`.
+- `messages-values`: one topic per point, `v1/site/building/device/point`.
 - `messages-meta`: one retained `…/$meta` per point.
 - `messages-health`: the retained `$gateway/main/health`.
 - `messages-delivered`: "reached the broker" equal to "sent" on every topic, 0 lost.
@@ -25,7 +25,7 @@ Preconditions: the baseline, at least a minute after launch.
 
 - **Every topic:** `$S check` → `ok every point's value topic: 9 topics`, `ok every point's retained $meta: 9 topics`, `ok retained health`.
 - **Delivered:** the same run → `ok "reached the broker" equals "sent": N sent, N reached the broker, 0 lost`. Transcripts: `evidence/check-messages.txt` and `.json`.
-- **At the broker:** `grep -c "^demo-site/building-a/" .verify/<run-id>/logs/broker.log` grows with the totals.
+- **At the broker:** `grep -c "^v1/demo-site/building-a/" .verify/<run-id>/logs/broker.log` grows with the totals.
 
 ## Gotchas
 

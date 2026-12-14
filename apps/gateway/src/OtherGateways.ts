@@ -1,10 +1,10 @@
 /**
- * Another gateway publishing into this gateway's topics. Gateways may share a building (`site/building`) as long
- * as their devices differ; two that run a device of the same id publish into the same `site/building/device/...`
+ * Another gateway publishing into this gateway's topics. Gateways may share a topic prefix (`v1/site/building`) as
+ * long as their devices differ; two that run a device of the same id publish into the same `{prefix}/device/...`
  * topics, and whoever reads them gets both gateways' values mixed, with nothing to say so. That is easy to do by
  * copying a folder, or by starting a second gateway on a laptop to test.
  *
- * So the gateway subscribes to the health of every gateway of its building (`site/building/$gateway/+/health`):
+ * So the gateway subscribes to the health of every gateway under its prefix (`{prefix}/$gateway/+/health`):
  * the broker sends each one's retained health on subscribing, and each gateway refreshes it every
  * `healthIntervalMs`. When one with another id is online and lists a device this gateway also has, it says so
  * loudly, once per other gateway per run: a warning in the log and an event (the status page's Events card,
@@ -14,6 +14,7 @@
  * from this gateway's own of a previous run, so only live ones count: one whose `since` is not this run's start came
  * from another process.
  */
+import { levelsUnder, topicPrefixOf } from "@ot-gateway/core"
 import type { InboundMessage, Subscription } from "@ot-gateway/mqtt"
 import { Effect, Option, Schema } from "effect"
 
@@ -22,12 +23,13 @@ export interface GatewayIdentity {
   readonly id: string
   readonly site: string
   readonly building: string
+  readonly topicPrefix?: string
   readonly devices: ReadonlyArray<{ readonly id: string }>
 }
 
 /** The health of every gateway in the building, this one's included (it is told apart by its id). */
 export const healthSubscription = (config: GatewayIdentity): Subscription => ({
-  filter: `${config.site}/${config.building}/$gateway/+/health`,
+  filter: `${topicPrefixOf(config)}/$gateway/+/health`,
   qos: 0,
   // This gateway's own health stays home: on MQTT 5, every message on its topic then comes from someone else.
   noLocal: true
@@ -63,18 +65,8 @@ export const overlapOf = (
   startedAt: number,
   message: Pick<InboundMessage, "topic" | "payload" | "retain">
 ): GatewayOverlap | undefined => {
-  const parts = message.topic.split("/")
-  if (
-    parts.length !== 5 ||
-    parts[0] !== config.site ||
-    parts[1] !== config.building ||
-    parts[2] !== "$gateway" ||
-    parts[4] !== "health"
-  ) {
-    return undefined
-  }
-  const gateway = parts[3]
-  if (gateway === undefined) return undefined
+  const [marker, gateway, last, ...rest] = levelsUnder(topicPrefixOf(config), message.topic) ?? []
+  if (marker !== "$gateway" || last !== "health" || rest.length > 0 || gateway === undefined) return undefined
   const health = Option.getOrUndefined(decodeHealth(message.payload))
   if (health?.status !== "online") return undefined
   if (gateway === config.id) {
@@ -89,8 +81,8 @@ export const overlapOf = (
 /** What the gateway was told of an overlap, for the log and the events. */
 export const overlapMessage = (config: GatewayIdentity, overlap: GatewayOverlap) =>
   overlap.sameId
-    ? `another gateway with this gateway's id, "${overlap.gateway}", is online in ${config.site}/${config.building}: both publish into the same topics and their values mix. Stop one of them, or give each its own "id" and "mqtt.clientId".`
-    : `another gateway, "${overlap.gateway}", is online in ${config.site}/${config.building} with the same device ids (${overlap.devices.join(", ")}): both publish into the same topics and their values mix. Stop one of them, or give one of them another site, building or device ids.`
+    ? `another gateway with this gateway's id, "${overlap.gateway}", is online under ${topicPrefixOf(config)}: both publish into the same topics and their values mix. Stop one of them, or give each its own "id" and "mqtt.clientId".`
+    : `another gateway, "${overlap.gateway}", is online under ${topicPrefixOf(config)} with the same device ids (${overlap.devices.join(", ")}): both publish into the same topics and their values mix. Stop one of them, or give one of them another site, building, topic prefix or device ids.`
 
 export interface OtherGatewaysCheck {
   readonly subscription: Subscription

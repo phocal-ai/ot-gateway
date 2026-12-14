@@ -123,9 +123,9 @@ describe("readOnce against the BACnet room simulator", () => {
       const [device] = report.devices
       expect(device).toMatchObject({ device: "demo-room", target: "device 1001 at 10.0.2.1", ok: true })
       expect(device?.points.map((point) => [point.topic, point.value, point.unit])).toEqual([
-        ["home/pi/demo-room/room-temperature", expect.any(Number), "unit:DEG_C"],
-        ["home/pi/demo-room/setpoint", 21, "unit:DEG_C"],
-        ["home/pi/demo-room/heating", true, undefined]
+        ["v1/home/pi/demo-room/room-temperature", expect.any(Number), "unit:DEG_C"],
+        ["v1/home/pi/demo-room/setpoint", 21, "unit:DEG_C"],
+        ["v1/home/pi/demo-room/heating", true, undefined]
       ])
     }).pipe(Effect.scoped)
   )
@@ -370,7 +370,7 @@ describe("read --publish", () => {
         }))
       }
       expect(readingsToSend(config, failedFlow)).toEqual({
-        readings: [{ topic: "home/pi/meter/power", value: 3, unit: "kW" }],
+        readings: [{ topic: "v1/home/pi/meter/power", value: 3, unit: "kW" }],
         skipped: 1
       })
     })

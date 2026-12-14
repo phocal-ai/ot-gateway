@@ -101,7 +101,10 @@ verdict("buffer near empty", rows < 50, `${rows} waiting, ${status.buffer?.dropp
 // messages
 const messages = json("messages", cli("messages", ["messages", "--json"])) ?? { messages: [], totals: {} }
 cli("messages", ["messages"])
-const prefix = `${config.site}/${config.building}`
+// The topic prefix as packages/core/src/Topic.ts resolves it: the config's topicPrefix, or v1/{site}/{building}.
+const prefix = (config.topicPrefix ?? "v1/{site}/{building}")
+  .replaceAll("{site}", config.site)
+  .replaceAll("{building}", config.building)
 const byTopic = new Map(messages.messages.map((message) => [message.topic, message]))
 const points = config.devices.flatMap((device) => device.points.map((point) => `${prefix}/${device.id}/${point.id}`))
 const health = `${prefix}/$gateway/${config.id ?? "main"}/health`

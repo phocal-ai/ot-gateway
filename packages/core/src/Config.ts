@@ -4,6 +4,7 @@
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
+import { TopicPrefix } from "./Topic.ts"
 import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
 const pollIntervalMs = Schema.Int.pipe(
@@ -550,7 +551,12 @@ const publicBrokerOnlyForLocalDevices = Schema.makeFilter<{
 export const GatewayConfig = Schema.Struct({
   site: Slug,
   building: Slug,
-  /** This gateway within the building (default `main`). Its health topic is `site/building/$gateway/<id>/health`. */
+  /**
+   * The topic levels before `device/point` (MQTT contract 2.0), a template that may use `{site}` and `{building}`.
+   * Absent: `v1/{site}/{building}`. Values, `$meta`, health and commands all sit under it (Topic.ts).
+   */
+  topicPrefix: Schema.optionalKey(TopicPrefix),
+  /** This gateway within the building (default `main`). Its health topic is `{prefix}/$gateway/<id>/health`. */
   id: Slug.pipe(Schema.withDecodingDefaultKey(Effect.succeed("main"))),
   /** How often the retained health message is refreshed (default 60 s). */
   healthIntervalMs: Schema.Int.pipe(

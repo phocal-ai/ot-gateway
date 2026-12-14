@@ -52,13 +52,13 @@ describe("diffConfigs", () => {
         { ...meter, points: [meter.points[0], { ...meter.points[1], id: "import", address: 2 }] }
       ])
       const diff = diffConfigs(before, after)
-      expect(diff.added).toEqual([{ topic: "s/b/meter/import", device: "meter", point: "import", writable: false }])
+      expect(diff.added).toEqual([{ topic: "v1/s/b/meter/import", device: "meter", point: "import", writable: false }])
       expect(diff.removed).toEqual([
-        { topic: "s/b/meter/energy", device: "meter", point: "energy", metaCleared: true },
-        { topic: "s/b/ahu/setpoint", device: "ahu", point: "setpoint", metaCleared: false }
+        { topic: "v1/s/b/meter/energy", device: "meter", point: "energy", metaCleared: true },
+        { topic: "v1/s/b/ahu/setpoint", device: "ahu", point: "setpoint", metaCleared: false }
       ])
       // The device that left takes its $meta with nobody to clear it.
-      expect(diff.stale).toEqual(["s/b/ahu/setpoint/$meta"])
+      expect(diff.stale).toEqual(["v1/s/b/ahu/setpoint/$meta"])
     })
   )
 
@@ -73,10 +73,10 @@ describe("diffConfigs", () => {
       expect(diff.added).toEqual([])
       expect(diff.removed).toEqual([])
       expect(diff.moved).toEqual([
-        { from: "s/b/meter/power", to: "s/b/meter/active-power", reason: "point", metaCleared: true },
-        { from: "s/b/ahu/setpoint", to: "s/b/ahu-1/setpoint", reason: "device", metaCleared: false }
+        { from: "v1/s/b/meter/power", to: "v1/s/b/meter/active-power", reason: "point", metaCleared: true },
+        { from: "v1/s/b/ahu/setpoint", to: "v1/s/b/ahu-1/setpoint", reason: "device", metaCleared: false }
       ])
-      expect(diff.stale).toEqual(["s/b/ahu/setpoint/$meta"])
+      expect(diff.stale).toEqual(["v1/s/b/ahu/setpoint/$meta"])
     })
   )
 
@@ -86,10 +86,10 @@ describe("diffConfigs", () => {
       const after = yield* side([ahu], { site: "t", id: "edge" })
       const diff = diffConfigs(before, after)
       expect(diff.moved).toEqual([
-        { from: "s/b/ahu/setpoint", to: "t/b/ahu/setpoint", reason: "site", metaCleared: false }
+        { from: "v1/s/b/ahu/setpoint", to: "v1/t/b/ahu/setpoint", reason: "site", metaCleared: false }
       ])
-      expect(diff.health).toEqual({ from: "s/b/$gateway/main/health", to: "t/b/$gateway/edge/health" })
-      expect(diff.stale).toEqual(["s/b/ahu/setpoint/$meta", "s/b/$gateway/main/health"])
+      expect(diff.health).toEqual({ from: "v1/s/b/$gateway/main/health", to: "v1/t/b/$gateway/edge/health" })
+      expect(diff.stale).toEqual(["v1/s/b/ahu/setpoint/$meta", "v1/s/b/$gateway/main/health"])
       expect(diff.settings).toEqual([])
     })
   )
@@ -99,7 +99,7 @@ describe("diffConfigs", () => {
       const before = yield* side([ahu])
       const after = yield* side([{ ...ahu, points: [{ ...ahu.points[0], id: "sp" }] }], { site: "t" })
       expect(diffConfigs(before, after).moved).toEqual([
-        { from: "s/b/ahu/setpoint", to: "t/b/ahu/sp", reason: "site", metaCleared: false }
+        { from: "v1/s/b/ahu/setpoint", to: "v1/t/b/ahu/sp", reason: "site", metaCleared: false }
       ])
     })
   )
@@ -119,9 +119,9 @@ describe("diffConfigs", () => {
         }
       ])
       expect(diffConfigs(before, after).writable).toEqual([
-        { topic: "s/b/ahu/setpoint", change: "limits changed", limits: { min: 15, max: 30 } },
-        { topic: "s/b/ahu/other", change: "no longer writable" },
-        { topic: "s/b/ahu/new", change: "now writable", limits: { min: 15, max: 25 } }
+        { topic: "v1/s/b/ahu/setpoint", change: "limits changed", limits: { min: 15, max: 30 } },
+        { topic: "v1/s/b/ahu/other", change: "no longer writable" },
+        { topic: "v1/s/b/ahu/new", change: "now writable", limits: { min: 15, max: 25 } }
       ])
     })
   )
@@ -134,10 +134,10 @@ describe("diffConfigs", () => {
         { url: "mqtt://other" }
       )
       const diff = diffConfigs(before, after)
-      expect(diff.meta).toEqual([{ topic: "s/b/meter/power", fields: ["unit"] }])
+      expect(diff.meta).toEqual([{ topic: "v1/s/b/meter/power", fields: ["unit"] }])
       expect(diff.settings).toEqual(["mqtt: url", "device meter: host"])
       const text = formatDiff(diff, "new against old", { command: "ot-gateway" })
-      expect(text).toContain("~ s/b/meter/power  $meta: unit")
+      expect(text).toContain("~ v1/s/b/meter/power  $meta: unit")
       expect(text).not.toContain("10.0.1.21")
     })
   )
@@ -148,10 +148,10 @@ describe("diffConfigs", () => {
       const moved = { ...meter.points[0], address: 42, scaling: { factor: 0.1 } }
       const diff = diffConfigs(before, yield* side([{ ...meter, points: [moved, meter.points[1]] }]))
       expect(diff.meta).toEqual([])
-      expect(diff.values).toEqual([{ topic: "s/b/meter/power", fields: ["source", "scaling"] }])
+      expect(diff.values).toEqual([{ topic: "v1/s/b/meter/power", fields: ["source", "scaling"] }])
       const renamed = diffConfigs(before, yield* side([meter], { id: "edge" }))
       expect(renamed.meta.map((each) => each.fields)).toEqual([["gateway"], ["gateway"]])
-      expect(renamed.stale).toEqual(["s/b/$gateway/main/health"])
+      expect(renamed.stale).toEqual(["v1/s/b/$gateway/main/health"])
     })
   )
 
@@ -160,10 +160,10 @@ describe("diffConfigs", () => {
       const before = yield* side([ahu])
       const diff = diffConfigs(before, yield* side([ahu], { url: "mqtt://other" }))
       expect(diff.brokerChanged).toBe(true)
-      expect(diff.stale).toEqual(["s/b/ahu/setpoint/$meta", "s/b/$gateway/main/health"])
+      expect(diff.stale).toEqual(["v1/s/b/ahu/setpoint/$meta", "v1/s/b/$gateway/main/health"])
       expect(clearCommands(diff, { command: "ot-gateway", against: "old.json" })).toEqual([
-        "ot-gateway publish 's/b/ahu/setpoint/$meta' --retain --config old.json",
-        "ot-gateway publish 's/b/$gateway/main/health' --retain --config old.json"
+        "ot-gateway publish 'v1/s/b/ahu/setpoint/$meta' --retain --config old.json",
+        "ot-gateway publish 'v1/s/b/$gateway/main/health' --retain --config old.json"
       ])
       // Against a running gateway there is no old config to name: no command that would clear the new broker.
       expect(clearCommands(diff, { command: "ot-gateway" })).toEqual([])
@@ -174,11 +174,11 @@ describe("diffConfigs", () => {
 
 describe("clearCommand", () => {
   it("quotes the topic, and names the config when it is not the default", () => {
-    expect(clearCommand("ot-gateway", "s/b/ahu/setpoint/$meta", undefined)).toBe(
-      "ot-gateway publish 's/b/ahu/setpoint/$meta' --retain"
+    expect(clearCommand("ot-gateway", "v1/s/b/ahu/setpoint/$meta", undefined)).toBe(
+      "ot-gateway publish 'v1/s/b/ahu/setpoint/$meta' --retain"
     )
-    expect(clearCommand("ot-gateway", "s/b/x/$meta", "site 1/ot-gateway.json")).toBe(
-      "ot-gateway publish 's/b/x/$meta' --retain --config 'site 1/ot-gateway.json'"
+    expect(clearCommand("ot-gateway", "v1/s/b/x/$meta", "site 1/ot-gateway.json")).toBe(
+      "ot-gateway publish 'v1/s/b/x/$meta' --retain --config 'site 1/ot-gateway.json'"
     )
   })
 })

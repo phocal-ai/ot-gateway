@@ -1,6 +1,6 @@
 /**
  * The command guard (VISION.md, principle 6: safe writes). A command arrives
- * on `site/building/device/point/$set` as `{"value": …}` and is written to
+ * on `{prefix}/device/point/$set` as `{"value": …}` and is written to
  * the device only if all of these hold:
  *
  * - it is live: a retained message is refused, since it would be applied
@@ -32,6 +32,7 @@ import { monotonicMillis } from "./Monotonic.ts"
 import { type AnyPoint, bacnetValueKind, type Scaling, Slug } from "./Point.ts"
 import { Publisher } from "./Publisher.ts"
 import { commands } from "./Telemetry.ts"
+import { topicPrefixOf } from "./Topic.ts"
 
 export interface InboundCommand {
   readonly topic: string
@@ -68,7 +69,7 @@ export const makeDriverRegistry = (): DriverRegistry => {
 }
 
 /** The topic filter the gateway subscribes to for commands. */
-export const commandFilter = (site: string, building: string) => `${site}/${building}/+/+/$set`
+export const commandFilter = (prefix: string) => `${prefix}/+/+/$set`
 
 export type RejectReason =
   | "retained"
@@ -189,6 +190,8 @@ const SUMMARY_INTERVAL_MS = 60_000
 export interface CommandGuardOptions {
   readonly site: string
   readonly building: string
+  /** The config's `topicPrefix` template (absent: `v1/{site}/{building}`): commands arrive under it. */
+  readonly topicPrefix?: string
   readonly devices: ReadonlyArray<Device>
   readonly drivers: DriverRegistry
   /** How long one write may take before it counts as failed (default 10 s). */
@@ -205,7 +208,8 @@ export interface CommandGuardOptions {
 export const makeCommandGuard = (options: CommandGuardOptions) => {
   const writeTimeout = options.writeTimeout ?? "10 seconds"
   const maxAgeMillis = Duration.toMillis(Duration.fromInputUnsafe(options.maxAge ?? "10 seconds"))
-  const prefix = `${options.site}/${options.building}/`
+  const topicPrefix = topicPrefixOf(options)
+  const prefix = `${topicPrefix}/`
 
   /** Every check, then the write: what happened to `command`. */
   const decide = Effect.fnUntraced(function* (command: InboundCommand, device: Device | undefined, pointId: string) {
@@ -322,5 +326,5 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       )
   })
 
-  return { filter: commandFilter(options.site, options.building), handle }
+  return { filter: commandFilter(topicPrefix), handle }
 }

@@ -19,6 +19,7 @@ import {
   type GatewayConfig,
   type HealthRegistry,
   healthTopic,
+  topicPrefixOf,
   type HistorySink,
   makeHealthRegistry,
   type Network,
@@ -202,6 +203,7 @@ const runOne = (
   const ctx = {
     site: config.site,
     building: config.building,
+    ...(config.topicPrefix === undefined ? {} : { topicPrefix: config.topicPrefix }),
     gateway: config.id,
     // A device of meters read for their reading at the minute is read once a minute (`deviceReadIntervalMs`).
     pollIntervalMs: deviceReadIntervalMs(device),
@@ -263,9 +265,9 @@ const runDevices = Effect.fn("runGateway")(function* (
   const sampleRatio = yield* traceSampleRatio
   // The sample ratio only when traces are exported: without an exporter it describes nothing.
   const sampling = (yield* tracesExported) ? { traceSampleRatio: sampleRatio } : {}
-  yield* Effect.log(
-    `OT Gateway starting: ${config.site}/${config.building}, ${plural(config.devices.length, "device")}`
-  ).pipe(Effect.annotateLogs({ ...sampling, health: health.topic }))
+  yield* Effect.log(`OT Gateway starting: ${topicPrefixOf(config)}, ${plural(config.devices.length, "device")}`).pipe(
+    Effect.annotateLogs({ ...sampling, health: health.topic })
+  )
   let bacnet: BacnetNetwork
   if (config.devices.some((device) => device.protocol === "bacnet-ip")) {
     bacnet = yield* Deferred.make<BacnetClient>()
@@ -338,7 +340,7 @@ const northbound = (
       ? []
       : [
           {
-            filter: commandFilter(config.site, config.building),
+            filter: commandFilter(topicPrefixOf(config)),
             qos: 1 as const,
             retainAsPublished: true,
             noLocal: true
@@ -578,11 +580,17 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   registry.onChange(shared.alarms.deviceChanged)
   const latestHost = () => shared.host?.latest()
   const health: GatewayHealth = {
-    topic: healthTopic(config.site, config.building, config.id),
+    topic: healthTopic(topicPrefixOf(config), config.id),
     registry,
     online: Effect.map(Clock.currentTimeMillis, (now) => {
       const snapshot = latestHost()
-      return onlinePayload(registry, startedAt, now, snapshot === undefined ? undefined : hostHealth(snapshot))
+      return onlinePayload(
+        registry,
+        topicPrefixOf(config),
+        startedAt,
+        now,
+        snapshot === undefined ? undefined : hostHealth(snapshot)
+      )
     })
   }
   // Each start a later time than the one before, even within a millisecond: the page keys what it keeps on it.
@@ -604,6 +612,7 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   const guard = makeCommandGuard({
     site: config.site,
     building: config.building,
+    ...(config.topicPrefix === undefined ? {} : { topicPrefix: config.topicPrefix }),
     devices: config.devices,
     drivers,
     ...(status === undefined

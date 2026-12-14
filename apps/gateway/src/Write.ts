@@ -1,7 +1,7 @@
 /**
  * `ot-gateway write <device/point> <value>`: one guarded command, the way a consumer sends it, and its outcome. It
  * finds the point in the config, so nobody types a topic, checks the value as the gateway's command guard will
- * (type and `limits`), sends `{"value": …}` live on `site/building/device/point/$set` with correlation data of its
+ * (type and `limits`), sends `{"value": …}` live on `{prefix}/device/point/$set` with correlation data of its
  * own, and waits for the gateway's answer on `…/$set/result`. It exits 0 when the device took the write and 1
  * otherwise, with a `code` (the guard's reason, the driver's, or `no-result`), a `hint`, what to do next, and
  * `written`: false when no device saw it, "unknown" when it may have.
@@ -19,6 +19,7 @@ import {
   type GatewayConfig,
   monotonicMillis,
   pointTopic,
+  topicPrefixOf,
   valueRejection,
   writeKind,
   type WriteValue
@@ -243,12 +244,12 @@ export const writePoint = Effect.fn("writePoint")(function* (
   const value = parseValue(device, point, valueText)
   if (value instanceof WriteFailed) return yield* value
 
-  const topic = pointTopic({ site: config.site, building: config.building, device: device.id, point: point.id })
+  const topic = pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: point.id })
   const commandTopic = `${topic}/$set`
   const resultTopic = `${commandTopic}/result`
   const correlation = yield* randomBytes
   const suffix = Array.from(correlation.slice(0, 3), (byte) => byte.toString(16).padStart(2, "0")).join("")
-  const probeTopic = `${config.site}/${config.building}/$gateway/${config.id}/check/write-${suffix}`
+  const probeTopic = `${topicPrefixOf(config)}/$gateway/${config.id}/check/write-${suffix}`
   const probed = yield* Deferred.make<void>()
   const answered = yield* Deferred.make<string>()
   // Results from before the command (another client's) are not its answer.
@@ -280,7 +281,7 @@ export const writePoint = Effect.fn("writePoint")(function* (
     return yield* new BrokerCommandError({
       message: `${config.mqtt.url}: a message to ${probeTopic} did not come back within 5 seconds, so the result of a command would not arrive either; nothing was sent`,
       code: "no-round-trip",
-      hint: `check the broker's access rules (ACL) for this user under ${config.site}/${config.building}/#: they must allow publishing and subscribing`
+      hint: `check the broker's access rules (ACL) for this user under ${topicPrefixOf(config)}/#: they must allow publishing and subscribing`
     })
   }
 
@@ -300,7 +301,7 @@ export const writePoint = Effect.fn("writePoint")(function* (
             ? new WriteFailed({
                 message: `${device.id}/${point.id}: the broker refused the command on ${commandTopic}: ${error.message}`,
                 code: "command-refused",
-                hint: `check the broker's access rules (ACL) for this user: it must allow publishing on ${config.site}/${config.building}/+/+/$set`,
+                hint: `check the broker's access rules (ACL) for this user: it must allow publishing on ${topicPrefixOf(config)}/+/+/$set`,
                 written: false
               })
             : new WriteFailed({

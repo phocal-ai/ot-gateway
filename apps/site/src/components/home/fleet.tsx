@@ -22,7 +22,7 @@ const Window = ({ title, children }: { readonly title: string; readonly children
 )
 
 const lines: ReadonlyArray<readonly [string, "good" | "warn" | "bad", string]> = [
-  ["site-1/building-a/main", "good", "online      3 devices: 3 ok"],
+  ["v1/site-1/building-a/main", "good", "online      3 devices: 3 ok"],
   ["site-1/building-b/main", "warn", "online      2 devices: 1 ok, 1 failing"],
   ["site-2/plant/main", "bad", "offline     connection-lost"]
 ]

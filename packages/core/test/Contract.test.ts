@@ -48,15 +48,24 @@ describe("MQTT contract", () => {
     expectTypeOf<CommandOutcome & { readonly ts: number }>().toExtend<CommandResultPayload>()
   })
 
-  it("names the message of every topic", () => {
-    expect(contractMessageOf("s/b/meter/power")).toBe("value")
-    expect(contractMessageOf("s/b/meter/power/$meta")).toBe("meta")
-    expect(contractMessageOf("s/b/$gateway/gw-1/health")).toBe("health")
-    expect(contractMessageOf("s/b/meter/power/$set")).toBe("command")
-    expect(contractMessageOf("s/b/meter/power/$set/result")).toBe("command-result")
-    expect(contractMessageOf("s/b/$gateway/gw-1/check/abc")).toBeUndefined()
-    expect(contractMessageOf("s/b/$gateway/gw-1")).toBeUndefined()
-    expect(contractMessageOf("other/topic")).toBeUndefined()
+  it("names the message of every topic, from its end when the prefix is not known", () => {
+    for (const prefix of [undefined, "v1/s/b"]) {
+      expect(contractMessageOf("v1/s/b/meter/power", prefix)).toBe("value")
+      expect(contractMessageOf("v1/s/b/meter/power/$meta", prefix)).toBe("meta")
+      expect(contractMessageOf("v1/s/b/$gateway/gw-1/health", prefix)).toBe("health")
+      expect(contractMessageOf("v1/s/b/meter/power/$set", prefix)).toBe("command")
+      expect(contractMessageOf("v1/s/b/meter/power/$set/result", prefix)).toBe("command-result")
+      expect(contractMessageOf("v1/s/b/$gateway/gw-1/check/abc", prefix)).toBeUndefined()
+      expect(contractMessageOf("v1/s/b/$gateway/gw-1", prefix)).toBeUndefined()
+      expect(contractMessageOf("other/topic", prefix)).toBeUndefined()
+    }
+    expect(contractMessageOf("acme/meter/power")).toBe("value")
+    expect(contractMessageOf("acme/$gateway/main/health")).toBe("health")
+    expect(contractMessageOf("meter/power")).toBeUndefined()
+    // With the prefix, only what is under it, at the depth the contract says.
+    expect(contractMessageOf("v1/s/c/meter/power", "v1/s/b")).toBeUndefined()
+    expect(contractMessageOf("v1/s/b/x/meter/power", "v1/s/b")).toBeUndefined()
+    expect(contractMessageOf("v1/s/b/meter/power", "v1/s")).toBeUndefined()
   })
 
   it.effect("covers a point's metadata and values as the pipeline publishes them", () =>
@@ -84,7 +93,7 @@ describe("MQTT contract", () => {
       ).pipe(Effect.provide(layer), Effect.forkChild)
       yield* TestClock.adjust("1 millis")
       yield* Fiber.interrupt(fiber)
-      expect(messages.map((message) => message.topic)).toEqual(["s/b/pump/trip/$meta", "s/b/pump/trip"])
+      expect(messages.map((message) => message.topic)).toEqual(["v1/s/b/pump/trip/$meta", "v1/s/b/pump/trip"])
       const offContract = messages.filter((message) => {
         const kind = contractMessageOf(message.topic)
         return kind === undefined || !valid(kind, message.payload)
@@ -113,7 +122,7 @@ describe("MQTT contract", () => {
     registry.recordSuccess("meter", 1_000)
     registry.recordFailure("ahu", { reason: "timeout", message: "no answer", at: 2_000 })
     const host = { memoryBytes: 80e6, eventLoopLagMs: 3, clockSteps: 0, throttled: [], diskFreeBytes: 1e9 }
-    expect(valid("health", onlinePayload(registry, 0, 3_000, host))).toBe(true)
+    expect(valid("health", onlinePayload(registry, "v1/s/b", 0, 3_000, host))).toBe(true)
     expect(valid("health", offlinePayload("connection-lost"))).toBe(true)
   })
 

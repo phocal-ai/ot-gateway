@@ -48,7 +48,7 @@ describe("run in a terminal", () => {
       "✔ Reading 1 of 2 devices, 3 points",
       "✖ 1 failing: meter, could not connect: connection refused",
       "",
-      "  Status page  http://127.0.0.1:8080\n  Topics       hall/main/<device>/<point>\n  Stop         Ctrl-C  the changes that matter show up below"
+      "  Status page  http://127.0.0.1:8080\n  Topics       v1/hall/main/<device>/<point>\n  Stop         Ctrl-C  the changes that matter show up below"
     ])
   })
 

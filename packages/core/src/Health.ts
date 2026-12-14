@@ -1,6 +1,6 @@
 /**
  * Gateway health over MQTT (VISION.md, principle 5): a retained message on
- * `site/building/$gateway/<id>/health` that says whether the gateway is
+ * `{prefix}/$gateway/<id>/health` that says whether the gateway is
  * online and how each device is doing. The MQTT last will replaces it with
  * `offline` when the gateway disappears without saying goodbye.
  */
@@ -124,6 +124,8 @@ export interface OnlineMessage {
   readonly status: "online"
   /** The MQTT contract this gateway speaks (`contractVersion`, docs/mqtt-contract.md). */
   readonly contract: string
+  /** The topic prefix every topic of the gateway starts with (since contract 2.0). */
+  readonly prefix: string
   /** Unix ms when the gateway started. */
   readonly since: number
   /** Unix ms when this message was written. */
@@ -155,10 +157,17 @@ const healthMessageOf = (health: DeviceHealth): DeviceHealthMessage => ({
   ...(health.failingSince === undefined ? {} : { failingSince: health.failingSince })
 })
 
-export const onlinePayload = (registry: HealthRegistry, since: number, now: number, host?: HostHealth): string =>
+export const onlinePayload = (
+  registry: HealthRegistry,
+  prefix: string,
+  since: number,
+  now: number,
+  host?: HostHealth
+): string =>
   JSON.stringify({
     status: "online",
     contract: contractVersion,
+    prefix,
     since,
     ts: now,
     devices: Object.fromEntries(Array.from(registry.devices, ([id, health]) => [id, healthMessageOf(health)])),

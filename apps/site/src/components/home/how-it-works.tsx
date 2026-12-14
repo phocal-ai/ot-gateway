@@ -62,8 +62,8 @@ const Terminal = ({ lines }: { readonly lines: ReadonlyArray<Line> }) => (
 /** The last step of every path: a subscription to the site, and what arrives for one datapoint (payloads shortened). */
 const subscribeCommand = "mosquitto_sub -h broker.example.com -t 'site-1/#' -v"
 const arrivals = [
-  ["site-1/building-a/heat-pump/flow-temp/$meta", '{"name":"Heat pump flow temperature","unit":"unit:DEG_C",…}'],
-  ["site-1/building-a/heat-pump/flow-temp", '{"value":35.38,"min":34.9,"max":35.8,"avg":35.38,…}']
+  ["v1/site-1/building-a/heat-pump/flow-temp/$meta", '{"name":"Heat pump flow temperature","unit":"unit:DEG_C",…}'],
+  ["v1/site-1/building-a/heat-pump/flow-temp", '{"value":35.38,"min":34.9,"max":35.8,"avg":35.38,…}']
 ] as const
 
 const Arrivals = ({ start }: { readonly start: ReadonlyArray<Line> }) => (

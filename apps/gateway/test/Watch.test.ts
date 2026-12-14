@@ -41,17 +41,17 @@ const closedPort = Effect.scoped(
 
 describe("watch", () => {
   it("subscribes to everything under the site and building", () => {
-    expect(watchFilter({ site: "site-1", building: "building-a" })).toBe("site-1/building-a/#")
+    expect(watchFilter({ site: "site-1", building: "building-a" })).toBe("v1/site-1/building-a/#")
   })
 
   it("prints one line per message, marks retained ones and cuts long payloads", () => {
     const at = new Date(2026, 10, 5, 9, 4, 7)
-    expect(formatMessage({ topic: "s/b/ventilation-1/temp", payload: '{"value":21.5}', retain: false }, at)).toBe(
-      '09:04:07 s/b/ventilation-1/temp {"value":21.5}'
+    expect(formatMessage({ topic: "v1/s/b/ventilation-1/temp", payload: '{"value":21.5}', retain: false }, at)).toBe(
+      '09:04:07 v1/s/b/ventilation-1/temp {"value":21.5}'
     )
     expect(
-      formatMessage({ topic: "s/b/ventilation-1/temp/$meta", payload: '{\n  "unit": "x"\n}', retain: true }, at)
-    ).toBe('09:04:07 retained s/b/ventilation-1/temp/$meta { "unit": "x" }')
+      formatMessage({ topic: "v1/s/b/ventilation-1/temp/$meta", payload: '{\n  "unit": "x"\n}', retain: true }, at)
+    ).toBe('09:04:07 retained v1/s/b/ventilation-1/temp/$meta { "unit": "x" }')
     const long = formatMessage({ topic: "t", payload: "x".repeat(1000), retain: false }, at)
     expect(long.length).toBeLessThan(320)
     expect(long.endsWith("…")).toBe(true)
@@ -60,21 +60,21 @@ describe("watch", () => {
   it("marks retained messages of another gateway, or of devices and points the config does not have", () => {
     const config = { id: "main", site: "s", building: "b", devices: [{ id: "meter", points: [{ id: "power" }] }] }
     const retained = (topic: string, payload = "1") => staleReason(config, { topic, payload, retain: true })
-    expect(retained("s/b/meter/power")).toBeUndefined()
-    expect(retained("s/b/meter/power/$meta", '{"gateway":"main"}')).toBeUndefined()
-    expect(retained("s/b/$gateway/main/health")).toBeUndefined()
-    expect(retained("s/b/$gateway/old-pi/health")).toBe("from gateway old-pi")
-    expect(retained("s/b/meter/power/$meta", '{"gateway":"hall-b"}')).toBe("from gateway hall-b")
-    expect(retained("s/b/meter/energy")).toBe("point not in this config")
-    expect(retained("s/b/boiler/temp/$meta", "{}")).toBe("device not in this config")
+    expect(retained("v1/s/b/meter/power")).toBeUndefined()
+    expect(retained("v1/s/b/meter/power/$meta", '{"gateway":"main"}')).toBeUndefined()
+    expect(retained("v1/s/b/$gateway/main/health")).toBeUndefined()
+    expect(retained("v1/s/b/$gateway/old-pi/health")).toBe("from gateway old-pi")
+    expect(retained("v1/s/b/meter/power/$meta", '{"gateway":"hall-b"}')).toBe("from gateway hall-b")
+    expect(retained("v1/s/b/meter/energy")).toBe("point not in this config")
+    expect(retained("v1/s/b/boiler/temp/$meta", "{}")).toBe("device not in this config")
     // Live messages, a clearing one and other buildings are not marked.
-    expect(staleReason(config, { topic: "s/b/boiler/temp", payload: "1", retain: false })).toBeUndefined()
-    expect(retained("s/b/boiler/temp", "")).toBeUndefined()
-    expect(retained("s/other/boiler/temp")).toBeUndefined()
+    expect(staleReason(config, { topic: "v1/s/b/boiler/temp", payload: "1", retain: false })).toBeUndefined()
+    expect(retained("v1/s/b/boiler/temp", "")).toBeUndefined()
+    expect(retained("v1/s/other/boiler/temp")).toBeUndefined()
     const at = new Date(2026, 10, 5, 9, 4, 7)
-    const old = { topic: "s/b/$gateway/old-pi/health", payload: "offline", retain: true }
+    const old = { topic: "v1/s/b/$gateway/old-pi/health", payload: "offline", retain: true }
     expect(formatMessage(old, at, "from gateway old-pi")).toBe(
-      "09:04:07 retained (from gateway old-pi) s/b/$gateway/old-pi/health offline"
+      "09:04:07 retained (from gateway old-pi) v1/s/b/$gateway/old-pi/health offline"
     )
     expect(JSON.parse(messageRecord(old, at, "from gateway old-pi"))).toMatchObject({ stale: "from gateway old-pi" })
   })
@@ -82,10 +82,10 @@ describe("watch", () => {
   it("keeps a publisher's control characters off the terminal: tabs become a space, the rest ?", () => {
     const at = new Date(2026, 10, 5, 9, 4, 7)
     const line = formatMessage(
-      { topic: "s/b/\u001b[2Jx/\u009b31m", payload: "a\tb\r\u001b]0;title\u0007c\u009bd", retain: false },
+      { topic: "v1/s/b/\u001b[2Jx/\u009b31m", payload: "a\tb\r\u001b]0;title\u0007c\u009bd", retain: false },
       at
     )
-    expect(line).toBe("09:04:07 s/b/?[2Jx/?31m a b ?]0;title?c?d")
+    expect(line).toBe("09:04:07 v1/s/b/?[2Jx/?31m a b ?]0;title?c?d")
     expect(line).not.toMatch(/\p{Cc}/u)
   })
 })
@@ -140,26 +140,26 @@ describe("watch: which points sent a value", () => {
       expect(untilValuesSeconds(arrivals.slowestDueMs)).toBe(155)
       expect(untilValuesSeconds(undefined)).toBe(60)
       // Retained (an older run's), $meta, unknown points and empty payloads are not values.
-      expect(arrivals.record(value("s/b/meter/power", true))).toBe(false)
-      expect(arrivals.record(value("s/b/meter/power/$meta"))).toBe(false)
-      expect(arrivals.record(value("s/b/meter/voltage"))).toBe(false)
-      expect(arrivals.record({ topic: "s/b/meter/power", payload: "", retain: false })).toBe(false)
-      expect(arrivals.record(value("s/b/meter/power"))).toBe(false)
+      expect(arrivals.record(value("v1/s/b/meter/power", true))).toBe(false)
+      expect(arrivals.record(value("v1/s/b/meter/power/$meta"))).toBe(false)
+      expect(arrivals.record(value("v1/s/b/meter/voltage"))).toBe(false)
+      expect(arrivals.record({ topic: "v1/s/b/meter/power", payload: "", retain: false })).toBe(false)
+      expect(arrivals.record(value("v1/s/b/meter/power"))).toBe(false)
       expect(arrivals.devices()).toEqual([
         { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"] },
         { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"] }
       ])
       // The last point on a timer: done, though the ones on change only stay quiet.
-      expect(arrivals.record(value("s/b/meter/energy"))).toBe(true)
+      expect(arrivals.record(value("v1/s/b/meter/energy"))).toBe(true)
     })
   )
 
   it.effect("with only points that send on change, waits for the first value of any", () =>
     Effect.gen(function* () {
       const config = yield* buildingFor(1883)
-      const arrivals = pointArrivals(config, "s/b/heat-pump/#")
+      const arrivals = pointArrivals(config, "v1/s/b/heat-pump/#")
       expect(arrivals.slowestDueMs).toBeUndefined()
-      expect(arrivals.record({ topic: "s/b/heat-pump/flow", payload: "21", retain: false })).toBe(true)
+      expect(arrivals.record({ topic: "v1/s/b/heat-pump/flow", payload: "21", retain: false })).toBe(true)
       expect(pointArrivals(config, "other/#").expects).toBe(false)
     })
   )
@@ -191,8 +191,8 @@ describe("watch --until-values", () => {
       const config = yield* buildingFor(port)
       const watching = yield* watch(config, { untilValues: true, json: true }).pipe(Effect.forkChild)
       yield* Effect.sleep("300 millis")
-      yield* publishOnce(config, "s/b/meter/power", "1", { retain: false, qos: 1 })
-      yield* publishOnce(config, "s/b/meter/energy", "2", { retain: false, qos: 1 })
+      yield* publishOnce(config, "v1/s/b/meter/power", "1", { retain: false, qos: 1 })
+      yield* publishOnce(config, "v1/s/b/meter/energy", "2", { retain: false, qos: 1 })
       yield* Fiber.join(watching)
       const last = (yield* TestConsole.logLines).map(String).findLast((line) => line.startsWith("{"))
       expect(JSON.parse(String(last))).toMatchObject({ event: "summary", points: 4, arrived: 2, missing: 0 })
@@ -205,7 +205,7 @@ describe("watch --until-values", () => {
       const config = yield* buildingFor(port)
       const watching = yield* watch(config, { untilValues: true, seconds: 1 }).pipe(Effect.flip, Effect.forkChild)
       yield* Effect.sleep("300 millis")
-      yield* publishOnce(config, "s/b/meter/power", "1", { retain: false, qos: 1 })
+      yield* publishOnce(config, "v1/s/b/meter/power", "1", { retain: false, qos: 1 })
       expect(yield* Fiber.join(watching)).toMatchObject({
         _tag: "WatchError",
         code: "values-missing",
@@ -213,7 +213,7 @@ describe("watch --until-values", () => {
         missing: ["meter/energy"]
       })
       // Only points that send on change, and none did: nothing shows the gateway works.
-      const quiet = yield* Effect.flip(watch(config, { untilValues: true, topic: "s/b/heat-pump/#", seconds: 1 }))
+      const quiet = yield* Effect.flip(watch(config, { untilValues: true, topic: "v1/s/b/heat-pump/#", seconds: 1 }))
       expect(quiet).toMatchObject({ code: "values-missing", message: "no point sent a value within 1 s" })
       expect(quiet).toMatchObject({ missing: ["heat-pump/flow"] })
       const failed = yield* Effect.flip(watch(config, { untilValues: true, topic: "other/#", seconds: 1 }))
@@ -238,13 +238,13 @@ describe("watch --seconds", () => {
       const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 })
       yield* serveMqtt(server, makeBrokerControl()).pipe(Effect.forkScoped)
       const config = yield* configFor(server.address._tag === "UnixPathAddress" ? 0 : server.address.port)
-      yield* publishOnce(config, "s/b/meter/power", "42", { retain: true, qos: 1 })
+      yield* publishOnce(config, "v1/s/b/meter/power", "42", { retain: true, qos: 1 })
       yield* watch(config, { seconds: 1 })
       // The client's own log lines reach the test console too: only the message lines count.
-      const lines = (yield* TestConsole.logLines).map(String).filter((line) => line.includes("s/b/"))
+      const lines = (yield* TestConsole.logLines).map(String).filter((line) => line.includes("v1/s/b/"))
       // The config has no devices, so the broker keeps it for something else; how to clear it is said once.
       expect(lines).toEqual([
-        expect.stringMatching(/^\d\d:\d\d:\d\d retained \(device not in this config\) s\/b\/meter\/power 42$/)
+        expect.stringMatching(/^\d\d:\d\d:\d\d retained \(device not in this config\) v1\/s\/b\/meter\/power 42$/)
       ])
       expect((yield* TestConsole.errorLines).map(String).filter((line) => line === clearHint)).toHaveLength(1)
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
@@ -293,7 +293,7 @@ describe("watch --seconds", () => {
 
 describe("watch --check", () => {
   const site = { site: "s", building: "b" }
-  const verdict = (payload: string, topic = "s/b/meter/power") => contractViolation(site, { topic, payload })
+  const verdict = (payload: string, topic = "v1/s/b/meter/power") => contractViolation(site, { topic, payload })
 
   it("passes what the contract allows, and says which message and what is wrong otherwise", () => {
     expect(verdict('{"value":21.5,"unit":"unit:DEG_C","ts":1764075600000}')).toBe("ok")
@@ -301,28 +301,33 @@ describe("watch --check", () => {
     // Strict, as the gateway's own tests: a field the contract does not have is off it too.
     expect(verdict('{"value":1,"ts":1,"extra":2}')).toMatchObject({ message: "value" })
     expect(verdict("not json")).toMatchObject({ message: "value", issues: [expect.objectContaining({})] })
-    expect(contractViolation(site, { topic: "s/b/meter/power/$set", payload: '{"value":1,"x":1}' })).toMatchObject({
+    expect(contractViolation(site, { topic: "v1/s/b/meter/power/$set", payload: '{"value":1,"x":1}' })).toMatchObject({
       message: "command"
     })
   })
 
   it("lets an empty message clear a retained topic, and leaves topics outside the contract alone", () => {
-    expect(verdict("", "s/b/meter/power/$meta")).toBe("ok")
-    expect(verdict("", "s/b/$gateway/main/health")).toBe("ok")
-    expect(verdict("", "s/b/meter/power")).toMatchObject({ message: "value" })
-    expect(verdict("x", "s/b/$gateway/main/check/1")).toBeUndefined()
+    expect(verdict("", "v1/s/b/meter/power/$meta")).toBe("ok")
+    expect(verdict("", "v1/s/b/$gateway/main/health")).toBe("ok")
+    expect(verdict("", "v1/s/b/meter/power")).toMatchObject({ message: "value" })
+    expect(verdict("x", "v1/s/b/$gateway/main/check/1")).toBeUndefined()
     expect(verdict("x", "other/b/meter/power")).toBeUndefined()
-    expect(verdict("x", "s/b/meter")).toBeUndefined()
+    expect(verdict("x", "v1/s/b/meter")).toBeUndefined()
   })
 
   it("names the message and every mistake on one line, and in the JSON line", () => {
     const violation = { message: "value" as const, issues: [{ path: "ts", message: "Expected an integer" }] }
     expect(describeViolation(violation)).toBe("off contract (value): ts: Expected an integer")
     const at = new Date(2026, 10, 5, 9, 4, 7)
-    const record = messageRecord({ topic: "s/b/m/p", payload: '{"ts":1.5}', retain: false }, at, undefined, violation)
-    expect(JSON.parse(record)).toMatchObject({ topic: "s/b/m/p", contract: violation, payload: { ts: 1.5 } })
-    expect(formatContractSummary({ event: "contract", version: "1.1", checked: 3, off: 0 })).toBe(
-      "-- 3 messages checked against the MQTT contract 1.1: all on it"
+    const record = messageRecord(
+      { topic: "v1/s/b/m/p", payload: '{"ts":1.5}', retain: false },
+      at,
+      undefined,
+      violation
+    )
+    expect(JSON.parse(record)).toMatchObject({ topic: "v1/s/b/m/p", contract: violation, payload: { ts: 1.5 } })
+    expect(formatContractSummary({ event: "contract", version: "2.0", checked: 3, off: 0 })).toBe(
+      "-- 3 messages checked against the MQTT contract 2.0: all on it"
     )
   })
 
@@ -332,19 +337,22 @@ describe("watch --check", () => {
       const port = yield* startBroker(0)
       const config = yield* configFor(port)
       const retained = { retain: true, qos: 1 } as const
-      yield* publishOnce(config, "s/b/meter/power", '{"value":1,"ts":1764075600000}', retained)
-      yield* publishOnce(config, "s/b/meter/energy", '{"value":null,"ts":1764075600000}', retained)
-      yield* publishOnce(config, "s/b/$gateway/main/check/1", "anything", retained)
+      yield* publishOnce(config, "v1/s/b/meter/power", '{"value":1,"ts":1764075600000}', retained)
+      yield* publishOnce(config, "v1/s/b/meter/energy", '{"value":null,"ts":1764075600000}', retained)
+      yield* publishOnce(config, "v1/s/b/$gateway/main/check/1", "anything", retained)
       const error = yield* Effect.flip(watch(config, { seconds: 1, json: true, check: true }))
       expect(error).toMatchObject({ _tag: "WatchError", code: "off-contract" })
-      expect(error.message).toBe("1 of 2 messages under s/b were off the MQTT contract 1.1")
+      expect(error.message).toBe("1 of 2 messages under v1/s/b were off the MQTT contract 2.0")
       const records = (yield* TestConsole.logLines)
         .map(String)
         .filter((line) => line.startsWith("{"))
         .map((line): unknown => JSON.parse(line))
       expect(records).toEqual([
-        expect.objectContaining({ topic: "s/b/meter/energy", contract: expect.objectContaining({ message: "value" }) }),
-        { event: "contract", version: "1.1", checked: 2, off: 1 }
+        expect.objectContaining({
+          topic: "v1/s/b/meter/energy",
+          contract: expect.objectContaining({ message: "value" })
+        }),
+        { event: "contract", version: "2.0", checked: 2, off: 1 }
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
@@ -356,14 +364,14 @@ describe("watch --check", () => {
       const nothing = yield* Effect.flip(watch(config, { seconds: 1, check: true }))
       expect(nothing).toMatchObject({ _tag: "WatchError", code: "nothing-checked" })
       const offline = '{"status":"offline","reason":"shutdown"}'
-      yield* publishOnce(config, "s/b/$gateway/main/health", offline, { retain: true, qos: 1 })
+      yield* publishOnce(config, "v1/s/b/$gateway/main/health", offline, { retain: true, qos: 1 })
       yield* watch(config, { seconds: 1, check: true })
       const lines = (yield* TestConsole.logLines)
         .map(String)
-        .filter((line) => line.includes("s/b/") || line.startsWith("--"))
+        .filter((line) => line.includes("v1/s/b/") || line.startsWith("--"))
       expect(lines).toEqual([
-        "-- 0 messages checked against the MQTT contract 1.1: all on it",
-        "-- 1 message checked against the MQTT contract 1.1: all on it"
+        "-- 0 messages checked against the MQTT contract 2.0: all on it",
+        "-- 1 message checked against the MQTT contract 2.0: all on it"
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
@@ -372,17 +380,17 @@ describe("watch --check", () => {
     Effect.gen(function* () {
       const port = yield* startBroker(0)
       const config = yield* buildingFor(port)
-      yield* publishOnce(config, "s/b/meter/power", '{"value":1,"ts":0.5}', { retain: true, qos: 1 })
+      yield* publishOnce(config, "v1/s/b/meter/power", '{"value":1,"ts":0.5}', { retain: true, qos: 1 })
       const error = yield* Effect.flip(watch(config, { seconds: 1, json: true, check: true, untilValues: true }))
       expect(error).toMatchObject({ code: "values-missing" })
-      expect(error.message).toMatch(/; and 1 of 1 message under s\/b were off the MQTT contract 1\.1$/)
+      expect(error.message).toMatch(/; and 1 of 1 message under v1\/s\/b were off the MQTT contract 2\.0$/)
       const events = (yield* TestConsole.logLines)
         .map(String)
         .filter((line) => line.startsWith('{"event"'))
         .map((line): unknown => JSON.parse(line))
       expect(events).toEqual([
         expect.objectContaining({ event: "summary" }),
-        { event: "contract", version: "1.1", checked: 1, off: 1 }
+        { event: "contract", version: "2.0", checked: 1, off: 1 }
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )

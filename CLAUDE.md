@@ -46,7 +46,7 @@ pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the
 pnpm ot-gateway simulate modbus --port 1502   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip[:port]> --output points.csv writes its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
 pnpm ot-gateway publish <topic> [payload]  # one message (--retain with no payload clears a retained topic)
 pnpm ot-gateway write <device/point> <value>   # a guarded command on the point's $set topic and its result (exit 1 with code and hint when not written)
-pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <site/building/id>; gateways forget <gateway> clears the retained health and $meta of one that is gone; no config needed)
+pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <prefix/id>; gateways forget <gateway> clears the retained health and $meta of one that is gone; no config needed)
 pnpm ot-gateway status                     # the running gateway of ./ot-gateway.json (or a config named): its devices, one line each, what to check (exit 1 when one fails)
 pnpm ot-gateway events --since 1h          # what broke, since when and why, and when it came back, then the commands of that time (/api/events; --follow for what comes)
 pnpm ot-gateway history meter/power        # a point's last 10 minutes from the gateway's history: min, max, average per minute, gaps (on/off and switch times for a bool)
@@ -105,7 +105,7 @@ Work happens on `dev`: branch off it and open pull requests against it. `main` i
 
 - Effect-native, no non-Effect runtime dependency, no third-party protocol library (R1.1 to R1.3).
 - Expected failures are `Schema.TaggedError`, resources live in a Scope (R1.4, R1.5).
-- Config through Schema in `Config.ts` or `Point.ts`, topics as `site/building/device/point` (R6.3, R6.5).
+- Config through Schema in `Config.ts` or `Point.ts`, topics as `v1/site/building/device/point` (R6.3, R6.5).
 - Writes only through the command guard, config edits only through the edit guard (`apps/gateway/src/EditGuard.ts`: same origin, the `X-OT-Gateway` header, loopback or `OT_GATEWAY_EDIT_TOKEN`) (R6.1, R6.2).
 - Every driver has a simulator, tests need no hardware and never sleep on a real timer (R9.1, R9.3).
 - New behaviour that can fail or stall is observable (R7.1).

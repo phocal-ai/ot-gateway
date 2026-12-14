@@ -241,7 +241,7 @@ describe("exportPointsList options", () => {
         byte_order: "ABCD",
         protocol: "modbus-tcp",
         writable: "no",
-        topic: "s/b/main-meter/energy"
+        topic: "v1/s/b/main-meter/energy"
       })
       expect(list.rows.find((row) => row["point"] === "valve")).toMatchObject({
         protocol: "bacnet-ip",
@@ -249,7 +249,7 @@ describe("exportPointsList options", () => {
         min: 0,
         max: 100,
         priority: 9,
-        topic: "s/b/ahu-1/valve"
+        topic: "v1/s/b/ahu-1/valve"
       })
       // A point that takes no writes has no priority to say.
       expect(list.rows.find((row) => row["point"] === "fan")).not.toHaveProperty("priority")
@@ -276,7 +276,7 @@ describe("exportPointsList options", () => {
         name: "Flag",
         protocol: "modbus-tcp",
         writable: "no",
-        topic: "s/b/main-meter/flag",
+        topic: "v1/s/b/main-meter/flag",
         interval_s: 10
       })
       expect(list.rows).toHaveLength(modbus.points.length + 1 + bacnet.points.length + 1)

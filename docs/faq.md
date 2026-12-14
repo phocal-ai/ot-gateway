@@ -6,7 +6,7 @@ Short answers to the questions that come up first. Each one links to the page wi
 
 ### What does OT Gateway do?
 
-It reads values from the devices of a building or a plant over Modbus TCP and BACnet/IP, gives each value a name, a unit and a time, and publishes it to your MQTT broker on a topic of the form `site/building/device/point`. It can also write a value back to a device when you allow that for a point. [How it works](how-it-works.md) follows one value through.
+It reads values from the devices of a building or a plant over Modbus TCP and BACnet/IP, gives each value a name, a unit and a time, and publishes it to your MQTT broker on a topic of the form `v1/site/building/device/point`. It can also write a value back to a device when you allow that for a point. [How it works](how-it-works.md) follows one value through.
 
 ### Is it free?
 
@@ -59,7 +59,7 @@ Yes, one point at a time and only after you allow it with limits. Every command 
 ### What does a message look like?
 
 ```text
-site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
+v1/site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
 ```
 
 `ts` is when the device was read, in Unix milliseconds. Units are [QUDT](https://qudt.org) names. [The MQTT contract](mqtt-contract.md) has every topic and field, and a JSON Schema for each message.

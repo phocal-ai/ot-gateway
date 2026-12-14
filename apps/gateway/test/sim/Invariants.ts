@@ -3,7 +3,7 @@
  * check returns the violations it found, as sentences a failing test prints.
  */
 import { storeBackoffMillis } from "@ot-gateway/buffer"
-import { contractMessageOf, decodeContractMessage, healthTopic } from "@ot-gateway/core"
+import { contractMessageOf, decodeContractMessage, healthTopic, topicPrefixOf } from "@ot-gateway/core"
 import { Cause, Exit, Schema } from "effect"
 import { type CommandKind, RESPONSES, type SimulationRun } from "./Simulation.ts"
 
@@ -269,7 +269,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
 
   // 5. The last health message says online, every device ok, and is current. Times are when the broker got
   // a message, not its `ts`: the gateway's wall clock may have been stepped.
-  const topic = healthTopic(run.config.site, run.config.building, run.config.id)
+  const topic = healthTopic(topicPrefixOf(run.config), run.config.id)
   const last = run.received
     .filter((message) => message.topic === topic)
     .map((message) => ({ at: message.at, health: decodeHealth(message.payload) }))
@@ -288,7 +288,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   // 6. Every device delivers values again by the end.
   const recentFrom = totalMs - 5 * 60_000
   for (const device of run.config.devices) {
-    const prefix = `${run.config.site}/${run.config.building}/${device.id}/`
+    const prefix = `${topicPrefixOf(run.config)}/${device.id}/`
     const recent = values.some((message) => message.topic.startsWith(prefix) && message.at >= recentFrom)
     if (!recent) violations.push(`${device.id} delivered nothing in the last 5 minutes`)
   }
@@ -306,7 +306,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
         fault.kind === "gateway-restart"
     )
   for (const device of run.config.devices) {
-    const prefix = `${run.config.site}/${run.config.building}/${device.id}/`
+    const prefix = `${topicPrefixOf(run.config)}/${device.id}/`
     const faults = blocking(device.id)
     const byTopic = new Map<string, Array<number>>()
     for (const message of values) {
@@ -364,7 +364,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   const offContract = new Map<string, number>()
   let firstOffContract = ""
   for (const message of run.received) {
-    const kind = contractMessageOf(message.topic)
+    const kind = contractMessageOf(message.topic, topicPrefixOf(run.config))
     if (kind === undefined || kind === "command") continue
     const decoded = decodeContractMessage(kind, message.payload)
     if (Exit.isSuccess(decoded)) continue

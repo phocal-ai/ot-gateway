@@ -268,7 +268,7 @@ describe("demo", () => {
       // What the gateway runs is decoded again, as a config file would be: the public-broker guard lets it through.
       expect((yield* parseConfig(JSON.stringify(config))).site).toBe(site)
       const banner = demoBanner(config, options)
-      expect(banner).toContain(`mosquitto_sub -h broker.emqx.io -p 1883 -t '${site}/building-a/#' -v`)
+      expect(banner).toContain(`mosquitto_sub -h broker.emqx.io -p 1883 -t 'v1/${site}/building-a/#' -v`)
       expect(banner).toContain("never point a real device at it")
     }).pipe(Effect.provide(NodeServices.layer))
   )
@@ -465,8 +465,8 @@ describe("broker", () => {
     maximumQoS: 1,
     retainAvailable: true,
     keepAliveSeconds: 30,
-    roundTripTopic: "s/b/$gateway/g/check/abcdef",
-    warnings: ["a message to s/b/$gateway/g/check/abcdef did not come back within 5 seconds"]
+    roundTripTopic: "v1/s/b/$gateway/g/check/abcdef",
+    warnings: ["a message to v1/s/b/$gateway/g/check/abcdef did not come back within 5 seconds"]
   }
 
   it.effect("prints the report, then fails when the message did not come back", () =>
@@ -489,7 +489,7 @@ describe("broker", () => {
         ok: false,
         roundTripTopic: noRoundTrip.roundTripTopic,
         code: "no-round-trip",
-        hint: expect.stringContaining("s/b/#")
+        hint: expect.stringContaining("v1/s/b/#")
       })
     }).pipe(Effect.provide(TestConsole.layer))
   )
@@ -526,7 +526,7 @@ describe("the config argument", () => {
       const error = yield* Effect.flip(refuseConfigAsPayload(config))
       expect(error.message).toContain(`--config ${config}`)
       // Through the command line: refused before the config is read or the broker dialled.
-      const viaCli = yield* Effect.flip(runCli(["publish", "site/b/x", config, "--retain", "--config", config]))
+      const viaCli = yield* Effect.flip(runCli(["publish", "v1/site/b/x", config, "--retain", "--config", config]))
       expect(viaCli.message).toContain("is a file, not a message")
       // A JSON payload, or a .json name that is no file, goes through.
       yield* refuseConfigAsPayload(`{"value": 1}`)

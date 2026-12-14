@@ -59,11 +59,12 @@ const devices = [
   }
 ]
 
-const configAt = (url: string, version: "auto" | "3.1.1" = "auto", only?: "meter") =>
+const configAt = (url: string, version: "auto" | "3.1.1" = "auto", only?: "meter", topicPrefix?: string) =>
   parseConfig(
     JSON.stringify({
       site: "s",
       building: "b",
+      ...(topicPrefix === undefined ? {} : { topicPrefix }),
       mqtt: { url, version },
       devices: only === undefined ? devices : devices.filter((device) => device.id === only)
     })
@@ -72,12 +73,17 @@ const configAt = (url: string, version: "auto" | "3.1.1" = "auto", only?: "meter
 const config = (version: "auto" | "3.1.1" = "auto") => configAt("mqtt://127.0.0.1:1", version)
 
 /** A broker on a free port for the current scope, and a config pointing at it. */
-const brokerAndConfig = (control: BrokerControl, version: "auto" | "3.1.1" = "auto", only?: "meter") =>
+const brokerAndConfig = (
+  control: BrokerControl,
+  version: "auto" | "3.1.1" = "auto",
+  only?: "meter",
+  topicPrefix?: string
+) =>
   Effect.gen(function* () {
     const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 })
     yield* serveMqtt(server, control).pipe(Effect.forkScoped)
     const port = server.address._tag === "UnixPathAddress" ? 0 : server.address.port
-    return yield* configAt(`mqtt://127.0.0.1:${port}`, version, only)
+    return yield* configAt(`mqtt://127.0.0.1:${port}`, version, only, topicPrefix)
   })
 
 /** A gateway stand-in: answers every command with `answer`, echoing its correlation data, after `before` if any. */
@@ -92,7 +98,7 @@ const responder = (
     const commands: Array<InboundMessage> = []
     let client: Effect.Success<ReturnType<typeof brokerClient>> | undefined
     client = yield* brokerClient(gateway.mqtt, "responder", {
-      subscriptions: [{ filter: "s/b/+/+/$set", qos: 1 }],
+      subscriptions: [{ filter: "v1/s/b/+/+/$set", qos: 1 }],
       onMessage: (message) =>
         Effect.gen(function* () {
           commands.push(message)
@@ -122,7 +128,7 @@ describe("parseTarget", () => {
   it("takes device/point and nothing else", () => {
     expect(parseTarget("room/setpoint")).toEqual({ device: "room", point: "setpoint" })
     expect(parseTarget("room")).toBeUndefined()
-    expect(parseTarget("s/b/room/setpoint")).toBeUndefined()
+    expect(parseTarget("v1/s/b/room/setpoint")).toBeUndefined()
     expect(parseTarget("room/")).toBeUndefined()
   })
 })
@@ -174,9 +180,9 @@ describe("findPoint and parseValue", () => {
   )
 
   it("says what to do after each of the gateway's reasons", () => {
-    expect(outcomeHint("timeout", "room/setpoint", "s/b/room/setpoint")).toContain("may have applied it")
-    expect(outcomeHint("device-unavailable", "room/setpoint", "s/b/room/setpoint")).toContain("ot-gateway status")
-    expect(outcomeHint("not-writable", "room/setpoint", "s/b/room/setpoint")).toContain("config differs")
+    expect(outcomeHint("timeout", "room/setpoint", "v1/s/b/room/setpoint")).toContain("may have applied it")
+    expect(outcomeHint("device-unavailable", "room/setpoint", "v1/s/b/room/setpoint")).toContain("ot-gateway status")
+    expect(outcomeHint("not-writable", "room/setpoint", "v1/s/b/room/setpoint")).toContain("config differs")
   })
 })
 
@@ -192,13 +198,17 @@ describe("ot-gateway write", () => {
         status: "written",
         device: "room",
         point: "setpoint",
-        topic: "s/b/room/setpoint",
+        topic: "v1/s/b/room/setpoint",
         value: 21.5,
         unit: "unit:DEG_C"
       })
       expect(formatWritten(report)).toMatch(/^✓ room\/setpoint = 21\.5 °C \(written in \d+ ms\)$/)
       expect(commands).toHaveLength(1)
-      expect(commands[0]).toMatchObject({ topic: "s/b/room/setpoint/$set", payload: '{"value":21.5}', retain: false })
+      expect(commands[0]).toMatchObject({
+        topic: "v1/s/b/room/setpoint/$set",
+        payload: '{"value":21.5}',
+        retain: false
+      })
       expect(commands[0]?.correlationData?.length).toBe(16)
     }).pipe(Effect.scoped)
   )
@@ -282,11 +292,11 @@ describe("ot-gateway write", () => {
   it.live("fails with command-refused when the broker turns the command away", () =>
     Effect.gen(function* () {
       const control = makeBrokerControl()
-      control.refusedTopics.add("s/b/room/setpoint/$set")
+      control.refusedTopics.add("v1/s/b/room/setpoint/$set")
       const gateway = yield* brokerAndConfig(control)
       const error = yield* failure(writePoint(gateway, { device: "room", point: "setpoint" }, "20"))
       expect(error).toMatchObject({ code: "command-refused", written: false })
-      expect(error?.hint).toContain("s/b/+/+/$set")
+      expect(error?.hint).toContain("v1/s/b/+/+/$set")
     }).pipe(Effect.scoped)
   )
 
@@ -299,7 +309,7 @@ describe("ot-gateway write", () => {
       )
       expect(error).toMatchObject({ code: "no-result", written: "unknown" })
       expect(error?.hint).toContain("ot-gateway status")
-      expect(control.messages.find((message) => message.topic === "s/b/room/heating/$set")?.payload).toBe(
+      expect(control.messages.find((message) => message.topic === "v1/s/b/room/heating/$set")?.payload).toBe(
         '{"value":true}'
       )
     }).pipe(Effect.scoped)
@@ -315,7 +325,7 @@ describe("ot-gateway write", () => {
         // The gateway subscribes for commands once connected; until then a command goes nowhere.
         const subscribed = () =>
           [...control.subscribers].some((subscriber) =>
-            subscriber.subscriptions.some((subscription) => subscription.filter === "s/b/+/+/$set")
+            subscriber.subscriptions.some((subscription) => subscription.filter === "v1/s/b/+/+/$set")
           )
         yield* Effect.gen(function* () {
           while (!subscribed()) yield* Effect.sleep("20 millis")
@@ -324,6 +334,33 @@ describe("ot-gateway write", () => {
         // Nothing listens at the meter's address: the guard passed the command on, and the device was not there.
         expect(["device-unavailable", "connection"]).toContain(error?.code)
         expect(error?.message).toMatch(/^meter\/power: failed by the gateway: /)
+        yield* Fiber.interrupt(running)
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    { timeout: 15_000 }
+  )
+
+  it.live(
+    "keeps every topic under a custom prefix: commands, their results and the health that names it",
+    () =>
+      Effect.gen(function* () {
+        const control = makeBrokerControl()
+        const gateway = yield* brokerAndConfig(control, "auto", "meter", "acme/{site}-{building}/ot")
+        const running = yield* runGateway(gateway).pipe(Effect.forkScoped)
+        const subscribed = () =>
+          [...control.subscribers].some((subscriber) =>
+            subscriber.subscriptions.some((subscription) => subscription.filter === "acme/s-b/ot/+/+/$set")
+          )
+        yield* Effect.gen(function* () {
+          while (!subscribed()) yield* Effect.sleep("20 millis")
+        }).pipe(Effect.timeout("4 seconds"))
+        const error = yield* failure(writePoint(gateway, { device: "meter", point: "power" }, "5"))
+        expect(["device-unavailable", "connection"]).toContain(error?.code)
+        const topics = control.messages.map((message) => message.topic)
+        expect(topics).toContain("acme/s-b/ot/meter/power/$set")
+        expect(topics).toContain("acme/s-b/ot/meter/power/$set/result")
+        expect(topics.filter((topic) => !topic.startsWith("acme/s-b/ot/"))).toEqual([])
+        const health = control.messages.find((message) => message.topic === "acme/s-b/ot/$gateway/main/health")
+        expect(JSON.parse(health?.payload ?? "{}")).toMatchObject({ status: "online", prefix: "acme/s-b/ot" })
         yield* Fiber.interrupt(running)
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     { timeout: 15_000 }

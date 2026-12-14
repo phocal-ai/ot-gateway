@@ -12,7 +12,7 @@
  * Only retained deliveries count: the broker sends those on subscribing, and the gateway's own live metadata
  * comes back without the flag.
  */
-import { Publisher } from "@ot-gateway/core"
+import { levelsUnder, Publisher, topicPrefixOf } from "@ot-gateway/core"
 import type { InboundMessage, Subscription } from "@ot-gateway/mqtt"
 import { Effect, Option, Queue, Schema } from "effect"
 
@@ -25,13 +25,14 @@ export interface MetaOwner {
   readonly id: string
   readonly site: string
   readonly building: string
+  readonly topicPrefix?: string
   readonly devices: ReadonlyArray<{ readonly id: string; readonly points: ReadonlyArray<{ readonly id: string }> }>
 }
 
 /** One filter per device of the config: its points' metadata, and nothing of other gateways. */
 export const metaSubscriptions = (config: MetaOwner) =>
   config.devices.map((device): Subscription => ({
-    filter: `${config.site}/${config.building}/${device.id}/+/$meta`,
+    filter: `${topicPrefixOf(config)}/${device.id}/+/$meta`,
     qos: 0
   }))
 
@@ -57,12 +58,10 @@ export const staleMeta = (
   message: Pick<InboundMessage, "topic" | "payload" | "retain">
 ): StaleMeta | undefined => {
   if (!message.retain || message.payload === "") return undefined
-  const parts = message.topic.split("/")
-  if (parts.length !== 5 || parts[0] !== config.site || parts[1] !== config.building || parts[4] !== "$meta") {
-    return undefined
-  }
-  const device = config.devices.find((candidate) => candidate.id === parts[2])
-  if (device === undefined || device.points.some((point) => point.id === parts[3])) return undefined
+  const levels = levelsUnder(topicPrefixOf(config), message.topic)
+  if (levels === undefined || levels.length !== 3 || levels[2] !== "$meta") return undefined
+  const device = config.devices.find((candidate) => candidate.id === levels[0])
+  if (device === undefined || device.points.some((point) => point.id === levels[1])) return undefined
   const owner = metaGateway(message.payload)
   return owner === config.id ? { _tag: "clear", topic: message.topic } : { _tag: "skip", topic: message.topic, owner }
 }

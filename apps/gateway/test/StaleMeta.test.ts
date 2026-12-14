@@ -22,20 +22,20 @@ const retained = (topic: string, payload = '{"name":"x","gateway":"main"}') => (
 
 describe("staleMetaTopic", () => {
   it("names the retained metadata of a point the device no longer has", () => {
-    expect(staleMetaTopic(config, retained("s/b/meter/energy/$meta"))).toBe("s/b/meter/energy/$meta")
+    expect(staleMetaTopic(config, retained("v1/s/b/meter/energy/$meta"))).toBe("v1/s/b/meter/energy/$meta")
   })
 
   it("leaves points the config has, other devices, other buildings and live or empty messages alone", () => {
-    expect(staleMetaTopic(config, retained("s/b/meter/power/$meta"))).toBeUndefined()
-    expect(staleMetaTopic(config, retained("s/b/other-gateways-device/x/$meta"))).toBeUndefined()
-    expect(staleMetaTopic(config, retained("s/other/meter/energy/$meta"))).toBeUndefined()
-    expect(staleMetaTopic(config, retained("s/b/meter/energy"))).toBeUndefined()
-    expect(staleMetaTopic(config, { topic: "s/b/meter/energy/$meta", payload: "{}", retain: false })).toBeUndefined()
-    expect(staleMetaTopic(config, retained("s/b/meter/energy/$meta", ""))).toBeUndefined()
+    expect(staleMetaTopic(config, retained("v1/s/b/meter/power/$meta"))).toBeUndefined()
+    expect(staleMetaTopic(config, retained("v1/s/b/other-gateways-device/x/$meta"))).toBeUndefined()
+    expect(staleMetaTopic(config, retained("v1/s/other/meter/energy/$meta"))).toBeUndefined()
+    expect(staleMetaTopic(config, retained("v1/s/b/meter/energy"))).toBeUndefined()
+    expect(staleMetaTopic(config, { topic: "v1/s/b/meter/energy/$meta", payload: "{}", retain: false })).toBeUndefined()
+    expect(staleMetaTopic(config, retained("v1/s/b/meter/energy/$meta", ""))).toBeUndefined()
   })
 
   it("leaves metadata another gateway published, or that names no gateway, alone", () => {
-    const topic = "s/b/meter/energy/$meta"
+    const topic = "v1/s/b/meter/energy/$meta"
     expect(staleMetaTopic(config, retained(topic, '{"name":"x","gateway":"roof"}'))).toBeUndefined()
     expect(staleMetaTopic(config, retained(topic, '{"name":"x"}'))).toBeUndefined()
     expect(staleMetaTopic(config, retained(topic, "not json"))).toBeUndefined()
@@ -48,7 +48,7 @@ describe("staleMetaTopic", () => {
   })
 
   it("subscribes to the metadata of the config's devices only", () => {
-    expect(metaSubscriptions(config)).toEqual([{ filter: "s/b/meter/+/$meta", qos: 0 }])
+    expect(metaSubscriptions(config)).toEqual([{ filter: "v1/s/b/meter/+/$meta", qos: 0 }])
   })
 })
 
@@ -65,11 +65,11 @@ describe("the gateway and retained metadata", () => {
           qos: 0,
           retain: true
         })
-      seed("s/b/meter/old-name/$meta")
-      seed("s/b/meter/power/$meta")
-      seed("s/b/other/x/$meta")
+      seed("v1/s/b/meter/old-name/$meta")
+      seed("v1/s/b/meter/power/$meta")
+      seed("v1/s/b/other/x/$meta")
       // Another gateway in the building with a device of the same id: its point is not this gateway's to clear.
-      seed("s/b/meter/roof-point/$meta", "roof")
+      seed("v1/s/b/meter/roof-point/$meta", "roof")
       const server = yield* network.listen("10.0.0.2", 1883)
       yield* serveMqtt(server, control).pipe(Effect.forkScoped)
       const gateway = yield* parseConfig(
@@ -92,12 +92,12 @@ describe("the gateway and retained metadata", () => {
         yield* TestClock.adjust("500 millis")
       }
       expect([...control.retainedMessages.keys()].filter((topic) => topic.endsWith("/$meta")).toSorted()).toEqual([
-        "s/b/meter/power/$meta",
-        "s/b/meter/roof-point/$meta",
-        "s/b/other/x/$meta"
+        "v1/s/b/meter/power/$meta",
+        "v1/s/b/meter/roof-point/$meta",
+        "v1/s/b/other/x/$meta"
       ])
       // The gateway's own metadata names it.
-      expect(control.retainedMessages.get("s/b/meter/power/$meta")?.payload).toContain('"gateway":"main"')
+      expect(control.retainedMessages.get("v1/s/b/meter/power/$meta")?.payload).toContain('"gateway":"main"')
       yield* Fiber.interrupt(running)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )

@@ -7,6 +7,7 @@
  *
  * Both connect with a client id of their own, so they run next to the gateway without taking its session.
  */
+import { topicPrefixOf } from "@ot-gateway/core"
 import type { GatewayConfig, MqttSettings, Network } from "@ot-gateway/core"
 import {
   type ConnectionInfo,
@@ -247,8 +248,8 @@ export interface BrokerReport extends ConnectionInfo {
   readonly warnings: ReadonlyArray<string>
 }
 
-/** The site and building of a round-trip topic (`site/building/$gateway/...`), where the gateway publishes. */
-const topicRoot = (topic: string) => topic.split("/").slice(0, 2).join("/")
+/** The prefix of a round-trip topic (`{prefix}/$gateway/...`), where the gateway publishes. */
+const topicRoot = (topic: string) => topic.slice(0, Math.max(0, topic.indexOf("/$gateway/")))
 
 /** What a broker's limits mean for the gateway, one sentence each. */
 export const brokerWarnings = (info: ConnectionInfo, roundTripMs: number | undefined, topic: string) => [
@@ -272,7 +273,7 @@ export const brokerWarnings = (info: ConnectionInfo, roundTripMs: number | undef
 
 /** `ot-gateway broker`: connect, report what the broker allows, send a message through it and back. */
 export const checkBroker = Effect.fn("checkBroker")(function* (config: GatewayConfig, network?: Pick<Network, "tcp">) {
-  const topic = `${config.site}/${config.building}/$gateway/${config.id}/check/${yield* randomSuffix}`
+  const topic = `${topicPrefixOf(config)}/$gateway/${config.id}/check/${yield* randomSuffix}`
   const payload = "ot-gateway broker check"
   const received = yield* Deferred.make<number>()
   const client = yield* brokerClient(

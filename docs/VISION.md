@@ -72,7 +72,7 @@ Typical use cases:
 **Goals**
 
 - Modbus TCP first, then BACnet/IP, both implemented in-house on Effect
-- MQTT 5 northbound (3.1.1 where the broker needs it) with an in-house client and `site/building/device/point` topics
+- MQTT 5 northbound (3.1.1 where the broker needs it) with an in-house client and `v1/site/building/device/point` topics
 - A documented, versioned MQTT contract: the topics, the value payload, the retained `$meta` and health messages and the command topics, each with a JSON Schema the CLI prints, so a consumer or an agent knows what arrives without reading the code
 - Polling and BACnet change-of-value in; per point, scaling, and a publish mode out: each read, the latest per interval, clock-aligned aggregates (min, max, time-weighted average) or on change with a deadband
 - Command write-back from MQTT with safety controls
@@ -254,7 +254,7 @@ After v1.0: a Brick or 223P exporter generated from the config, and loading the 
 | Effect version   | Latest Effect 4.x                                                          | Stable since late Sep 2026, bug fixes until at least Sep 2029              |
 | Dependencies     | Effect-native: `effect` plus `@effect/*` packages                          | Use what Effect offers first; protocol stacks are written in-house         |
 | MQTT             | MQTT 5                                                                     | In-house client on Effect sockets                                          |
-| Topic convention | `site/building/device/point`                                               | Metadata on retained `.../point/$meta`                                     |
+| Topic convention | `v1/site/building/device/point`                                            | Metadata on retained `.../point/$meta`                                     |
 | Config format    | JSON, validated with Effect Schema                                         | Storable in a file or a database                                           |
 | Buffer storage   | SQLite via `@effect/sql-sqlite-node`                                       | Uses Node's built-in `node:sqlite`, so no native build on ARM              |
 | Monorepo         | pnpm workspaces + Turborepo                                                |                                                                            |
