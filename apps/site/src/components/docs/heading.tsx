@@ -33,9 +33,11 @@ export const AnchorHeading = ({
       <a data-card="" href={`#${id}`}>
         {children}
       </a>
+      {/* Shown on hover, and always on a touch screen, where there is no hover. Out of the tab order: the heading
+          itself is the link a keyboard reaches. */}
       <button
-        aria-hidden="true"
-        className="not-prose text-fd-muted-foreground hover:bg-fd-accent inline-flex size-6 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover/heading:opacity-100 [&_svg]:size-3.5"
+        aria-label="Copy the link to this heading"
+        className="not-prose text-fd-muted-foreground hover:bg-fd-accent inline-flex size-6 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover/heading:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-100 [&_svg]:size-3.5"
         onClick={copy}
         tabIndex={-1}
         title="Copy the link to this heading"

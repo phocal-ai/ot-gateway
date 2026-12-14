@@ -103,6 +103,24 @@
   }
 }
 
+/*
+ * Small controls on a touch screen (the Alarms badge, a summary that opens, an inline action): the box stays as drawn,
+ * and a larger, invisible hit area around it takes the tap, 16 px taller (36 px for a line of text). A Messages row needs none: the whole
+ * row opens it.
+ */
+@media (pointer: coarse) {
+  .touch-target,
+  summary {
+    position: relative;
+  }
+  .touch-target::after,
+  summary::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.25rem;
+  }
+}
+
 /* A value that just changed lights up and fades back (PointValue; motion-safe only). */
 @keyframes value-changed {
   from {
@@ -124,10 +142,10 @@
   animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 ::view-transition-old(root) {
-  animation: 200ms ease both vt-fade-out;
+  animation: 200ms cubic-bezier(0.2, 0, 0, 1) both vt-fade-out;
 }
 ::view-transition-new(root) {
-  animation: 200ms ease both vt-fade-in;
+  animation: 200ms cubic-bezier(0.2, 0, 0, 1) both vt-fade-in;
 }
 ::view-transition-new(point-sheet) {
   animation: 280ms cubic-bezier(0.2, 0, 0, 1) both sheet-in;

@@ -22,6 +22,13 @@ export type PageId = (typeof pages)[number]["label"]
 export const pageOf = (pathname: string): PageId =>
   pages.find((page) => page.href !== "/" && pathname.startsWith(page.href.slice(0, -1)))?.label ?? "Status"
 
+/** The pages with a list, and what it counts, so the header keeps the count's place before the list is in. */
+const listNoun: Readonly<Partial<Record<PageId, ListCount["noun"]>>> = {
+  Points: "point",
+  Messages: "topic",
+  Logs: "line"
+}
+
 /** A list's size for the header: "250 of 10,000 points". */
 export interface ListCount {
   readonly total: number
@@ -72,7 +79,15 @@ export const PageHeader = ({
                   only would move the tabs down and up on every switch to and from them. */}
               <span className="block truncate sm:inline">
                 <span className="hidden sm:inline"> · </span>
-                {counted === undefined ? null : (
+                {counted === undefined ? (
+                  // A list page before its list is in: the count's place is kept, so "version … · up …" does not
+                  // move sideways when the count arrives ahead of it.
+                  listNoun[current] === undefined ? null : (
+                    <span aria-hidden="true" className="invisible tabular-nums sm:hidden">
+                      00 {listNoun[current]}s ·{" "}
+                    </span>
+                  )
+                ) : (
                   <span aria-live="polite" className="tabular-nums sm:hidden">
                     {counted} ·{" "}
                   </span>
@@ -92,7 +107,7 @@ export const PageHeader = ({
         {pages.map((page) => (
           <Link
             aria-current={page.label === current ? "page" : undefined}
-            className={`shrink-0 border-b-2 px-2 py-2 text-sm whitespace-nowrap min-[400px]:px-3 ${
+            className={`shrink-0 border-b-2 px-2 py-2 text-sm whitespace-nowrap pointer-coarse:py-3 min-[400px]:px-3 ${
               page.label === current
                 ? "border-foreground font-medium"
                 : "border-transparent text-muted-foreground hover:text-foreground"
