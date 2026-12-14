@@ -32,17 +32,20 @@ describe("pageAccess", () => {
     expect(pageAccess("0.0.0.0", Option.some(password), none, key)).toEqual({
       _tag: "login",
       secrets: [password],
-      sessionKey: key
+      sessionKey: key,
+      signedOut: expect.anything()
     })
     expect(pageAccess("192.168.1.20", none, Option.some(token), key)).toEqual({
       _tag: "login",
       secrets: [token],
-      sessionKey: key
+      sessionKey: key,
+      signedOut: expect.anything()
     })
     expect(pageAccess("0.0.0.0", Option.some(password), Option.some(token), key)).toEqual({
       _tag: "login",
       secrets: [password, token],
-      sessionKey: key
+      sessionKey: key,
+      signedOut: expect.anything()
     })
     const closed = pageAccess("0.0.0.0", none, none)
     expect(closed).toMatchObject({ _tag: "closed", message: expect.stringContaining("secret set page-password") })

@@ -56,6 +56,8 @@ const namesSecret = /env$/i
 /** `value` with every key that holds a secret redacted, at any depth. */
 export const redactJson = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(redactJson)
+  // A URL anywhere, under any key, loses its login (`mqtt://user:pass@host`).
+  if (typeof value === "string") return redactText(value, [])
   if (typeof value !== "object" || value === null) return value
   return Object.fromEntries(
     Object.entries(value).map(([key, inner]) => [
@@ -67,8 +69,9 @@ export const redactJson = (value: unknown): unknown => {
 
 /** `text` without the credentials of any URL in it (`mqtt://user:pass@host`) and without each of `secrets`. */
 export const redactText = (text: string, secrets: Iterable<string>) => {
-  // Up to the last @ of the address, so a password with an @ or a / in it goes whole.
-  let clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s"'<>]*@/gi, `$1${REDACTED}@`)
+  // Up to the last @ of the address, so a password with an @ or a / in it goes whole, and one with a quote escaped in
+  // JSON (\") too.
+  let clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s"'<>\\]|\\\S)*@/gi, `$1${REDACTED}@`)
   // Longest first, so a secret that contains another is replaced whole.
   const sorted = [...new Set(secrets)].filter((secret) => secret.length >= MIN_SECRET_LENGTH)
   for (const secret of sorted.toSorted((left, right) => right.length - left.length)) {

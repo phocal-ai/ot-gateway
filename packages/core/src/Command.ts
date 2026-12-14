@@ -213,10 +213,11 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
 
   /** Every check, then the write: what happened to `command`. */
   const decide = Effect.fnUntraced(function* (command: InboundCommand, device: Device | undefined, pointId: string) {
-    if (command.retain) return rejected("retained", "a retained command is never applied: publish it live")
     const point = device?.points.find((candidate) => candidate.id === pointId)
     if (device === undefined || point === undefined) return rejected("unknown-point", "no such device or point")
     if (!point.writable) return rejected("not-writable", "the point is not writable in the gateway's config")
+    // After the two above, so a retained command on an unknown point is one of theirs, summarised with them.
+    if (command.retain) return rejected("retained", "a retained command is never applied: publish it live")
     const payload = decodePayload(command.payload)
     if (payload._tag === "Failure") return rejected("invalid-payload", 'the payload must be {"value": …}')
     const { value } = payload.value
@@ -250,24 +251,27 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
   })
 
   /**
-   * Logs rejections for unknown and read-only points: the first of a run in
-   * full, then at most one line a minute with how many arrived since. None of
-   * them touches a writable point, and the metric counts every one.
+   * Logs rejections: the first of a run in full, then at most one line a minute with how many arrived since, and the
+   * metric counts every one. Unknown and read-only points share one run (none of them touches a writable point);
+   * any other rejection runs per writable point, so a flood on one point neither fills the log nor hides another's.
+   * The runs are bounded by the config's writable points.
    */
-  let throttle: { loggedAt: number; since: number } | undefined
+  const throttles = new Map<string, { loggedAt: number; since: number }>()
   const logThrottled = Effect.fnUntraced(function* (
+    key: string,
     log: Effect.Effect<void>,
     annotations: Readonly<Record<string, string>>
   ) {
     const now = yield* monotonicMillis
+    const throttle = throttles.get(key)
     if (throttle === undefined || (now - throttle.loggedAt >= SUMMARY_INTERVAL_MS && throttle.since === 0)) {
-      throttle = { loggedAt: now, since: 0 }
+      throttles.set(key, { loggedAt: now, since: 0 })
       return yield* log
     }
     throttle.since++
     if (now - throttle.loggedAt < SUMMARY_INTERVAL_MS) return
     const rejectedSince = throttle.since
-    throttle = { loggedAt: now, since: 0 }
+    throttles.set(key, { loggedAt: now, since: 0 })
     yield* Effect.logWarning("commands rejected").pipe(Effect.annotateLogs({ ...annotations, rejected: rejectedSince }))
   })
 
@@ -309,7 +313,9 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     } else {
       const details = { ...annotations, reason: outcome.reason, message: outcome.message }
       const log = Effect.logWarning(`command ${outcome.status}`).pipe(Effect.annotateLogs(details))
-      yield* outcome.status === "rejected" && THROTTLED.has(outcome.reason) ? logThrottled(log, details) : log
+      yield* outcome.status === "rejected"
+        ? logThrottled(THROTTLED.has(outcome.reason) ? "" : `${ids.device}/${ids.point}`, log, details)
+        : log
     }
     if (!wellFormed) return
     const ts = yield* Clock.currentTimeMillis

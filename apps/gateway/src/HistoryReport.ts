@@ -111,8 +111,13 @@ export interface Gap {
   readonly to: number
 }
 
+/** The most buckets `gapsOf` walks: a day of seconds is far beyond any series the gateway answers with. */
+const MAX_GAP_STEPS = 100_000
+
 /** The bucket slots of `series` that have no read, merged where they follow each other. */
 export const gapsOf = (series: HistorySeries): ReadonlyArray<Gap> => {
+  // An answer from another gateway may name any step: one too small to walk in time is no list of gaps.
+  if (!(series.stepMs > 0) || (series.to - series.from) / series.stepMs > MAX_GAP_STEPS) return []
   const filled = new Set(series.buckets.map((bucket) => bucket.t))
   const gaps: Array<Gap> = []
   for (let start = series.from; start < series.to; start += series.stepMs) {

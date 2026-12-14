@@ -48,6 +48,7 @@ import { compareReleases, parseRelease, versionName } from "./GatewayRelease.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
+import { printable } from "./TextInput.ts"
 import { REDACTED, redactText, secretsOf } from "./Support.ts"
 import { readVersion } from "./Version.ts"
 import { plural } from "./Words.ts"
@@ -458,8 +459,8 @@ export class GhTimedOut extends Schema.TaggedError<GhTimedOut>()("GhTimedOut", {
 export class GitHub extends Context.Service<
   GitHub,
   {
-    /** Issues of the repository that match `query`, without signing in. */
-    readonly searchIssues: (query: string) => Effect.Effect<ReadonlyArray<IssueRef>, ReportFailed>
+    /** Issues of the repository whose body carries `fingerprint`'s marker, without signing in. */
+    readonly searchIssues: (fingerprint: string) => Effect.Effect<ReadonlyArray<IssueRef>, ReportFailed>
     /** Runs `gh <args>`; none when there is no `gh` on this machine to start. */
     readonly gh: (args: ReadonlyArray<string>) => Effect.Effect<Option.Option<GhResult>, GhTimedOut>
     /** The newest release's tag, when GitHub says. */
@@ -469,9 +470,39 @@ export class GitHub extends Context.Service<
 
 const SearchAnswer = Schema.Struct({
   items: Schema.Array(
-    Schema.Struct({ number: Schema.Int, title: Schema.String, html_url: Schema.String, state: Schema.String })
+    Schema.Struct({
+      number: Schema.Int,
+      title: Schema.String,
+      html_url: Schema.String,
+      state: Schema.String,
+      body: Schema.optional(Schema.NullOr(Schema.String))
+    })
   )
 })
+
+/**
+ * Of the search's answer, the issues whose body carries `fingerprint`'s marker: anyone can open an issue that merely
+ * names the fingerprint, so only the marker a report writes counts. Titles are anyone's text, so printed without
+ * control characters.
+ */
+export const reportsWith = (
+  fingerprint: string,
+  items: ReadonlyArray<{
+    number: number
+    title: string
+    html_url: string
+    state: string
+    body?: string | null | undefined
+  }>
+): ReadonlyArray<IssueRef> =>
+  items
+    .filter((item) => fingerprintIn(item.body ?? "") === fingerprint)
+    .map((item) => ({
+      number: item.number,
+      title: printable(item.title).slice(0, 200),
+      url: printable(item.html_url),
+      state: printable(item.state)
+    }))
 const GITHUB_TIMEOUT: Duration.Input = "10 seconds"
 const GH_TIMEOUT: Duration.Input = "30 seconds"
 
@@ -479,20 +510,15 @@ const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>)
   Stream.mkString(Stream.decodeText(stream))
 
 /** The public issue search: no login, and a deadline. */
-const searchIssues = (query: string) =>
+const searchIssues = (fingerprint: string) =>
   Effect.gen(function* () {
     const response = yield* HttpClient.get(
-      `https://api.github.com/search/issues?per_page=5&q=${encodeURIComponent(`repo:${REPORT_REPOSITORY} is:issue ${query}`)}`,
+      `https://api.github.com/search/issues?per_page=5&q=${encodeURIComponent(`repo:${REPORT_REPOSITORY} is:issue "${fingerprint}"`)}`,
       { headers: { accept: "application/vnd.github+json" } }
     )
     const ok = yield* HttpClientResponse.filterStatusOk(response)
     const answer = yield* Effect.flatMap(ok.json, Schema.decodeUnknownEffect(SearchAnswer))
-    return answer.items.map((item): IssueRef => ({
-      number: item.number,
-      title: item.title,
-      url: item.html_url,
-      state: item.state
-    }))
+    return reportsWith(fingerprint, answer.items)
   }).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.timeout(GITHUB_TIMEOUT),
@@ -740,7 +766,7 @@ export const draftReport = Effect.fn("draftReport")(function* (options: DraftOpt
   ].join("\n")
   if (text.length > MAX_REPORT_LENGTH) return yield* tooLong(text.length)
 
-  const existing = yield* github.searchIssues(`"${fingerprint}"`).pipe(
+  const existing = yield* github.searchIssues(fingerprint).pipe(
     Effect.catchTag("ReportFailed", (failure) =>
       Effect.sync(() => {
         warnings.push({

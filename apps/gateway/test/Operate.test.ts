@@ -343,6 +343,13 @@ describe("history", () => {
     ])
   })
 
+  it("lists no gaps for a step it could never walk", () => {
+    expect(gapsOf({ ...series, stepMs: 0 })).toEqual([])
+    expect(gapsOf({ ...series, stepMs: -60_000 })).toEqual([])
+    expect(gapsOf({ ...series, stepMs: Number.NaN })).toEqual([])
+    expect(gapsOf({ ...series, stepMs: 0.001 })).toEqual([])
+  })
+
   it("prints a line per bucket in local time with the unit, and gaps as gaps", () => {
     expect(formatSeries(power, series, now)).toEqual([
       "energy-meter/active-power (Active power, kW): 1 min buckets from the per-minute rollups",

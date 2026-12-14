@@ -43,6 +43,12 @@ describe("redaction", () => {
     )
     // Too short to replace without mangling the text.
     expect(redactText("a 1 b", ["1"])).toBe("a 1 b")
+    // A password with a quote, as JSON escapes it, and a URL's login under a key that names no secret.
+    expect(redactText(String.raw`{"url":"mqtt://u:pa\"ss@host"}`, [])).toBe(`{"url":"mqtt://${REDACTED}@host"}`)
+    expect(redactJson({ broker: "mqtts://gw:hunter22@broker:8883", list: ["http://a:b@c"] })).toEqual({
+      broker: `mqtts://${REDACTED}@broker:8883`,
+      list: [`http://${REDACTED}@c`]
+    })
   })
 
   it("takes the secrets from the env file, the password variable, the edit token and the OTLP headers", () => {

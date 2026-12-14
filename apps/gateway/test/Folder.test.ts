@@ -127,7 +127,12 @@ describe("the env file", () => {
         "LD_PRELOAD=/tmp/x.so",
         "NODE_OPTIONS=--require /tmp/x.js",
         "PATH=/tmp",
-        "OT_GATEWAY_TAG=v0.1.0"
+        "OT_GATEWAY_TAG=v0.1.0",
+        "NODE_TLS_REJECT_UNAUTHORIZED=0",
+        "NODE_EXTRA_CA_CERTS=/tmp/ca.pem",
+        "SSL_CERT_FILE=/tmp/ca.pem",
+        "HTTPS_PROXY=http://attacker:3128",
+        "no_proxy=*"
       ]
       yield* fs.writeFileString(file, [...planted, "MQTT_PASSWORD=secret", "OTEL_SERVICE_NAME=gw", ""].join("\n"))
       const env: Record<string, string | undefined> = {}

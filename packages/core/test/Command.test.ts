@@ -360,15 +360,29 @@ describe("command guard", () => {
     }).pipe(Effect.scoped, withMetricAttributes({ test: "commands-throttle" }))
   )
 
-  it.effect("logs every command on a writable point, rejected or written", () =>
+  it.effect("logs a flood of bad commands on one writable point once, without hiding another point's", () =>
+    Effect.gen(function* () {
+      const { send, logs, results } = yield* setup()
+      for (let index = 0; index < 50; index++) yield* send("meter/setpoint", "not json")
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command rejected"])
+      yield* send("ahu/valve", { value: -1 })
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command rejected", "Warn: command rejected"])
+      expect(logs[1]?.annotations).toMatchObject({ reason: "out-of-range" })
+      // A retained command on a point that is not there is summarised with the unknown points.
+      yield* send("meter/nothing", { value: 20 }, { retain: true })
+      expect(results().at(-1)?.reason).toBe("unknown-point")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("logs every write, and a run of rejections on a writable point once", () =>
     Effect.gen(function* () {
       const { send, logs } = yield* setup()
       for (let index = 0; index < 3; index++) yield* send("meter/setpoint", { value: 99 })
       yield* send("meter/setpoint", { value: 20 })
+      yield* send("meter/setpoint", { value: 21 })
       expect(logs.map(({ line }) => line)).toEqual([
         "Warn: command rejected",
-        "Warn: command rejected",
-        "Warn: command rejected",
+        "Info: command written",
         "Info: command written"
       ])
     }).pipe(Effect.scoped)

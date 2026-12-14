@@ -26,6 +26,7 @@ import {
   publicText,
   ReportFailed,
   reportFileName,
+  reportsWith,
   sendReport
 } from "../src/Report.ts"
 
@@ -213,6 +214,19 @@ describe("fingerprint", () => {
     expect(fingerprintOf({ title: "Status page shows 3 devices twice" })).toBe(
       fingerprintOf({ title: "status page shows 12 devices  twice" })
     )
+  })
+
+  it("finds only the issues whose body carries the marker, and prints their titles without controls", () => {
+    const marker = "<!-- ot-gateway-report fingerprint: 0123456789ab -->"
+    const issue = { html_url: "https://github.com/x/y/issues/1", state: "open" }
+    expect(
+      reportsWith("0123456789ab", [
+        { ...issue, number: 1, title: "Same bug\u001b[2J", body: `text\n${marker}` },
+        { ...issue, number: 2, title: "Names 0123456789ab only", body: "0123456789ab" },
+        { ...issue, number: 3, title: "No body", body: null },
+        { ...issue, number: 4, title: "Another", body: marker.replace("0123456789ab", "ba9876543210") }
+      ])
+    ).toEqual([{ number: 1, title: "Same bug[2J", url: issue.html_url, state: "open" }])
   })
 })
 

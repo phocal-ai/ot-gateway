@@ -570,10 +570,14 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     input: {
       point: text("One point as device/point, as in the config: heat-pump/setpoint"),
       config: configArgument,
-      dryRun: Schema.optionalKey(Schema.Boolean.annotate({ description: "Only check and return what would change" }))
+      dryRun: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Only check and return what would change (default true: pass false to write the config)"
+        })
+      )
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    argv: ({ point, config, dryRun }) => ["points", "read-only", point, config, flag("dry-run", dryRun)]
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    argv: ({ point, config, dryRun }) => ["points", "read-only", point, config, flag("dry-run", dryRun ?? true)]
   }),
   defineTool({
     name: "config_set",
