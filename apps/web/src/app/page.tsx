@@ -72,6 +72,10 @@ import {
   isIncident,
   type KnownEvents,
   latestEvents,
+  type EventFilter,
+  eventCounts,
+  eventFilters,
+  filterEvents,
   type PageEvent,
   nothingYet,
   type PointNames,
@@ -92,6 +96,8 @@ import {
   reconnects
 } from "@/lib/overview"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { useScrollRows } from "@/lib/virtual"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   byAttention,
@@ -926,11 +932,74 @@ const toneDot = {
 } as const
 
 /**
- * Events, newest first, one line each: a dot for bad news, a warning or good news, the local time and what happened,
- * with a muted detail after it (when a recovered device was detected failing) and a muted note under it (what a
- * flapping alarm usually means). Above the newest failure of devices that stopped answering within seconds of each
- * other, a line says they likely share a cause (their host, when they all sit on one).
+ * One event, one line: a dot for bad news, a warning or good news, the local time and what happened, with a muted
+ * detail after it (when a recovered device was detected failing) and a muted note under it (what a flapping alarm
+ * usually means). Above the newest failure of devices that stopped answering within seconds of each other, a line
+ * says they likely share a cause (their host, when they all sit on one). An event about a device opens it.
  */
+const EventRow = ({
+  event,
+  now,
+  names,
+  sharedCause,
+  onOpenDevice
+}: {
+  readonly event: PageEvent
+  readonly now: number
+  readonly names: PointNames
+  readonly sharedCause: string | undefined
+  readonly onOpenDevice: (device: string) => void
+}) => {
+  const detail = eventDetail(event, now)
+  const note = eventNote(event)
+  const line = (
+    <>
+      <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toneDot[eventTone(event)]}`} />
+      <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">
+        {clockTime(event.at, now)}
+      </span>
+      <span className="min-w-0 break-words">
+        {eventSentence(event, names, now)}
+        {detail === undefined ? null : (
+          <span className="text-xs text-muted-foreground" title={eventDetailTitle(event)}>
+            {" "}
+            · {detail}
+          </span>
+        )}
+        {note === undefined ? null : <span className="block text-xs text-muted-foreground">{note}</span>}
+      </span>
+    </>
+  )
+  const row = "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1 text-left"
+  const device =
+    event.type === "device-failing" ||
+    event.type === "device-recovered" ||
+    event.type === "counter-went-back" ||
+    event.type === "counter-jumped"
+      ? event.device
+      : undefined
+  return (
+    <>
+      {sharedCause === undefined ? null : (
+        <p className="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-xs break-words">{sharedCause}</p>
+      )}
+      {device === undefined ? (
+        <div className={row}>{line}</div>
+      ) : (
+        <button
+          className={`${row} hover:bg-muted/50`}
+          onClick={() => onOpenDevice(device)}
+          title={`Open ${device}`}
+          type="button"
+        >
+          {line}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** The newest events, newest first, for the card: a few, so drawn as they are. */
 const EventList = ({
   events,
   now,
@@ -938,7 +1007,7 @@ const EventList = ({
   shared,
   onOpenDevice
 }: {
-  readonly events: KnownEvents["events"]
+  readonly events: ReadonlyArray<PageEvent>
   readonly now: number
   readonly names: PointNames
   /** The shared-cause lines by the event they go above (`sharedCauseNotes`). */
@@ -946,58 +1015,152 @@ const EventList = ({
   readonly onOpenDevice: (device: string) => void
 }) => (
   <ul className="flex flex-col text-sm">
-    {events.map((event) => {
-      const sharedCause = shared.get(event.id)
-      const detail = eventDetail(event, now)
-      const note = eventNote(event)
-      const line = (
-        <>
-          <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toneDot[eventTone(event)]}`} />
-          <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">
-            {clockTime(event.at, now)}
-          </span>
-          <span className="min-w-0 break-words">
-            {eventSentence(event, names, now)}
-            {detail === undefined ? null : (
-              <span className="text-xs text-muted-foreground" title={eventDetailTitle(event)}>
-                {" "}
-                · {detail}
-              </span>
-            )}
-            {note === undefined ? null : <span className="block text-xs text-muted-foreground">{note}</span>}
-          </span>
-        </>
-      )
-      const row = "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1 text-left"
-      const device =
-        event.type === "device-failing" ||
-        event.type === "device-recovered" ||
-        event.type === "counter-went-back" ||
-        event.type === "counter-jumped"
-          ? event.device
-          : undefined
-      return (
-        <li key={event.id}>
-          {sharedCause === undefined ? null : (
-            <p className="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-xs break-words">{sharedCause}</p>
-          )}
-          {device === undefined ? (
-            <div className={row}>{line}</div>
-          ) : (
-            <button
-              className={`${row} hover:bg-muted/50`}
-              onClick={() => onOpenDevice(device)}
-              title={`Open ${device}`}
-              type="button"
-            >
-              {line}
-            </button>
-          )}
-        </li>
-      )
-    })}
+    {events.map((event) => (
+      <li key={event.id}>
+        <EventRow
+          event={event}
+          names={names}
+          now={now}
+          onOpenDevice={onOpenDevice}
+          sharedCause={shared.get(event.id)}
+        />
+      </li>
+    ))}
   </ul>
 )
+
+/** A row's height before it is drawn: one line of text and its padding. */
+const EVENT_ROW_HEIGHT = 28
+
+/**
+ * Every event the gateway keeps, in the dialog: searchable and narrowed by kind (as the Logs tab is), and drawn only
+ * where the dialog shows them (`useScrollRows`), so its full ring scrolls as lightly as ten.
+ */
+const AllEvents = ({
+  status,
+  known,
+  events,
+  names,
+  shared,
+  morph,
+  onClose,
+  onOpenDevice
+}: {
+  readonly status: GatewayStatus
+  readonly known: KnownEvents | undefined
+  readonly events: ReadonlyArray<PageEvent>
+  readonly names: PointNames
+  readonly shared: ReadonlyMap<number, string>
+  readonly morph: boolean
+  readonly onClose: () => void
+  readonly onOpenDevice: (device: string) => void
+}) => {
+  const [filter, setFilter] = useState<EventFilter>("all")
+  const [query, setQuery] = useState("")
+  const found = useMemo(
+    () => filterEvents(events, filter, query, names, status.now),
+    [events, filter, query, names, status.now]
+  )
+  const counts = useMemo(() => eventCounts(events), [events])
+  const keys = useMemo(() => found.map((event) => event.id), [found])
+  const { list, range, offsets } = useScrollRows<HTMLOListElement>(keys, EVENT_ROW_HEIGHT)
+  const narrowed = filter !== "all" || query.trim() !== ""
+  const header = (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-muted-foreground">
+        Since the gateway started at {clockTime(status.since, status.now)}, newest first.
+        {known !== undefined && known.dropped > 0
+          ? ` It keeps the latest ${formatNumber(known.capacity)}; ${formatNumber(known.dropped)} older ones were let go.`
+          : ""}
+      </p>
+      <div className="flex items-center gap-3">
+        <div className="relative min-w-0 flex-1">
+          <Input
+            aria-label="Search the events"
+            className={query === "" ? "" : "pr-20 [&::-webkit-search-cancel-button]:appearance-none"}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc clears a search first; the next one closes the dialog.
+              if (event.key !== "Escape" || query === "") return
+              event.preventDefault()
+              event.stopPropagation()
+              setQuery("")
+            }}
+            placeholder="Search devices, points, errors…"
+            type="search"
+            value={query}
+          />
+          {query === "" ? null : (
+            <button
+              className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
+              onClick={() => setQuery("")}
+              type="button"
+            >
+              <span aria-hidden="true">✕</span>
+              Reset
+            </button>
+          )}
+        </div>
+        {narrowed ? (
+          <p aria-live="polite" className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+            {formatNumber(found.length)} of {formatNumber(events.length)}
+          </p>
+        ) : null}
+      </div>
+      <div aria-label="Show" className="inline-flex flex-wrap self-start rounded-md border p-0.5" role="group">
+        {eventFilters.map((candidate) => (
+          <button
+            aria-pressed={candidate.id === filter}
+            className={`rounded px-2.5 py-1 text-xs ${
+              candidate.id === filter ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground"
+            }`}
+            key={candidate.id}
+            onClick={() => setFilter(candidate.id)}
+            type="button"
+          >
+            {candidate.label} ({formatNumber(counts[candidate.id])})
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+  return (
+    <DetailDialog header={header} morph={morph} onClose={onClose} title="Events" wide>
+      {found.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+          <p>{query.trim() === "" ? "No event of this kind." : "No event matches."}</p>
+          <button
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+            onClick={() => {
+              setFilter("all")
+              setQuery("")
+            }}
+            type="button"
+          >
+            Show every event
+          </button>
+        </div>
+      ) : null}
+      <ol aria-label="Events, newest first" className="flex flex-col text-sm" ref={list}>
+        {range.start === 0 ? null : <li aria-hidden="true" style={{ height: offsets[range.start] }} />}
+        {found.slice(range.start, range.end).map((event) => (
+          <li data-row={event.id} key={event.id}>
+            <EventRow
+              event={event}
+              names={names}
+              now={status.now}
+              onOpenDevice={onOpenDevice}
+              sharedCause={shared.get(event.id)}
+            />
+          </li>
+        ))}
+        {range.end >= found.length ? null : (
+          <li aria-hidden="true" style={{ height: (offsets[found.length] ?? 0) - (offsets[range.end] ?? 0) }} />
+        )}
+      </ol>
+    </DetailDialog>
+  )
+}
 
 /**
  * What happened lately (`/api/events`), newest first: devices that stopped answering and came back, the broker
@@ -1062,21 +1225,16 @@ const RecentEvents = ({
         )}
       </div>
       {all ? (
-        <DetailDialog morph={morph} onClose={() => morphFrom(card.current).close(() => setAll(false))} title="Events">
-          <p className="text-sm text-muted-foreground">
-            Since the gateway started at {clockTime(status.since, status.now)}, newest first.
-            {known !== undefined && known.dropped > 0
-              ? ` It keeps the latest ${formatNumber(known.capacity)}; ${formatNumber(known.dropped)} older ones were let go.`
-              : ""}
-          </p>
-          <EventList
-            events={events.toReversed()}
-            names={names}
-            now={status.now}
-            onOpenDevice={openDevice}
-            shared={shared}
-          />
-        </DetailDialog>
+        <AllEvents
+          events={events}
+          known={known}
+          morph={morph}
+          names={names}
+          onClose={() => morphFrom(card.current).close(() => setAll(false))}
+          onOpenDevice={openDevice}
+          shared={shared}
+          status={status}
+        />
       ) : null}
     </Card>
   )

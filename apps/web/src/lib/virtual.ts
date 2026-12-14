@@ -29,6 +29,49 @@ export const visibleRange = (view: {
   return { start, end: Math.max(start, end) }
 }
 
+/**
+ * Where each row of a list of rows of different heights starts, and one past the end: the list's height. A row not
+ * measured yet counts as `estimate`.
+ */
+export const rowOffsets = (heights: ReadonlyArray<number | undefined>, estimate: number): ReadonlyArray<number> => {
+  const offsets = [0]
+  let top = 0
+  for (const height of heights) {
+    top += height ?? estimate
+    offsets.push(top)
+  }
+  return offsets
+}
+
+/**
+ * The rows to draw of a list whose rows differ in height (`offsets`, from `rowOffsets`): those that reach into the
+ * view from `top` to `top + height`, plus `overscan` on each side. Binary search, so a long list costs no more.
+ */
+export const visibleRangeOf = (view: {
+  readonly offsets: ReadonlyArray<number>
+  readonly top: number
+  readonly height: number
+  readonly overscan: number
+}): RowRange => {
+  const count = view.offsets.length - 1
+  // The first row whose bottom is below `edge`.
+  const firstEndingBelow = (edge: number) => {
+    let low = 0
+    let high = count
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if ((view.offsets[middle + 1] ?? 0) <= edge) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+  const first = firstEndingBelow(view.top)
+  const last = firstEndingBelow(view.top + view.height)
+  const start = Math.max(0, first - view.overscan)
+  const end = Math.min(count, last + 1 + view.overscan)
+  return { start: Math.min(start, count), end: Math.max(Math.min(start, count), end) }
+}
+
 /** The root's property holding the height of the controls stuck above a list (`StickyBar`). */
 export const LIST_BAR = "--list-bar"
 
@@ -121,4 +164,88 @@ export const useWindowRows = (count: number, estimatedRowHeight: number) => {
   )
 
   return { body, range, rowHeight: height, reveal }
+}
+
+/** The nearest element above `element` that scrolls its content (a dialog's body), else the page. */
+const scrollerOf = (element: HTMLElement): HTMLElement | undefined => {
+  for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+    const overflow = getComputedStyle(parent).overflowY
+    if (overflow === "auto" || overflow === "scroll") return parent
+  }
+  return undefined
+}
+
+/**
+ * The drawn rows of a list whose rows differ in height (an event with a note under it, a line that wraps), inside
+ * whatever scrolls it: a dialog's body, or the page. Attach `list` to the element whose top is the first row's top,
+ * and mark each drawn row with `data-row={key}`: each is measured once drawn, and its height kept by `key`, so a
+ * filter that hides rows keeps the heights of the others. `offsets` places the empty space above and below.
+ */
+export const useScrollRows = <Element extends HTMLElement>(
+  keys: ReadonlyArray<string | number>,
+  estimatedRowHeight: number
+) => {
+  const list = useRef<Element>(null)
+  const heights = useRef(new Map<string, number>())
+  const [, setMeasured] = useState(0)
+  const [view, setView] = useState({ top: 0, height: 800 })
+  // Each render, from the heights learnt so far (`measured` counts them, so a new one draws again): a few hundred
+  // additions, cheaper than keeping them in step.
+  const offsets = rowOffsets(
+    keys.map((key) => heights.current.get(String(key))),
+    estimatedRowHeight
+  )
+  const range = visibleRangeOf({ offsets, top: view.top, height: view.height, overscan: OVERSCAN })
+
+  const locate = useCallback(() => {
+    const element = list.current
+    if (element === null) return
+    const scroller = scrollerOf(element)
+    const viewTop = scroller === undefined ? 0 : scroller.getBoundingClientRect().top
+    const viewHeight = scroller === undefined ? window.innerHeight : scroller.clientHeight
+    const next = { top: viewTop - element.getBoundingClientRect().top, height: viewHeight }
+    setView((current) => (Math.abs(current.top - next.top) < 1 && current.height === next.height ? current : next))
+  }, [])
+
+  // The rows just drawn: their heights, where they differ from what was taken.
+  useLayoutEffect(() => {
+    const element = list.current
+    if (element === null) return
+    let learnt = 0
+    for (const row of element.querySelectorAll<HTMLElement>("[data-row]")) {
+      const key = row.dataset["row"]
+      const height = row.getBoundingClientRect().height
+      if (key === undefined || height <= 0) continue
+      if (Math.abs((heights.current.get(key) ?? -1) - height) > 0.5) {
+        heights.current.set(key, height)
+        learnt++
+      }
+    }
+    if (learnt > 0) setMeasured((count) => count + learnt)
+  })
+
+  // Where the view is, now and at every scroll and resize, at most once a frame.
+  useLayoutEffect(locate, [locate, keys])
+  useEffect(() => {
+    const element = list.current
+    if (element === null) return
+    const target: HTMLElement | Window = scrollerOf(element) ?? window
+    let frame = 0
+    const schedule = () => {
+      if (frame !== 0) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        locate()
+      })
+    }
+    target.addEventListener("scroll", schedule, { passive: true })
+    window.addEventListener("resize", schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      target.removeEventListener("scroll", schedule)
+      window.removeEventListener("resize", schedule)
+    }
+  }, [locate])
+
+  return { list, range, offsets }
 }
