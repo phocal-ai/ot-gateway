@@ -1,10 +1,25 @@
 /** Writing CSV (RFC 4180) that PointsList.ts's `parseDelimited` reads back as it was written. */
 
-/** A CSV field: quoted when it holds a separator, a quote or a line break. */
+/**
+ * Whether a spreadsheet would read `text` as a formula: it starts with `=`, `+`, `-` or `@` (after spaces), or a
+ * tab or carriage return, and is not a plain number (`-5`, `+3.2` stay numbers). OWASP, CSV injection.
+ */
+const isFormula = (text: string) =>
+  /^\s*[=+\-@]|^[\t\r]/.test(text) && !(text.trim() !== "" && Number.isFinite(Number(text)))
+
+/**
+ * A CSV field: a formula gets a leading `'` (names a device or the broker sent end up in lists people open in a
+ * spreadsheet; `parseDelimited` takes the `'` off again), and it is quoted when it holds a separator, a quote or a
+ * line break.
+ */
 const csvField = (value: string | number) => {
-  const text = String(value)
+  const text = typeof value === "string" && isFormula(value) ? `'${value}` : String(value)
   return /[",;\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
+
+/** A field as written, without the `'` `csvField` put before a formula. */
+export const withoutFormulaGuard = (field: string) =>
+  field.startsWith("'") && isFormula(field.slice(1)) ? field.slice(1) : field
 
 /** One row as a line, without its line break: `separator` between the fields (a comma unless given). */
 export const csvLine = (fields: ReadonlyArray<string | number>, separator = ",") => fields.map(csvField).join(separator)

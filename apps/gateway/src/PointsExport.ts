@@ -451,6 +451,15 @@ export const writeExport = Effect.fn("writeExport")(function* (
       `name a file in the current folder (--output ${basename(absolute)}), then move it: mv ${basename(absolute)} ${folder}/`
     )
   }
+  // A list is a .csv or .json file outside hidden folders: an agent's --output never lands on ~/.bashrc or a .ssh key.
+  const hidden = absolute.split(/[\\/]/).some((part) => part.startsWith(".") && part !== "." && part !== "..")
+  if (hidden || !/\.(csv|json)$/i.test(absolute)) {
+    return yield* failure(
+      "output-not-a-list",
+      `${path} is not where a list goes: a .csv or .json file, not hidden and not in a hidden folder. Nothing was written.`,
+      "name a .csv or .json file in a folder such as ~/Downloads: --output ~/Downloads/points.csv"
+    )
+  }
   const stat = yield* fs.stat(folder).pipe(Effect.option)
   if (Option.isNone(stat) || stat.value.type !== "Directory") {
     return yield* failure(

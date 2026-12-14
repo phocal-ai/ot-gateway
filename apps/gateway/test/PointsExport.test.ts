@@ -307,6 +307,12 @@ describe("writeExport", () => {
         expect(yield* fs.readFileString(path)).toBe("a,b\n")
         yield* writeExport(path, "c\n", { force: true })
         expect(yield* fs.readFileString(path)).toBe("c\n")
+        // Only a .csv or .json list, outside hidden folders: never a shell's start file or a key.
+        for (const other of [join(folder, ".bashrc"), join(folder, "notes.txt"), join(folder, ".ssh", "keys.csv")]) {
+          expect(yield* Effect.flip(writeExport(other, "c\n", { force: true }))).toMatchObject({
+            code: "output-not-a-list"
+          })
+        }
         // A link to nowhere is not followed.
         yield* fs.symlink(join(folder, "elsewhere.csv"), join(folder, "link.csv"))
         const link = yield* Effect.flip(writeExport(join(folder, "link.csv"), "c\n", { force: false }))
@@ -315,7 +321,10 @@ describe("writeExport", () => {
         const missing = yield* Effect.flip(writeExport(join(folder, "nope", "points.csv"), "c\n", { force: false }))
         expect(missing).toMatchObject({ _tag: "PointsExportError", code: "output-folder-missing" })
         const aFolder = yield* Effect.flip(writeExport(folder, "c\n", { force: true }))
-        expect(aFolder).toMatchObject({ _tag: "PointsExportError", code: "output-unwritable" })
+        expect(aFolder).toMatchObject({ _tag: "PointsExportError", code: "output-not-a-list" })
+        yield* fs.makeDirectory(join(folder, "a-folder.csv"))
+        const namedLikeAList = yield* Effect.flip(writeExport(join(folder, "a-folder.csv"), "c\n", { force: true }))
+        expect(namedLikeAList).toMatchObject({ _tag: "PointsExportError", code: "output-unwritable" })
         const inside = yield* writeExport(join(folder, "in.csv"), "c\n", { force: false, visibleFolder: folder })
         expect(inside.path).toBe(join(folder, "in.csv"))
         const outside = yield* Effect.flip(

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { contractMessageOf, parseConfig } from "@ot-gateway/core"
 import { Effect } from "effect"
-import { exportDevices, exportGateways, exportTopics, spreadsheetSafe } from "../src/Exports.ts"
+import { exportDevices, exportGateways, exportTopics } from "../src/Exports.ts"
 import type { FleetGateway } from "../src/Fleet.ts"
 import { exportCsv } from "../src/PointsExport.ts"
 
@@ -244,8 +244,11 @@ describe("gateways export from an untrusted broker", () => {
     expect(row?.["heartbeat"]).toBe("1970-01-01T00:00:00.000Z")
   })
 
-  it("puts a ' before a field a spreadsheet would read as a formula, and keeps numbers", () => {
-    const [row] = spreadsheetSafe(exportGateways([base])).rows
-    expect(row).toMatchObject({ gateway: "'=HYPERLINK(1)/b/g", prefix: "'=HYPERLINK(1)/b", devices: 0 })
+  it("puts a ' before a field a spreadsheet would read as a formula in the CSV, and keeps numbers", () => {
+    const line = exportCsv(exportGateways([base])).split("\n")[1] ?? ""
+    expect(line.startsWith("'=HYPERLINK(1)/b/g,")).toBe(true)
+    expect(line).toContain(",'=HYPERLINK(1)/b,")
+    // The JSON keeps the text as it came.
+    expect(exportGateways([base]).rows[0]?.["gateway"]).toBe("=HYPERLINK(1)/b/g")
   })
 })

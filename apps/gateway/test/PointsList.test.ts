@@ -18,6 +18,7 @@ import {
   unitsWritten
 } from "../src/PointsList.ts"
 import { dirname } from "node:path"
+import { csvLine } from "../src/Csv.ts"
 
 const minimalConfig = { site: "s", building: "b", mqtt: { url: "mqtt://localhost:1883" } }
 
@@ -50,6 +51,12 @@ describe("parseDelimited", () => {
       ["a", "b"],
       ["1", "2"]
     ])
+  })
+
+  it("reads back what csvLine wrote: a formula's guard comes off, numbers and plain text stay", () => {
+    const fields = ["=HYPERLINK(1)", "+cmd", "@SUM(A1)", " -x", "-5", "+3.2", "plain", "-"]
+    expect(parseDelimited(`${csvLine(fields)}\n`)).toEqual([fields])
+    expect(csvLine(["=1+1", "-5", 7])).toBe("'=1+1,-5,7")
   })
 })
 

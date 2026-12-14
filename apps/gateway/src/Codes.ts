@@ -1085,6 +1085,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway --help"
   },
   {
+    code: "output-not-a-list",
+    area: "cli",
+    reportedBy: ["points export", "devices export", "topics export", "gateways export"],
+    meaning:
+      "The --output path is not a .csv or .json file, or it is hidden or in a hidden folder (such as ~/.ssh), so nothing was written.",
+    fix: "Name a .csv or .json file in a folder such as ~/Downloads.",
+    next: "ot-gateway points export --output ~/Downloads/points.csv"
+  },
+  {
     code: "output-exists",
     area: "cli",
     reportedBy: ["points export", "devices export", "topics export", "gateways export"],
