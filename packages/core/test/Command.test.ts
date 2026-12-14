@@ -368,6 +368,17 @@ describe("command guard", () => {
       yield* send("ahu/valve", { value: -1 })
       expect(logs.map(({ line }) => line)).toEqual(["Warn: command rejected", "Warn: command rejected"])
       expect(logs[1]?.annotations).toMatchObject({ reason: "out-of-range" })
+      // Another reason on the same point is a run of its own, and a write ends the point's runs.
+      yield* send("meter/setpoint", { value: 99 })
+      yield* send("meter/setpoint", { value: 20 })
+      yield* send("meter/setpoint", "not json")
+      expect(logs.map(({ line }) => line)).toEqual([
+        "Warn: command rejected",
+        "Warn: command rejected",
+        "Warn: command rejected",
+        "Info: command written",
+        "Warn: command rejected"
+      ])
       // A retained command on a point that is not there is summarised with the unknown points.
       yield* send("meter/nothing", { value: 20 }, { retain: true })
       expect(results().at(-1)?.reason).toBe("unknown-point")

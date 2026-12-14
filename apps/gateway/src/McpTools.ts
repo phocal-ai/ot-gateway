@@ -566,7 +566,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "points_read_only",
     title: "Make a point read-only",
     description:
-      "Make one point read-only again in the config (writable and its limits taken out): the gateway refuses commands on it after restart. Returns point, source, changed and next",
+      "Make one point read-only again in the config (writable and its limits taken out): the gateway refuses commands on it after restart. A dry run unless dryRun is false. Returns point, source, changed and next",
     input: {
       point: text("One point as device/point, as in the config: heat-pump/setpoint"),
       config: configArgument,

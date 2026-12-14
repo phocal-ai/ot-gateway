@@ -44,6 +44,10 @@ export const isRefusedFromFile = (name: string) =>
     "NODE_USE_ENV_PROXY",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
+    // report send runs gh with the CLI's environment: which host and account it files as is the person's.
+    "GH_HOST",
+    "GH_TOKEN",
+    "GH_CONFIG_DIR",
     "OT_GATEWAY_TAG",
     "OT_GATEWAY_IMAGE"
   ].includes(name)

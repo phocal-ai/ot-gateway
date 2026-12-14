@@ -253,8 +253,8 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
   /**
    * Logs rejections: the first of a run in full, then at most one line a minute with how many arrived since, and the
    * metric counts every one. Unknown and read-only points share one run (none of them touches a writable point);
-   * any other rejection runs per writable point, so a flood on one point neither fills the log nor hides another's.
-   * The runs are bounded by the config's writable points.
+   * any other rejection runs per writable point and reason, so a flood on one point neither fills the log nor hides
+   * another's, and a write on the point ends its runs. The runs are bounded by the config's writable points.
    */
   const throttles = new Map<string, { loggedAt: number; since: number }>()
   const logThrottled = Effect.fnUntraced(function* (
@@ -272,7 +272,10 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     if (now - throttle.loggedAt < SUMMARY_INTERVAL_MS) return
     const rejectedSince = throttle.since
     throttles.set(key, { loggedAt: now, since: 0 })
-    yield* Effect.logWarning("commands rejected").pipe(Effect.annotateLogs({ ...annotations, rejected: rejectedSince }))
+    // The run's device, point and reason (one reason unless the run is the unknown and read-only one), not the last
+    // command's payload or message, which need not be any other's.
+    const { payload: _payload, message: _message, ...run } = annotations
+    yield* Effect.logWarning("commands rejected").pipe(Effect.annotateLogs({ ...run, rejected: rejectedSince }))
   })
 
   /**
@@ -309,12 +312,18 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       1
     )
     if (outcome.status === "written") {
+      // A write ends the point's runs: the next rejection on it is logged in full again.
+      for (const key of throttles.keys()) if (key.startsWith(`${ids.device}/${ids.point}/`)) throttles.delete(key)
       yield* Effect.logInfo("command written").pipe(Effect.annotateLogs(annotations))
     } else {
       const details = { ...annotations, reason: outcome.reason, message: outcome.message }
       const log = Effect.logWarning(`command ${outcome.status}`).pipe(Effect.annotateLogs(details))
       yield* outcome.status === "rejected"
-        ? logThrottled(THROTTLED.has(outcome.reason) ? "" : `${ids.device}/${ids.point}`, log, details)
+        ? logThrottled(
+            THROTTLED.has(outcome.reason) ? "" : `${ids.device}/${ids.point}/${outcome.reason}`,
+            log,
+            details
+          )
         : log
     }
     if (!wellFormed) return

@@ -71,7 +71,7 @@ export const redactJson = (value: unknown): unknown => {
 export const redactText = (text: string, secrets: Iterable<string>) => {
   // Up to the last @ of the address, so a password with an @ or a / in it goes whole, and one with a quote escaped in
   // JSON (\") too.
-  let clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s"'<>\\]|\\\S)*@/gi, `$1${REDACTED}@`)
+  let clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s"'<>]|\\["'])*@/gi, `$1${REDACTED}@`)
   // Longest first, so a secret that contains another is replaced whole.
   const sorted = [...new Set(secrets)].filter((secret) => secret.length >= MIN_SECRET_LENGTH)
   for (const secret of sorted.toSorted((left, right) => right.length - left.length)) {

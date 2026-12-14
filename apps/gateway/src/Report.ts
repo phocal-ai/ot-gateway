@@ -513,12 +513,13 @@ const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>)
 const searchIssues = (fingerprint: string) =>
   Effect.gen(function* () {
     const response = yield* HttpClient.get(
-      `https://api.github.com/search/issues?per_page=5&q=${encodeURIComponent(`repo:${REPORT_REPOSITORY} is:issue "${fingerprint}"`)}`,
+      `https://api.github.com/search/issues?per_page=50&q=${encodeURIComponent(`repo:${REPORT_REPOSITORY} is:issue "${fingerprint}"`)}`,
       { headers: { accept: "application/vnd.github+json" } }
     )
     const ok = yield* HttpClientResponse.filterStatusOk(response)
     const answer = yield* Effect.flatMap(ok.json, Schema.decodeUnknownEffect(SearchAnswer))
-    return reportsWith(fingerprint, answer.items)
+    // Anyone's issue may name the fingerprint: a page of 50 before keeping the reports, so those cannot hide one.
+    return reportsWith(fingerprint, answer.items).slice(0, 5)
   }).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.timeout(GITHUB_TIMEOUT),
