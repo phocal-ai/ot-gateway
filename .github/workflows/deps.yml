@@ -160,8 +160,9 @@ jobs:
         with:
           ref: ${{ needs.update.outputs.base }}
           fetch-depth: 0
-          # The push must not come from GITHUB_TOKEN, or the pull request's checks never start.
-          token: ${{ secrets.ROUTINE_TOKEN || github.token }}
+          # The token stays out of .git/config: the job applies the agent's change and only
+          # the push step gets it.
+          persist-credentials: false
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -188,14 +189,29 @@ jobs:
               exit 1
             fi
           fi
+          # The checks run from a copy taken before the change is applied: the change may
+          # not replace the scripts that check it.
+          checks="$RUNNER_TEMP/routine-checks"
+          mkdir -p "$checks"
+          cp .github/scripts/routine-diff-check.sh .github/scripts/routine-manifests-only.sh "$checks/"
           git apply --index "$RUNNER_TEMP/routine-out/change.patch"
-          .github/scripts/routine-diff-check.sh
-          # Only an update limited to manifests and the lockfile merges on its own.
-          manifests_only=$(.github/scripts/routine-manifests-only.sh)
+          "$checks/routine-diff-check.sh"
+          # Only an update of dependency versions merges on its own.
+          manifests_only=$("$checks/routine-manifests-only.sh")
           echo "manifests-only=$manifests_only" >> "$GITHUB_OUTPUT"
           git commit -q -m "deps: weekly update" -m "$(head -n 1 "$RUNNER_TEMP/routine-out/report.md")"
-          git push origin "$branch"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      # The push must not come from GITHUB_TOKEN, or the pull request's checks never start.
+      # The token is in this step alone, after the change's checks passed.
+      - name: Push the update
+        env:
+          TOKEN: ${{ secrets.ROUTINE_TOKEN || github.token }}
+          BRANCH: ${{ steps.commit.outputs.branch }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$BRANCH"
 
       - name: Open the pull request
         id: pr

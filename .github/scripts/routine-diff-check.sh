@@ -23,13 +23,15 @@ refuse() {
 names=$(git diff --cached --name-only --no-renames)
 [ -n "$names" ] || refuse "the change is empty"
 
-while IFS= read -r path; do
+# The paths NUL-separated and unquoted: a path with a special character is printed in
+# quotes otherwise ("\".github/..."), which no pattern below would match.
+while IFS= read -r -d '' path; do
   case $path in
     .github/* | .claude/* | repos/* | packaging/install.sh | .gitattributes | */.gitattributes | .gitmodules)
       refuse "the change touches $path, which a routine may not change"
       ;;
   esac
-done <<<"$names"
+done < <(git diff --cached --name-only --no-renames -z)
 
 # Modes on the new side: 120000 is a symlink, 160000 a submodule.
 if git diff --cached --raw --no-renames | awk '{ print $2 }' | grep -qE '^(120000|160000)$'; then

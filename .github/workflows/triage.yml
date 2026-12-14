@@ -190,8 +190,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.diagnose.outputs.sha }}
-          # The push must not come from GITHUB_TOKEN, or the pull request's checks never start.
-          token: ${{ secrets.ROUTINE_TOKEN || github.token }}
+          # The token stays out of .git/config: the job applies the agent's change, and the
+          # push passes the token itself.
+          persist-credentials: false
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -220,12 +221,19 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           branch="fix/ci-triage-$RUN"
           git switch -c "$branch"
+          # The check runs from a copy taken before the change is applied: the change may
+          # not replace the script that checks it.
+          check="$RUNNER_TEMP/routine-diff-check.sh"
+          cp .github/scripts/routine-diff-check.sh "$check"
           git apply --index "$RUNNER_TEMP/routine-out/change.patch"
-          .github/scripts/routine-diff-check.sh
+          "$check"
           title=$(head -n 1 "$RUNNER_TEMP/routine-out/report.md" | sed -E 's/^#+ *//' | cut -c1-100)
           [ -n "$title" ] || title="Fix the $WORKFLOW failure"
           git commit -q -m "fix: $title" -m "Triage of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN."
-          git push origin "$branch"
+          # The push must not come from GITHUB_TOKEN, or the pull request's checks never start.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$branch"
           if ! gh pr create --base dev --head "$branch" --title "fix: $title" --body-file "$RUNNER_TEMP/body.md"; then
             echo "::error::Could not open the pull request. Without ROUTINE_TOKEN, \"Allow GitHub Actions to create and approve pull requests\" must be on in the repository's Actions settings. The branch $branch is pushed."
             exit 1

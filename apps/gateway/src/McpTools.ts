@@ -594,7 +594,8 @@ export const mcpTools: ReadonlyArray<McpTool> = [
         Schema.Boolean.annotate({ description: "Only check and return what would change (default true)" })
       )
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    // Destructive: it can move the broker the kept password goes to, or open the page to the network.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     argv: ({ key, value, unset, with: also, config, dryRun }) =>
       unset === true
         ? ["config", "unset", key, flag("config", config), flag("dry-run", dryRun ?? true)]

@@ -72,6 +72,19 @@ describe("ConfigEditor.save", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("refuses a save that serves the page from another folder, and leaves the file as it was", () =>
+    Effect.gen(function* () {
+      const { editor, read } = yield* setup("succeed")
+      const moved = `${JSON.stringify({ ...JSON.parse(oldText), status: { webRoot: "." } }, null, 2)}\n`
+      const error = yield* Effect.flip(editor.save(moved, etagOf(oldText)))
+      expect(error._tag).toBe("ConfigInvalid")
+      expect(error.message).toContain("served from")
+      expect(yield* read).toBe(oldText)
+      const check = yield* editor.check(moved)
+      expect(check.issues.map((issue) => issue.path)).toEqual([["status", "webRoot"]])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("puts the previous text back when the request is interrupted", () =>
     Effect.gen(function* () {
       const { editor, read } = yield* setup("fail")
