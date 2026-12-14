@@ -12,7 +12,10 @@ import type { replaceSource } from "fumadocs-core/mdx-plugins/stringifier"
 type Node = Parameters<typeof replaceSource>[1]
 type Parent = Extract<Node, { children: ReadonlyArray<unknown> }>
 
-/** Stacked from this many body rows with three columns, from four columns at any length, up to eight columns. */
+/**
+ * Stacked from this many body rows with three columns or more, and from four columns at two rows or more up to eight
+ * columns. A one-row table, or a short one wider than eight columns, is a sample of a file and keeps its shape.
+ */
 export const STACK_ROWS = 20
 export const STACK_COLUMNS = 3
 export const STACK_WIDE_COLUMNS = 4
@@ -21,9 +24,7 @@ export const STACK_MAX_COLUMNS = 8
 /** Whether a table of this many columns and body rows becomes one block per row on a phone. */
 export const stacks = (columns: number, rows: number): boolean =>
   columns >= STACK_COLUMNS &&
-  columns <= STACK_MAX_COLUMNS &&
-  rows > 0 &&
-  (columns >= STACK_WIDE_COLUMNS || rows >= STACK_ROWS)
+  (rows >= STACK_ROWS || (columns >= STACK_WIDE_COLUMNS && columns <= STACK_MAX_COLUMNS && rows >= 2))
 
 const isParent = (node: Node): node is Parent => "children" in node
 

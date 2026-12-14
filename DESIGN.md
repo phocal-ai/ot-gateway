@@ -38,7 +38,7 @@ An entry looks like this:
 - **Dark mode is tuned per mode, not inverted:** badge text, backdrops and chart colors each have a dark value.
   <!-- 2026-12-14: seeded from the code. -->
 
-- **The product's state colors are the status page's tokens (`--success`, `--destructive`, `--warning`, `--series-1` in `apps/web/src/app/globals.css`), and a picture of the status page anywhere (the home page's `status-mock.tsx`) uses them through `.product-picture`.** The site's own diagrams keep the validated dataviz palette in `.viz`.
+- **The product's state colors are the status page's tokens (`--success`, `--destructive`, `--warning`, `--series-1` in `apps/web/src/app/globals.css`), and a picture of the status page anywhere (the home page's `status-mock.tsx`) uses the ones it shows (good and critical today) through `.product-picture`; small red text keeps a red at 4.5:1 or more.** The site's own diagrams keep the validated dataviz palette in `.viz`.
   Why: a picture of the product should look like the product; the diagrams are not the product.
   <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
 - **Secondary text is `--muted-foreground` at about 5.7:1 on the light background in both apps: oklch(0.51 0 0) on the status page, 40 % grey on the site.** Never lighter.

@@ -48,7 +48,12 @@ describe("remarkStackTables", () => {
     expect(run(table(STACK_WIDE_COLUMNS, 2)).data?.hProperties).toEqual({ className: "stacked" })
   })
 
-  it("leaves a sample of a file with many columns as a table", () => {
+  it("leaves a sample of a file as a table: one row, or many columns and few rows", () => {
     expect(run(table(STACK_MAX_COLUMNS + 1, 3)).data).toBeUndefined()
+    expect(run(table(6, 1)).data).toBeUndefined()
+  })
+
+  it("stacks a long table however many columns it has", () => {
+    expect(run(table(STACK_MAX_COLUMNS + 1, STACK_ROWS)).data?.hProperties).toEqual({ className: "stacked" })
   })
 })

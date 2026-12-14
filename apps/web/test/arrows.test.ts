@@ -7,11 +7,22 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const src = join(import.meta.dirname, "..", "src")
-const allowed = new Set(['<span aria-hidden="true">→</span>'])
+/** The one arrow that stays, by file: the history's switch list ("14:02 → on"). */
+const allowed = new Set(['components/history-chart.tsx <span aria-hidden="true">→</span>'])
+/** A line's code without its comments: `//` to the end, and `/* … *\/` or `{/* … *\/}` on the line. */
+const code = (line: string) =>
+  line
+    .replace(/\{?\/\*.*?\*\/\}?/g, "")
+    .replace(/(^|\s)\/\/.*$/, "")
+    .trim()
 
 const sources = (dir: string): ReadonlyArray<string> =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? sources(join(dir, entry.name)) : entry.name.endsWith(".tsx") ? [join(dir, entry.name)] : []
+    entry.isDirectory()
+      ? sources(join(dir, entry.name))
+      : entry.name.endsWith(".tsx") || entry.name.endsWith(".ts")
+        ? [join(dir, entry.name)]
+        : []
   )
 
 describe("link arrows", () => {
@@ -19,9 +30,9 @@ describe("link arrows", () => {
     const found = sources(src).flatMap((file) =>
       readFileSync(file, "utf8")
         .split("\n")
-        .map((line, index) => ({ file, line: index + 1, text: line.trim() }))
-        .filter(({ text }) => text.includes("→") && !text.startsWith("//") && !text.startsWith("*"))
-        .filter(({ text }) => !allowed.has(text))
+        .map((line, index) => ({ file, line: index + 1, text: code(line) }))
+        .filter(({ text }) => text.includes("→") && !text.startsWith("*"))
+        .filter((hit) => !allowed.has(`${hit.file.slice(src.length + 1)} ${hit.text}`))
         .map((hit) => `${hit.file.slice(src.length + 1)}:${hit.line} ${hit.text}`)
     )
     expect(found).toEqual([])

@@ -150,7 +150,8 @@
   --status-good: oklch(0.627 0.17 149.2);
   --status-critical: oklch(0.577 0.245 27.325);
   --status-critical-on: oklch(1 0 0);
-  --status-critical-text: oklch(0.577 0.245 27.325);
+  /* Text, not a fill: the fill's red is 4.2:1 on the card, so small text keeps the diagrams' darker red (4.5:1). */
+  --status-critical-text: #c53030;
 }
 .dark .product-picture {
   --status-good: oklch(0.723 0.19 149.6);
@@ -178,7 +179,7 @@
  * the block ran under it (on a phone, `--check` read "--chec", the button, "pt"), so the code scrolls in a box that
  * stops short of the button's column instead.
  */
-.prose figure.shiki > div.absolute + [role="region"] {
+.prose figure.shiki > div.absolute:not(:empty) + [role="region"] {
   margin-right: 2.25rem;
 }
 
