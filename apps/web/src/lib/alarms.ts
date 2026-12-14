@@ -5,11 +5,11 @@
  */
 import type { AlarmStatus, DeviceStatus } from "@ot-gateway/api"
 import { formatNumber } from "./format"
-import { clockTime, duration } from "./status"
+import { clockTime, duration, freshness } from "./status"
 
 /**
  * An alarm as the dialog lists it: `active` (on, and its device answers), `lastKnown` (on when its device last
- * answered: it may have cleared since), or `recent` (off now, but raised in the last 15 minutes or flapping).
+ * answered, which now fails or is late: it may have cleared since), or `recent` (off now, but raised in the last 15 minutes or flapping).
  */
 export interface AlarmRow {
   readonly alarm: AlarmStatus
@@ -42,8 +42,14 @@ export const alarmRows = (
   now: number,
   unreachable: boolean
 ): ReadonlyArray<AlarmRow> => {
-  const failing = new Map(
-    devices.filter((device) => device.status === "failing").map((device) => [device.id, device] as const)
+  // The devices whose values are not current: failing, or late (their reads stopped coming without a failure yet).
+  const stale = new Map(
+    devices.flatMap((device) => {
+      const state = freshness(device, now)
+      return state._tag === "failing" || state._tag === "late"
+        ? [[device.id, { device, late: state._tag === "late" }] as const]
+        : []
+    })
   )
   const rows = alarms.map((alarm): AlarmRow => {
     if (alarm.active !== true) {
@@ -56,11 +62,13 @@ export const alarmRows = (
         ])
       }
     }
-    const device = failing.get(alarm.device)
-    if (unreachable || device !== undefined) {
+    const off = stale.get(alarm.device)
+    if (unreachable || off !== undefined) {
       const why = unreachable
         ? "gateway not answering"
-        : `device not answering since ${minuteTime(device?.failingSince ?? device?.lastSuccess ?? now, now)}`
+        : off?.late === true
+          ? `device late, last read ${minuteTime(off.device.lastSuccess ?? now, now)}`
+          : `device not answering since ${minuteTime(off?.device.failingSince ?? off?.device.lastSuccess ?? now, now)}`
       return { alarm, state: "lastKnown", note: join([`last known active, ${why}`, tripsText(alarm)]) }
     }
     return {

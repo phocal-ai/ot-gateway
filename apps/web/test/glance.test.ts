@@ -146,12 +146,8 @@ describe("glanceKeys, glancePoints and activeAlarms", () => {
   const heatPump = [point({ device: "heat-pump", id: "flow-temp" }), point({ device: "heat-pump", id: "running" })]
   const catalog = [...meter, breaker, ...heatPump]
 
-  it("asks for the first few points of the listed devices and every alarm point", () => {
-    expect(glanceKeys(catalog, ["heat-pump"], 4)).toEqual([
-      "heat-pump/flow-temp",
-      "heat-pump/running",
-      "meter/breaker-tripped"
-    ])
+  it("asks for the first few points of the listed devices and their alarm points, none of others", () => {
+    expect(glanceKeys(catalog, ["heat-pump"], 4)).toEqual(["heat-pump/flow-temp", "heat-pump/running"])
     expect(glanceKeys(catalog, ["meter"], 2)).toEqual(["meter/p1", "meter/p2", "meter/breaker-tripped"])
   })
 

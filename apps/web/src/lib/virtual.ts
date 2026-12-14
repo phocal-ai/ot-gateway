@@ -214,7 +214,8 @@ export const useScrollRows = <Element extends HTMLElement>(
     let learnt = 0
     for (const row of element.querySelectorAll<HTMLElement>("[data-row]")) {
       const key = row.dataset["row"]
-      const height = row.getBoundingClientRect().height
+      // The layout height, not the drawn one: a dialog that scales in would measure every row a little short.
+      const height = row.offsetHeight
       if (key === undefined || height <= 0) continue
       if (Math.abs((heights.current.get(key) ?? -1) - height) > 0.5) {
         heights.current.set(key, height)

@@ -144,7 +144,7 @@ const listedDevices = (status: GatewayStatus, limit: number) => ({
   listed: status.devices.slice(0, limit)
 })
 
-/** The values the Status tab shows (lib/glance.ts): a few per listed device, and every alarm point. */
+/** The values the Status tab shows (lib/glance.ts): a few per listed device, its alarm points among them. */
 interface Glance {
   readonly byDevice: ReadonlyMap<string, ReadonlyArray<PointInfo>>
   readonly readings: ReadonlyMap<string, PointReading>
@@ -684,9 +684,11 @@ const Overview = ({
         note={note(
           status.broker.connected
             ? `to ${status.broker.url}`
-            : status.broker.disconnectedSince === undefined
-              ? status.broker.url
-              : `since ${sinceClock(status.broker.disconnectedSince, status.now)}${status.buffer === undefined ? ", values are lost" : ", values wait in the buffer"}`
+            : `${status.buffer === undefined ? "values are lost" : "values wait in the buffer"}${
+                status.broker.disconnectedSince === undefined
+                  ? ""
+                  : `, since ${sinceClock(status.broker.disconnectedSince, status.now)}`
+              }`
         )}
         title={status.broker.connected ? "connected" : "disconnected"}
       />
@@ -1215,6 +1217,8 @@ const StatusView = () => {
   const index = device === undefined ? -1 : listed.indexOf(device)
   /** The next or previous listed device, in the open panel, without a transition: stepping should feel instant. */
   const step = (delta: 1 | -1) => {
+    // A device opened from outside the list (the Devices dialog, an event) has no neighbours to step to.
+    if (index < 0) return
     const next = listed[index + delta]
     if (next !== undefined) setOpened(next.id)
   }

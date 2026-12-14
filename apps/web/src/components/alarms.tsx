@@ -45,7 +45,8 @@ const AlarmsDialog = ({
       </p>
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No alarm point was on in the last 15 minutes. Recent events lists every alarm since the gateway started.
+          No alarm point is on, or was raised in the last 15 minutes. Recent events lists every alarm since the gateway
+          started, and when it cleared.
         </p>
       ) : (
         <ul className="divide-y rounded-lg border">
@@ -113,6 +114,10 @@ export const AlarmsBadge = ({ load }: { readonly load: Load }) => {
       >
         Alarms {formatNumber(active)}
       </button>
+      {/* What the banner's role="alert" used to say: read out when alarms come on, change or go. */}
+      <span aria-live="polite" className="sr-only">
+        {active > 0 ? alarmsHeadline(rows) : ""}
+      </span>
       {open ? (
         <AlarmsDialog
           morph={morph}

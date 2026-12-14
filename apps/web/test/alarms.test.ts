@@ -48,6 +48,16 @@ describe("alarmRows", () => {
     expect(alarmsHeadline(rows)).toBe("2 alarms active")
   })
 
+  it("calls an alarm on a late device last known, as one on a failing device", () => {
+    // Read every 5 s, last answered 2 min ago, not failing yet: its values are not current.
+    const late = device({ lastSuccess: clock(16, 8) })
+    const rows = alarmRows([tripped], [late], now, false)
+    expect(rows.map((row) => [row.state, row.note])).toEqual([
+      ["lastKnown", "last known active, device late, last read 16:08"]
+    ])
+    expect(activeAlarmCount(rows)).toBe(1)
+  })
+
   it("calls every active alarm last known while the page does not reach the gateway", () => {
     const rows = alarmRows([tripped], answering, now, true)
     expect(rows.map((row) => [row.state, row.note])).toEqual([

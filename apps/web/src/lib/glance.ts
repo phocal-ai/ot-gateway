@@ -98,8 +98,9 @@ export const pointsByDevice = (points: ReadonlyArray<PointInfo>): ReadonlyMap<st
 }
 
 /**
- * The points whose values the Status tab asks for: the first `max` of each listed device, and every alarm point of
- * the gateway, so an alarm counts whether or not its device's row is listed or its point is among the first few.
+ * The points whose values the Status tab asks for: the first `max` of each listed device, and its alarm points, which
+ * its row shows first whether or not they are among the first few. The alarms of the whole gateway come with the
+ * status (`alarms=recent`), for the header's badge.
  */
 export const glanceKeys = (
   points: ReadonlyArray<PointInfo>,
@@ -108,9 +109,11 @@ export const glanceKeys = (
 ): ReadonlyArray<string> => {
   const byDevice = pointsByDevice(points)
   const keys = new Set<string>()
-  for (const device of devices)
-    for (const point of (byDevice.get(device) ?? []).slice(0, max)) keys.add(pointKey(point))
-  for (const point of points) if (isAlarm(point)) keys.add(pointKey(point))
+  for (const device of devices) {
+    const own = byDevice.get(device) ?? []
+    for (const point of own.slice(0, max)) keys.add(pointKey(point))
+    for (const point of own) if (isAlarm(point)) keys.add(pointKey(point))
+  }
   return [...keys]
 }
 
