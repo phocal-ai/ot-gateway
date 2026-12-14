@@ -63,7 +63,7 @@ export const Fleet = () => (
         gateway went offline with connection-lost, so its machine or network went away.
       </p>
     </Window>
-    <p className="text-fd-muted-foreground text-sm md:col-span-2">
+    <p className="text-fd-muted-foreground max-w-3xl text-sm md:col-span-2">
       Every gateway keeps its health and its points' metadata retained on the broker. Read them from any machine with a
       read-only login, or add <code>ot-gateway mcp</code> to your agent.{" "}
       <Link className="text-fd-foreground group inline-flex items-center gap-1 font-medium" href="/docs/fleet">

@@ -11,6 +11,18 @@ import { useCopy } from "@/components/home/copy-command.tsx"
 import type { ExplorePrompt as Prompt } from "@/content/explore.ts"
 import { tabAfterKey } from "@/lib/tabs.ts"
 
+/** A prompt with each URL in its own span that may break at any character, the words around it between words. */
+const withBreakableUrls = (text: string): React.ReactNode =>
+  text.split(/(https?:\/\/\S+?)(?=[.,;:]?(?:\s|$))/).map((part, index) =>
+    index % 2 === 1 ? (
+      <span className="break-all" key={index}>
+        {part}
+      </span>
+    ) : (
+      part
+    )
+  )
+
 export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Prompt> }) => {
   const titleId = useId()
   const [selected, setSelected] = useState(0)
@@ -44,7 +56,7 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
               <button
                 aria-controls={`${id}-panel`}
                 aria-selected={index === selected}
-                className={`border-r px-4 py-2.5 text-sm font-medium whitespace-nowrap ${
+                className={`border-r px-4 py-2.5 text-sm pointer-coarse:py-3 font-medium whitespace-nowrap ${
                   index === selected
                     ? "bg-fd-background text-fd-foreground"
                     : "text-fd-muted-foreground hover:text-fd-foreground"
@@ -63,7 +75,7 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
           </div>
           <button
             aria-label={copied ? "Copied" : `Copy the ${current.label} prompt`}
-            className="text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center rounded p-1.5"
+            className="press text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center rounded p-2.5 pointer-coarse:p-3.5"
             onClick={copy}
             title="Copy prompt"
             type="button"
@@ -78,7 +90,8 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
         {/*
          * Every prompt is laid out in the same cell and only the selected one is shown, so the box is as tall as
          * the longest prompt whichever tab is open, and switching tabs never moves the page under it. The column may
-         * shrink below a URL's width and the URL breaks anywhere, or it is cut off on a 320 px phone.
+         * shrink below a URL's width, so a URL breaks at any character to fill its lines (not after "ot-", which left
+         * one short line and an orphaned ".md"); the words around it wrap between words.
          */}
         <div
           aria-labelledby={`${id}-tab-${selected}`}
@@ -92,7 +105,7 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
               className={`col-start-1 row-start-1 ${index === selected ? "" : "invisible"}`}
               key={prompt.label}
             >
-              {prompt.prompt}
+              {withBreakableUrls(prompt.prompt)}
             </p>
           ))}
         </div>

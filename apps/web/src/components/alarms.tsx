@@ -103,7 +103,7 @@ export const AlarmsBadge = ({ load }: { readonly load: Load }) => {
       <button
         aria-haspopup="dialog"
         aria-label={`Alarms: ${alarmsHeadline(rows)}. Details`}
-        className={`${badgeVariants({ variant: active > 0 ? "destructive" : "outline" })} cursor-pointer tabular-nums ${active > 0 ? "hover:bg-destructive/90" : "hover:bg-muted"}`}
+        className={`${badgeVariants({ variant: active > 0 ? "destructive" : "outline" })} touch-target overflow-visible cursor-pointer tabular-nums ${active > 0 ? "hover:bg-destructive/90" : "hover:bg-muted"}`}
         onClick={() => {
           const transition = morphFrom(button.current)
           setMorph(transition.morph)

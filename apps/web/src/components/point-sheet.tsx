@@ -296,7 +296,7 @@ export const PointSheet = ({
               // As tall as the chart that takes its place, with the lines under it that can be told before it comes:
               // "No history before …" when the gateway started within the range, and an on/off point's switches.
               <div aria-hidden="true">
-                <div className="h-[150px] animate-pulse rounded-md bg-muted" />
+                <div className="h-[150px] motion-safe:animate-pulse rounded-md bg-muted" />
                 {since !== undefined && now - since < range.ms ? <div className="mt-1 h-4" /> : null}
                 {boolean ? <div className="mt-1 h-4" /> : null}
               </div>

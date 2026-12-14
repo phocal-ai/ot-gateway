@@ -359,7 +359,7 @@ const MessagesPage = () => {
               </p>
               {filtered ? (
                 <button
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
                   onClick={() => setFilter({ query: "", kind: "all" })}
                   type="button"
                 >
@@ -407,26 +407,38 @@ const MessagesPage = () => {
                       }}
                     >
                       <TableCell className="pl-4">
-                        <button
-                          aria-haspopup="dialog"
-                          aria-label={`Earlier messages on ${message.topic}`}
-                          className="block max-w-full rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            openRow(message.topic, event.currentTarget)
-                          }}
-                          title={`${message.topic}: show earlier messages`}
-                          type="button"
-                        >
-                          {/* The device gives way first, in its middle; the point (and its $meta) stays readable. */}
-                          <span className="flex min-w-0">
-                            <span className="sr-only">{prefix}</span>
-                            {parts.head === "" ? null : (
-                              <MiddleCut className="text-muted-foreground" keep={4} text={parts.head} />
-                            )}
-                            <span className="max-w-full shrink-0 truncate">{parts.tail}</span>
-                          </span>
-                        </button>
+                        {/* The cell's width, for the narrow-cell form of the topic below (a block, so it fills the cell). */}
+                        <div className="@container">
+                          <button
+                            aria-haspopup="dialog"
+                            aria-label={`Earlier messages on ${message.topic}`}
+                            className="block max-w-full rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              openRow(message.topic, event.currentTarget)
+                            }}
+                            title={`${message.topic}: show earlier messages`}
+                            type="button"
+                          >
+                            {/* The device gives way first, in its middle; the point (and its $meta) stays readable. In a
+                              narrow cell (a phone) the device goes whole, as "…/": a letter each side of an ellipsis
+                              ("e…ter/") told no rows apart. The full topic is in the dialog and the title. */}
+                            <span className="flex min-w-0">
+                              <span className="sr-only">{prefix}</span>
+                              {parts.head === "" ? null : (
+                                <>
+                                  <span aria-hidden="true" className="shrink-0 text-muted-foreground @[14rem]:hidden">
+                                    …/
+                                  </span>
+                                  <span className="hidden min-w-0 @[14rem]:flex">
+                                    <MiddleCut className="text-muted-foreground" keep={6} text={parts.head} />
+                                  </span>
+                                </>
+                              )}
+                              <span className="max-w-full shrink-0 truncate">{parts.tail}</span>
+                            </span>
+                          </button>
+                        </div>
                         <div className="mt-1 flex gap-1">
                           <Badge variant={kindBadge[kind]}>{kind}</Badge>
                           {message.retained ? (

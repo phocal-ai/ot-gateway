@@ -226,7 +226,7 @@ const LogsPage = () => {
               <p>{emptyLogsText(known, level, query)}</p>
               {filtered && known.lines.length > 0 ? (
                 <button
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
                   onClick={() => {
                     setLevel("info")
                     setQuery("")

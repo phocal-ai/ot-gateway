@@ -332,7 +332,7 @@ const PointsList = () => {
               {catalog.points.length === 0 ? <NoDevicesYet /> : <p>No point matches.</p>}
               {filtered ? (
                 <button
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
                   onClick={() => setFilter({ query: "", device: "" })}
                   type="button"
                 >

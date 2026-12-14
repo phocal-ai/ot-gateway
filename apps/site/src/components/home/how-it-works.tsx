@@ -21,15 +21,15 @@ const CopyLine = ({ text }: { readonly text: string }) => {
   return (
     <button
       aria-label={copied ? "Copied" : "Copy command"}
-      className="text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent ml-1 inline-flex shrink-0 items-center rounded p-1 opacity-100 group-hover:opacity-100 focus-visible:opacity-100 md:opacity-0"
+      className="press text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent -my-1.5 ml-1 inline-flex shrink-0 items-center rounded p-2 opacity-100 group-hover:opacity-100 focus-visible:opacity-100 md:opacity-0"
       onClick={copy}
       title="Copy"
       type="button"
     >
       {copied ? (
-        <Check aria-hidden="true" className="size-3.5 text-[var(--status-good)]" />
+        <Check aria-hidden="true" className="size-4 text-[var(--status-good)]" />
       ) : (
-        <Copy aria-hidden="true" className="size-3.5" />
+        <Copy aria-hidden="true" className="size-4" />
       )}
     </button>
   )
@@ -94,7 +94,7 @@ const AgentPrompt = () => {
           {agentPrompt}
         </p>
         <button
-          className="text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 font-medium"
+          className="press text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 font-medium"
           onClick={copy}
           type="button"
         >
@@ -312,7 +312,7 @@ export const HowItWorks = () => {
           <button
             aria-controls={`${id}-panel`}
             aria-selected={index === selected}
-            className={`rounded-md px-2 py-2 text-xs font-medium sm:text-sm ${
+            className={`press rounded-md px-2 py-2 text-xs font-medium sm:text-sm ${
               index === selected
                 ? "bg-fd-background text-fd-foreground shadow-sm"
                 : "text-fd-muted-foreground hover:text-fd-foreground"

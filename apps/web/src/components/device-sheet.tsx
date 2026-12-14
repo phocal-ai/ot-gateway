@@ -275,7 +275,7 @@ export const DeviceSheet = ({
             </Link>
           </div>
           {points === undefined ? (
-            <div className="h-24 animate-pulse rounded-md bg-muted" />
+            <div className="h-24 motion-safe:animate-pulse rounded-md bg-muted" />
           ) : shown.length === 0 ? (
             <p className="text-sm text-muted-foreground">The config gives it no points.</p>
           ) : (

@@ -19,7 +19,10 @@ import { cn } from "@/lib/utils"
 export const Bar = ({ className }: { readonly className?: string }) => (
   <span
     aria-hidden="true"
-    className={cn("inline-block h-[0.8em] max-w-full animate-pulse rounded bg-muted align-middle", className)}
+    className={cn(
+      "inline-block h-[0.8em] max-w-full motion-safe:animate-pulse rounded bg-muted align-middle",
+      className
+    )}
   />
 )
 
@@ -290,7 +293,7 @@ export const SettingsSkeleton = ({
           // The four buttons, as tall as they are (h-8) and as wide, so they wrap where they do on a phone.
           <div className="flex flex-wrap gap-2 sm:-my-2">
             {["w-36", "w-36", "w-36", "w-36"].map((button, index) => (
-              <span className={cn("h-8 animate-pulse rounded-md border bg-muted/40", button)} key={index} />
+              <span className={cn("h-8 motion-safe:animate-pulse rounded-md border bg-muted/40", button)} key={index} />
             ))}
           </div>
         ) : null}
