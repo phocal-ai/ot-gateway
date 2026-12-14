@@ -8,7 +8,7 @@ Draft written by an agent from the code and docs. It is not yet the owners' stat
 
 OT Gateway reads Modbus TCP and BACnet/IP devices on a building or plant network, publishes their values to an MQTT broker and applies guarded commands that come back on `$set` topics. It runs unattended as one Node.js process (Effect, TypeScript), under Docker Compose or systemd, on a Raspberry Pi or an industrial PC. One gateway serves one site (assumed). The same bundle is also a CLI (`ot-gateway`) and an MCP server over stdio (`ot-gateway mcp`), and it serves a static status page with a local HTTP API.
 Ships: `packages/*/src`, `apps/gateway/src`, the static export of `apps/web`, `profiles/`, `packaging/`, `Dockerfile`, and the release workflows that build the image and the npm package.
-Does not ship: `repos/` (read-only vendored reference), `apps/site` (the docs website), `evals/`, `tools/`, `test/`, `scripts/`, `observability/`, every `test/` folder, and the simulators when they are used as test doubles.
+Does not ship: `repos/` (read-only vendored reference), `apps/site` (the docs website), `evals/`, `tools/`, `scripts/`, `observability/`, the root `test/` and every package's `test/` folder, and the simulators when they are used as test doubles.
 Deployment facts: the status page and API listen on `127.0.0.1:8080` by default, and the LAN gets them only through `status.bindAddress` (HTTPS on 8443 with `status.tls`). No inbound connection from the internet is needed (docs/security.md). The container uses the host network for BACnet broadcasts. Field protocols have no authentication, so the device network is a separate VLAN that only the gateway's machine reaches across (docs/security.md, a recommendation, not enforced).
 
 ## Principals

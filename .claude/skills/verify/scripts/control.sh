@@ -198,16 +198,24 @@ cmd_page() {
   local label=${1:-page}
   shift || true
   # Every response carries the security headers (apps/gateway/src/Status.ts SECURITY_HEADERS): the page and the API.
-  local path headers missing
+  # A missing header fails the drive (return 1), not the script: the broker-outage journey calls this with the broker
+  # stopped and must still start it again.
+  local path headers missing want
   for path in / /api/status; do
-    headers=$(curl -sSI "$URL$path" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
+    headers=$(curl -sSI "$URL$path" | tr -d '\r' | tr '[:upper:]' '[:lower:]') || {
+      echo "FAIL  page security headers: $URL$path did not answer"
+      return 1
+    }
     echo "$headers" >"$RUN_DIR/evidence/$label-headers${path//\//-}.txt"
     missing=""
     for want in "content-security-policy: frame-ancestors 'none'" "x-frame-options: deny" "x-content-type-options: nosniff" \
       "referrer-policy: no-referrer" "cross-origin-opener-policy: same-origin" "cross-origin-resource-policy: same-origin"; do
       [[ $headers == *"$want"* ]] || missing+=" ${want%%:*}"
     done
-    [[ -z $missing ]] || die "$path lacks security headers:$missing"
+    if [[ -n $missing ]]; then
+      echo "FAIL  page security headers: $path lacks$missing"
+      return 1
+    fi
     echo "ok    page security headers on $path"
   done
   node "$scripts/page.mjs" "$URL" "$RUN_DIR/evidence/$label" --config "$RUN_DIR/gateway.json" "$@"
@@ -290,6 +298,8 @@ journey_device_outage() {
   wait_status devices-failing $((outage + 30)) "the gateway reports the devices failing"
   note "the gateway reports the Modbus and BACnet devices failing"
   # What a person reads: both named failing with their reason, the simulator (inside the gateway) still ok, exit 1.
+  # The Modbus device's first error after the kill can be a closed connection; by the time the BACnet device fails too
+  # (about 15 s later, after its retries) the reconnects have been refused, so its latest error is a refusal.
   local transcript
   transcript=$(cmd_cli status --all || true)
   [[ $transcript == *"[exit 1]"* ]] || die "status --all did not exit 1 with the devices down"
