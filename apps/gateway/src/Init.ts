@@ -30,6 +30,7 @@ import { composeFolderOf, folderConfigName, folderConfigPath, type FolderFiles, 
 import { type LanInterface, lanInterfaces } from "./Networks.ts"
 import { devicesFromFile } from "./Import.ts"
 import { shellArgument } from "./Output.ts"
+import { writeAtomically } from "./TempFile.ts"
 import { textInput } from "./TextInput.ts"
 import { CurrentUi, plainUi, spinning, type Ui } from "./Ui.ts"
 import { picker } from "./Picker.ts"
@@ -672,7 +673,8 @@ export const runInit = Effect.fn("runInit")(function* (
   if (flags.dryRun === true) return config
   // Made only now, so a cancelled init leaves no empty folder behind.
   yield* fs.makeDirectory(dirname(path), { recursive: true })
-  yield* fs.writeFileString(path, text)
+  // Renamed over the name, so a link planted there (config/ is the container's too) is replaced, not followed.
+  yield* writeAtomically(path, text)
   return config
 })
 

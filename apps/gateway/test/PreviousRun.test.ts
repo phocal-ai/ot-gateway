@@ -42,6 +42,21 @@ describe("trackRun", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("never writes through a link planted at its temporary name", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const file = path.join(folder, RUN_FILE)
+      const victim = path.join(folder, "victim")
+      yield* fs.writeFileString(victim, "keep me\n")
+      yield* fs.symlink(victim, `${file}.tmp`)
+      yield* trackRun(file, 1000).pipe(Effect.scoped)
+      expect(yield* fs.readFileString(victim)).toBe("keep me\n")
+      expect(yield* fs.readFileString(file)).toContain('"started":1000')
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("keeps the file next to the outbox, else the history, and nowhere without either", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path

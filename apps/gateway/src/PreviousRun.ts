@@ -61,15 +61,17 @@ export const trackRun = Effect.fn("trackRun")(function* (file: string, started: 
   )
   // Written beside the file and renamed over it, so a write cut short (by the deadline, or the power) leaves the
   // run file as it was rather than empty or half-written.
+  // One temporary name, removed first (a link there goes; what it names is untouched), then created with wx: a link
+  // planted under it is never written through, and a write cut short leaves no second file behind.
   const pending = `${file}.tmp`
   const write = (run: PreviousRun) =>
-    fs
-      .writeFileString(pending, `${JSON.stringify(run)}\n`)
-      .pipe(
-        Effect.andThen(fs.rename(pending, file)),
-        Effect.catchTag("PlatformError", unwritten),
-        Effect.timeoutOrElse({ duration: RUN_FILE_DEADLINE, orElse: () => unwritten(timedOut) })
-      )
+    fs.remove(pending).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+      Effect.andThen(fs.writeFileString(pending, `${JSON.stringify(run)}\n`, { flag: "wx" })),
+      Effect.andThen(fs.rename(pending, file)),
+      Effect.catchTag("PlatformError", unwritten),
+      Effect.timeoutOrElse({ duration: RUN_FILE_DEADLINE, orElse: () => unwritten(timedOut) })
+    )
   yield* write({ started })
   yield* Effect.addFinalizer((exit) =>
     Exit.hasInterrupts(exit)
