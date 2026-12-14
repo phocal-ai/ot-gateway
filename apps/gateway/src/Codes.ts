@@ -313,7 +313,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: gatewayCommands,
     meaning:
       "The status page listens on the network and answers another machine only after a sign-in: this command ran elsewhere than on the gateway, without the page's password.",
-    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command (in its folder's ot-gateway.env, or the environment), or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
+    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command and OT_GATEWAY_PAGE_URL to the page's address (in its folder's ot-gateway.env, or the environment): the password goes to that address and no other. Or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
     next: "ot-gateway secret list"
   },
   {
@@ -338,8 +338,17 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "broker",
     reportedBy: fleetCommands,
     meaning: "A gateways command had no broker to ask: no --broker, and no config in this folder (or at --config).",
-    fix: "Pass --broker mqtt://host:1883 (with --username and OT_GATEWAY_BROKER_PASSWORD when the broker needs a login), or run it in a gateway's folder. A URL with credentials in it is refused.",
+    fix: "Pass --broker mqtt://host:1883 (with --username, OT_GATEWAY_BROKER_PASSWORD and OT_GATEWAY_BROKER_URL when the broker needs a login), or run it in a gateway's folder. A URL with credentials in it is refused.",
     next: "ot-gateway gateways list --broker mqtt://127.0.0.1:1883"
+  },
+  {
+    code: "broker-password-held",
+    area: "broker",
+    reportedBy: fleetCommands,
+    meaning:
+      "A gateways command with --broker and --username did not send OT_GATEWAY_BROKER_PASSWORD: it goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set.",
+    fix: "If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
+    next: "ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer"
   },
   {
     code: "subscribe-refused",

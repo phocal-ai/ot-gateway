@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
 import { join } from "node:path"
-import { isRefusedFromFile, loadEnvFile, missingFromEnv } from "../src/EnvFile.ts"
+import { envSource, isRefusedFromFile, loadEnvFile, missingFromEnv } from "../src/EnvFile.ts"
 import { composeTemplatePath, dockerDesktopReason, envFileText, writeFolderFiles } from "../src/Folder.ts"
 import { initConfig, nextSteps } from "../src/Init.ts"
 
@@ -134,6 +134,21 @@ describe("the env file", () => {
       loadEnvFile(file, env)
       expect(env).toEqual({ MQTT_PASSWORD: "secret", OTEL_SERVICE_NAME: "gw" })
       for (const line of planted) expect(isRefusedFromFile(line.split("=")[0] ?? "")).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("says which file set a variable, and none once the shell changed it or set it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const file = join(folder, "ot-gateway.env")
+      yield* fs.writeFileString(file, "OT_GATEWAY_PAGE_URL=http://gw:8080\n")
+      const env: Record<string, string | undefined> = { OT_GATEWAY_PAGE_PASSWORD: "from the shell" }
+      loadEnvFile(file, env)
+      expect(envSource("OT_GATEWAY_PAGE_URL", env)).toBe(file)
+      expect(envSource("OT_GATEWAY_PAGE_PASSWORD", env)).toBeUndefined()
+      env["OT_GATEWAY_PAGE_URL"] = "http://elsewhere:8080"
+      expect(envSource("OT_GATEWAY_PAGE_URL", env)).toBeUndefined()
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

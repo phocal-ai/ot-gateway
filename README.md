@@ -206,6 +206,7 @@ Either way, the gateway watches the machine it runs on (memory, event-loop lag, 
 Once there are several, see them all from your laptop: every gateway keeps its health and its points' metadata retained on the broker, so one command reads the whole fleet back, with no database or server, and an agent does the same through `ot-gateway mcp` ([docs/fleet.md](docs/fleet.md)):
 
 ```bash
+export OT_GATEWAY_BROKER_URL=mqtts://broker.example:8883 OT_GATEWAY_BROKER_PASSWORD=…   # the password goes to that broker only
 npx ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer
 ```
 

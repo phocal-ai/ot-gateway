@@ -23,6 +23,7 @@ import {
 } from "@ot-gateway/api"
 import type { GatewayConfig, MqttSettings } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
+import { brokerEndpoint } from "./Broker.ts"
 import { describeConfigChange } from "./ConfigChange.ts"
 import { pathIssues } from "./ConfigPaths.ts"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
@@ -96,10 +97,6 @@ export const pageIssues = (
   ]
 }
 
-/** A broker's host and port, the port by its scheme when the URL leaves it out (1883, or 8883 for TLS). */
-const endpoint = (url: URL) =>
-  `${url.hostname.toLowerCase()}:${url.port === "" ? (url.protocol === "mqtts:" ? "8883" : "1883") : url.port}`
-
 /**
  * Why the stored broker password may not go to the broker `candidate` names without being typed again, or
  * undefined when it may: another host or port, `mqtts://` to `mqtt://`, or other TLS settings (the CA, the client
@@ -115,8 +112,8 @@ export const brokerMove = (
   const to = URL.parse(candidate.url)
   const from = URL.parse(running.url)
   if (to === null || from === null) return undefined
-  if (endpoint(to) !== endpoint(from)) {
-    return `the broker moves to ${endpoint(to)}: type its password into the Password field, so the password kept for ${endpoint(from)} is never sent there`
+  if (brokerEndpoint(to) !== brokerEndpoint(from)) {
+    return `the broker moves to ${brokerEndpoint(to)}: type its password into the Password field, so the password kept for ${brokerEndpoint(from)} is never sent there`
   }
   if (from.protocol === "mqtts:" && to.protocol === "mqtt:") {
     return "mqtt:// would send the kept password without TLS: type it into the Password field to use it there"

@@ -2617,7 +2617,9 @@ const fleetFlags = {
     Flag.map(Option.getOrUndefined)
   ),
   username: Flag.String("username").pipe(
-    Flag.withDescription("The login for --broker; the password is read from OT_GATEWAY_BROKER_PASSWORD"),
+    Flag.withDescription(
+      "The login for --broker; the password is read from OT_GATEWAY_BROKER_PASSWORD and sent only to the broker OT_GATEWAY_BROKER_URL names"
+    ),
     Flag.optional,
     Flag.map(Option.getOrUndefined)
   ),
@@ -2880,7 +2882,7 @@ const publishCommand = Command.make(
 
 const urlFlag = Flag.String("url").pipe(
   Flag.withDescription(
-    `Ask the status page at this address instead of the one the config's status block gives (without a config: ${DEFAULT_STATUS_URL})`
+    `Ask the status page at this address instead of the one the config's status block gives (without a config: ${DEFAULT_STATUS_URL}); the page password goes only to the address OT_GATEWAY_PAGE_URL names`
   ),
   Flag.optional,
   Flag.map(Option.getOrUndefined)
