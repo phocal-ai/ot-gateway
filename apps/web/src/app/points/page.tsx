@@ -14,6 +14,7 @@ import { useCatalog } from "@/components/catalog"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { statusOf, useValues } from "@/components/live"
 import { NoDevicesYet } from "@/components/no-devices"
+import { middleParts } from "@/lib/format"
 import { PointSheet } from "@/components/point-sheet"
 import { PointRead, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
@@ -378,18 +379,24 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        <p className="truncate pl-4 text-xs text-muted-foreground" title={key}>
-                          <span className="font-mono">
-                            <span className="md:hidden">{point.device}/</span>
-                            {point.id}
-                          </span>
-                          {point.brick === undefined ? "" : ` · ${point.brick}`}
+                        {/* On a phone the device is cut first, so points of devices that share a start still differ. */}
+                        <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
+                          <span className="min-w-0 truncate font-mono md:hidden">{point.device}/</span>
+                          <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
+                          {point.brick === undefined ? null : (
+                            <span className="min-w-0 truncate">&nbsp;· {point.brick}</span>
+                          )}
                         </p>
                       </TableCell>
-                      <TableCell className="hidden truncate font-mono text-muted-foreground md:table-cell">
-                        <span title={point.device}>{point.device}</span>
+                      <TableCell className="hidden font-mono text-muted-foreground md:table-cell">
+                        {/* Cut in the middle: devices that share a start ("vav-box-floor-…") differ at the end. */}
+                        <span className="flex min-w-0" title={point.device}>
+                          <span className="min-w-0 truncate">{middleParts(point.device).head}</span>
+                          <span className="shrink-0">{middleParts(point.device).tail}</span>
+                        </span>
                       </TableCell>
-                      <TableCell className="truncate text-right font-mono tabular-nums">
+                      {/* Never cut: a value without its unit, or its last digits, is a wrong value. It wraps instead. */}
+                      <TableCell className="text-right font-mono break-words whitespace-normal tabular-nums">
                         <PointValue
                           alarm={alarmWhen(point)}
                           now={now}

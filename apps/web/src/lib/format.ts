@@ -25,3 +25,10 @@ export const formatNumber = (value: number, decimals?: number) => {
  * rather than in the middle of a name on a narrow screen.
  */
 export const topicParts = (topic: string): ReadonlyArray<string> => topic.split(/(?<=\/)/)
+
+/**
+ * `text` in two parts for a cell that cuts in the middle: `head` gives way first (cut with an ellipsis), `tail`, its
+ * last `keep` characters, stays, as that is where ids that share a start differ ("vav-box-floor-12").
+ */
+export const middleParts = (text: string, keep = 8): { readonly head: string; readonly tail: string } =>
+  text.length <= keep * 2 ? { head: text, tail: "" } : { head: text.slice(0, -keep), tail: text.slice(-keep) }

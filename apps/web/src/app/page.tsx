@@ -95,7 +95,15 @@ import {
 } from "@/lib/status"
 import { canMorph, withTransition } from "@/lib/transition"
 
-const deviceBadge = (state: Freshness) => {
+/** The row's state; grey and marked as last known while the page is not reaching the gateway, which may have moved on. */
+const deviceBadge = (state: Freshness, stale = false) => {
+  if (stale) {
+    return (
+      <Badge title="Last known: the page is not reaching the gateway" variant="outline">
+        {state._tag === "live" ? "ok" : state._tag === "failing" ? failureLabel(state.reason) : state._tag}?
+      </Badge>
+    )
+  }
   switch (state._tag) {
     case "live":
       return <Badge variant="success">ok</Badge>
@@ -223,9 +231,12 @@ const Devices = ({
   onShowMore,
   onOpen,
   opened,
-  glance
+  glance,
+  stale
 }: {
   readonly status: GatewayStatus
+  /** The page lost the gateway: the states are the last known ones. */
+  readonly stale: boolean
   /** How many devices to list at least (`listedDevices`). */
   readonly limit: number
   readonly onShowMore: () => void
@@ -262,7 +273,7 @@ const Devices = ({
                 aria-haspopup="dialog"
                 // The row as it reads, less its values: read out whole, its name ran to some 500 characters.
                 aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stateWord(state)}`}
-                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
                 data-device={device.id}
                 onClick={() => onOpen(device.id)}
                 type="button"
@@ -277,7 +288,7 @@ const Devices = ({
                 <span className="hidden text-sm text-muted-foreground tabular-nums sm:block">
                   {formatNumber(device.pointCount)} {device.pointCount === 1 ? "point" : "points"}
                 </span>
-                <span className="justify-self-end">{deviceBadge(state)}</span>
+                <span className="justify-self-end">{deviceBadge(state, stale)}</span>
                 <span aria-hidden="true" className="hidden text-muted-foreground sm:block">
                   →
                 </span>
@@ -335,6 +346,7 @@ const OverviewCard = ({
   extra,
   hint,
   bad,
+  stale,
   onOpen,
   cardRef
 }: {
@@ -345,6 +357,8 @@ const OverviewCard = ({
   /** The note's tooltip, when it needs explaining; the note itself otherwise (it may be cut off). */
   readonly hint?: string
   readonly bad: boolean
+  /** The page lost the gateway: title and note are the last known ones, shown muted. */
+  readonly stale: boolean
   readonly onOpen: () => void
   readonly cardRef: (element: HTMLDivElement | null) => void
 }) => (
@@ -354,7 +368,7 @@ const OverviewCard = ({
         <CardDescription>
           <button
             aria-haspopup="dialog"
-            aria-label={`${label}: ${title}, ${note}. Details`}
+            aria-label={`${label}: ${stale ? "last known " : ""}${title}, ${note}. Details`}
             className="outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
             onClick={onOpen}
             type="button"
@@ -369,7 +383,9 @@ const OverviewCard = ({
           Details →
         </span>
       </div>
-      <CardTitle className={`text-2xl tabular-nums ${bad ? "text-destructive" : ""}`}>{title}</CardTitle>
+      <CardTitle className={`text-2xl tabular-nums ${stale ? "text-muted-foreground" : bad ? "text-destructive" : ""}`}>
+        {title}
+      </CardTitle>
       <CardDescription className="truncate" title={hint ?? note}>
         {note}
       </CardDescription>
@@ -663,7 +679,6 @@ const Overview = ({
   const devices = devicesCard(status.devices, status.now)
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
   const machine = machineCard(status.host, status.now - status.since)
-  const note = (text: string) => (stale ? "page is not reaching the gateway" : text)
 
   const openPanel = (panel: Panel) => {
     const transition = morphFrom(cards.current[panel] ?? null)
@@ -675,6 +690,7 @@ const Overview = ({
     morphFrom(cards.current[open] ?? null).close(() => setOpen(undefined))
   }
   const cardProps = (panel: Panel) => ({
+    stale,
     onOpen: () => openPanel(panel),
     cardRef: (element: HTMLDivElement | null) => {
       cards.current[panel] = element
@@ -683,11 +699,17 @@ const Overview = ({
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-skeleton="overview">
+      {stale ? (
+        <p className="col-span-full -mb-1 text-sm text-destructive" role="status">
+          The page is not reaching the gateway, so everything below is as it was at {clockTime(status.now, status.now)}.
+          It tries again every 2 s.
+        </p>
+      ) : null}
       <OverviewCard
         {...cardProps("broker")}
         bad={!status.broker.connected}
         label="Broker"
-        note={note(
+        note={
           status.broker.connected
             ? `to ${status.broker.url}`
             : `${status.buffer === undefined ? "values are lost" : "values wait in the buffer"}${
@@ -695,31 +717,31 @@ const Overview = ({
                   ? ""
                   : `, since ${sinceClock(status.broker.disconnectedSince, status.now)}`
               }`
-        )}
+        }
         title={status.broker.connected ? "connected" : "disconnected"}
       />
       <OverviewCard
         {...cardProps("devices")}
         bad={devices.bad}
         label="Devices"
-        note={note(devices.note)}
+        note={devices.note}
         title={devices.title}
       />
       <OverviewCard
         {...cardProps("buffer")}
-        bad={buffer.bad && !stale}
+        bad={buffer.bad}
         label="Buffer"
-        note={note(
+        note={
           buffer.dropped === 0 ? buffer.note : `${formatNumber(buffer.dropped)} dropped since start, ${buffer.note}`
-        )}
+        }
         title={buffer.title}
       />
       <OverviewCard
         {...cardProps("machine")}
-        bad={machine.bad && !stale}
-        {...(machine.hint === undefined || stale ? {} : { hint: machine.hint })}
+        bad={machine.bad}
+        {...(machine.hint === undefined ? {} : { hint: machine.hint })}
         label="Machine"
-        note={note(machine.note)}
+        note={machine.note}
         title={machine.title}
       />
       {open === undefined ? null : (
@@ -1230,6 +1252,7 @@ const StatusView = () => {
           <Overview onOpenDevice={openDevice} stale={load._tag !== "ok"} status={status} />
           <Devices
             glance={glance?.glance}
+            stale={load._tag !== "ok"}
             limit={deviceLimit}
             onOpen={openDevice}
             // From what is listed, which can be more than the limit (devices with a problem).

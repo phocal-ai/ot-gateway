@@ -38,6 +38,7 @@ import {
   messageRanges,
   pageFor,
   pageTotals,
+  rowTopic,
   totalsNote,
   wholePage,
   windowSince
@@ -72,7 +73,10 @@ const MessagesHead = ({ range }: { readonly range: MessageRange }) => (
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
         <TableHead className="pl-4">Topic</TableHead>
-        <TableHead className="truncate">Latest payload</TableHead>
+        <TableHead className="truncate">
+          <span className="lg:hidden">Payload</span>
+          <span className="hidden lg:inline">Latest payload</span>
+        </TableHead>
         <TableHead className="hidden truncate text-right sm:table-cell">
           Messages{range.minutes === undefined ? "" : ` (${range.label})`}
         </TableHead>
@@ -323,6 +327,12 @@ const MessagesPage = () => {
   return (
     <>
       {controls}
+      {prefix === "" ? null : (
+        <p className="text-sm text-muted-foreground">
+          Every topic starts with <code className="font-mono text-xs break-all text-foreground">{prefix}</code>; the
+          rows leave that part out.
+        </p>
+      )}
       <Card className="py-0">
         <CardContent className="px-0">
           {matching === 0 ? (
@@ -370,7 +380,7 @@ const MessagesPage = () => {
                       </TableRow>
                     )
                   const kind = topicKind(message.topic)
-                  const relative = message.topic.startsWith(prefix) ? message.topic.slice(prefix.length) : message.topic
+                  const parts = rowTopic(message.topic, prefix)
                   return (
                     <TableRow
                       aria-rowindex={index + 2}
@@ -387,7 +397,7 @@ const MessagesPage = () => {
                         <button
                           aria-haspopup="dialog"
                           aria-label={`Earlier messages on ${message.topic}`}
-                          className="block max-w-full truncate rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="block max-w-full rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(event) => {
                             event.stopPropagation()
                             openRow(message.topic, event.currentTarget)
@@ -395,8 +405,11 @@ const MessagesPage = () => {
                           title={`${message.topic}: show earlier messages`}
                           type="button"
                         >
-                          <span className="text-muted-foreground">{prefix}</span>
-                          {relative}
+                          {/* The device's part gives way first; the point (and its $meta) stays readable. */}
+                          <span className="flex min-w-0">
+                            <span className="min-w-0 truncate text-muted-foreground">{parts.head}</span>
+                            <span className="max-w-full shrink-0 truncate">{parts.tail}</span>
+                          </span>
                         </button>
                         <div className="mt-1 flex gap-1">
                           <Badge variant={kindBadge[kind]}>{kind}</Badge>

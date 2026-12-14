@@ -150,3 +150,16 @@ export const wholePage = (answer: Messages): MessagesPage => {
     totals: delivered === undefined ? totals : { ...totals, delivered }
   }
 }
+
+/**
+ * A topic as a row shows it: without the page-wide prefix (said once above the table), split where it may be cut.
+ * `head` gives way first when the cell is narrow; `tail` is the part that tells rows apart, the last level, or the
+ * last two when the last is a `$` level such as `$meta` or `$set`. A topic outside the prefix is shown whole.
+ */
+export const rowTopic = (topic: string, prefix: string): { readonly head: string; readonly tail: string } => {
+  const relative = prefix !== "" && topic.startsWith(prefix) ? topic.slice(prefix.length) : topic
+  const levels = relative.split("/")
+  const keep = levels.length > 2 && levels.at(-1)?.startsWith("$") === true ? 2 : 1
+  if (levels.length <= keep) return { head: "", tail: relative }
+  return { head: `${levels.slice(0, -keep).join("/")}/`, tail: levels.slice(-keep).join("/") }
+}
