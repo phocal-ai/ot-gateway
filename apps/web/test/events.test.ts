@@ -374,11 +374,12 @@ describe("filterEvents and eventCounts", () => {
   })
 })
 
+const alarm = (id: number, type: "alarm-raised" | "alarm-cleared", point = "breaker"): GatewayEvent =>
+  type === "alarm-raised"
+    ? { id, at: now + id, type, device: "energy-meter", point, value: true }
+    : { id, at: now + id, type, device: "energy-meter", point, value: false, activeMs: 1_000 }
+
 describe("cardEvents", () => {
-  const alarm = (id: number, type: "alarm-raised" | "alarm-cleared", point = "breaker"): GatewayEvent =>
-    type === "alarm-raised"
-      ? { id, at: now + id, type, device: "energy-meter", point, value: true }
-      : { id, at: now + id, type, device: "energy-meter", point, value: false, activeMs: 1_000 }
   it("keeps one alarm event per point, so a flapping alarm does not push device failures off the card", () => {
     const events = [
       failing,
