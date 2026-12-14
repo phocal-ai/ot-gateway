@@ -69,6 +69,10 @@ describe("gatewayOf", () => {
     expect(gatewayOf(healthOf("s/b/main", noPrefix))?.status).toBe("unreadable")
     expect(gatewayOf({ topic: "$gateway/main/health", payload: v2 })).toBeUndefined()
     expect(gatewayOf({ topic: "a/$x/$gateway/main/health", payload: v2 })).toBeUndefined()
+    // A prefix level the config takes (a joiner in a word) is still a gateway; printing cleans its name.
+    expect(gatewayOf({ topic: "v1/\u062e\u0627\u200c\u0646\u0647/b/$gateway/main/health", payload: v2 })?.prefix).toBe(
+      "v1/\u062e\u0627\u200c\u0646\u0647/b"
+    )
   })
 
   it("reads an offline gateway with its reason, and an unreadable one as such", () => {
@@ -158,6 +162,9 @@ describe("text", () => {
     expect(statusFailure(gateway)?.code).toBe("gateway-unhealthy")
     const offline = gatewayOf(healthOf("s/b/main", JSON.stringify({ status: "offline", reason: "shutdown" })))
     expect(offline === undefined ? undefined : statusFailure(offline)?.code).toBe("gateway-offline")
+    // A device id is a key the broker sent: printed with ? for an escape.
+    const odd = gatewayOf(healthOf("s/b/main", online({ "x\u001b[2Jy": { status: "failing", reason: "timeout" } })))
+    expect(odd === undefined ? undefined : statusFailure(odd)?.message).toBe("s/b/main: 1 device failing: x?[2Jy")
   })
 
   it("prints points with unit and writable", () => {

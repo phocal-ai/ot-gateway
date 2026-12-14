@@ -77,6 +77,10 @@ describe("the gateway's last words after a failed upgrade", () => {
 
   it("are its last entry when nothing went wrong in the tail", () => {
     expect(lastLogEntry("[07:40:03.000] INFO (#1): waiting {\n  devices: 1\n}\n")).toBe("INFO: waiting { devices: 1 }")
+    // A device's name or a topic with an escape in it is printed with ? in its place.
+    expect(lastLogEntry("[07:40:03.000] WARN (#1): device \u001b]0;owned\u0007 failing\n")).toBe(
+      "WARN: device ?]0;owned? failing"
+    )
   })
 
   it("are the last line that says something in a log of other lines, never a lone brace", () => {

@@ -981,7 +981,8 @@ const subjectOf = (event: AnyEvent) => {
     case "config-apply-failed":
       return "config"
     case "gateway-conflict":
-      return event.gateway
+      // An older gateway may have recorded any topic level here.
+      return withoutControls(event.gateway)
     case "alarm-raised":
     case "alarm-cleared":
     case "alarm-flapping":

@@ -58,6 +58,7 @@ import { compareReleases, gatewayVersionOf, parseRelease, type Release, versionN
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
+import { withoutControls } from "./Discover.ts"
 import { shellArgument } from "./Output.ts"
 import { fetchGatewayStatus, hintsFor, type GatewayAnswerUnreadable, type GatewayUnreachable } from "./StatusReport.ts"
 import { count, named, plural } from "./Words.ts"
@@ -201,7 +202,8 @@ export const lastLogEntry = (log: string): string | undefined => {
           .slice(start, starts.find((index) => index > start) ?? lines.length)
           .join(" ")
           .replace(LOG_ENTRY_START, "$1")
-  const text = entry?.replace(/\s+/g, " ").trim()
+  // Any other escape in the log (a device's name, a topic) is not printed as one.
+  const text = entry === undefined ? undefined : withoutControls(entry.replace(/\s+/g, " ")).trim()
   if (text === undefined || text === "") return undefined
   return text.length > 300 ? `${text.slice(0, 299)}…` : text
 }
@@ -483,7 +485,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
     case "Other":
       return new DeployFailed({
         code: "wrong-gateway",
-        message: `${options.url} answers as ${last.found}, not ${gatewayName(options.expected)}`,
+        message: `${options.url} answers as ${withoutControls(last.found)}, not ${gatewayName(options.expected)}`,
         hint: "Another gateway uses this status port: stop it, or give this config's status block another port",
         next: "docker ps"
       })
@@ -499,7 +501,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
       if (first !== undefined) {
         return new DeployFailed({
           code: "device-failing",
-          message: `the gateway runs, but ${count(last.failing.length)} of ${plural(last.devices, "device")} failing, ${count(last.withValue)} of ${plural(last.total, "point")} with a value ${within}; ${first.id}: ${first.lastError ?? first.reason ?? "no reason given"}`,
+          message: `the gateway runs, but ${count(last.failing.length)} of ${plural(last.devices, "device")} failing, ${count(last.withValue)} of ${plural(last.total, "point")} with a value ${within}; ${withoutControls(first.id)}: ${withoutControls(first.lastError ?? first.reason ?? "no reason given")}`,
           hint: hintsFor(first).checks[0] ?? "Check the device's address and that it answers",
           next: `${options.cli} status`
         })
@@ -1533,7 +1535,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
   if (checked.exitCode !== 0) {
     return yield* new DeployFailed({
       code: "config-rejected",
-      message: `${versionName(release.tag)} does not take ${paths.config}: ${lastLine(checked).replace(/^error:\s*/, "")}`,
+      message: `${versionName(release.tag)} does not take ${paths.config}: ${withoutControls(lastLine(checked).replace(/^error:\s*/, ""))}`,
       hint: `Nothing changed; ${versionName(current)} still runs. The release notes say what changed in the config: ${release.url}`,
       next: `docker run --rm -v ${shellArgument(`${paths.configFolder}:/etc/ot-gateway:ro`)} ${newImage} check /etc/ot-gateway/${folderConfigName}`
     })

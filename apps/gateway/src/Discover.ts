@@ -195,7 +195,7 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
         const fallback = `${object.objectType}-${object.instance}`
         return {
           id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
-          name: object.name === "" ? fallback : withoutDeviceName(object.name, described.name || id),
+          name: object.name === "" ? fallback : printable(withoutDeviceName(object.name, described.name || id)),
           ...(object.unit === undefined ? {} : { unit: object.unit }),
           ...(drafted ? { publish: draftPublishFor(object.objectType, object.unit) } : {}),
           objectType: object.objectType,
