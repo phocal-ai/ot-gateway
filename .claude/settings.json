@@ -31,12 +31,24 @@
         "repo": "phocal-ai/claude-plugins"
       },
       "autoUpdate": true
+    },
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      },
+      "autoUpdate": true
     }
   },
   "enabledPlugins": {
-    "vercel@claude-plugins-official": false,
+    "vercel@claude-plugins-official": true,
     "convex@claude-plugins-official": false,
     "standard@phocal-engineering": true,
-    "verify@phocal-engineering": true
+    "verify@phocal-engineering": true,
+    "vercel@phocal-engineering": true,
+    "design@phocal-engineering": true
+  },
+  "env": {
+    "VERCEL_PLUGIN_TELEMETRY": "off"
   }
 }
