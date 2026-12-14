@@ -182,6 +182,10 @@ The tooling follows the phocal-ai engineering standard, the `standard` plugin of
 - `.claude/skills/verify/SKILL.md` (`/verify`) proves a change in the running app: the MQTT test broker, the simulated devices and the gateway as three processes on ports a run owns, the status, messages and events checks, the status page with Playwright, and broker and device outages (`scripts/control.sh`; evidence in the gitignored `.verify/`). Its feature map (`features/`) links each feature to the TLA+ rules it shows; `/verify:maintain` keeps the map honest.
 - Code between `// tla:<model> begin` and `end` is described by a TLA+ model (`.claude/rules/tla.md`). When `pnpm rules` says it changed, `/tla drift` reads the model against the diff; the pull request changes the `.tla` or says why the model still holds, and `pnpm rules --write` writes the hash (R9.8). A new state machine with two actors, retries or crash recovery gets a model with `/tla new` (R9.7).
 - A pattern becomes a rule in one of these files after it shows up on two pull requests, committed by hand.
+- Rules learned from review (REVIEW.md has them in full, with their sources):
+  - A pid read from a file or an earlier run is signalled or taken as stopped only after its command line confirms it is still that process.
+  - A next command or hint keeps what the person gave this command (a config other than `./ot-gateway.json`, `--url`, `--bbmd`, `--profile`, the folder) and names one that works for that setup (`run`, or `start` on macOS, where Compose cannot run it).
+  - Secrets stay out of log lines, span attributes, support and report files and posted text: leave the value out, or redact it with `redactJson` and `redactText` (`apps/gateway/src/Support.ts`).
 
 ## Quickstart
 
