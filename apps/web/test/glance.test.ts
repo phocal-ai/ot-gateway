@@ -12,7 +12,8 @@ import {
   isAlarm,
   pointFreshness,
   readLabel,
-  readsOnChange
+  readsOnChange,
+  nameInDevice
 } from "../src/lib/glance.ts"
 
 const polled = { read: "polled every 5 s", cov: false }
@@ -175,5 +176,22 @@ describe("glanceKeys, glancePoints and activeAlarms", () => {
   it("lists the alarms that are on", () => {
     expect(activeAlarms(catalog, readings([[breaker, true]]))).toEqual([breaker])
     expect(activeAlarms(catalog, readings([[breaker, false]]))).toEqual([])
+  })
+})
+
+describe("nameInDevice", () => {
+  it("leaves out the device's name the row already says", () => {
+    expect(nameInDevice("Heat pump flow temperature", "heat-pump")).toBe("Flow temperature")
+    expect(nameInDevice("PV inverter AC power", "pv-inverter")).toBe("AC power")
+    expect(nameInDevice("Room setpoint", "heat-pump")).toBe("Room setpoint")
+    expect(nameInDevice("Heat pump", "heat-pump")).toBe("Heat pump")
+  })
+
+  it("keeps a name whole on a one-word id or before a number, and the case of units", () => {
+    expect(nameInDevice("Main breaker tripped", "main")).toBe("Main breaker tripped")
+    expect(nameInDevice("Heat pump 2 flow", "heat-pump")).toBe("Heat pump 2 flow")
+    expect(nameInDevice("Energy meter kWh import", "energy-meter")).toBe("kWh import")
+    expect(nameInDevice("Pool water pH", "pool-water")).toBe("pH")
+    expect(nameInDevice("Laser cutter mW output", "laser-cutter")).toBe("mW output")
   })
 })

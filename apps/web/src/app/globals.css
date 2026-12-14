@@ -105,7 +105,8 @@
 /* A value that just changed lights up and fades back (PointValue; motion-safe only). */
 @keyframes value-changed {
   from {
-    background-color: color-mix(in oklch, var(--success) 35%, transparent);
+    /* Neutral, not the success green: a change is news, not good news. */
+    background-color: color-mix(in oklch, var(--foreground) 12%, transparent);
   }
   to {
     background-color: transparent;
