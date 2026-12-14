@@ -34,9 +34,9 @@ export const rememberPaths = (ranWith: { buffer: Set<string>; history: Set<strin
  * Why `candidate` may not be saved by an edit, by path: its web root differs from `current`'s, or a database path
  * that differs from `current`'s is not a file in the data folder. `resolved` is `candidate` with its paths resolved
  * as `current`'s are (the running config's are; a config read from the file is its own resolution), so a hand-set
- * path the edit leaves alone still compares equal. `ranWith` holds the resolved database paths the gateway has
- * already run with (its start config and every config applied since): one of those may come back, so turning the
- * history off and then Undo brings back a hand-set path, which points at no new file.
+ * path the edit leaves alone still compares equal. `ranWith` holds the resolved database paths of the configs this
+ * process has run (its start config and every config a save applied since): one of those may come back, so turning
+ * the history off and then Undo, before a restart, brings back a hand-set path, which points at no new file.
  */
 export const pathIssues = (
   candidate: GatewayConfig,

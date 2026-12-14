@@ -633,7 +633,7 @@ export const runInit = Effect.fn("runInit")(function* (
   const older = join(composeFolderOf(resolve(path)), folderConfigName)
   if (isComposeConfig(resolve(path)) && (yield* fs.exists(older))) {
     return yield* new InitError({
-      message: `${older} is this folder's config from before config/: move it there instead of writing another (${moveIntoConfigFolder})`
+      message: `${older} is this folder's config from before config/: move it there instead of writing another (cd ${shellArgument(composeFolderOf(resolve(path)))} && ${moveIntoConfigFolder})`
     })
   }
   if ((yield* fs.exists(path)) && flags.force !== true) {

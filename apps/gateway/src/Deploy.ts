@@ -594,7 +594,7 @@ const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, 
     return yield* new DeployFailed({
       code: "compose-config-name",
       message: older
-        ? `${paths.config} is next to compose.yaml, as in a folder made before ${configFolderName}/; this release runs ./${configFolderName}/${folderConfigName}`
+        ? `${paths.config} is not in ${configFolderName}/, which compose.yaml from this release runs ./${configFolderName}/${folderConfigName} from`
         : `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${paths.config}`,
       hint: older
         ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config, its env file and any file mqtt.tls or status.tls names there, then in compose.yaml mount ./${configFolderName} instead of . and read ./${configFolderName}/ot-gateway.env (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`

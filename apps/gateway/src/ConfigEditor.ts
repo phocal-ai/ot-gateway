@@ -189,8 +189,9 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   readonly secrets: PageSecretsShape
 }) {
   const store = yield* makeConfigStore(deps.file.path)
-  // The database paths the gateway has run with: what it started with, then every config it ran since (each check
-  // reads the running config, so one applied from the CLI counts too). Undo may bring one of them back.
+  // The database paths this process has run with: the start config's, then those of every config a save applied
+  // (each check reads the running config). Undo may bring one of them back. In memory only: after a restart, the
+  // paths of the config it started with alone.
   const ranWith = { buffer: new Set<string>(), history: new Set<string>() }
   const movedPaths = (candidate: GatewayConfig) => {
     const running = deps.running()
@@ -262,7 +263,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     const moved = movedPaths(restored.success)
     if (moved.length > 0) {
       return none(
-        `Undo cannot go back to the config from before from this page, as it moves a file path (${describeIssues(moved).join("; ")}). Edit ot-gateway.json by hand to go back.`
+        `Undo cannot go back to the config from before from this page, as it moves a file path (${describeIssues(moved).join("; ")}); a path the gateway ran with comes back only until it restarts. Edit ot-gateway.json by hand to go back.`
       )
     }
     const refused = pageIssues(restored.success, deps.running(), false)
