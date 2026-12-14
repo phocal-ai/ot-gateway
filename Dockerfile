@@ -20,9 +20,12 @@
 # To see it work without a config, broker or devices:
 #
 #   docker run --rm -it -p 127.0.0.1:8080:8080 ghcr.io/phocal-ai/ot-gateway demo
-ARG NODE_VERSION=24
+# Every stage starts from the same Node image, pinned by digest: a tag the registry moves (a new Node patch, a Debian
+# update, or an image pushed by whoever got hold of the tag) changes no build until Dependabot proposes the new
+# digest in a pull request (.github/dependabot.yml). The digest is the multi-architecture index, so amd64 and arm64
+# both resolve from it.
 
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
 WORKDIR /opt/ot-gateway
 RUN corepack enable
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -38,7 +41,7 @@ COPY apps/web apps/web
 RUN pnpm --filter @ot-gateway/web build
 
 # The bundle is JavaScript, the same on every platform: build it once, natively, not under QEMU.
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS bundle
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS bundle
 WORKDIR /opt/ot-gateway
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -58,7 +61,7 @@ COPY apps/gateway/src apps/gateway/src
 COPY scripts/bundle.sh scripts/bundle.sh
 RUN scripts/bundle.sh /opt/ot-gateway/main.mjs
 
-FROM node:${NODE_VERSION}-bookworm-slim AS install
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS install
 WORKDIR /opt/ot-gateway
 RUN corepack enable
 # No .npmrc: a developer's registry token would ship in the image (the final stage copies this one whole).
@@ -75,7 +78,7 @@ COPY packages/history/package.json packages/history/
 # Runtime dependencies of the gateway and the packages it uses; no dev tools, no lifecycle scripts.
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter "@ot-gateway/gateway..."
 
-FROM node:${NODE_VERSION}-bookworm-slim
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 WORKDIR /opt/ot-gateway
 COPY --from=install /opt/ot-gateway ./
 COPY packages packages

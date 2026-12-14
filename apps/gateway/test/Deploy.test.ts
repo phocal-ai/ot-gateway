@@ -611,23 +611,55 @@ describe("upgrade", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
-  it.effect("pulls, checks the config with the new release, switches the tag and waits for its values", () =>
+  it.effect(
+    "pulls, pins the digest, checks the config with that image, switches the tag and waits for its values",
+    () =>
+      Effect.gen(function* () {
+        const directory = folder({ compose: "v0.15.0" })
+        const digest = `sha256:${"ab".repeat(32)}`
+        const docker = scriptedDocker((args) =>
+          args.includes("{{json .RepoDigests}}")
+            ? ok(
+                JSON.stringify([
+                  `other.example/ot-gateway@sha256:${"cd".repeat(32)}`,
+                  `ghcr.io/phocal-ai/ot-gateway@${digest}`
+                ])
+              )
+            : ok()
+        )
+        const report = yield* upgrade(directory, {
+          ...upgradeOptions(directory),
+          fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
+        }).pipe(Effect.provide(docker.layer))
+        expect(report).toMatchObject({ action: "upgrade", from: "v0.15.0", to: "v0.16.0", upgraded: true })
+        // The tag a registry could move later, and the image it named now.
+        expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe(`v0.16.0@${digest}`)
+        expect(docker.calls).toEqual([
+          "pull -q ghcr.io/phocal-ai/ot-gateway:v0.16.0",
+          "image inspect --format {{json .RepoDigests}} ghcr.io/phocal-ai/ot-gateway:v0.16.0",
+          `run --rm --network none -v ${directory}/config:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.16.0@${digest} check /etc/ot-gateway/ot-gateway.json`,
+          `compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`
+        ])
+        // The new release tells it in its started event.
+        expect(deployRecord(directory)).toMatchObject({ by: "upgrade", from: "v0.15.0", to: "v0.16.0" })
+      }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps the tag alone when the registry gives no digest, and reads a pinned tag by its release", () =>
     Effect.gen(function* () {
-      const directory = folder({ compose: "v0.15.0" })
+      const directory = folder({ compose: `v0.15.0@sha256:${"ef".repeat(32)}` })
       const docker = scriptedDocker()
+      const checked = yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        check: true
+      }).pipe(Effect.provide(docker.layer))
+      expect(checked).toMatchObject({ action: "upgrade-check", current: "v0.15.0", latest: "v0.16.0", available: true })
       const report = yield* upgrade(directory, {
         ...upgradeOptions(directory),
         fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
       }).pipe(Effect.provide(docker.layer))
-      expect(report).toMatchObject({ action: "upgrade", from: "v0.15.0", to: "v0.16.0", upgraded: true })
+      expect(report).toMatchObject({ from: "v0.15.0", to: "v0.16.0", upgraded: true })
       expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
-      expect(docker.calls).toEqual([
-        "pull -q ghcr.io/phocal-ai/ot-gateway:v0.16.0",
-        `run --rm --network none -v ${directory}/config:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.16.0 check /etc/ot-gateway/ot-gateway.json`,
-        `compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`
-      ])
-      // The new release tells it in its started event.
-      expect(deployRecord(directory)).toMatchObject({ by: "upgrade", from: "v0.15.0", to: "v0.16.0" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

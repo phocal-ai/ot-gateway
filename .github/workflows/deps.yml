@@ -92,7 +92,7 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.ready.outputs.ready == 'true'
         with:
           ref: dev
@@ -101,7 +101,7 @@ jobs:
           persist-credentials: false
 
       # No dependency cache: the agent's job must not write a cache that other workflows restore.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.ready.outputs.ready == 'true'
         with:
           node-version-file: .nvmrc
@@ -156,14 +156,14 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.update.outputs.base }}
           fetch-depth: 0
           # The push must not come from GITHUB_TOKEN, or the pull request's checks never start.
           token: ${{ secrets.ROUTINE_TOKEN || github.token }}
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: routine-deps
           path: ${{ runner.temp }}/routine-out
@@ -279,12 +279,12 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: routine-deps-problems
           path: ${{ runner.temp }}/problems
