@@ -49,6 +49,14 @@ set_env() {
 }
 # Unix milliseconds (date +%s%3N is GNU only).
 now_ms() { node -p 'Date.now()'; }
+# ot-gateway itself, the way a run starts it: from the run's directory and without OT_GATEWAY_ENV_FILE, so the
+# gateway and the CLI load no ot-gateway.env from the checkout (./ or config/) or the developer's shell, only what the
+# run's gateway.json says. It execs, so call it in a subshell, `(gateway_node …) &`: the PID $! gives is the gateway's
+# own (env and node exec in turn), which `ours` recognises by its command line.
+gateway_node() {
+  cd "$RUN_DIR" || exit 1
+  exec env -u OT_GATEWAY_ENV_FILE node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$@"
+}
 # A recorded PID counts only while it is still this run's process: its command line names this run's config.
 # A PID the system gave to another process since (a crash, a reboot, a cleanup days later) is never signalled.
 ours() {
@@ -122,7 +130,7 @@ cmd_launch() {
   URL=http://127.0.0.1:$STATUS_PORT
   start_part broker
   start_part devices
-  node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$RUN_DIR/gateway.json" >"$RUN_DIR/logs/gateway.log" 2>&1 &
+  (gateway_node "$RUN_DIR/gateway.json") >"$RUN_DIR/logs/gateway.log" 2>&1 &
   set_env GATEWAY_PID $!
   note "launch $id: broker $BROKER_PID, devices $DEVICES_PID, gateway $GATEWAY_PID, status page $URL"
   wait_status ready 90 "every device ok"
@@ -160,7 +168,7 @@ run_cli() {
   name=$(printf '%s' "$*" | tr -c 'a-zA-Z0-9-' '-' | cut -c1-60)
   file=$RUN_DIR/evidence/cli-$(date +%H%M%S)-$name.txt
   echo "\$ pnpm -s ot-gateway $* ${flags[*]}" >"$file"
-  node --max-semi-space-size=4 "$repo/apps/gateway/src/main.ts" "$@" "${flags[@]}" >>"$file" 2>&1 || status=$?
+  (gateway_node "$@" "${flags[@]}") >>"$file" 2>&1 || status=$?
   echo "[exit $status]" >>"$file"
   cat "$file"
   return $status
@@ -189,6 +197,19 @@ cmd_page() {
   load_run
   local label=${1:-page}
   shift || true
+  # Every response carries the security headers (apps/gateway/src/Status.ts SECURITY_HEADERS): the page and the API.
+  local path headers missing
+  for path in / /api/status; do
+    headers=$(curl -sSI "$URL$path" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
+    echo "$headers" >"$RUN_DIR/evidence/$label-headers${path//\//-}.txt"
+    missing=""
+    for want in "content-security-policy: frame-ancestors 'none'" "x-frame-options: deny" "x-content-type-options: nosniff" \
+      "referrer-policy: no-referrer" "cross-origin-opener-policy: same-origin" "cross-origin-resource-policy: same-origin"; do
+      [[ $headers == *"$want"* ]] || missing+=" ${want%%:*}"
+    done
+    [[ -z $missing ]] || die "$path lacks security headers:$missing"
+    echo "ok    page security headers on $path"
+  done
   node "$scripts/page.mjs" "$URL" "$RUN_DIR/evidence/$label" --config "$RUN_DIR/gateway.json" "$@"
 }
 
@@ -268,7 +289,14 @@ journey_device_outage() {
   cmd_stop devices
   wait_status devices-failing $((outage + 30)) "the gateway reports the devices failing"
   note "the gateway reports the Modbus and BACnet devices failing"
-  cmd_cli status --all >/dev/null || true
+  # What a person reads: both named failing with their reason, the simulator (inside the gateway) still ok, exit 1.
+  local transcript
+  transcript=$(cmd_cli status --all || true)
+  [[ $transcript == *"[exit 1]"* ]] || die "status --all did not exit 1 with the devices down"
+  grep -qE '^ +energy-meter +failing .*connection refused' <<<"$transcript" || die "status: energy-meter not failing with connection refused"
+  grep -qE '^ +heat-pump +failing .*no reply from device [0-9]+ at .* within 3 s' <<<"$transcript" || die "status: heat-pump not failing with no reply within 3 s"
+  grep -qE '^ +pv-inverter +ok ' <<<"$transcript" || die "status: pv-inverter (the simulator) not ok"
+  note "status --all: energy-meter connection refused, heat-pump no reply within 3 s, pv-inverter ok, exit 1"
   local logged
   logged=$(wc -l <"$RUN_DIR/logs/devices.log")
   cmd_start devices
@@ -416,7 +444,7 @@ cmd_cleanup() {
   logged=$(wc -l <"$RUN_DIR/logs/devices.log" 2>/dev/null || echo 0)
   stop_pid "${GATEWAY_PID:-}" INT
   set_env GATEWAY_PID ""
-  # A gateway that stops cancels its COV subscriptions (Cov.tla StopClears): the device logs 0 held within a second.
+  # A gateway that stops cancels its COV subscriptions (Cov.tla StopClears): the device logs 0 held within 3 s.
   if alive "${DEVICES_PID:-}"; then
     for _ in $(seq 12); do
       tail -n +$((logged + 1)) "$RUN_DIR/logs/devices.log" | grep -q "0 COV subscription(s) held" && break

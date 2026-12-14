@@ -4,7 +4,7 @@ A person opens the gateway's status page: the Status tab with a card each for th
 
 **TLA+ rules:** none directly; during a broker outage the Broker and Buffer cards show `Outbox.tla`'s outbox from the user's side.
 
-**Budget:** 4 s (`$S page`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of six runs on 2026-12-14. once the first incident happened. Raised from 3 s on purpose: the drive now also opens the Alarms, Devices and Events dialogs.
+**Budget:** 4 s (`$S page`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of six runs on 2026-12-14, on a run that had its first incident (see Gotchas). Raised from 3 s on purpose: the drive now also opens the Alarms, Devices and Events dialogs.
 
 ## Sub-features
 
@@ -16,17 +16,19 @@ A person opens the gateway's status page: the Status tab with a card each for th
 - `page-device-dialog`: `dialog "heat-pump"`, Answering, four point links (the run config adds a writable `setpoint`), Esc closes it.
 - `page-points`: `searchbox "Search points"`, one row per point (`<point> · …`).
 - `page-messages`: `searchbox "Search messages"`, the health topic and every `$meta`.
+- `page-security-headers`: `/` and `/api/status` answer with `content-security-policy` (`frame-ancestors 'none'`), `x-frame-options: deny`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, `cross-origin-opener-policy: same-origin` and `cross-origin-resource-policy: same-origin`.
 
 ## How to get to it (user POV)
 
 - `http://127.0.0.1:<status port>/` in a browser (`pnpm demo` and an installed gateway: `:8080`; a verification run: `STATUS_PORT` in `run.env`).
 - The navigation `Pages`: Status, Points, Messages, Logs, Settings.
+- With `status.tls` (a certificate and key) and a LAN `bindAddress`, the page is `https://<host>:8443/` (`status.tls.port`), and plain HTTP stays on 127.0.0.1 only. The run binds to loopback without TLS, so the drive does not cover the TLS listener; see `docs/configuration.md`.
 
 ## Driving it with control.sh
 
 Preconditions: the baseline (the page shows every `$meta` as soon as every device is ok, so no minute's wait); Playwright installed (see the skill's Gotchas).
 
-- **The whole flow:** `$S page` → `ok page status broker card: connected`, `ok page status devices card: 3/3`, `ok page status device cards`, `ok page alarms dialog: badge "…", dialog opened`, `ok page devices dialog: Answering 3 of 3`, `ok page events dialog: N event(s), N row(s) drawn, a search with no match says so`, `ok page device dialog: heat-pump dialog opened, Answering, 4 point(s)`, `ok page device dialog closes`, `ok page points table: 9 rows`, `ok page messages table: health topic listed, 9 $meta topic(s)`, `ok page no page or console errors`. CI runs this flow as the `page` job on pull requests that change the page, the gateway or a package it runs (`ci.yml` has the paths).
+- **The whole flow:** `$S page` → `ok    page security headers on /`, `ok    page security headers on /api/status` (the headers in `evidence/<label>-headers-*.txt`), then `ok page status broker card: connected`, `ok page status devices card: 3/3`, `ok page status device cards`, `ok page alarms dialog: badge "…", dialog opened`, `ok page devices dialog: Answering 3 of 3`, `ok page events dialog: N event(s), N row(s) drawn, a search with no match says so`, `ok page device dialog: heat-pump dialog opened, Answering, 4 point(s)`, `ok page device dialog closes`, `ok page points table: 9 rows`, `ok page messages table: health topic listed, 9 $meta topic(s)`, `ok page no page or console errors`. CI runs this flow as the `page` job on pull requests that change the page, the gateway or a package it runs (`ci.yml` has the paths).
 - **During a broker outage:** `$S page <label> --expect broker-down` → the Broker card not connected and the Buffer card with values waiting.
 - **Evidence:** `evidence/<label>-1-status.png`, `-1b-alarms.png`, `-1c-devices.png`, `-1d-events.png`, `-2-device-heat-pump.png`, `-3-points.png`, `-4-messages.png`, each with its `.aria.yml`, and `<label>-page.json`.
 

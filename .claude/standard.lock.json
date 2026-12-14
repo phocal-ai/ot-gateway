@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "profiles": ["base", "effect", "node", "react", "next", "tailwind"],
   "check": {
     "runtime": {
@@ -228,7 +228,7 @@
     }
   },
   "recommended": {
-    "$comment": "The Claude Code setup a repository gets for what it is: each entry names its signals under `when` and what it turns on. An entry applies when any signal matches: a file at the root or in a workspace package (`files`), a declared profile (`profiles`), or a package any manifest depends on (`dependencies`). A repository can also opt in by listing the entry's name under `recommended` in .claude/standard.json. For an entry that applies, the drift check expects every plugin enabled in .claude/settings.json with its marketplace added, each `env` value set there, and each MCP server present in .mcp.json by name (its config there is the repository's). A repository that has the signal but not the need records an override on `recommended.<name>`. A plugin cannot enable another plugin, so the setup lives in the repository's settings. Change it only with a CHANGELOG.md entry and a version bump.",
+    "$comment": "The Claude Code setup a repository gets for what it is: each entry names its signals under `when` and what it turns on. An entry applies when any signal matches: `always` (every repository), a file at the root or in a workspace package (`files`), a declared profile (`profiles`), or a package any manifest depends on (`dependencies`). A repository can also opt in by listing the entry's name under `recommended` in .claude/standard.json. For an entry that applies, the drift check expects every plugin enabled in .claude/settings.json with its marketplace added, each `env` value set there, and each MCP server present in .mcp.json by name (its config there is the repository's). A repository that has the signal but not the need records an override on `recommended.<name>`. A plugin cannot enable another plugin, so the setup lives in the repository's settings. Change it only with a CHANGELOG.md entry and a version bump.",
     "marketplaces": {
       "phocal-engineering": "phocal-ai/claude-plugins",
       "claude-plugins-official": "anthropics/claude-plugins-official"
@@ -251,6 +251,20 @@
           "profiles": ["react", "next", "tailwind"]
         },
         "plugins": ["design@phocal-engineering"]
+      },
+      "security": {
+        "$comment": "Every repository. security-guidance checks code while Claude writes it: pattern warnings on each edit, a diff review at the end of each turn, an agentic review and a search for live keys on each commit. It needs Python 3.8+ and Claude credentials for its model reviews. Ours brings Cloudflare's security-audit skill: the diff review that /standard:review runs at review time, and full audits, threat model drafts and the OSV dependency check on demand. The built-in /security-review is not needed beside them.",
+        "when": {
+          "always": true
+        },
+        "plugins": ["security-guidance@claude-plugins-official", "security@phocal-engineering"]
+      },
+      "security-triage": {
+        "$comment": "Runs a scanner that writes SARIF (CodeQL, Semgrep, Snyk). claude-security (beta) triages that output, so each finding is checked against the code before anyone acts on it, and can scan the code or a change with a team of agents and suggest patches. Its scans are long and costly, so run them on demand. Its GitHub Action for pull requests is opt-in: add it by hand from the plugin's CI.md, never from the standard. Opt a repository in by name when its scanner config lives outside these files.",
+        "when": {
+          "files": [".github/workflows/codeql.yml", ".github/codeql", ".semgrep.yml", ".semgrep", ".snyk"]
+        },
+        "plugins": ["claude-security@claude-plugins-official"]
       }
     }
   }
