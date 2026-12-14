@@ -23,6 +23,7 @@ describe("topicParts", () => {
 describe("middleParts", () => {
   it("keeps the end of a long id, where ids that share a start differ", () => {
     expect(middleParts("vav-box-floor-12-north")).toEqual({ head: "vav-box-floor-", tail: "12-north" })
+    expect(middleParts("vav-box-floor-12")).toEqual({ head: "vav-box-", tail: "floor-12" })
     expect(middleParts("meter")).toEqual({ head: "meter", tail: "" })
   })
 })

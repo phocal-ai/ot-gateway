@@ -151,19 +151,21 @@ describe("topicHistoryNote", () => {
 
 describe("rowTopic", () => {
   const prefix = "v1/demo-site/building/"
-  it("leaves out the page-wide prefix and keeps the level that tells rows apart", () => {
+  it("leaves out the page-wide prefix and keeps everything after the device", () => {
     expect(rowTopic("v1/demo-site/building/vav-box-floor-3/supply-temp", prefix)).toEqual({
       head: "vav-box-floor-3/",
       tail: "supply-temp"
     })
-    expect(rowTopic("v1/demo-site/building/vav-box-floor-3/supply-temp/$meta", prefix)).toEqual({
+    expect(rowTopic("v1/demo-site/building/vav-box-floor-3/supply-temp/$set/result", prefix)).toEqual({
       head: "vav-box-floor-3/",
-      tail: "supply-temp/$meta"
+      tail: "supply-temp/$set/result"
     })
-    expect(rowTopic("v1/demo-site/building/$health", prefix)).toEqual({ head: "", tail: "$health" })
+    expect(rowTopic("v1/demo-site/building/$gateway/main/health", prefix)).toEqual({
+      head: "",
+      tail: "$gateway/main/health"
+    })
   })
   it("shows a topic outside the prefix whole", () => {
-    expect(rowTopic("other/x", prefix)).toEqual({ head: "other/", tail: "x" })
-    expect(rowTopic("x", "")).toEqual({ head: "", tail: "x" })
+    expect(rowTopic("other/x", prefix)).toEqual({ head: "", tail: "other/x" })
   })
 })

@@ -14,7 +14,7 @@ import { useCatalog } from "@/components/catalog"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { statusOf, useValues } from "@/components/live"
 import { NoDevicesYet } from "@/components/no-devices"
-import { middleParts } from "@/lib/format"
+import { MiddleCut } from "@/components/middle-cut"
 import { PointSheet } from "@/components/point-sheet"
 import { PointRead, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
@@ -60,10 +60,10 @@ const PointsHead = () => (
   <>
     <colgroup>
       {/* The point's name takes what the others leave, so they stay as narrow as their content allows: a name next
-          to its writable badge is the first thing cut. The value fits "1,250.485 kWh" on a phone too. */}
+          to its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. */}
       <col />
       <col className="hidden md:table-column md:w-32 lg:w-36" />
-      <col className="w-36" />
+      <col className="w-40 sm:w-44" />
       <col className="hidden sm:table-column sm:w-32" />
       <col className="hidden md:table-column md:w-40 lg:w-52 xl:w-56" />
       <col className="hidden lg:table-column lg:w-36" />
@@ -361,7 +361,7 @@ const PointsList = () => {
                     <TableRow
                       aria-rowindex={index + 2}
                       aria-selected={key === open}
-                      className="h-14 cursor-pointer aria-selected:bg-muted"
+                      className="h-14 cursor-pointer focus-visible:-outline-offset-2 aria-selected:bg-muted"
                       data-row={index}
                       key={key}
                       tabIndex={0}
@@ -381,7 +381,7 @@ const PointsList = () => {
                         </div>
                         {/* On a phone the device is cut first, so points of devices that share a start still differ. */}
                         <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
-                          <span className="min-w-0 truncate font-mono md:hidden">{point.device}/</span>
+                          <MiddleCut className="font-mono md:hidden" keep={4} text={`${point.device}/`} />
                           <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
                           {point.brick === undefined ? null : (
                             <span className="min-w-0 truncate">&nbsp;· {point.brick}</span>
@@ -391,12 +391,10 @@ const PointsList = () => {
                       <TableCell className="hidden font-mono text-muted-foreground md:table-cell">
                         {/* Cut in the middle: devices that share a start ("vav-box-floor-…") differ at the end. */}
                         <span className="flex min-w-0" title={point.device}>
-                          <span className="min-w-0 truncate">{middleParts(point.device).head}</span>
-                          <span className="shrink-0">{middleParts(point.device).tail}</span>
+                          <MiddleCut text={point.device} />
                         </span>
                       </TableCell>
-                      {/* Never cut: a value without its unit, or its last digits, is a wrong value. It wraps instead. */}
-                      <TableCell className="text-right font-mono break-words whitespace-normal tabular-nums">
+                      <TableCell className="truncate text-right font-mono tabular-nums">
                         <PointValue
                           alarm={alarmWhen(point)}
                           now={now}

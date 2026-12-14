@@ -31,4 +31,4 @@ export const topicParts = (topic: string): ReadonlyArray<string> => topic.split(
  * last `keep` characters, stays, as that is where ids that share a start differ ("vav-box-floor-12").
  */
 export const middleParts = (text: string, keep = 8): { readonly head: string; readonly tail: string } =>
-  text.length <= keep * 2 ? { head: text, tail: "" } : { head: text.slice(0, -keep), tail: text.slice(-keep) }
+  text.length <= keep ? { head: text, tail: "" } : { head: text.slice(0, -keep), tail: text.slice(-keep) }

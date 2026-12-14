@@ -153,13 +153,13 @@ export const wholePage = (answer: Messages): MessagesPage => {
 
 /**
  * A topic as a row shows it: without the page-wide prefix (said once above the table), split where it may be cut.
- * `head` gives way first when the cell is narrow; `tail` is the part that tells rows apart, the last level, or the
- * last two when the last is a `$` level such as `$meta` or `$set`. A topic outside the prefix is shown whole.
+ * `head` is the device, which gives way first (cut in the middle); `tail` is everything after it, the point with its
+ * `$meta` or `$set/result`, which tells rows apart and stays. A gateway's own topics (`$gateway/…`) and a topic
+ * outside the prefix have no device part: they are all tail.
  */
 export const rowTopic = (topic: string, prefix: string): { readonly head: string; readonly tail: string } => {
   const relative = prefix !== "" && topic.startsWith(prefix) ? topic.slice(prefix.length) : topic
-  const levels = relative.split("/")
-  const keep = levels.length > 2 && levels.at(-1)?.startsWith("$") === true ? 2 : 1
-  if (levels.length <= keep) return { head: "", tail: relative }
-  return { head: `${levels.slice(0, -keep).join("/")}/`, tail: levels.slice(-keep).join("/") }
+  const at = relative.indexOf("/")
+  if (relative === topic || at < 0 || relative.startsWith("$")) return { head: "", tail: relative }
+  return { head: relative.slice(0, at + 1), tail: relative.slice(at + 1) }
 }

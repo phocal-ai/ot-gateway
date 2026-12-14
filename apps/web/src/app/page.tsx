@@ -272,7 +272,7 @@ const Devices = ({
                 aria-expanded={device.id === opened}
                 aria-haspopup="dialog"
                 // The row as it reads, less its values: read out whole, its name ran to some 500 characters.
-                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stateWord(state)}`}
+                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stale ? "last known " : ""}${stateWord(state)}`}
                 className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
                 data-device={device.id}
                 onClick={() => onOpen(device.id)}
@@ -701,8 +701,8 @@ const Overview = ({
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-skeleton="overview">
       {stale ? (
         <p className="col-span-full -mb-1 text-sm text-destructive" role="status">
-          The page is not reaching the gateway, so everything below is as it was at {clockTime(status.now, status.now)}.
-          It tries again every 2 s.
+          The page is not reaching the gateway, so everything below is as it was at {clockTime(status.now, Date.now())}.
+          It keeps trying.
         </p>
       ) : null}
       <OverviewCard

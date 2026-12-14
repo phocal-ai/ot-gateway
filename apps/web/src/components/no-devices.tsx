@@ -10,7 +10,7 @@ const Command = ({ children }: { readonly children: string }) => (
 )
 
 const action =
-  "inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium text-foreground shadow-xs hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+  "inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium text-foreground shadow-xs hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
 
 export const NoDevicesYet = () => (
   <div className="flex max-w-2xl flex-col gap-3 text-sm text-muted-foreground">

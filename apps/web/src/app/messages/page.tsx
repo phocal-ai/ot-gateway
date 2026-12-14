@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { schedulePoll } from "@/lib/poll"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { POLL_MS, statusOf } from "@/components/live"
+import { MiddleCut } from "@/components/middle-cut"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
@@ -305,6 +306,13 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
+  const prefixNote =
+    prefix === "" ? null : (
+      <p className="text-sm text-muted-foreground">
+        Every topic starts with <code className="font-mono text-xs break-all text-foreground">{prefix}</code>; the rows
+        leave that part out.
+      </p>
+    )
   // Not before the status either: it names the topic prefix every topic starts with, set apart in each row.
   if (list === undefined || status === undefined)
     return (
@@ -315,24 +323,22 @@ const MessagesPage = () => {
             The gateway does not answer{failed === undefined ? "." : `: ${failed}`}
           </p>
         ) : (
-          <TableSkeleton
-            cells={skeletonCells}
-            head={<MessagesHead range={countRange} />}
-            rowHeight={ROW_HEIGHT}
-            rows={SKELETON_ROWS}
-          />
+          <>
+            {prefixNote}
+            <TableSkeleton
+              cells={skeletonCells}
+              head={<MessagesHead range={countRange} />}
+              rowHeight={ROW_HEIGHT}
+              rows={SKELETON_ROWS}
+            />
+          </>
         )}
       </>
     )
   return (
     <>
       {controls}
-      {prefix === "" ? null : (
-        <p className="text-sm text-muted-foreground">
-          Every topic starts with <code className="font-mono text-xs break-all text-foreground">{prefix}</code>; the
-          rows leave that part out.
-        </p>
-      )}
+      {prefixNote}
       <Card className="py-0">
         <CardContent className="px-0">
           {matching === 0 ? (
@@ -405,9 +411,12 @@ const MessagesPage = () => {
                           title={`${message.topic}: show earlier messages`}
                           type="button"
                         >
-                          {/* The device's part gives way first; the point (and its $meta) stays readable. */}
+                          {/* The device gives way first, in its middle; the point (and its $meta) stays readable. */}
                           <span className="flex min-w-0">
-                            <span className="min-w-0 truncate text-muted-foreground">{parts.head}</span>
+                            <span className="sr-only">{prefix}</span>
+                            {parts.head === "" ? null : (
+                              <MiddleCut className="text-muted-foreground" keep={4} text={parts.head} />
+                            )}
                             <span className="max-w-full shrink-0 truncate">{parts.tail}</span>
                           </span>
                         </button>
