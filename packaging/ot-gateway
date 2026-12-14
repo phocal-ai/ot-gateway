@@ -198,9 +198,14 @@ if [ -n "$deploy" ]; then
 else
   set -- -v "$PWD:/work" -w /work "$@"
 fi
+# Least privilege: no Linux capability, none gained through a setuid file, a bounded number of processes. A user
+# other than root has no capability to drop anyway; under sudo the command keeps root's, so it can still write a
+# folder that belongs to another user and listen on a port below 1024 (simulate modbus).
+least_privilege="--security-opt no-new-privileges --pids-limit 256"
+[ "$(id -u)" = 0 ] || least_privilege="--cap-drop ALL $least_privilege"
 if [ -t 0 ] && { [ -t 1 ] || [ -n "$typed" ]; }; then
-  exec docker run --rm -i -t --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
+  exec docker run --rm $least_privilege -i -t --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
     -e OT_GATEWAY_JSON -e AI_AGENT -e CLAUDECODE -e CURSOR_AGENT -e GEMINI_CLI -e CODEX_SANDBOX -e OT_GATEWAY_DATA_DIR= "$@"
 fi
-exec docker run --rm -i --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
+exec docker run --rm $least_privilege -i --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
   -e OT_GATEWAY_JSON -e AI_AGENT -e CLAUDECODE -e CURSOR_AGENT -e GEMINI_CLI -e CODEX_SANDBOX -e OT_GATEWAY_DATA_DIR= "$@"

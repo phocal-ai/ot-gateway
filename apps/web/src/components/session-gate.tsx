@@ -4,7 +4,7 @@
  * while the page loads as it always did: on loopback (and on the gateway's own machine) the answer is "open" and
  * nothing changes, not even the first paint. When the browser must sign in, the page gives way to the sign-in, and
  * starts afresh after it. Asked again whenever the page is shown again or a status poll got no answer, so a session
- * that ended (after 30 days, or with a new password) brings the sign-in back instead of a page that says
+ * that ended (after 30 days, a restart of the gateway, or with a new password) brings the sign-in back instead of a page that says
  * "unreachable".
  */
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react"
@@ -76,7 +76,8 @@ const SignInForm = ({ onSignedIn }: { readonly onSignedIn: () => void }) => {
               {busy ? "Signing in…" : "Sign in"}
             </Button>
             <p id="page-password-help" className="text-xs text-muted-foreground">
-              OT_GATEWAY_PAGE_PASSWORD from the gateway&apos;s ot-gateway.env. This browser stays signed in for 30 days.
+              OT_GATEWAY_PAGE_PASSWORD from the gateway&apos;s ot-gateway.env. This browser stays signed in for 30 days,
+              or until the gateway restarts.
             </p>
           </form>
         </CardContent>
@@ -99,7 +100,7 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
       if (document.visibilityState === "visible") check()
     }
     document.addEventListener("visibilitychange", onVisible)
-    // A poll that got no status: the session may have ended (30 days, a new password), so ask again.
+    // A poll that got no status: the session may have ended (30 days, a restart, a new password), so ask again.
     window.addEventListener(SESSION_CHECK_EVENT, check)
     return () => {
       document.removeEventListener("visibilitychange", onVisible)

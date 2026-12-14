@@ -7,11 +7,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { makeHealthRegistry, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber, Option, Redacted, Schedule } from "effect"
-import { request as httpRequest } from "node:http"
+import { type IncomingHttpHeaders, request as httpRequest } from "node:http"
 import { createServer } from "node:net"
 import { gatewayEventsLayer } from "../src/Events.ts"
 import { type PageAccess, pageAccess } from "../src/PageLogin.ts"
-import { makeStatusState, serveStatus } from "../src/Status.ts"
+import { makeStatusState, SECURITY_HEADERS, serveStatus } from "../src/Status.ts"
 
 const config = parseConfig(
   JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, status: {}, devices: [] })
@@ -32,6 +32,7 @@ interface Answer {
   readonly status: number
   readonly body: string
   readonly cookie: string | undefined
+  readonly headers: IncomingHttpHeaders
 }
 
 /** One request to the page on `port`; `remote` adds a proxy's header, so it counts as another machine's. */
@@ -65,7 +66,12 @@ const ask = (
             response.setEncoding("utf8")
             response.on("data", (chunk: string) => (body += chunk))
             response.on("end", () =>
-              resolve({ status: response.statusCode ?? 0, body, cookie: response.headers["set-cookie"]?.[0] })
+              resolve({
+                status: response.statusCode ?? 0,
+                body,
+                cookie: response.headers["set-cookie"]?.[0],
+                headers: response.headers
+              })
             )
           }
         )
@@ -108,6 +114,26 @@ const login = (port: number, password: string, headers: Readonly<Record<string, 
 const secrets = pageAccess("0.0.0.0", Option.some(Redacted.make("a-page-password")), Option.none())
 
 describe("a status page bound to the network", () => {
+  it.live("sends its security headers with every answer: the shell, data, a refusal, a sign-in and a 404", () =>
+    Effect.gen(function* () {
+      const port = yield* served(secrets)
+      const answers = [
+        yield* ask(port, { path: "/" }),
+        yield* ask(port, { path: "/api/status", remote: false }),
+        yield* ask(port, { path: "/api/status" }),
+        yield* login(port, "a-page-password"),
+        yield* ask(port, { path: "/no-such-page", remote: false }),
+        yield* ask(port, { path: "/api/status", remote: false, headers: { host: "evil.example" } })
+      ]
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200, 401, 200, 404, 421])
+      for (const answer of answers) {
+        for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+          expect([answer.status, name, answer.headers[name]]).toEqual([answer.status, name, value])
+        }
+      }
+    }).pipe(Effect.scoped)
+  )
+
   it.live("answers another machine only after it signed in, and this machine always", () =>
     Effect.gen(function* () {
       const port = yield* served(secrets)

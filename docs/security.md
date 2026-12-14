@@ -54,22 +54,26 @@ A public test broker lets anyone read and write every topic. The gateway refuses
 
 ## The status page and the edit guard
 
-The status page has no login. Two things keep it safe by default:
+The status page listens on `127.0.0.1` by default, and answers only requests addressed to a loopback name, so a web page you visit cannot reach it through DNS rebinding. From another machine you reach it through an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 user@gateway`.
 
-- It listens on `127.0.0.1` only, and answers only requests addressed to a loopback name. A web page you visit cannot reach it through DNS rebinding.
-- From another machine you reach it through an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 user@gateway`.
+Bound to the network (`status.bindAddress: "0.0.0.0"`, to open it from a phone), it needs a sign-in:
 
-You can bind it to the LAN with `status.bindAddress: "0.0.0.0"` on a network you trust. Anyone who can reach the port can then read the page: devices, addresses, values and the config without its secrets.
+- Without a page password (`ot-gateway secret set page-password`) or an edit token, it answers other machines nothing but how to set one.
+- The password gets the browser a session cookie for 30 days (HttpOnly, SameSite=Strict). The cookie is signed with the password and a random key the gateway draws when it starts and keeps only in memory, so nobody can make a cookie by guessing the password, and a copied one cannot be cracked offline. A restart or a new password signs everyone out.
+- After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s.
+- Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own.
 
 Changing the config from the page goes through the edit guard:
 
 - Every request that changes something must carry an `Origin` header that matches the address it went to, and the `X-OT-Gateway` header. A page on another site can send neither.
 - On loopback, with no token set, that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. Once a token is set, every write needs it, on loopback too. `ot-gateway secret set edit-token --generate` writes one. The page asks for it once and keeps it until the browser tab closes.
-- The token protects writes only.
+- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again.
+
+Every answer carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so another website cannot show the page in a hidden frame and trick a click on a save or a command, and `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
 A save writes the config through a temporary file, keeps the previous one as `.bak`, and rolls back when the new config does not start. [Editing in the status page](operations.md#editing-in-the-status-page) has the details.
 
-The page serves plain HTTP. On a LAN the edit token crosses the network unencrypted, so prefer the SSH tunnel.
+The page serves plain HTTP. On a LAN the password, the cookie and the edit token cross the network unencrypted, so on a network you do not trust keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front.
 
 ## Secrets
 
@@ -82,7 +86,7 @@ The page serves plain HTTP. On a LAN the edit token crosses the network unencryp
 ## MQTT
 
 - Use `mqtts://`. A password over `mqtt://` crosses the network in clear text, and the gateway warns about it at start and in `check` unless the broker is on the same machine.
-- With `mqtts://` the gateway checks the broker's certificate and host name against the public certificate authorities that Node.js trusts. A private CA and client certificates are not supported yet. Work on both is under way, and this section changes when it ships.
+- With `mqtts://` the gateway always checks the broker's certificate and host name, against the public certificate authorities that Node.js trusts or a private CA (`mqtt.tls.caFile`). A client certificate for brokers that ask for one goes in `mqtt.tls.certFile` and `keyFile`. There is no setting that skips the check, and an encrypted key is refused with a clear message.
 - The health message carries each device's status and a short reason. It carries no error text, because error text names addresses on the building's network. The full text stays on the gateway.
 
 ## The field protocols
@@ -97,7 +101,7 @@ The gateway treats every byte from a device, the broker and the local API as unt
 
 ## The machine and the software
 
-- The container runs as an unprivileged user, not root. It uses the host's network, because BACnet discovery needs the site's broadcasts.
+- The container runs as an unprivileged user, not root. With the `compose.yaml` of this release or later (an older one keeps its own settings: `ot-gateway upgrade` changes only its tag, so copy the new lines in), it also runs with no Linux capabilities, `no-new-privileges`, a read-only root file system and a limit on processes. It writes only its folder, its data volume and `/tmp`. It uses the host's network, because BACnet discovery needs the site's broadcasts.
 - The systemd service runs as its own user with a read-only view of the system, apart from its data folder.
 - The gateway's runtime depends on Effect and Node.js and on no third-party protocol library. The Modbus, BACnet and MQTT stacks are in the repository.
 - Releases are container images and an npm package built by the repository's GitHub Actions. `compose.yaml` pins a release tag, and `ot-gateway upgrade` moves it on your command and back when values stop.

@@ -57,5 +57,18 @@ services:
         max-file: "3"
     # A bounded heap: a leak shows as a restart and a metric, not as a Pi that swaps until it stops answering.
     mem_limit: 768m
+    # Least privilege: the gateway needs no Linux capability (its ports are above 1024 and it runs as user 1000),
+    # never gains one through a setuid file, writes only its folder, the data volume and /tmp, and cannot fork
+    # without bound. A bug in it then reaches no more of the machine than that.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    # SQLite's temporary files (a large sort of the history) on the data volume, not in that small /tmp in memory.
+    environment:
+      SQLITE_TMPDIR: /var/lib/ot-gateway
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
 volumes:
   data:

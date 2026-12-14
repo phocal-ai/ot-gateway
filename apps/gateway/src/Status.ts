@@ -93,7 +93,7 @@ import {
 import { ByteSize, Clock, Duration, Effect, FileSystem, Layer, Metric, Option, Schema } from "effect"
 import { HttpIncomingMessage, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { createServer } from "node:http"
+import { createServer, ServerResponse } from "node:http"
 import { fileURLToPath } from "node:url"
 
 /** Commands kept for the page, newest first. */
@@ -732,7 +732,12 @@ export const serveStatus = (
         NodeHttpServer.layer(
           () => {
             // Slow or idle clients cannot pile up: few connections, and short header and request deadlines.
-            const node = createServer({ headersTimeout: 10_000, requestTimeout: 30_000, keepAliveTimeout: 5_000 })
+            const node = createServer({
+              headersTimeout: 10_000,
+              requestTimeout: 30_000,
+              keepAliveTimeout: 5_000,
+              ServerResponse: HardenedResponse
+            })
             node.maxConnections = MAX_CONNECTIONS
             return node
           },
@@ -761,6 +766,31 @@ export const serveStatus = (
       )
     )
   )
+
+/**
+ * Headers on every answer of the page, set where Node makes the response, so a refusal, a 404 or the router's own
+ * error carries them too. Another website may not show the page in a frame (`frame-ancestors`, and
+ * `X-Frame-Options` for older browsers): a framed page is same-origin to the gateway, so a click tricked out of
+ * someone on it would pass the edit guard. The browser takes no type from the content, sends no referrer, and keeps
+ * the page's window and resources to itself. The page's scripts are not limited here: the static export inlines
+ * its own.
+ */
+export const SECURITY_HEADERS = {
+  "content-security-policy": "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin"
+} as const
+
+/** A response that starts with `SECURITY_HEADERS`; the handler's own headers are added to them. */
+class HardenedResponse extends ServerResponse {
+  constructor(...args: ConstructorParameters<typeof ServerResponse>) {
+    super(...args)
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) this.setHeader(name, value)
+  }
+}
 
 /** Without a config file (the demo, a test) there is nothing to edit: why, and how to get a gateway that can. */
 const noEditor = {
@@ -956,7 +986,7 @@ const sessionRoutes = (login: PageLogin) => {
       return sessionAnswer({ state: "signed-in" }).pipe(
         HttpServerResponse.setCookieUnsafe(
           SESSION_COOKIE,
-          issueSession(attempt.secret, yield* Clock.currentTimeMillis),
+          issueSession(page.sessionKey, attempt.secret, yield* Clock.currentTimeMillis),
           { httpOnly: true, sameSite: "strict", path: "/", maxAge: Duration.millis(SESSION_MS) }
         )
       )

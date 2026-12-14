@@ -1,0 +1,25 @@
+# Dependabot for what the weekly Deps workflow (.github/workflows/deps.yml) does not cover.
+#
+# - npm: security updates only, against the default branch (dev). Version updates stay with the Deps workflow,
+#   which also moves repos/effect with effect; `open-pull-requests-limit: 0` turns Dependabot's own version updates
+#   off and leaves its security updates on (they need "Dependabot security updates" in the repository's Code
+#   security settings). No target-branch here: one would take the entry's settings away from security updates.
+# - GitHub Actions: version updates once a week, in one pull request against dev.
+# The Dockerfile's base images name their tag through a build argument, which Dependabot does not follow.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    target-branch: dev
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
