@@ -86,7 +86,7 @@ export const InputsOverview = () => (
         <Eyebrow>Your MQTT broker</Eyebrow>
         <p className="mt-3 text-sm">One topic and one message per value</p>
         <p className="mt-2 font-mono text-xs break-all">
-          <Name>site-1</Name>/<Name>building-a</Name>/…
+          v1/<Name>site-1</Name>/<Name>building-a</Name>/…
         </p>
       </div>
     </div>
@@ -124,10 +124,10 @@ export const InputsRow = () => (
         <div className="p-4">
           <Eyebrow>The topic</Eyebrow>
           <p className="mt-2 font-mono text-xs break-all">
-            <span className="text-fd-muted-foreground">site-1/building-a/</span>
+            <span className="text-fd-muted-foreground">v1/site-1/building-a/</span>
             <Name>main-meter</Name>/<Name>active-power</Name>
           </p>
-          <p className="text-fd-muted-foreground mt-1 text-xs">site / building / device / point</p>
+          <p className="text-fd-muted-foreground mt-1 text-xs">v1 / site / building / device / point</p>
         </div>
         <div className="border-t p-4">
           <Eyebrow>On it, every read</Eyebrow>

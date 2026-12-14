@@ -62,11 +62,12 @@ const withinThreeSeconds = <A, E extends { readonly message: string }, R>(reques
 
 /**
  * The status, for the whole page: health, broker, buffer, host and commands, without each point's value (that is
- * a megabyte every poll at 10,000 points). The points page asks for the values of the rows it shows. Without the alarm list too: the page reads alarm
- * values from `/api/values`, and the list is one object per alarm point on every poll.
+ * a megabyte every poll at 10,000 points). The points page asks for the values of the rows it shows. Only the
+ * recent alarms (`alarms=recent`: on, flapping or raised in the last 15 minutes), for the header's Alarms badge: the
+ * whole list is one object per alarm point on every poll.
  */
 export const fetchStatus: Effect.Effect<GatewayStatus, StatusUnavailable> = gateway.pipe(
-  Effect.flatMap((client) => client.status.status({ query: { points: "none", alarms: "none" } })),
+  Effect.flatMap((client) => client.status.status({ query: { points: "none", alarms: "recent" } })),
   Effect.provide(FetchHttpClient.layer),
   withinThreeSeconds
 )
@@ -328,5 +329,5 @@ export const formatBytes = (bytes: number) => {
   return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
 }
 
-/** What a topic under `site/building/` carries, by its shape (README, "Topics"); shared with `ot-gateway messages`. */
+/** What a topic under the topic prefix carries, by its shape (README, "Topics"); shared with `ot-gateway messages`. */
 export { type TopicKind, topicKind } from "@ot-gateway/api"

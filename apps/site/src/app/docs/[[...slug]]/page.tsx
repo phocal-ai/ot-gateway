@@ -1,12 +1,22 @@
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layouts/docs/page"
 import defaultMdxComponents from "fumadocs-ui/mdx"
 import type { Metadata } from "next"
+import type * as React from "react"
 import { notFound } from "next/navigation"
 import { Diagram } from "@/components/docs/diagrams.tsx"
 import { ExplorePrompt } from "@/components/docs/explore-prompt.tsx"
+import { AnchorHeading, type Level } from "@/components/docs/heading.tsx"
 import { explorePrompts, markdownTwin } from "@/content/explore.ts"
 import { site } from "@/lib/site.ts"
 import { pageMarkdownUrl, source } from "@/lib/source.ts"
+
+/** The MDX components for h1 to h6: each links to itself, without Fumadocs' invisible copy button in the Tab order. */
+const headings = Object.fromEntries(
+  (["h1", "h2", "h3", "h4", "h5", "h6"] as const).map((level: Level) => [
+    level,
+    (props: React.ComponentProps<"h2">) => <AnchorHeading as={level} {...props} />
+  ])
+)
 
 interface Props {
   readonly params: Promise<{ readonly slug?: Array<string> }>
@@ -32,7 +42,7 @@ const Page = async ({ params }: Props) => {
       </div>
       <DocsBody>
         <ExplorePrompt prompts={prompts} />
-        <Body components={{ ...defaultMdxComponents, Diagram }} />
+        <Body components={{ ...defaultMdxComponents, ...headings, Diagram }} />
       </DocsBody>
     </DocsPage>
   )

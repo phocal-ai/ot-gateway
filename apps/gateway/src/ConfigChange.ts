@@ -14,7 +14,7 @@ const encodeConfig = Schema.encodeSync(GatewayConfig)
 /** Equal as the file would have them: both sides went through the same schema, so key order agrees. */
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-const gatewayKeys = ["site", "building", "id", "healthIntervalMs"] as const
+const gatewayKeys = ["site", "building", "topicPrefix", "id", "healthIntervalMs"] as const
 /** Each section with its name in words, and whether the running process keeps it (saved now, applied by a restart). */
 const sections = [
   { key: "mqtt", name: "broker", kept: false },

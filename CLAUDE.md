@@ -46,7 +46,7 @@ pnpm ot-gateway simulate bacnet            # a simulated BACnet/IP device on the
 pnpm ot-gateway simulate modbus --port 1502   # the same room as a Modbus TCP device at fixed registers (502 by default; --points-list <ip[:port]> --output points.csv writes its points list; docs/try-modbus.md, apps/gateway/src/SimulateModbus.ts)
 pnpm ot-gateway publish <topic> [payload]  # one message (--retain with no payload clears a retained topic)
 pnpm ot-gateway write <device/point> <value>   # a guarded command on the point's $set topic and its result (exit 1 with code and hint when not written)
-pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <site/building/id>; gateways forget <gateway> clears the retained health and $meta of one that is gone; no config needed)
+pnpm ot-gateway gateways list --broker mqtt://host:1883   # every gateway the broker keeps health of, from any machine (gateways status|points <prefix/id>; gateways forget <gateway> clears the retained health and $meta of one that is gone; no config needed)
 pnpm ot-gateway status                     # the running gateway of ./ot-gateway.json (or a config named): its devices, one line each, what to check (exit 1 when one fails)
 pnpm ot-gateway events --since 1h          # what broke, since when and why, and when it came back, then the commands of that time (/api/events; --follow for what comes)
 pnpm ot-gateway history meter/power        # a point's last 10 minutes from the gateway's history: min, max, average per minute, gaps (on/off and switch times for a bool)
@@ -105,7 +105,7 @@ Work happens on `dev`: branch off it and open pull requests against it. `main` i
 
 - Effect-native, no non-Effect runtime dependency, no third-party protocol library (R1.1 to R1.3).
 - Expected failures are `Schema.TaggedError`, resources live in a Scope (R1.4, R1.5).
-- Config through Schema in `Config.ts` or `Point.ts`, topics as `site/building/device/point` (R6.3, R6.5).
+- Config through Schema in `Config.ts` or `Point.ts`, topics as `v1/site/building/device/point` (R6.3, R6.5).
 - Writes only through the command guard, config edits only through the edit guard (`apps/gateway/src/EditGuard.ts`: same origin, the `X-OT-Gateway` header, loopback or `OT_GATEWAY_EDIT_TOKEN`) (R6.1, R6.2).
 - Every driver has a simulator, tests need no hardware and never sleep on a real timer (R9.1, R9.3).
 - New behaviour that can fail or stall is observable (R7.1).
@@ -165,7 +165,7 @@ git subtree pull --prefix=repos/improve-skill https://github.com/shadcn/improve.
 
 Run `pnpm check`. Add or update tests for new behaviour. Update `README.md` or `docs/` when behaviour or config changes.
 
-The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The `standard` hooks back this up:
+The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The standard's recommended setup also enables `design@phocal-engineering` (`frontend-design`, `emil-design-eng` and `break-ui`, for the status page and the site), `vercel@phocal-engineering` (React, Next.js and Turborepo guidance) and `vercel@claude-plugins-official` (the Vercel CLI skills and MCP server, for the site), with `VERCEL_PLUGIN_TELEMETRY` off. The React, Next.js and Tailwind profiles' lint and formatting rules are overrides until their findings are fixed (`.claude/standard.json` has the counts and the review date). The `standard` hooks back this up:
 
 - After every Write or Edit, oxfmt formats the file and oxlint's findings for it come back to you. Fix them while the file is still in view.
 - At the end of a turn with uncommitted changes, `pnpm check` runs and blocks the stop if it fails. When it passes, the hook asks once for proof in the running app with `/verify` (`proofOnStop`).
@@ -182,6 +182,10 @@ The tooling follows the phocal-ai engineering standard, the `standard` plugin of
 - `.claude/skills/verify/SKILL.md` (`/verify`) proves a change in the running app: the MQTT test broker, the simulated devices and the gateway as three processes on ports a run owns, the status, messages and events checks, the status page with Playwright, and broker and device outages (`scripts/control.sh`; evidence in the gitignored `.verify/`). Its feature map (`features/`) links each feature to the TLA+ rules it shows; `/verify:maintain` keeps the map honest.
 - Code between `// tla:<model> begin` and `end` is described by a TLA+ model (`.claude/rules/tla.md`). When `pnpm rules` says it changed, `/tla drift` reads the model against the diff; the pull request changes the `.tla` or says why the model still holds, and `pnpm rules --write` writes the hash (R9.8). A new state machine with two actors, retries or crash recovery gets a model with `/tla new` (R9.7).
 - A pattern becomes a rule in one of these files after it shows up on two pull requests, committed by hand.
+- Rules learned from review (REVIEW.md has them in full, with their sources):
+  - A pid read from a file or an earlier run is signalled only after its command line confirms it is still that process; one that cannot be confirmed is neither signalled nor taken as stopped.
+  - A next command or hint keeps what the person gave this command (a config other than `./ot-gateway.json`, `--url`, `--bbmd`, `--profile`, the folder) and names one that works for that setup (`run`, or `start` on macOS, rather than `up` where Compose cannot run it).
+  - Secrets stay out of log lines, span attributes, support and report files and posted text: leave the value out, or redact it with `redactJson` and `redactText` with `secretsOf` (`apps/gateway/src/Support.ts`), including a URL password and a whole value under a secret key.
 
 ## Quickstart
 

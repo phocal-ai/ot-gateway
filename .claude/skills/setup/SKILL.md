@@ -33,7 +33,7 @@ Every command takes `--help`. Add `--json` (or set `OT_GATEWAY_JSON=1`) and stdo
 
 ## 2. Demo, about 2 minutes
 
-Skip it if the user has seen it or wants their own devices. `otg demo` in the background runs the gateway, a local test broker and simulated Modbus and BACnet devices in one process. Show three of the topics it prints and what the parts mean (site, building, device, point). Devices are read every 10 s on the clock; measurements (power, temperatures) go out once a minute as that minute's aggregate, counters as their reading at the minute, and states when they change, the way meters are published in a building. The status page is at http://localhost:8080. Stop the demo before going on: `docker stop ot-gateway-demo` with the wrapper, otherwise the process you started (not `pkill -f`, whose pattern can match your own shell). It needs UDP 47808 and 47809 and TCP 1883, 5020 and 8080, and says which one is taken when it cannot start.
+Skip it if the user has seen it or wants their own devices. `otg demo` in the background runs the gateway, a local test broker and simulated Modbus and BACnet devices in one process. Show three of the topics it prints and what the parts mean (`v1`, the layout's version, then site, building, device, point). Devices are read every 10 s on the clock; measurements (power, temperatures) go out once a minute as that minute's aggregate, counters as their reading at the minute, and states when they change, the way meters are published in a building. The status page is at http://localhost:8080. Stop the demo before going on: `docker stop ot-gateway-demo` with the wrapper, otherwise the process you started (not `pkill -f`, whose pattern can match your own shell). It needs UDP 47808 and 47809 and TCP 1883, 5020 and 8080, and says which one is taken when it cannot start.
 
 ## 3. Questions, one round
 
@@ -43,7 +43,7 @@ Ask only what the request left open, all at once:
 2. **What they have:** a points list (CSV or Excel), an EDE file, device datasheets, or nothing.
 3. **Broker:** its URL (`mqtts://host:port`, or `mqtt://` without TLS; never with credentials in it) and the username if it needs one. When the request names none, try this machine first (demo stopped): `otg gateways list --broker mqtt://localhost:1883 --wait 1 --json` with `"ok": true` means use it and say so; any other result means ask. With the Docker wrapper, `localhost` is its container, so ask. The demo's broker is not for production: without a broker of their own, pause until they have one.
 4. **What to send:** "Measurements once a minute, states on change" (recommended, below), "15-minute values" (the same with 900 s windows, for energy reports) or "Every read".
-5. **Site and building names.** You make the slugs (`site-1`, `building-a`).
+5. **Site and building names.** You make the slugs (`site-1`, `building-a`). Topics then start with `v1/site-1/building-a/`; when the broker has a topic plan of its own, `otg config set topicPrefix 'acme/{site}/{building}'` after init sets another prefix (docs/configuration.md, "Topic prefix").
 
 ## 4. Write the folder
 

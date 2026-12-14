@@ -1,6 +1,6 @@
 {
-  "version": "2.4.2",
-  "profiles": ["base", "effect", "node"],
+  "version": "2.5.0",
+  "profiles": ["base", "effect", "node", "react", "next", "tailwind"],
   "check": {
     "runtime": {
       "node": "24",
@@ -25,7 +25,7 @@
       "prepare": ["effect-tsgo patch"]
     },
     "oxlint": {
-      "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "vitest", "node"],
+      "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "vitest", "node", "react", "jsx-a11y", "nextjs"],
       "categories": {
         "correctness": "error",
         "suspicious": "error",
@@ -66,7 +66,9 @@
               "it.effect.prop"
             ]
           }
-        ]
+        ],
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "error"
       }
     },
     "oxfmt": {
@@ -74,7 +76,8 @@
       "semi": false,
       "singleQuote": false,
       "trailingComma": "none",
-      "arrowParens": "always"
+      "arrowParens": "always",
+      "sortTailwindcss": true
     },
     "tsconfig": {
       "compilerOptions": {
@@ -184,7 +187,8 @@
     "oxlint": {
       "rules": {
         "typescript/consistent-return": "off",
-        "oxc/no-map-spread": "off"
+        "oxc/no-map-spread": "off",
+        "react/react-in-jsx-scope": "off"
       },
       "overrides": [
         {
@@ -194,7 +198,7 @@
           }
         }
       ],
-      "ignorePatterns": ["repos/**"]
+      "ignorePatterns": ["repos/**", "**/.next/**", "**/out/**", "**/next-env.d.ts"]
     },
     "oxfmt": {
       "proseWrap": "preserve",
@@ -203,9 +207,12 @@
     "tsconfig": {
       "compilerOptions": {
         "target": "ES2023",
-        "lib": ["ES2023"],
+        "lib": ["ES2023", "DOM", "DOM.Iterable"],
         "noEmit": true,
-        "types": ["node"]
+        "types": ["node"],
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "jsx": "react-jsx"
       }
     },
     "editorconfig": "root = true\n\n[*]\ncharset = utf-8\nend_of_line = lf\nindent_style = space\nindent_size = 2\ninsert_final_newline = true\ntrim_trailing_whitespace = true\n",
@@ -218,6 +225,33 @@
     "effectDiagnostics": {
       "unstableApiUsage": "off",
       "experimentalApiUsage": "off"
+    }
+  },
+  "recommended": {
+    "$comment": "The Claude Code setup a repository gets for what it is: each entry names its signals under `when` and what it turns on. An entry applies when any signal matches: a file at the root or in a workspace package (`files`), a declared profile (`profiles`), or a package any manifest depends on (`dependencies`). A repository can also opt in by listing the entry's name under `recommended` in .claude/standard.json. For an entry that applies, the drift check expects every plugin enabled in .claude/settings.json with its marketplace added, each `env` value set there, and each MCP server present in .mcp.json by name (its config there is the repository's). A repository that has the signal but not the need records an override on `recommended.<name>`. A plugin cannot enable another plugin, so the setup lives in the repository's settings. Change it only with a CHANGELOG.md entry and a version bump.",
+    "marketplaces": {
+      "phocal-engineering": "phocal-ai/claude-plugins",
+      "claude-plugins-official": "anthropics/claude-plugins-official"
+    },
+    "setups": {
+      "vercel": {
+        "$comment": "Deploys to Vercel. The official plugin brings the Vercel product skills, /deploy, /env, /status and the Vercel MCP server (deployments, logs, env vars); ours brings coding guidance and Turborepo, with no tools. They overlap only on the React and Next.js performance rules. The official plugin sends usage telemetry unless VERCEL_PLUGIN_TELEMETRY is off. A linked .vercel/ is a signal too, but it is usually gitignored, so /standard:apply opts such a repository in by name.",
+        "when": {
+          "files": ["vercel.json", "vercel.ts"],
+          "profiles": ["next"]
+        },
+        "plugins": ["vercel@claude-plugins-official", "vercel@phocal-engineering"],
+        "env": {
+          "VERCEL_PLUGIN_TELEMETRY": "off"
+        }
+      },
+      "ui": {
+        "$comment": "Builds UI: frontend-design for a visual direction, interaction polish and motion, and stress tests with worst-case data.",
+        "when": {
+          "profiles": ["react", "next", "tailwind"]
+        },
+        "plugins": ["design@phocal-engineering"]
+      }
     }
   }
 }

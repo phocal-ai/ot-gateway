@@ -79,7 +79,9 @@ const Section = ({
 const primaryButton = "bg-fd-primary text-fd-primary-foreground rounded-md px-4 py-2 text-sm font-medium"
 
 const HomePage = () => (
-  <div className="home-dots">
+  // Clipped sideways: the rules' corner squares stick out past the side rails, and past the screen's edge when the
+  // page is as wide as the screen.
+  <div className="home-dots overflow-x-clip">
     <main className="bg-fd-background mx-auto w-full max-w-6xl border-x border-dashed">
       <section className="px-6 py-16 md:px-12 md:py-24">
         <p className="text-fd-muted-foreground mb-3 text-sm font-medium">Open source · MIT</p>

@@ -2,6 +2,7 @@ import { pageSchema } from "fumadocs-core/source/schema"
 import { defineConfig, defineDocs } from "fumadocs-mdx/config"
 import { z } from "zod"
 import { remarkSiteDiagram } from "./src/content/diagrams.ts"
+import { remarkStackTables } from "./src/content/tables.ts"
 
 /** The docs pages are generated from the repository's Markdown by scripts/content.ts. */
 export const docs = defineDocs({
@@ -20,7 +21,8 @@ export const docs = defineDocs({
 
 export default defineConfig({
   mdxOptions: {
-    // A ```mermaid block that names a site diagram is drawn by that React component (src/content/diagrams.ts).
-    remarkPlugins: [remarkSiteDiagram]
+    // A ```mermaid block that names a site diagram is drawn by that React component (src/content/diagrams.ts); a
+    // long, wide table is one block per row on a phone (src/content/tables.ts).
+    remarkPlugins: [remarkSiteDiagram, remarkStackTables]
   }
 })

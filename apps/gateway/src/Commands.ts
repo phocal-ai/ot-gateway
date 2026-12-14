@@ -14,7 +14,7 @@
  * `ot_gateway_commands{outcome="dropped"}` and logged when dropping starts and
  * when it stops, not once per message: a flood must not flood the logs too.
  */
-import { type CommandOutcome, commands, type InboundCommand, monotonicMillis } from "@ot-gateway/core"
+import { type CommandOutcome, commands, type InboundCommand, monotonicMillis, topicPrefixOf } from "@ot-gateway/core"
 import type { GatewayConfig, Publisher } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, Effect, Metric, Queue } from "effect"
@@ -96,7 +96,7 @@ export const makeCommandRouting = Effect.fnUntraced(function* (
     })
   }
   const other = { queue: yield* Queue.dropping<Queued>(PER_DEVICE), drops: makeDropTracker("other") }
-  const prefix = `${config.site}/${config.building}/`
+  const prefix = `${topicPrefixOf(config)}/`
 
   const onMessage = (message: InboundMessage) =>
     Effect.gen(function* () {

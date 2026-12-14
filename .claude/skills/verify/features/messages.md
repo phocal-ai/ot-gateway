@@ -1,6 +1,6 @@
 # Messages
 
-A person checks what the gateway sent: `ot-gateway messages` lists every topic since the gateway started, how many messages were sent on it and how many reached the broker, which are retained, and the latest payload. In the baseline every point has its value topic and its retained `$meta`, the gateway its retained `$gateway/main/health`, and every message sent reached the broker.
+A person checks what the gateway sent: `ot-gateway messages` lists every topic since the gateway started, how many messages were sent on it and how many reached the broker, which are retained, and the latest payload. In the baseline every point has its value topic and its retained `$meta`, the gateway its retained `<prefix>/$gateway/main/health` (the prefix is `v1/{site}/{building}` unless the config sets `topicPrefix`), and every message sent reached the broker.
 
 **TLA+ rules:** `Outbox.tla` `DeliveredNotResent` (no topic counts more reached than sent; see the [map](./README.md#invariants)).
 
@@ -8,9 +8,9 @@ A person checks what the gateway sent: `ot-gateway messages` lists every topic s
 
 ## Sub-features
 
-- `messages-values`: one topic per point, `site/building/device/point`.
+- `messages-values`: one topic per point, `v1/site/building/device/point`.
 - `messages-meta`: one retained `…/$meta` per point.
-- `messages-health`: the retained `$gateway/main/health`.
+- `messages-health`: the retained `<prefix>/$gateway/main/health` (`v1/demo-site/building-a/$gateway/main/health` in the run config).
 - `messages-delivered`: "reached the broker" equal to "sent" on every topic, 0 lost.
 
 ## How to get to it (user POV)
@@ -25,7 +25,7 @@ Preconditions: the baseline, at least a minute after launch.
 
 - **Every topic:** `$S check` → `ok every point's value topic: 9 topics`, `ok every point's retained $meta: 9 topics`, `ok retained health`.
 - **Delivered:** the same run → `ok "reached the broker" equals "sent": N sent, N reached the broker, 0 lost`. Transcripts: `evidence/check-messages.txt` and `.json`.
-- **At the broker:** `grep -c "^demo-site/building-a/" .verify/<run-id>/logs/broker.log` grows with the totals.
+- **At the broker:** `grep -c "^v1/demo-site/building-a/" .verify/<run-id>/logs/broker.log` grows with the totals.
 
 ## Gotchas
 

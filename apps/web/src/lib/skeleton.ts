@@ -13,7 +13,7 @@ const count = (value: unknown, max: number, fallback: number) =>
 /** A shape as stored: every field may be missing or of any type, each is checked by `count` on its own. */
 const field = Schema.optionalKey(Schema.Unknown)
 
-const StoredStatus = Schema.fromJsonString(Schema.Struct({ devices: field, events: field, alarms: field }))
+const StoredStatus = Schema.fromJsonString(Schema.Struct({ devices: field, events: field }))
 
 const StoredSettings = Schema.fromJsonString(
   Schema.Struct({
@@ -25,19 +25,18 @@ const StoredSettings = Schema.fromJsonString(
 )
 
 /**
- * The Status tab: device rows (0: none, so no overview either), event lines (0: none yet, one line saying so), alarm
- * lines (0: no banner).
+ * The Status tab: device rows (0: none, so no overview either) and event lines (0: none yet, one line saying so).
+ * Alarms are a badge in the header, as tall with or without them.
  */
 export interface StatusShape {
   readonly devices: number
   readonly events: number
-  readonly alarms: number
 }
 
 export const STATUS_SHAPE_KEY = "ot-gateway:status-shape"
 
 /** Three devices and three events: the demo's, and a guess as good as any for a gateway never seen before. */
-export const defaultStatusShape: StatusShape = { devices: 3, events: 3, alarms: 0 }
+export const defaultStatusShape: StatusShape = { devices: 3, events: 3 }
 
 /** As many rows as the Status tab lists before "Show all" (`DEVICE_ROWS`, every problem besides), events per card. */
 const MAX_ROWS = 20
@@ -49,8 +48,7 @@ export const parseStatusShape = (text: string | null): StatusShape => {
   const value = stored.value
   return {
     devices: count(value.devices, MAX_ROWS, defaultStatusShape.devices),
-    events: count(value.events, MAX_ROWS, defaultStatusShape.events),
-    alarms: count(value.alarms, MAX_ROWS, defaultStatusShape.alarms)
+    events: count(value.events, MAX_ROWS, defaultStatusShape.events)
   }
 }
 

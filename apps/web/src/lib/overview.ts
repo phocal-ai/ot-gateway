@@ -3,7 +3,7 @@
  */
 import type { BufferStatus, DeviceStatus } from "@ot-gateway/api"
 import { formatNumber } from "./format"
-import { failureLabel, type Freshness, freshness, protocolName } from "./status"
+import { type Freshness, freshness, protocolName } from "./status"
 
 /** Why the buffer gave messages up, in words (the `reason` of `ot_gateway_buffer_dropped`). */
 const dropWords: Readonly<Record<string, string>> = {
@@ -31,14 +31,21 @@ export const deviceCounts = (devices: ReadonlyArray<DeviceStatus>, now: number) 
 }
 
 /**
- * The failing devices the Devices card names, in config order: the first `max` with why ("cannot connect"), and how
- * many more fail, so a phone shows which device it is without scrolling to the list.
+ * The Devices card at a glance, counted as its dialog and the Devices list count (`deviceCounts`): "48/60" devices
+ * answering, then what the rest are doing, failing first. A late device is not counted as answering.
  */
-export const failingDevices = (devices: ReadonlyArray<DeviceStatus>, max = 2) => {
-  const failing = devices.filter((device) => device.status === "failing")
+export const devicesCard = (devices: ReadonlyArray<DeviceStatus>, now: number) => {
+  if (devices.length === 0) return { title: "none", note: "no devices on this gateway yet", bad: false }
+  const counts = deviceCounts(devices, now)
+  const rest = [
+    counts.failing > 0 ? `${formatNumber(counts.failing)} failing` : undefined,
+    counts.late > 0 ? `${formatNumber(counts.late)} late` : undefined,
+    counts.starting > 0 ? `${formatNumber(counts.starting)} starting` : undefined
+  ].filter((part) => part !== undefined)
   return {
-    shown: failing.slice(0, max).map((device) => ({ id: device.id, why: failureLabel(device.reason ?? "failing") })),
-    more: Math.max(0, failing.length - max)
+    title: `${formatNumber(counts.live)}/${formatNumber(devices.length)}`,
+    note: ["devices answering", ...rest].join(", "),
+    bad: counts.failing > 0
   }
 }
 

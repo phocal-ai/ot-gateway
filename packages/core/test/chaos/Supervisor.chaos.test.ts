@@ -71,7 +71,7 @@ describe("chaos: a defect in one device", () => {
       yield* TestClock.adjust("9 seconds")
 
       expect(fiber.pollUnsafe()).toBeUndefined()
-      expect(messages.filter((m) => m.topic === "s/b/good/temp")).toHaveLength(10)
+      expect(messages.filter((m) => m.topic === "v1/s/b/good/temp")).toHaveLength(10)
       expect(yield* restartsOf("bad")).toBe(3)
       expect(badReads).toBe(6)
       expect(health.devices.get("bad")).toMatchObject({ status: "failing", reason: "crashed" })

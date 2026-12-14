@@ -10,7 +10,7 @@
  * waits for the outcome a little longer than the guard gives a write.
  */
 import type { TestBusy, WriteTest } from "@ot-gateway/api"
-import { type GatewayConfig, monotonicMillis } from "@ot-gateway/core"
+import { type GatewayConfig, monotonicMillis, topicPrefixOf } from "@ot-gateway/core"
 import { Duration, Effect, Option } from "effect"
 import type { CommandRouting } from "./Commands.ts"
 import { notSentReasons, refusedByDevice } from "./Write.ts"
@@ -30,7 +30,7 @@ export const makePageWrite = (deps: {
     const config = deps.running()
     const routing = deps.routing()
     const target = `${device}/${point}`
-    const topic = `${config.site}/${config.building}/${device}/${point}/$set`
+    const topic = `${topicPrefixOf(config)}/${device}/${point}/$set`
     // No point of the running config takes commands, so no guard runs: this one would refuse it the same way.
     if (routing === undefined) {
       const known = config.devices.some((each) => each.id === device && each.points.some((one) => one.id === point))

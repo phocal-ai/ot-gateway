@@ -16,7 +16,8 @@ import {
   type MessageStatus,
   type MessageTotals,
   messageTotals,
-  shortfallWords
+  shortfallWords,
+  statusTopicPrefix
 } from "@ot-gateway/api"
 import { Effect } from "effect"
 import { withoutControls } from "./Discover.ts"
@@ -32,7 +33,7 @@ import { count, LISTED, NAMED, named, nounFor, plural } from "./Words.ts"
 const MAX_PAYLOAD = 80
 
 /**
- * The messages under `prefix` (`site/building/`) that `selections` name: a device's topics, or a point's own topic
+ * The messages under `prefix` (`v1/site/building/`) that `selections` name: a device's topics, or a point's own topic
  * and the ones below it (`$meta`, `$set/result`). Every message under the prefix without a selection.
  */
 export const selectMessages = (
@@ -126,7 +127,7 @@ export const briefMessages = (messages: ReadonlyArray<MessageStatus>) => {
 export const NOT_COUNTED_LINE = `  (this gateway does not count what reached the broker: upgrade it to v${EVENTS_RELEASE.join(".")} or later for that)`
 
 /**
- * One line per topic, aligned: the topic below the site and building, the counts, when the last went, its payload;
+ * One line per topic, aligned: the topic below the topic prefix, the counts, when the last went, its payload;
  * for a point's `$meta`, its publish mode instead of the payload.
  */
 export const formatMessages = (
@@ -238,7 +239,7 @@ export const MESSAGE_WINDOW_MS = MESSAGE_WINDOW_MINUTES * 60_000
 
 /**
  * Prints the messages the gateway `target` expects published, per topic, since it started or in the last
- * `options.sinceMs`: all under its site and building, or the ones `selections` name.
+ * `options.sinceMs`: all under its topic prefix, or the ones `selections` name.
  */
 export const messagesReport = Effect.fn("messagesReport")(function* (
   target: GatewayTarget,
@@ -256,7 +257,7 @@ export const messagesReport = Effect.fn("messagesReport")(function* (
   )
   const catalog = yield* askGateway(target.url, (client) => client.status.points())
   const modes: PublishModes = new Map(catalog.points.map((point) => [point.topic, point.publish]))
-  const prefix = `${status.site}/${status.building}/`
+  const prefix = `${statusTopicPrefix(status)}/`
   const messages = selectMessages(answer.messages, prefix, selections)
   const totals = messageTotals(messages)
   const gateway = { site: status.site, building: status.building, id: status.id }

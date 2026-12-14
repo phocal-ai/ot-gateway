@@ -6,8 +6,8 @@ import {
   bufferRate,
   bufferView,
   deviceCounts,
+  devicesCard,
   dropReasons,
-  failingDevices,
   protocolCounts,
   reconnects,
   roughly
@@ -24,26 +24,6 @@ const device = (fields: Partial<DeviceStatus>): DeviceStatus => ({
   ...fields
 })
 
-describe("failingDevices", () => {
-  it("names the first failing devices with why, and counts the rest", () => {
-    const devices = [
-      device({ id: "boiler" }),
-      device({ id: "energy-meter", status: "failing", reason: "connection" }),
-      device({ id: "ahu-1", status: "failing", reason: "timeout" }),
-      device({ id: "ahu-2", status: "failing" }),
-      device({ id: "ahu-3", status: "failing", reason: "cycle-timeout" })
-    ]
-    expect(failingDevices(devices)).toEqual({
-      shown: [
-        { id: "energy-meter", why: "cannot connect" },
-        { id: "ahu-1", why: "no reply" }
-      ],
-      more: 2
-    })
-    expect(failingDevices([device({})])).toEqual({ shown: [], more: 0 })
-  })
-})
-
 describe("deviceCounts", () => {
   it("counts devices as the list shows them, a stalled one as late", () => {
     const now = 100_000
@@ -58,6 +38,28 @@ describe("deviceCounts", () => {
         now
       )
     ).toEqual({ live: 1, starting: 1, late: 1, failing: 1 })
+  })
+})
+
+describe("devicesCard", () => {
+  it("counts a late device as its dialog does, not as answering", () => {
+    const now = 100_000
+    expect(
+      devicesCard(
+        [
+          device({}),
+          device({ id: "b", lastSuccess: now - 60_000 }),
+          device({ id: "c", status: "starting" }),
+          device({ id: "d", status: "failing", reason: "timeout" })
+        ],
+        now
+      )
+    ).toEqual({ title: "1/4", note: "devices answering, 1 failing, 1 late, 1 starting", bad: true })
+  })
+
+  it("says all answer, and none without devices", () => {
+    expect(devicesCard([device({})], 100_000)).toEqual({ title: "1/1", note: "devices answering", bad: false })
+    expect(devicesCard([], 100_000)).toEqual({ title: "none", note: "no devices on this gateway yet", bad: false })
   })
 })
 

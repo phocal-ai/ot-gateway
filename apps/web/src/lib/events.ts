@@ -11,6 +11,7 @@ import {
   type FailureContext,
   flappingAlarmHint,
   type GatewayEvent,
+  matchesWords,
   preciseDuration,
   sharedCauses,
   unitLabel,
@@ -182,9 +183,9 @@ export const eventSentence = (event: PageEvent, names?: PointNames, now: number 
           : `Alarm cleared after ${duration(event.activeMs)}`
       }: ${alarmSubject(event.device, event.point, names)}`
     case "alarm-flapping":
-      return `Alarm raised ${event.raised} times in 15 min: ${alarmSubject(event.device, event.point, names)}; changes are counted until it keeps still`
+      return `Alarm raised ${formatNumber(event.raised)} ${event.raised === 1 ? "time" : "times"} in 15 min: ${alarmSubject(event.device, event.point, names)}; changes are counted until it keeps still`
     case "alarm-settled":
-      return `Alarm keeps still, ${event.active ? "active" : "not active"}, after ${event.unlisted} unlisted changes: ${alarmSubject(event.device, event.point, names)}`
+      return `Alarm keeps still, ${event.active ? "active" : "not active"}, after ${formatNumber(event.unlisted)} unlisted ${event.unlisted === 1 ? "change" : "changes"}: ${alarmSubject(event.device, event.point, names)}`
   }
 }
 
@@ -352,3 +353,81 @@ export const latestEvents = (events: ReadonlyArray<PageEvent>, count: number): R
 /** What the card says when nothing happened: "Nothing has happened since the gateway started at 12:16." */
 export const nothingYet = (since: number, now: number) =>
   `Nothing has happened since the gateway started at ${clockTime(since, now).slice(0, -3)}.`
+
+/** The kinds the events list can be narrowed to, as the Logs tab's levels are offered. */
+export const eventFilters = [
+  { id: "all", label: "All" },
+  { id: "problems", label: "Problems" },
+  { id: "devices", label: "Devices" },
+  { id: "alarms", label: "Alarms" },
+  { id: "gateway", label: "Broker and gateway" }
+] as const
+export type EventFilter = (typeof eventFilters)[number]["id"]
+
+/**
+ * Which kind an event is: a device's (it stopped or started answering, an energy counter of it went back or jumped),
+ * an alarm point's, or the gateway's own (the broker, the buffer, the config, a start).
+ */
+export const eventKind = (event: PageEvent): "devices" | "alarms" | "gateway" => {
+  switch (event.type) {
+    case "device-failing":
+    case "device-recovered":
+    case "counter-went-back":
+    case "counter-jumped":
+      return "devices"
+    case "alarm-raised":
+    case "alarm-cleared":
+    case "alarm-flapping":
+    case "alarm-settled":
+      return "alarms"
+    case "broker-connected":
+    case "broker-disconnected":
+    case "buffer-drained":
+    case "config-applied":
+    case "config-apply-failed":
+    case "gateway-conflict":
+    case "gateway-started":
+      return "gateway"
+  }
+}
+
+/** Whether `event` is of `filter`: problems are the bad news and the warnings (`eventTone`). */
+export const isEventOf = (event: PageEvent, filter: EventFilter) =>
+  filter === "all"
+    ? true
+    : filter === "problems"
+      ? eventTone(event) === "bad" || eventTone(event) === "warning"
+      : eventKind(event) === filter
+
+/**
+ * The events of `filter` whose words hold every word of `query` (its sentence as the list shows it, its type, device
+ * and point ids), newest first.
+ */
+export const filterEvents = (
+  events: ReadonlyArray<PageEvent>,
+  filter: EventFilter,
+  query: string,
+  names: PointNames | undefined,
+  now: number
+): ReadonlyArray<PageEvent> =>
+  events
+    .filter(
+      (event) =>
+        isEventOf(event, filter) &&
+        (query.trim() === "" ||
+          matchesWords(
+            `${eventSentence(event, names, now)} ${event.type} ${"device" in event ? event.device : ""} ${"point" in event ? event.point : ""}`,
+            query
+          ))
+    )
+    .toReversed()
+
+/** How many events each filter holds, for its label. */
+export const eventCounts = (events: ReadonlyArray<PageEvent>): Readonly<Record<EventFilter, number>> => {
+  const counts = { all: events.length, problems: 0, devices: 0, alarms: 0, gateway: 0 }
+  for (const event of events) {
+    counts[eventKind(event)]++
+    if (isEventOf(event, "problems")) counts.problems++
+  }
+  return counts
+}

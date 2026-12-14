@@ -2544,7 +2544,7 @@ const watchCommand = Command.make(
   {
     config: configPath,
     topic: Flag.String("topic").pipe(
-      Flag.withDescription("A topic filter instead of site/building/# (# for everything on the broker)"),
+      Flag.withDescription("A topic filter instead of the gateway's {prefix}/# (# for everything on the broker)"),
       Flag.optional
     ),
     seconds: Flag.Int("seconds").pipe(
@@ -2569,7 +2569,7 @@ const watchCommand = Command.make(
     ),
     check: Flag.Boolean("check").pipe(
       Flag.withDescription(
-        "Check each message under the site and building against the MQTT contract, print only those off it with what is wrong; a watch that ends by itself exits 1 when one was"
+        "Check each message under the topic prefix against the MQTT contract, print only those off it with what is wrong; a watch that ends by itself exits 1 when one was"
       ),
       Flag.withDefault(false)
     )
@@ -2585,10 +2585,10 @@ const watchCommand = Command.make(
       })
     ).pipe(jsonFailure(json, { path: config }, { lines: true }))
 ).pipe(
-  Command.withDescription("Print what arrives at the config's broker under its site and building, as it arrives"),
+  Command.withDescription("Print what arrives at the config's broker under its topic prefix, as it arrives"),
   Command.withExamples([
     { command: "ot-gateway watch", description: "Watch the broker in ot-gateway.json" },
-    { command: "ot-gateway watch --topic 'site-1/building-a/heat-pump/#'", description: "Only one device" },
+    { command: "ot-gateway watch --topic 'v1/site-1/building-a/heat-pump/#'", description: "Only one device" },
     { command: "ot-gateway watch --seconds 10", description: "Ten seconds of it, then stop" },
     { command: "ot-gateway watch --seconds 10 --json", description: "The same as JSON lines, for scripts and agents" },
     { command: "ot-gateway watch --until-values --json", description: "Wait until every point sent a value" },
@@ -2626,7 +2626,9 @@ const fleetFlags = {
 }
 
 const gatewayArgument = Argument.String("gateway").pipe(
-  Argument.withDescription("The gateway as site/building/id, or its id alone when no other gateway has it")
+  Argument.withDescription(
+    "The gateway as its topic prefix and id (v1/site/building/id), or its id alone when no other gateway has it"
+  )
 )
 
 const gatewaysList = Command.make("list", fleetFlags, ({ broker, username, config, wait, json }) =>
@@ -2732,7 +2734,7 @@ const gatewaysExport = Command.make(
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
-    "Every gateway whose health the broker keeps as a list (CSV, or --format json) on stdout or in a file (--output), one row each: gateway (site/building/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices and how many are ok, failing, starting, and its health topic. --json: columns, count and rows (with --output the file's path instead of the rows)"
+    "Every gateway whose health the broker keeps as a list (CSV, or --format json) on stdout or in a file (--output), one row each: gateway (prefix/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices and how many are ok, failing, starting, and its health topic. --json: columns, count and rows (with --output the file's path instead of the rows)"
   )
 )
 
@@ -2743,7 +2745,7 @@ const gatewaysCommand = Command.make("gateways").pipe(
   Command.withSubcommands([gatewaysList, gatewaysStatus, gatewaysPoints, gatewaysExport, gatewaysForget]),
   Command.withExamples([
     { command: "ot-gateway gateways list --broker mqtt://broker.local:1883", description: "Every gateway on a broker" },
-    { command: "ot-gateway gateways status site-1/building-a/main", description: "One gateway, device by device" },
+    { command: "ot-gateway gateways status v1/site-1/building-a/main", description: "One gateway, device by device" },
     { command: "ot-gateway gateways points main --json", description: "Its points, for scripts and agents" },
     { command: "ot-gateway gateways export -o ~/Downloads/gateways.csv", description: "Every gateway as a CSV" }
   ])
@@ -2935,7 +2937,7 @@ const diffCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "What a config change does on the broker before it is applied, against the running gateway (or --against an older file): topics new (+), silent (-) and moved (→: a point, device, site or building renamed), points that take commands now (!), $meta that changes (~), settings that change, and the retained messages left behind with the command to clear each. --json: changed, added, removed, moved, writable, meta, settings, stale, next"
+    "What a config change does on the broker before it is applied, against the running gateway (or --against an older file): topics new (+), silent (-) and moved (→: a point or device renamed, or the topic prefix changed), points that take commands now (!), $meta that changes (~), settings that change, and the retained messages left behind with the command to clear each. --json: changed, added, removed, moved, writable, meta, settings, stale, next"
   ),
   Command.withExamples([
     { command: "ot-gateway diff", description: "ot-gateway.json against the gateway running now" },
@@ -3214,7 +3216,7 @@ const messagesCommand = Command.make(
     "How many messages the running gateway published per topic since it started (or in the last --since, up to an hour), how many reached the broker, and the last one"
   ),
   Command.withExamples([
-    { command: "ot-gateway messages", description: "Every topic under the gateway's site and building" },
+    { command: "ot-gateway messages", description: "Every topic under the gateway's topic prefix" },
     { command: "ot-gateway messages energy-meter/active-power", description: "One point's value and $meta topics" },
     { command: "ot-gateway messages energy-meter --json", description: "A device's topics as JSON" },
     { command: "ot-gateway messages --since 5m", description: "Only the last 5 minutes, in whole minutes" },

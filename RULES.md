@@ -51,7 +51,7 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 - **R6.2** The config editor writes only through the edit guard (`apps/gateway/src/EditGuard.ts`) and never sees a secret.
 - **R6.3** Every config field is defined in `packages/core/src/Config.ts` or `Point.ts`, with its default set by `withDecodingDefaultKey`, and is documented in `docs/configuration.md` (`ConfigDocs.test.ts`). IDs are slugs.
 - **R6.4** Unknown keys, duplicate ids and out-of-range values are decode errors, not silent defaults.
-- **R6.5** Topics are `site/building/device/point`, metadata is on the retained `.../$meta` topic, and health is on `site/building/$gateway/<id>/health`. The MQTT contract is checked against its JSON Schemas (`Contract.test.ts`).
+- **R6.5** Topics are `v1/site/building/device/point`, metadata is on the retained `.../$meta` topic, and health is on `v1/site/building/$gateway/<id>/health`. The MQTT contract is checked against its JSON Schemas (`Contract.test.ts`).
 
 ## 7. Observability
 

@@ -1,6 +1,6 @@
 /**
  * `ot-gateway watch`: what the gateway publishes, as it arrives at the broker in the config. It subscribes to
- * `site/building/#` (or a filter of its own) with a client id of its own, so it runs next to the gateway, and
+ * `{prefix}/#` (or a filter of its own) with a client id of its own, so it runs next to the gateway, and
  * prints one line per message: the time, `retained` for what the broker kept, the topic and the payload. With
  * `--json` the line is a JSON object (NDJSON), for scripts and agents. When the broker connection breaks, a line
  * says so, and another when it is back (`{"event":"broker-disconnected"}`, `{"event":"broker-connected"}`).
@@ -9,22 +9,26 @@
  * (an old config's, say), is marked with whose it is (`"stale"` in JSON), and the first one prints, once, how to
  * clear it: `ot-gateway publish <topic> --retain`.
  *
- * With `--check` it checks every message under the config's site and building against the MQTT contract instead
+ * With `--check` it checks every message under the config's topic prefix against the MQTT contract instead
  * (`ot-gateway contract`), with the same strict decode the gateway's own tests use, and prints only the ones off it,
  * each with what is wrong; a watch that ends by itself then fails when one was.
  */
 import {
+  type ContractMessage,
   contractMessageOf,
   contractMessages,
   contractTopics,
   contractVersion,
   covPointIds,
   decodeContractMessage,
-  type ContractMessage,
   type Device,
   type GatewayConfig,
+  levelsUnder,
   monotonicMillis,
+  pointTopic,
+  prefixFilter,
   publishOf,
+  topicPrefixOf,
   windowIntervalMs
 } from "@ot-gateway/core"
 import { type InboundMessage, topicMatches } from "@ot-gateway/mqtt"
@@ -40,17 +44,18 @@ import { count, firstOf, named, plural } from "./Words.ts"
 /** Payloads are cut here on the terminal; the status page and any MQTT client show them whole. */
 const MAX_PAYLOAD = 300
 
-/** Everything under the config's site and building: values, `$meta`, the gateway's health and command results. */
-export const watchFilter = (config: Pick<GatewayConfig, "site" | "building">) => `${config.site}/${config.building}/#`
+/** Everything under the config's topic prefix: values, `$meta`, the gateway's health and command results. */
+export const watchFilter = (config: Pick<GatewayConfig, "site" | "building" | "topicPrefix">) =>
+  prefixFilter(topicPrefixOf(config))
 
 /** What `stale` reads of a config: the gateway's id, where it publishes, and its devices and points. */
-export type WatchedConfig = Pick<GatewayConfig, "id" | "site" | "building"> & {
+export type WatchedConfig = Pick<GatewayConfig, "id" | "site" | "building" | "topicPrefix"> & {
   readonly devices: ReadonlyArray<{ readonly id: string; readonly points: ReadonlyArray<{ readonly id: string }> }>
 }
 
 /**
  * Why a retained message is not the running gateway's, in a few words: `from gateway b`, `not in this config`. Only
- * under the config's site and building (another filter's topics cannot be told apart); undefined for a live
+ * under the config's topic prefix (another filter's topics cannot be told apart); undefined for a live
  * message, an empty one (that clears a topic) and everything the config has.
  */
 export const staleReason = (
@@ -58,9 +63,9 @@ export const staleReason = (
   message: Pick<InboundMessage, "topic" | "payload" | "retain">
 ): string | undefined => {
   if (!message.retain || message.payload === "") return undefined
-  const [site, building, device, point, ...rest] = message.topic.split("/")
-  if (site !== config.site || building !== config.building || device === undefined) return undefined
-  // `site/building/$gateway/<id>/health`: the health of a gateway, maybe one long gone.
+  const [device, point, ...rest] = levelsUnder(topicPrefixOf(config), message.topic) ?? []
+  if (device === undefined) return undefined
+  // `{prefix}/$gateway/<id>/health`: the health of a gateway, maybe one long gone.
   if (device === "$gateway") return point === config.id ? undefined : `from gateway ${point ?? ""}`
   const owner = rest[0] === "$meta" ? metaGateway(message.payload) : undefined
   if (owner !== undefined && owner !== config.id) return `from gateway ${owner}`
@@ -133,16 +138,14 @@ const retainedMessages = new Set(contractTopics.filter((topic) => topic.retained
 /**
  * Checks one message against the contract, strictly (a field the contract does not have is a mistake too): what
  * is wrong with it, `"ok"` when nothing is, or undefined when it is not the contract's to check. That is a topic
- * outside the config's site and building (another application's) or one no contract message has (the broker
+ * outside the config's topic prefix (another application's) or one no contract message has (the broker
  * check's `$gateway/<id>/check/…`). An empty payload on a retained message's topic clears it, which is allowed.
  */
 export const contractViolation = (
-  config: Pick<GatewayConfig, "site" | "building">,
+  config: Pick<GatewayConfig, "site" | "building" | "topicPrefix">,
   message: Pick<InboundMessage, "topic" | "payload">
 ): ContractViolation | "ok" | undefined => {
-  const [site, building] = message.topic.split("/")
-  if (site !== config.site || building !== config.building) return undefined
-  const kind = contractMessageOf(message.topic)
+  const kind = contractMessageOf(message.topic, topicPrefixOf(config))
   if (kind === undefined) return undefined
   if (message.payload === "" && retainedMessages.has(kind)) return "ok"
   if (Exit.isSuccess(decodeContractMessage(kind, message.payload))) return "ok"
@@ -213,12 +216,12 @@ export const valueDueMs = (device: Device, point: Device["points"][number]): num
 
 /**
  * The configured points a watch looks for: every point whose topic its filter covers. A value is a live message
- * (not retained: that may be an older run's) with a payload, on `site/building/device/point`.
+ * (not retained: that may be an older run's) with a payload, on `{prefix}/device/point`.
  */
 export const pointArrivals = (config: GatewayConfig, filter: string) => {
   const expected = config.devices.map((device) => {
     const covered = device.points.filter((point) =>
-      topicMatches(filter, `${config.site}/${config.building}/${device.id}/${point.id}`)
+      topicMatches(filter, pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: point.id }))
     )
     return {
       id: device.id,
@@ -246,8 +249,8 @@ export const pointArrivals = (config: GatewayConfig, filter: string) => {
     /** Records a message; true once every point that sends on a timer has sent a value, and some point has. */
     record: (message: Pick<InboundMessage, "topic" | "payload" | "retain">) => {
       if (message.retain || message.payload === "") return false
-      const [site, building, device, point, ...rest] = message.topic.split("/")
-      if (site !== config.site || building !== config.building || rest.length > 0) return false
+      const [device, point, ...rest] = levelsUnder(topicPrefixOf(config), message.topic) ?? []
+      if (rest.length > 0) return false
       if (device === undefined || point === undefined) return false
       const configured = expected.find((candidate) => candidate.id === device)
       if (configured === undefined || !configured.points.includes(point)) return false
@@ -331,7 +334,7 @@ export const untilValuesSeconds = (slowestDueMs: number | undefined) =>
   Math.max(60, Math.ceil((slowestDueMs ?? 0) / 1000) + 30)
 
 export interface WatchOptions {
-  /** A topic filter instead of the config's site and building (`#` for everything on the broker). */
+  /** A topic filter instead of the config's topic prefix (`#` for everything on the broker). */
   readonly topic?: string | undefined
   /** Stop after this many seconds instead of at Ctrl-C: for scripts and agents, which cannot press it. */
   readonly seconds?: number | undefined
@@ -343,7 +346,7 @@ export interface WatchOptions {
    */
   readonly untilValues?: boolean | undefined
   /**
-   * Check every message under the config's site and building against the MQTT contract and print only those off
+   * Check every message under the config's topic prefix against the MQTT contract and print only those off
    * it (`contractViolation`); a watch that ends by itself fails when one was (`off-contract`), or when none
    * arrived to check (`nothing-checked`).
    */
@@ -374,7 +377,7 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
   if (untilValues && !arrivals.expects) {
     return yield* new WatchError({
       message: `${filter} covers none of the config's points, so --until-values has nothing to wait for`,
-      hint: "leave out --topic, or name a filter under the config's site and building",
+      hint: "leave out --topic, or name a filter under the config's topic prefix",
       code: "nothing-to-wait-for"
     })
   }
@@ -458,7 +461,7 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
     const checkedSummary: ContractSummary = { event: "contract", version: contractVersion, checked, off: offContract }
     yield* json ? printResult(JSON.stringify(checkedSummary)) : Console.log(formatContractSummary(checkedSummary))
   }
-  const offLine = `${count(offContract)} of ${plural(checked, "message")} under ${config.site}/${config.building} were off the MQTT contract ${contractVersion}`
+  const offLine = `${count(offContract)} of ${plural(checked, "message")} under ${topicPrefixOf(config)} were off the MQTT contract ${contractVersion}`
   // Points that send only on change may stay quiet, but not every one of them: then nothing shows the gateway works.
   const nothing = summary !== undefined && summary.arrived === 0
   if (untilValues && summary !== undefined && (summary.missing > 0 || nothing)) {
@@ -481,12 +484,12 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
       hint: "each one is printed with what is wrong; ot-gateway contract <message> lists the fields. A gateway newer than this CLI may send fields a later contract version added: compare the contract in its health message"
     })
   }
-  // A check of nothing is no pass: the gateway is not running, or --topic is outside the site and building.
+  // A check of nothing is no pass: the gateway is not running, or --topic is outside the topic prefix.
   if (check && checked === 0) {
     return yield* new WatchError({
-      message: `no message under ${config.site}/${config.building} arrived within ${seconds} s, so nothing was checked against the MQTT contract`,
+      message: `no message under ${topicPrefixOf(config)} arrived within ${seconds} s, so nothing was checked against the MQTT contract`,
       code: "nothing-checked",
-      hint: "is the gateway running (ot-gateway status)? --check looks only at topics under the config's site and building; the gateway's retained $meta and health arrive at once when it has published them"
+      hint: `is the gateway running (ot-gateway status)? --check looks only at topics under ${topicPrefixOf(config)}, the config's topic prefix (a gateway before MQTT contract 2.0 publishes under ${config.site}/${config.building}, so upgrade it); the gateway's retained $meta and health arrive at once when it has published them`
     })
   }
 }, Effect.scoped)

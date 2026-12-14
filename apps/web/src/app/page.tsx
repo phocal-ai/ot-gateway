@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * The status page, an overview: alarms that are on, the broker, devices, buffer and machine (each card opens its
+ * The status page, an overview: the broker, devices, buffer and machine (each card opens its
  * details), every device with its health and its first few values (a row each, opening the device in a side panel:
  * where it is, since when it fails, why and what to check, its points and its events), and the gateway's recent
  * events; the messages it publishes, command results among them, are on the Messages tab. A gateway without
@@ -14,14 +14,7 @@
  * only once it is late or failing. The page renders when data arrives and
  * at no other time.
  */
-import {
-  brokerHostOf,
-  type DeviceStatus,
-  type GatewayStatus,
-  type HostStatus,
-  type PointInfo,
-  type PointReading
-} from "@ot-gateway/api"
+import { brokerHostOf, type DeviceStatus, type GatewayStatus, type PointInfo, type PointReading } from "@ot-gateway/api"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
@@ -45,24 +38,7 @@ import { guideStarted, showsGuide } from "@/lib/first-run"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { formatNumber } from "@/lib/format"
 import { statusOf, useValuesLoad } from "@/components/live"
-import {
-  alarmCount,
-  alarmNote,
-  alarmTrips,
-  type ClearedAlarm,
-  clearedAlarms,
-  clearedCount,
-  clearedNote,
-  tripsNote,
-  glanceKeys,
-  glancePoints,
-  alarmWhen,
-  pointFreshness,
-  pointsByDevice,
-  readsOnChange,
-  type ShownAlarm,
-  shownAlarms
-} from "@/lib/glance"
+import { glanceKeys, glancePoints, alarmWhen, pointFreshness, pointsByDevice, readsOnChange } from "@/lib/glance"
 import { machineCard, machineFine, machineProblems, NOT_MEASURED, powerLabel } from "@/lib/host"
 import { deviceAddress } from "@/lib/device"
 import {
@@ -76,13 +52,17 @@ import {
   isIncident,
   type KnownEvents,
   latestEvents,
+  type EventFilter,
+  eventCounts,
+  eventFilters,
+  filterEvents,
   type PageEvent,
   nothingYet,
   type PointNames,
   sharedCauseNotes,
   sharedFailure
 } from "@/lib/events"
-import { devicesById, filterToSearch, pointKey } from "@/lib/points"
+import { pointKey } from "@/lib/points"
 import {
   addSample,
   type BufferSample,
@@ -90,12 +70,14 @@ import {
   bufferRate,
   bufferView,
   deviceCounts,
+  devicesCard,
   dropReasons,
-  failingDevices,
   protocolCounts,
   reconnects
 } from "@/lib/overview"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { useScrollRows } from "@/lib/virtual"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   byAttention,
@@ -145,7 +127,11 @@ const deviceLine = (device: DeviceStatus, state: Freshness, now: number) => {
   }
 }
 
-/** Devices listed before "Show more": every one with a problem is listed anyway, up to `DEVICE_PAGE`. */
+/** A device's state in a word, as its badge says it: "ok", "late", "cannot connect". */
+const stateWord = (state: Freshness) =>
+  state._tag === "live" ? "ok" : state._tag === "failing" ? failureLabel(state.reason) : state._tag
+
+/** Devices listed before "Show more". */
 const DEVICE_ROWS = 10
 /**
  * Devices each "Show more" adds. Not all at once: a row is some 30 elements and its values are asked for every two
@@ -154,16 +140,16 @@ const DEVICE_ROWS = 10
 const DEVICE_PAGE = 50
 
 /**
- * The devices the Status tab lists, problems first: the first `limit`, and every one with a problem up to
- * `DEVICE_PAGE` (a site whose network is down has every device failing, and the page must stay quick then too).
+ * The devices the Status tab lists: the first `limit`, in config order. Never reordered or added to as devices fail
+ * and recover, so no row moves under the reader's eye: the Devices card counts the failing ones and its dialog lists
+ * them first, wherever they are in the config.
  */
-const listedDevices = (status: GatewayStatus, limit: number) => {
-  const ordered = byAttention(status.devices, status.now)
-  const problems = ordered.filter((device) => freshness(device, status.now)._tag !== "live").length
-  return { ordered, listed: ordered.slice(0, Math.max(limit, Math.min(problems, DEVICE_PAGE))) }
-}
+const listedDevices = (status: GatewayStatus, limit: number) => ({
+  ordered: status.devices,
+  listed: status.devices.slice(0, limit)
+})
 
-/** The values the Status tab shows (lib/glance.ts): a few per listed device, and every alarm point. */
+/** The values the Status tab shows (lib/glance.ts): a few per listed device, its alarm points among them. */
 interface Glance {
   readonly byDevice: ReadonlyMap<string, ReadonlyArray<PointInfo>>
   readonly readings: ReadonlyMap<string, PointReading>
@@ -272,9 +258,11 @@ const Devices = ({
           return (
             <li key={device.id}>
               <button
+                aria-expanded={device.id === opened}
                 aria-haspopup="dialog"
-                aria-pressed={device.id === opened}
-                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none aria-pressed:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
+                // The row as it reads, less its values: read out whole, its name ran to some 500 characters.
+                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stateWord(state)}`}
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
                 data-device={device.id}
                 onClick={() => onOpen(device.id)}
                 type="button"
@@ -672,9 +660,7 @@ const Overview = ({
   const [open, setOpen] = useState<Panel | undefined>(undefined)
   const [morph, setMorph] = useState(false)
   const cards = useRef<Partial<Record<Panel, HTMLDivElement | null>>>({})
-  const failing = status.devices.filter((device) => device.status === "failing").length
-  const named = failingDevices(status.devices)
-  const ok = status.devices.filter((device) => device.status === "ok").length
+  const devices = devicesCard(status.devices, status.now)
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
   const machine = machineCard(status.host, status.now - status.since)
   const note = (text: string) => (stale ? "page is not reaching the gateway" : text)
@@ -700,74 +686,32 @@ const Overview = ({
       <OverviewCard
         {...cardProps("broker")}
         bad={!status.broker.connected}
-        extra={
-          status.broker.connected ? null : (
-            <CardDescription className={status.buffer === undefined ? "text-destructive" : ""}>
-              {status.buffer === undefined ? "values are lost until it is back" : "values wait in the buffer"}
-            </CardDescription>
-          )
-        }
         label="Broker"
         note={note(
           status.broker.connected
             ? `to ${status.broker.url}`
-            : status.broker.disconnectedSince === undefined
-              ? status.broker.url
-              : `since ${sinceClock(status.broker.disconnectedSince, status.now)}`
+            : `${status.buffer === undefined ? "values are lost" : "values wait in the buffer"}${
+                status.broker.disconnectedSince === undefined
+                  ? ""
+                  : `, since ${sinceClock(status.broker.disconnectedSince, status.now)}`
+              }`
         )}
         title={status.broker.connected ? "connected" : "disconnected"}
       />
       <OverviewCard
         {...cardProps("devices")}
-        bad={failing > 0}
-        extra={
-          named.shown.length === 0 || stale ? null : (
-            // Above the card's stretched button, so each opens its device rather than the card's details.
-            <ul className="relative z-10 flex flex-col gap-0.5 text-sm">
-              {named.shown.map((device) => (
-                <li className="min-w-0 truncate" key={device.id}>
-                  <a
-                    aria-label={`${device.id}: ${device.why}, open the device`}
-                    className="text-destructive underline-offset-4 hover:underline"
-                    href={`?${new URLSearchParams({ device: device.id }).toString()}`}
-                    onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
-                      event.preventDefault()
-                      onOpenDevice(device.id)
-                    }}
-                  >
-                    <span className="font-mono">{device.id}</span>: {device.why}
-                  </a>
-                </li>
-              ))}
-              {named.more === 0 ? null : <li className="text-muted-foreground">+{formatNumber(named.more)} more</li>}
-            </ul>
-          )
-        }
+        bad={devices.bad}
         label="Devices"
-        note={note(
-          status.devices.length === 0
-            ? "no devices on this gateway yet"
-            : failing > 0
-              ? `devices answering, ${failing} failing`
-              : ok === status.devices.length
-                ? "devices answering"
-                : `devices answering, ${status.devices.length - ok} starting`
-        )}
-        title={status.devices.length === 0 ? "none" : `${ok}/${status.devices.length}`}
+        note={note(devices.note)}
+        title={devices.title}
       />
       <OverviewCard
         {...cardProps("buffer")}
         bad={buffer.bad && !stale}
-        extra={
-          buffer.dropped === 0 ? null : (
-            <CardDescription className="text-destructive">
-              {formatNumber(buffer.dropped)} dropped since start
-            </CardDescription>
-          )
-        }
         label="Buffer"
-        note={note(buffer.note)}
+        note={note(
+          buffer.dropped === 0 ? buffer.note : `${formatNumber(buffer.dropped)} dropped since start, ${buffer.note}`
+        )}
         title={buffer.title}
       />
       <OverviewCard
@@ -802,100 +746,6 @@ const Overview = ({
 }
 
 /**
- * The machine, only when it needs someone on site (lib/host.ts): a notice at the top of the page, since a weak
- * power supply or a hot Pi is often why the devices below fail. Nothing while all is fine.
- */
-const MachineNotice = ({ host, upMs }: { readonly host: HostStatus; readonly upMs: number }) => {
-  const problems = machineProblems(host, upMs)
-  if (problems.length === 0) return null
-  return (
-    <div
-      className="flex flex-col gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300"
-      role="status"
-    >
-      {problems.map((problem) => (
-        <p key={problem}>{problem}</p>
-      ))}
-    </div>
-  )
-}
-
-/** An alarm point in the banner: its name, a link to it on the Points tab, and its device. */
-const AlarmPoint = ({ point }: { readonly point: PointInfo }) => (
-  <>
-    <Link
-      className="underline-offset-4 hover:underline"
-      href={`/points/${filterToSearch({ query: "", device: point.device }, pointKey(point))}`}
-      title={pointKey(point)}
-    >
-      {point.name}
-    </Link>{" "}
-    <span className="font-mono text-xs opacity-80">on {point.device}</span>
-  </>
-)
-
-/**
- * The alarm points that are on (lib/glance.ts), above everything else: how many, and each by name with its device,
- * a link to the point on the Points tab. An alarm whose value is stale (its device does not answer) is listed muted,
- * as its value is, and counted apart: it is only last known to be active. Without one known to be on now, the banner
- * is muted too. An alarm that cleared a moment ago, or keeps coming and going, stays listed muted after them with when
- * it cleared and how often it tripped (`clearedAlarms`), so an alarm that flaps does not make the banner appear and
- * vanish and push the cards under it up and down.
- */
-const AlarmNotice = ({
-  alarms,
-  cleared,
-  events,
-  now
-}: {
-  readonly alarms: ReadonlyArray<ShownAlarm>
-  readonly cleared: ReadonlyArray<ClearedAlarm>
-  readonly events: ReadonlyArray<PageEvent>
-  readonly now: number
-}) => {
-  if (alarms.length === 0 && cleared.length === 0) return null
-  const lastKnown = alarms.filter((alarm) => alarm.lastKnown !== undefined).length
-  const active = alarms.length - lastKnown
-  return (
-    <div
-      data-skeleton="alarms"
-      className={`flex flex-col gap-1 rounded-xl border px-4 py-3 text-sm ${
-        active > 0 ? "border-destructive/40 bg-destructive/10 text-destructive" : "bg-muted/40 text-muted-foreground"
-      }`}
-      role={active > 0 ? "alert" : "status"}
-    >
-      <p className="font-semibold">
-        {alarms.length === 0 ? clearedCount(cleared.length) : alarmCount(active, lastKnown)}
-      </p>
-      <ul className="flex flex-col gap-0.5">
-        {alarms.map((alarm) => {
-          const { point } = alarm
-          const why = alarmNote(alarm, active)
-          const trips = tripsNote(alarmTrips(events, point.device, point.id, now))
-          const note = [why, trips].filter((part) => part !== undefined).join("; ")
-          return (
-            <li
-              className={`min-w-0 truncate ${why === undefined ? "" : "text-muted-foreground"}`}
-              data-stale={why === undefined ? undefined : ""}
-              key={pointKey(point)}
-            >
-              <AlarmPoint point={point} />
-              {note === "" ? null : <span>: {note}</span>}
-            </li>
-          )
-        })}
-        {cleared.map((alarm) => (
-          <li className="min-w-0 truncate text-muted-foreground" data-cleared="" key={pointKey(alarm.point)}>
-            <AlarmPoint point={alarm.point} />
-            <span>: {clearedNote(alarm, now)}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-/**
  * The catalog and the values the page shows: a few per listed device and every alarm point, asked for like the
  * Points tab's rows. Nothing until the catalog came; the rows show without values meanwhile.
  */
@@ -925,9 +775,7 @@ const useGlance = (
   return {
     answered,
     glance: { byDevice, readings, unreachable },
-    points: catalog.points,
-    alarms:
-      status === undefined ? [] : shownAlarms(catalog.points, readings, devicesById(status), status.now, unreachable)
+    points: catalog.points
   }
 }
 
@@ -942,11 +790,74 @@ const toneDot = {
 } as const
 
 /**
- * Events, newest first, one line each: a dot for bad news, a warning or good news, the local time and what happened,
- * with a muted detail after it (when a recovered device was detected failing) and a muted note under it (what a
- * flapping alarm usually means). Above the newest failure of devices that stopped answering within seconds of each
- * other, a line says they likely share a cause (their host, when they all sit on one).
+ * One event, one line: a dot for bad news, a warning or good news, the local time and what happened, with a muted
+ * detail after it (when a recovered device was detected failing) and a muted note under it (what a flapping alarm
+ * usually means). Above the newest failure of devices that stopped answering within seconds of each other, a line
+ * says they likely share a cause (their host, when they all sit on one). An event about a device opens it.
  */
+const EventRow = ({
+  event,
+  now,
+  names,
+  sharedCause,
+  onOpenDevice
+}: {
+  readonly event: PageEvent
+  readonly now: number
+  readonly names: PointNames
+  readonly sharedCause: string | undefined
+  readonly onOpenDevice: (device: string) => void
+}) => {
+  const detail = eventDetail(event, now)
+  const note = eventNote(event)
+  const line = (
+    <>
+      <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toneDot[eventTone(event)]}`} />
+      <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">
+        {clockTime(event.at, now)}
+      </span>
+      <span className="min-w-0 break-words">
+        {eventSentence(event, names, now)}
+        {detail === undefined ? null : (
+          <span className="text-xs text-muted-foreground" title={eventDetailTitle(event)}>
+            {" "}
+            · {detail}
+          </span>
+        )}
+        {note === undefined ? null : <span className="block text-xs text-muted-foreground">{note}</span>}
+      </span>
+    </>
+  )
+  const row = "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1 text-left"
+  const device =
+    event.type === "device-failing" ||
+    event.type === "device-recovered" ||
+    event.type === "counter-went-back" ||
+    event.type === "counter-jumped"
+      ? event.device
+      : undefined
+  return (
+    <>
+      {sharedCause === undefined ? null : (
+        <p className="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-xs break-words">{sharedCause}</p>
+      )}
+      {device === undefined ? (
+        <div className={row}>{line}</div>
+      ) : (
+        <button
+          className={`${row} hover:bg-muted/50`}
+          onClick={() => onOpenDevice(device)}
+          title={`Open ${device}`}
+          type="button"
+        >
+          {line}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** The newest events, newest first, for the card: a few, so drawn as they are. */
 const EventList = ({
   events,
   now,
@@ -954,7 +865,7 @@ const EventList = ({
   shared,
   onOpenDevice
 }: {
-  readonly events: KnownEvents["events"]
+  readonly events: ReadonlyArray<PageEvent>
   readonly now: number
   readonly names: PointNames
   /** The shared-cause lines by the event they go above (`sharedCauseNotes`). */
@@ -962,58 +873,152 @@ const EventList = ({
   readonly onOpenDevice: (device: string) => void
 }) => (
   <ul className="flex flex-col text-sm">
-    {events.map((event) => {
-      const sharedCause = shared.get(event.id)
-      const detail = eventDetail(event, now)
-      const note = eventNote(event)
-      const line = (
-        <>
-          <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toneDot[eventTone(event)]}`} />
-          <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">
-            {clockTime(event.at, now)}
-          </span>
-          <span className="min-w-0 break-words">
-            {eventSentence(event, names, now)}
-            {detail === undefined ? null : (
-              <span className="text-xs text-muted-foreground" title={eventDetailTitle(event)}>
-                {" "}
-                · {detail}
-              </span>
-            )}
-            {note === undefined ? null : <span className="block text-xs text-muted-foreground">{note}</span>}
-          </span>
-        </>
-      )
-      const row = "flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1 text-left"
-      const device =
-        event.type === "device-failing" ||
-        event.type === "device-recovered" ||
-        event.type === "counter-went-back" ||
-        event.type === "counter-jumped"
-          ? event.device
-          : undefined
-      return (
-        <li key={event.id}>
-          {sharedCause === undefined ? null : (
-            <p className="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-xs break-words">{sharedCause}</p>
-          )}
-          {device === undefined ? (
-            <div className={row}>{line}</div>
-          ) : (
-            <button
-              className={`${row} hover:bg-muted/50`}
-              onClick={() => onOpenDevice(device)}
-              title={`Open ${device}`}
-              type="button"
-            >
-              {line}
-            </button>
-          )}
-        </li>
-      )
-    })}
+    {events.map((event) => (
+      <li key={event.id}>
+        <EventRow
+          event={event}
+          names={names}
+          now={now}
+          onOpenDevice={onOpenDevice}
+          sharedCause={shared.get(event.id)}
+        />
+      </li>
+    ))}
   </ul>
 )
+
+/** A row's height before it is drawn: one line of text and its padding. */
+const EVENT_ROW_HEIGHT = 28
+
+/**
+ * Every event the gateway keeps, in the dialog: searchable and narrowed by kind (as the Logs tab is), and drawn only
+ * where the dialog shows them (`useScrollRows`), so its full ring scrolls as lightly as ten.
+ */
+const AllEvents = ({
+  status,
+  known,
+  events,
+  names,
+  shared,
+  morph,
+  onClose,
+  onOpenDevice
+}: {
+  readonly status: GatewayStatus
+  readonly known: KnownEvents | undefined
+  readonly events: ReadonlyArray<PageEvent>
+  readonly names: PointNames
+  readonly shared: ReadonlyMap<number, string>
+  readonly morph: boolean
+  readonly onClose: () => void
+  readonly onOpenDevice: (device: string) => void
+}) => {
+  const [filter, setFilter] = useState<EventFilter>("all")
+  const [query, setQuery] = useState("")
+  const found = useMemo(
+    () => filterEvents(events, filter, query, names, status.now),
+    [events, filter, query, names, status.now]
+  )
+  const counts = useMemo(() => eventCounts(events), [events])
+  const keys = useMemo(() => found.map((event) => event.id), [found])
+  const { list, range, offsets } = useScrollRows<HTMLOListElement>(keys, EVENT_ROW_HEIGHT)
+  const narrowed = filter !== "all" || query.trim() !== ""
+  const header = (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-muted-foreground">
+        Since the gateway started at {clockTime(status.since, status.now)}, newest first.
+        {known !== undefined && known.dropped > 0
+          ? ` It keeps the latest ${formatNumber(known.capacity)}; ${formatNumber(known.dropped)} older ones were let go.`
+          : ""}
+      </p>
+      <div className="flex items-center gap-3">
+        <div className="relative min-w-0 flex-1">
+          <Input
+            aria-label="Search the events"
+            className={query === "" ? "" : "pr-20 [&::-webkit-search-cancel-button]:appearance-none"}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              // Esc clears a search first; the next one closes the dialog.
+              if (event.key !== "Escape" || query === "") return
+              event.preventDefault()
+              event.stopPropagation()
+              setQuery("")
+            }}
+            placeholder="Search devices, points, errors…"
+            type="search"
+            value={query}
+          />
+          {query === "" ? null : (
+            <button
+              className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-muted"
+              onClick={() => setQuery("")}
+              type="button"
+            >
+              <span aria-hidden="true">✕</span>
+              Reset
+            </button>
+          )}
+        </div>
+        {narrowed ? (
+          <p aria-live="polite" className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+            {formatNumber(found.length)} of {formatNumber(events.length)}
+          </p>
+        ) : null}
+      </div>
+      <div aria-label="Show" className="inline-flex flex-wrap self-start rounded-md border p-0.5" role="group">
+        {eventFilters.map((candidate) => (
+          <button
+            aria-pressed={candidate.id === filter}
+            className={`rounded px-2.5 py-1 text-xs ${
+              candidate.id === filter ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground"
+            }`}
+            key={candidate.id}
+            onClick={() => setFilter(candidate.id)}
+            type="button"
+          >
+            {candidate.label} ({formatNumber(counts[candidate.id])})
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+  return (
+    <DetailDialog header={header} morph={morph} onClose={onClose} title="Events" wide>
+      {found.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+          <p>{query.trim() === "" ? "No event of this kind." : "No event matches."}</p>
+          <button
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+            onClick={() => {
+              setFilter("all")
+              setQuery("")
+            }}
+            type="button"
+          >
+            Show every event
+          </button>
+        </div>
+      ) : null}
+      <ol aria-label="Events, newest first" className="flex flex-col text-sm" ref={list}>
+        {range.start === 0 ? null : <li aria-hidden="true" style={{ height: offsets[range.start] }} />}
+        {found.slice(range.start, range.end).map((event) => (
+          <li data-row={event.id} key={event.id}>
+            <EventRow
+              event={event}
+              names={names}
+              now={status.now}
+              onOpenDevice={onOpenDevice}
+              sharedCause={shared.get(event.id)}
+            />
+          </li>
+        ))}
+        {range.end >= found.length ? null : (
+          <li aria-hidden="true" style={{ height: (offsets[found.length] ?? 0) - (offsets[range.end] ?? 0) }} />
+        )}
+      </ol>
+    </DetailDialog>
+  )
+}
 
 /**
  * What happened lately (`/api/events`), newest first: devices that stopped answering and came back, the broker
@@ -1078,21 +1083,16 @@ const RecentEvents = ({
         )}
       </div>
       {all ? (
-        <DetailDialog morph={morph} onClose={() => morphFrom(card.current).close(() => setAll(false))} title="Events">
-          <p className="text-sm text-muted-foreground">
-            Since the gateway started at {clockTime(status.since, status.now)}, newest first.
-            {known !== undefined && known.dropped > 0
-              ? ` It keeps the latest ${formatNumber(known.capacity)}; ${formatNumber(known.dropped)} older ones were let go.`
-              : ""}
-          </p>
-          <EventList
-            events={events.toReversed()}
-            names={names}
-            now={status.now}
-            onOpenDevice={openDevice}
-            shared={shared}
-          />
-        </DetailDialog>
+        <AllEvents
+          events={events}
+          known={known}
+          morph={morph}
+          names={names}
+          onClose={() => morphFrom(card.current).close(() => setAll(false))}
+          onOpenDevice={openDevice}
+          shared={shared}
+          status={status}
+        />
       ) : null}
     </Card>
   )
@@ -1175,12 +1175,10 @@ const StatusView = () => {
   const laidOutShape = ((): StatusShape | undefined => {
     if (status === undefined || !laidOut) return undefined
     const thisRun = known?.since === status.since ? known.events : []
-    const cleared = glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)
     return {
       // The rows a load lists: the first few, not those added with "Show more".
       devices: status.devices.length === 0 ? 0 : listedDevices(status, DEVICE_ROWS).listed.length,
-      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0,
-      alarms: (glance?.alarms.length ?? 0) + cleared.length
+      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0
     }
   })()
   const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
@@ -1217,21 +1215,15 @@ const StatusView = () => {
   const index = device === undefined ? -1 : listed.indexOf(device)
   /** The next or previous listed device, in the open panel, without a transition: stepping should feel instant. */
   const step = (delta: 1 | -1) => {
+    // A device opened from outside the list (the Devices dialog, an event) has no neighbours to step to.
+    if (index < 0) return
     const next = listed[index + delta]
     if (next !== undefined) setOpened(next.id)
   }
   const configDevice = config?.devices.find((candidate) => candidate.id === opened)
-  const thisRun = known?.since === status.since ? known.events : []
 
   return (
     <>
-      {status.host === undefined ? null : <MachineNotice host={status.host} upMs={status.now - status.since} />}
-      <AlarmNotice
-        alarms={glance?.alarms ?? []}
-        cleared={glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)}
-        events={thisRun}
-        now={status.now}
-      />
       {showsGuide(status.devices.length, guide) ? <FirstRun onClose={() => setGuide(false)} status={status} /> : null}
       {status.devices.length === 0 ? null : (
         <>

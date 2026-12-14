@@ -2,23 +2,27 @@
 
 What a consumer sees on the broker is the product. This page says what that is: every topic the gateway publishes or listens on, the shape of every message, and the rules for changing them. Each message has a JSON Schema, so your software or an agent knows what arrives without reading the gateway's code.
 
-The contract is at version **1.1**. A gateway says which version it speaks in its health message.
+The contract is at version **2.0**. A gateway says which version it speaks in its health message.
 
 ## Topics
 
-Every variable level is a slug from the config (lowercase letters, digits, `-` and `_`, at most 64 characters), so it is always a valid topic level.
+Every topic of a gateway starts with its **topic prefix**, and everything after the prefix has one fixed shape, so a consumer can parse a topic whatever the prefix is. The prefix is `v1/{site}/{building}` unless the config's `topicPrefix` names another ([Topic prefix](configuration.md#topic-prefix)): a gateway with the site `demo-site` and the building `building-a` publishes under `v1/demo-site/building-a/`. The `v1` names the layout of the topics below it. A prefix is one to eight levels, none of them empty, a wildcard or starting with `$`, so the `$`-levels below it can never be mistaken for part of it.
 
-| Topic                                            | Message          | Direction          | Retained | QoS |
-| ------------------------------------------------ | ---------------- | ------------------ | -------- | --- |
-| `{site}/{building}/{device}/{point}`             | `value`          | gateway publishes  | no       | 1   |
-| `{site}/{building}/{device}/{point}/$meta`       | `meta`           | gateway publishes  | yes      | 1   |
-| `{site}/{building}/$gateway/{gateway}/health`    | `health`         | gateway publishes  | yes      | 1   |
-| `{site}/{building}/{device}/{point}/$set`        | `command`        | gateway subscribes | never    | 1   |
-| `{site}/{building}/{device}/{point}/$set/result` | `command-result` | gateway publishes  | no       | 1   |
+The other variable levels are slugs from the config (lowercase letters, digits, `-` and `_`, at most 64 characters), so they are always valid topic levels.
 
-Because `health` and `meta` are retained, the broker alone holds the state of every gateway on it: which are online, which devices fail and why, and every point with its name and unit. A client that subscribes to `+/+/$gateway/+/health` and `+/+/+/+/$meta` gets all of it in one round trip, with no database or server beside the broker. `ot-gateway gateways list` and its MCP tools are such a client ([See your whole fleet](fleet.md)), and your own software can be one too.
+| Topic                                   | Message          | Direction          | Retained | QoS |
+| --------------------------------------- | ---------------- | ------------------ | -------- | --- |
+| `{prefix}/{device}/{point}`             | `value`          | gateway publishes  | no       | 1   |
+| `{prefix}/{device}/{point}/$meta`       | `meta`           | gateway publishes  | yes      | 1   |
+| `{prefix}/$gateway/{gateway}/health`    | `health`         | gateway publishes  | yes      | 1   |
+| `{prefix}/{device}/{point}/$set`        | `command`        | gateway subscribes | never    | 1   |
+| `{prefix}/{device}/{point}/$set/result` | `command-result` | gateway publishes  | no       | 1   |
 
-QoS 1 is capped to what the broker allows. `{site}/{building}/$gateway/{gateway}/check/…` is the CLI's broker round trip (`ot-gateway broker`) and is not part of the contract; neither is any other topic under `$gateway`.
+Everything a gateway does is under its prefix, so one access rule on the broker, `{prefix}/#`, covers a whole gateway: read and write for the gateway, read for software that only reads values. The online health message names the prefix (`"prefix": "v1/demo-site/building-a"`), so a client that finds a gateway by its health knows where all its topics are.
+
+Because `health` and `meta` are retained, the broker alone holds the state of every gateway on it: which are online, which devices fail and why, and every point with its name and unit. With the default prefix, a client that subscribes to `v1/+/+/$gateway/+/health` and `v1/+/+/+/+/$meta` gets all of it in one round trip, with no database or server beside the broker. `#` may only end a filter, so a client that does not know the prefixes subscribes to `$gateway/+/health` under each depth from `+` to `+/+/+/+/+/+/+/+`. `ot-gateway gateways list` and its MCP tools are such a client ([See your whole fleet](fleet.md)), and your own software can be one too.
+
+QoS 1 is capped to what the broker allows. `{prefix}/$gateway/{gateway}/check/…` is the CLI's broker round trip (`ot-gateway broker`) and is not part of the contract; neither is any other topic under `$gateway`.
 
 ## Messages
 
@@ -26,7 +30,7 @@ Each message in short. [The schemas](#the-schemas) have every field.
 
 - **`value`**: `{"value": 21.5, "unit": "unit:DEG_C", "ts": 1764075600000}`. `value` is a finite number in engineering units, `true`/`false`, or text for a point that reads a string; a multi-state point sends its state as a whole number from 1, with the state's name in `text` (`{"value": 2, "text": "Auto", …}`). `quality` is there only when the device says something is off about the value: `["fault"]`, `["overridden"]`, `["out-of-service"]` or several of them ([Quality and text](#quality-and-text)). `ts` is when the device was read, so a value buffered through an outage arrives late with its own time. A point in publish mode `aggregate` sends one message per clock-aligned window instead: `value` (the time-weighted average), `min`, `max`, `avg`, `last`, `count`, `from`, `to`, `ts` (= `to`), `partial: true` when the gateway started inside the window, and `quality` with every flag a value of the window carried.
 - **`meta`**: `name`, `unit`, `writable`, `publish` (the point's mode and its settings), and when they apply `cov: true`, `semantics` (Brick class, Haystack tags), `alarmWhen` and `gateway` (the id of the gateway that owns it). An empty retained message clears it when the point leaves the config.
-- **`health`**: `{"status": "online", "contract": "1.1", "since", "ts", "devices": {id: {status, lastSuccess, reason, failingSince}}, "host": {…}}`, refreshed every `health.intervalMs` and about a second after a device's status changes; `{"status": "offline", "reason": "shutdown" | "connection-lost"}` on a clean stop or as the MQTT last will. Error text stays on the gateway (`/api/status`): it names addresses on the building's network.
+- **`health`**: `{"status": "online", "contract": "2.0", "prefix": "v1/demo-site/building-a", "since", "ts", "devices": {id: {status, lastSuccess, reason, failingSince}}, "host": {…}}`, refreshed every `health.intervalMs` and about a second after a device's status changes; `{"status": "offline", "reason": "shutdown" | "connection-lost"}` on a clean stop or as the MQTT last will. Error text stays on the gateway (`/api/status`): it names addresses on the building's network.
 - **`command`**: exactly `{"value": …}` (a number, `true`/`false`, or `null` to release a BACnet priority slot), sent live, never retained. Anything else is rejected.
 - **`command-result`**: `{"status": "written", "value", "ts"}`, `{"status": "rejected", "reason", "message", "ts"}` (the gateway refused it; no device saw it) or `{"status": "failed", "reason", "message", "ts"}` (the write did not succeed; `timeout` means it may still have been applied). It carries the command's MQTT 5 correlation data and is never buffered.
 
@@ -50,13 +54,13 @@ One JSON Schema (draft 2020-12) per message, at a stable address:
 
 | Message          | Schema                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `value`          | [value.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v1/value.schema.json)                   |
-| `meta`           | [meta.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v1/meta.schema.json)                     |
-| `health`         | [health.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v1/health.schema.json)                 |
-| `command`        | [command.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v1/command.schema.json)               |
-| `command-result` | [command-result.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v1/command-result.schema.json) |
+| `value`          | [value.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/value.schema.json)                   |
+| `meta`           | [meta.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/meta.schema.json)                     |
+| `health`         | [health.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/health.schema.json)                 |
+| `command`        | [command.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/command.schema.json)               |
+| `command-result` | [command-result.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/command-result.schema.json) |
 
-The same files are in the repository under [`docs/mqtt-contract/v1/`](mqtt-contract/v1/), and the CLI prints them without a config or a broker:
+The same files are in the repository under [`docs/mqtt-contract/v2/`](mqtt-contract/v2/), and the CLI prints them without a config or a broker:
 
 ```bash
 ot-gateway contract                  # the topic table and each message in short
@@ -86,16 +90,18 @@ The status page names topics with the same table, so the page and the contract c
 
 ## Versioning
 
-The contract has its own version, `major.minor` (`contractVersion`, now `1.1`), separate from the gateway's release: most releases change no topic or payload.
+The contract has its own version, `major.minor` (`contractVersion`, now `2.0`), separate from the gateway's release: most releases change no topic or payload.
 
 - **Minor** (1.0 → 1.1): only additions a consumer can ignore. A new optional field, a new value of a `reason`, a new topic under `$gateway` or a new `$`-suffix.
 - **Major** (1.x → 2.0): anything else. Removing or renaming a field or topic level, changing a type, unit or meaning, making a field required, or a new required topic level.
 - A consumer treats an unknown `reason` as "failing" or "rejected for another reason", and ignores fields it does not know. So the published schemas take any string as a `reason` and list the known ones as `examples`, while the gateway's own strict tests keep the closed list. The flags in a `quality` are open in the same way. Statuses (`online`, `ok`, `written`, …) stay closed: a new one is a major version.
-- The JSON Schemas for each major live in their own folder (`v1/`, later `v2/`), each carrying `x-ot-gateway-contract` with the exact version.
-- A gateway says which version it speaks in its online health message (`"contract": "1.1"`): one retained field per gateway, readable on MQTT 3.1.1 too. A consumer checks the major and ignores the minor. An MQTT 5 user property on every message was the alternative; it costs bytes on every value and does not exist on 3.1.1.
-- A major version is announced one minor release ahead, in the release notes and on this page. Whether a gateway can publish both majors for a transition is left until there is a 2.0.
+- The JSON Schemas for each major live in their own folder (`v1/`, `v2/`), each carrying `x-ot-gateway-contract` with the exact version. The `v1/` schemas stay where they are for consumers of 1.x.
+- A gateway says which version it speaks in its online health message (`"contract": "2.0"`): one retained field per gateway, readable on MQTT 3.1.1 too. A consumer checks the major and ignores the minor. An MQTT 5 user property on every message was the alternative; it costs bytes on every value and does not exist on 3.1.1.
+- A major version is announced in the release notes and on this page. A gateway publishes one major: 2.0 has no 1.x mode, and a gateway that has to keep 1.x topics for a while sets `"topicPrefix": "{site}/{building}"`, which gives the 1.x topics with 2.0 payloads (only the health message gains `prefix`).
+- The `v1` level of the default prefix names the layout of the topics, not the contract's version: a contract version that changes no topic keeps it.
 
 ### Versions
 
+- **2.0**: every topic starts with the gateway's topic prefix, `v1/{site}/{building}` by default or the config's `topicPrefix`, instead of `{site}/{building}`; the online health message names it (`prefix`, required). Payloads are otherwise those of 1.1. To move a consumer: subscribe under the new prefix (`v1/site/building/#` for `site/building/#`), or keep the old topics for a while with `"topicPrefix": "{site}/{building}"`. A 2.0 gateway clears its own retained `$meta` and health under the 1.x topics when it connects ([Topic prefix](configuration.md#topic-prefix)).
 - **1.1**: `quality` on a value and on an aggregate, `text` on a value, and text as a `value` ([Quality and text](#quality-and-text)).
 - **1.0**: the first version.

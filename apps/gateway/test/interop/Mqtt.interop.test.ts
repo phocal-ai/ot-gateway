@@ -216,17 +216,17 @@ describe.runIf(enabled)("interop: MQTT brokers", () => {
             const control = makeSimulatorControl()
             yield* serveModbus(server, bank, control).pipe(Effect.forkScoped)
 
-            const app = yield* appClient(url, `${site}-app`, [{ filter: `${site}/#` }])
+            const app = yield* appClient(url, `${site}-app`, [{ filter: `v1/${site}/#` }])
             const gateway = yield* runGateway(config).pipe(Effect.provide(NodeServices.layer), Effect.forkScoped)
-            const health = `${site}/building-a/$gateway/main/health`
+            const health = `v1/${site}/building-a/$gateway/main/health`
             yield* waitFor(
               "a value and an online health message",
               () =>
-                app.received.some((message) => message.topic === `${site}/building-a/meter/power`) &&
+                app.received.some((message) => message.topic === `v1/${site}/building-a/meter/power`) &&
                 app.received.some((message) => message.topic === health && message.payload.includes('"online"'))
             )
 
-            const set = `${site}/building-a/meter/setpoint/$set`
+            const set = `v1/${site}/building-a/meter/setpoint/$set`
             yield* app.client.publish(set, JSON.stringify({ value: 21.5 }), { correlationData: Uint8Array.of(1) })
             yield* app.client.publish(set, JSON.stringify({ value: 99 }), { correlationData: Uint8Array.of(2) })
             yield* app.client.publish(set, JSON.stringify({ value: 22 }), {

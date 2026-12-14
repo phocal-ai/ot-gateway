@@ -41,7 +41,8 @@ const drained = after.find((event) => event.type === "buffer-drained" && event.a
 
 // Value messages the broker received stamped from the outage until the drain ended: the ones that went through the
 // outbox, those waiting at reconnect and those queued behind them while it drained.
-const prefix = `${config.site}/${config.building}/`
+// The topic prefix as packages/core/src/Topic.ts resolves it: the config's topicPrefix, or v1/{site}/{building}.
+const prefix = `${(config.topicPrefix ?? "v1/{site}/{building}").replaceAll("{site}", config.site).replaceAll("{building}", config.building)}/`
 const atBroker = readFileSync(join(runDir, "logs", "broker.log"), "utf8")
   .split("\n")
   .filter((line) => line.startsWith(prefix) && !line.includes("/$meta ") && !line.includes("/$gateway/"))

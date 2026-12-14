@@ -18,7 +18,8 @@ import {
   monotonicMillis,
   type Network,
   pointTopic,
-  publishOf
+  publishOf,
+  topicPrefixOf
 } from "@ot-gateway/core"
 import { endpointOf } from "@ot-gateway/modbus"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
@@ -207,7 +208,7 @@ const deviceFailure = (protocol: Device["protocol"], failure: ReadFailure): Read
 const pointRead = (config: GatewayConfig, device: Device, test: PointTest): PointRead => ({
   id: test.id,
   name: test.name,
-  topic: pointTopic({ site: config.site, building: config.building, device: device.id, point: test.id }),
+  topic: pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: test.id }),
   ok: test.error === undefined,
   ...(test.value === undefined ? {} : { value: test.value }),
   ...(test.text === undefined ? {} : { text: test.text }),

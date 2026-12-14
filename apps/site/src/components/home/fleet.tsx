@@ -22,7 +22,7 @@ const Window = ({ title, children }: { readonly title: string; readonly children
 )
 
 const lines: ReadonlyArray<readonly [string, "good" | "warn" | "bad", string]> = [
-  ["site-1/building-a/main", "good", "online      3 devices: 3 ok"],
+  ["v1/site-1/building-a/main", "good", "online      3 devices: 3 ok"],
   ["site-1/building-b/main", "warn", "online      2 devices: 1 ok, 1 failing"],
   ["site-2/plant/main", "bad", "offline     connection-lost"]
 ]
@@ -32,7 +32,7 @@ const width = Math.max(...lines.map(([name]) => name.length))
 const tone = {
   good: "text-[var(--status-good)]",
   warn: "text-[var(--series-2)]",
-  bad: "text-[var(--status-critical)]"
+  bad: "text-[var(--status-critical-text)]"
 } as const
 
 export const Fleet = () => (

@@ -194,11 +194,11 @@ describe("Modbus driver over TCP", () => {
       )
       const payloadOf = (topic: string) => messages.find((message) => message.topic === topic)?.payload
       yield* Effect.sleep("10 millis").pipe(
-        Effect.repeat({ until: () => payloadOf("s/b/test-meter/scaled-power") !== undefined }),
+        Effect.repeat({ until: () => payloadOf("v1/s/b/test-meter/scaled-power") !== undefined }),
         Effect.timeout("5 seconds")
       )
-      expect(payloadOf("s/b/test-meter/active-power")).toMatch(/^\{"value":6\.73,"ts":\d+\}$/)
-      expect(payloadOf("s/b/test-meter/scaled-power")).toMatch(/^\{"value":0\.673,"ts":\d+\}$/)
+      expect(payloadOf("v1/s/b/test-meter/active-power")).toMatch(/^\{"value":6\.73,"ts":\d+\}$/)
+      expect(payloadOf("v1/s/b/test-meter/scaled-power")).toMatch(/^\{"value":0\.673,"ts":\d+\}$/)
     })
   )
 

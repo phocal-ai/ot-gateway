@@ -15,11 +15,11 @@ flowchart LR
 
 Three answers, given once:
 
-| You give   | Example                       | What it is for                                               |
-| ---------- | ----------------------------- | ------------------------------------------------------------ |
-| a site     | `site-1`                      | the first part of every topic: a campus, a plant, a property |
-| a building | `building-a`                  | the second part: a building or hall on that site             |
-| a broker   | `mqtts://broker.example:8883` | where the values are sent; a username if the broker has one  |
+| You give   | Example                       | What it is for                                                         |
+| ---------- | ----------------------------- | ---------------------------------------------------------------------- |
+| a site     | `site-1`                      | the site in every topic (`v1/site-1/…`): a campus, a plant, a property |
+| a building | `building-a`                  | the second part: a building or hall on that site                       |
+| a broker   | `mqtts://broker.example:8883` | where the values are sent; a username if the broker has one            |
 
 Site and building are short names in lowercase letters, digits, `-` and `_`, because they become part of every topic. The broker's password is never part of any of this: it lives in `ot-gateway.env`, next to the config.
 
@@ -109,12 +109,12 @@ A row is one value, and one value is one topic with one kind of message. The nam
 ```mermaid
 %% site: inputs-row
 flowchart LR
-  row["the row<br/>device: Main meter<br/>point: Active power<br/>unit: kW<br/>host, register, type"] --> topic["the topic<br/>site-1/building-a/main-meter/active-power"]
+  row["the row<br/>device: Main meter<br/>point: Active power<br/>unit: kW<br/>host, register, type"] --> topic["the topic<br/>v1/site-1/building-a/main-meter/active-power"]
   topic --> value["every read<br/>{ value: 12.4, ts: …, unit: unit:KiloW }"]
   topic --> meta["once, kept by the broker: …/$meta<br/>{ name: Active power, unit: unit:KiloW, writable: false, … }"]
 ```
 
-- **The topic** is `site/building/device/point`. `Main meter` becomes `main-meter`: lowercase, with dashes.
+- **The topic** is `v1/site/building/device/point`. `Main meter` becomes `main-meter`: lowercase, with dashes.
 - **The value message** arrives on that topic: the number as the device means it, the time it was read, and the unit.
 - **The `$meta` message** describes the point once and is kept by the broker, so a dashboard that connects later still learns the name and the unit.
 

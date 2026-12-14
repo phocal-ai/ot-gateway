@@ -15,7 +15,7 @@ const config = { id: "main", site: "s", building: "b", devices: [{ id: "meter" }
 const startedAt = 1_000
 
 const health = (gateway: string, payload: object, retain = true) => ({
-  topic: `s/b/$gateway/${gateway}/health`,
+  topic: `v1/s/b/$gateway/${gateway}/health`,
   payload: JSON.stringify(payload),
   retain
 })
@@ -39,7 +39,7 @@ describe("overlapOf", () => {
     expect(overlapOf(config, startedAt, health("roof", online(["pump"])))).toBeUndefined()
     expect(overlapOf(config, startedAt, health("roof", { status: "offline", reason: "shutdown" }))).toBeUndefined()
     expect(
-      overlapOf(config, startedAt, { ...health("roof", online(["meter"])), topic: "s/other/$gateway/roof/health" })
+      overlapOf(config, startedAt, { ...health("roof", online(["meter"])), topic: "v1/s/other/$gateway/roof/health" })
     ).toBeUndefined()
     expect(overlapOf(config, startedAt, { ...health("roof", {}), payload: "not json" })).toBeUndefined()
   })
@@ -55,12 +55,12 @@ describe("overlapOf", () => {
   })
 
   it("subscribes to the building's gateways' health without its own messages", () => {
-    expect(healthSubscription(config)).toEqual({ filter: "s/b/$gateway/+/health", qos: 0, noLocal: true })
+    expect(healthSubscription(config)).toEqual({ filter: "v1/s/b/$gateway/+/health", qos: 0, noLocal: true })
   })
 
   it("says what to do", () => {
     expect(overlapMessage(config, { gateway: "roof", devices: ["meter"], sameId: false })).toContain(
-      'another gateway, "roof", is online in s/b with the same device ids (meter)'
+      'another gateway, "roof", is online under v1/s/b with the same device ids (meter)'
     )
     expect(overlapMessage(config, { gateway: "main", devices: [], sameId: true })).toContain('"mqtt.clientId"')
   })
@@ -84,7 +84,7 @@ describe("the gateway and other gateways", () => {
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
       const control = makeBrokerControl()
-      const topic = "s/b/$gateway/roof/health"
+      const topic = "v1/s/b/$gateway/roof/health"
       control.retainedMessages.set(topic, {
         clientId: "roof",
         topic,

@@ -6,7 +6,7 @@
  * status page), and `run --verbose`, Docker, a pipe and an agent get them on stderr as before.
  */
 import type { DeviceStatus, GatewayStatus } from "@ot-gateway/api"
-import { type GatewayConfig, monotonicMillis } from "@ot-gateway/core"
+import { type GatewayConfig, monotonicMillis, topicPrefixOf } from "@ot-gateway/core"
 import { Cause, Console, Effect, Logger, References } from "effect"
 import type { GatewayEventsShape } from "./Events.ts"
 import type { StatusState } from "./Status.ts"
@@ -78,6 +78,7 @@ export const overviewLines = (
   config: {
     readonly site: string
     readonly building: string
+    readonly topicPrefix?: string | undefined
     readonly mqtt: { readonly url: string }
     readonly devices: ReadonlyArray<unknown>
   },
@@ -100,7 +101,7 @@ export const overviewLines = (
   "",
   ui.rows([
     ...(pageUrl === undefined ? [] : [["Status page", ui.command(pageUrl)] as const]),
-    ["Topics", `${config.site}/${config.building}/<device>/<point>`] as const,
+    ["Topics", `${topicPrefixOf(config)}/<device>/<point>`] as const,
     ["Stop", "Ctrl-C", "the changes that matter show up below"] as const
   ])
 ]

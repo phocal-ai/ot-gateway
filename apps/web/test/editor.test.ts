@@ -33,7 +33,13 @@ const file = `${JSON.stringify(
 
 describe("valuesFrom", () => {
   it("reads a card's fields from the file, empty for what it leaves out", () => {
-    expect(valuesFrom(file, "gateway")).toEqual({ site: "s", building: "b", id: "", healthIntervalMs: "" })
+    expect(valuesFrom(file, "gateway")).toEqual({
+      site: "s",
+      building: "b",
+      topicPrefix: "",
+      id: "",
+      healthIntervalMs: ""
+    })
     expect(valuesFrom(file, "mqtt")).toEqual({
       url: "mqtt://localhost:1883",
       username: "",
@@ -84,7 +90,9 @@ describe("withValues", () => {
   })
 
   it("knows when the form differs from the file", () => {
-    expect(isChanged(file, "gateway", { site: "s", building: "b", id: "", healthIntervalMs: "" })).toBe(false)
+    expect(
+      isChanged(file, "gateway", { site: "s", building: "b", topicPrefix: "", id: "", healthIntervalMs: "" })
+    ).toBe(false)
     expect(isChanged(file, "gateway", { site: "s ", building: "b", id: "", healthIntervalMs: "" })).toBe(false)
     expect(isChanged(file, "gateway", { site: "t", building: "b", id: "", healthIntervalMs: "" })).toBe(true)
   })

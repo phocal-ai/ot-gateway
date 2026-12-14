@@ -36,19 +36,19 @@ Follow the heat pump's flow temperature:
 4. **Send.** It publishes on a topic named after where the value comes from:
 
    ```text
-   site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
+   v1/site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
    ```
 
 5. **Keep it if the line is down.** If the broker can't be reached, the value waits in a small database on the gateway and goes out, in order, once the connection is back.
 
-The topic always has the same four parts, `site/building/device/point`, so anyone reading the data can tell where it came from without a lookup table. Next to every point, the gateway also keeps a description (`.../flow-temp/$meta`: name, unit, and what kind of sensor it is), so a platform can label it without being told.
+The topic always has the same shape, `v1/site/building/device/point`, so anyone reading the data can tell where it came from without a lookup table. Next to every point, the gateway also keeps a description (`.../flow-temp/$meta`: name, unit, and what kind of sensor it is), so a platform can label it without being told.
 
 ## Four words
 
 - **Point:** one value you want, such as a temperature, a power reading or a compressor status.
 - **Device:** the thing that holds points: a meter, an inverter, a heat pump, a controller. It has an address on the network.
 - **Broker:** the MQTT server your software connects to. The gateway sends there; it doesn't store or show data long-term itself.
-- **Topic:** the name a value is sent under. With OT Gateway it is always `site/building/device/point`.
+- **Topic:** the name a value is sent under. With OT Gateway it is always `v1/site/building/device/point`.
 
 ## What you write down
 

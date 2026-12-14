@@ -176,7 +176,7 @@ const setup = Effect.fnUntraced(function* () {
     Effect.gen(function* () {
       const now = yield* monotonicMillis
       yield* guard.handle({
-        topic: `s/b/${topic}/$set`,
+        topic: `v1/s/b/${topic}/$set`,
         payload: typeof payload === "string" ? payload : JSON.stringify(payload),
         retain: extra.retain ?? false,
         receivedAt: extra.receivedAt ?? now,
@@ -192,7 +192,7 @@ describe("command guard", () => {
   it.effect("writes an in-range value in device units and answers once, with the correlation data", () =>
     Effect.gen(function* () {
       const { meter, ahu, messages, send, results, guard } = yield* setup()
-      expect(guard.filter).toBe("s/b/+/+/$set")
+      expect(guard.filter).toBe("v1/s/b/+/+/$set")
       yield* send("meter/setpoint", { value: 21.5 })
       // 19.9 / 0.1 is 198.99999999999997 in floating point: still register value 199, not a refusal.
       yield* send("meter/setpoint", { value: 19.9 })
@@ -220,7 +220,7 @@ describe("command guard", () => {
         ["written", true]
       ])
       // Always on …/$set/result (the simulation checks the correlation data end to end).
-      expect(messages[0]?.topic).toBe("s/b/meter/setpoint/$set/result")
+      expect(messages[0]?.topic).toBe("v1/s/b/meter/setpoint/$set/result")
     }).pipe(Effect.scoped)
   )
 
@@ -322,8 +322,8 @@ describe("command guard", () => {
       yield* send("meter/nothing", { value: 20 })
       yield* send("nothing/setpoint", { value: 20 })
       expect(messages.map((message) => message.topic)).toEqual([
-        "s/b/meter/nothing/$set/result",
-        "s/b/nothing/setpoint/$set/result"
+        "v1/s/b/meter/nothing/$set/result",
+        "v1/s/b/nothing/setpoint/$set/result"
       ])
       expect(results().map(({ status, reason }) => `${status} ${reason ?? ""}`)).toEqual([
         "rejected unknown-point",

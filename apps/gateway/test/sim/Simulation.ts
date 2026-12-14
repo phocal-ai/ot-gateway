@@ -24,7 +24,8 @@ import {
   makeMemoryNetwork,
   type MemoryNetwork,
   type ModbusDevice,
-  parseConfig
+  parseConfig,
+  topicPrefixOf
 } from "@ot-gateway/core"
 import {
   decodeValue,
@@ -722,7 +723,7 @@ export const simulate = (options: SimulationOptions) =>
         // and the invariants judge a command by the faults around the moment it was sent, not when it was due.
         commands.push({ ...command, at: yield* Clock.currentTimeMillis, delivered: control !== undefined })
         if (control === undefined) continue
-        const topic = `${config.site}/${config.building}/${command.device}/${command.point}/$set`
+        const topic = `${topicPrefixOf(config)}/${command.device}/${command.point}/$set`
         const value = command.kind === "wrong-type" ? true : command.value
         publishToSubscribers(control, {
           topic,

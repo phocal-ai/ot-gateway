@@ -14,15 +14,16 @@
  */
 import {
   bacnetValueKind,
-  contractTopics,
   type ContractMessage,
+  contractTopics,
   type Device,
   type GatewayConfig,
   healthTopic,
   isPresentValue,
   metaTopic,
   pointTopic,
-  publishOf
+  publishOf,
+  topicPrefixOf
 } from "@ot-gateway/core"
 import type { FleetGateway } from "./Fleet.ts"
 import { publishModesOf } from "./PointCatalog.ts"
@@ -82,7 +83,9 @@ const whereColumns = (device: Device): Record<string, string | number> => {
 }
 
 /** The config's devices, one row each, in the config's order. */
-export const exportDevices = (config: Pick<GatewayConfig, "site" | "building" | "devices">): ExportList =>
+export const exportDevices = (
+  config: Pick<GatewayConfig, "site" | "building" | "topicPrefix" | "devices">
+): ExportList =>
   listOf(
     deviceColumns,
     config.devices.map((device): ExportRow => ({
@@ -94,7 +97,7 @@ export const exportDevices = (config: Pick<GatewayConfig, "site" | "building" | 
       publish: [...new Set(publishModesOf(device).map((publish) => publish.mode))].join("/"),
       points: device.points.length,
       writable: device.points.filter((point) => point.writable).length,
-      topics: pointTopic({ site: config.site, building: config.building, device: device.id, point: "+" })
+      topics: pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: "+" })
     })),
     ["device", "protocol"]
   )
@@ -148,15 +151,17 @@ export const valueKind = (
  * The config's topics, one row each: its health topic first, then each device's points in the config's order, each
  * with its value and `$meta` topic, and its `$set` and `$set/result` topic when it takes commands.
  */
-export const exportTopics = (config: Pick<GatewayConfig, "site" | "building" | "id" | "devices">): ExportList => {
+export const exportTopics = (
+  config: Pick<GatewayConfig, "site" | "building" | "topicPrefix" | "id" | "devices">
+): ExportList => {
   const health: ExportRow = {
-    topic: healthTopic(config.site, config.building, config.id),
+    topic: healthTopic(topicPrefixOf(config), config.id),
     ...contractColumns("health"),
     name: `Health of gateway ${config.id}`
   }
   const points = config.devices.flatMap((device) =>
     device.points.flatMap((point): ReadonlyArray<ExportRow> => {
-      const parts = { site: config.site, building: config.building, device: device.id, point: point.id }
+      const parts = { prefix: topicPrefixOf(config), device: device.id, point: point.id }
       const value = pointTopic(parts)
       const kind = valueKind(device, point)
       const about = {
@@ -188,8 +193,7 @@ export const exportTopics = (config: Pick<GatewayConfig, "site" | "building" | "
 
 export const gatewayColumns: ReadonlyArray<string> = [
   "gateway",
-  "site",
-  "building",
+  "prefix",
   "id",
   "status",
   "reason",
@@ -221,8 +225,7 @@ export const exportGateways = (gateways: ReadonlyArray<FleetGateway>): ExportLis
       const heartbeat = isoTime(gateway.ts)
       return {
         gateway: gateway.name,
-        site: gateway.site,
-        building: gateway.building,
+        prefix: gateway.prefix,
         id: gateway.id,
         status: gateway.status,
         ...(gateway.reason === undefined ? {} : { reason: gateway.reason }),
@@ -237,7 +240,7 @@ export const exportGateways = (gateways: ReadonlyArray<FleetGateway>): ExportLis
               starting: inState("starting")
             }
           : {}),
-        health_topic: healthTopic(gateway.site, gateway.building, gateway.id)
+        health_topic: healthTopic(gateway.prefix, gateway.id)
       }
     }),
     ["gateway", "status"]

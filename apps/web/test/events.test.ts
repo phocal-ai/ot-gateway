@@ -5,10 +5,13 @@ import { describe, expect, it } from "@effect/vitest"
 import type { EventLog, GatewayEvent } from "@ot-gateway/api"
 import {
   deviceEvents,
+  eventCounts,
+  eventKind,
   eventLine,
   eventSentence,
   eventsAfter,
   eventTone,
+  filterEvents,
   isIncident,
   latestEvents,
   mergeEvents,
@@ -214,6 +217,31 @@ describe("alarm events", () => {
   const known = new Map([["energy-meter/main-breaker-tripped", "Main breaker tripped"]])
   const names = (device: string, point: string) => known.get(`${device}/${point}`)
 
+  it("count a flapping alarm's switches in the singular too", () => {
+    const flapping: GatewayEvent = {
+      id: 9,
+      at: now,
+      type: "alarm-flapping",
+      device: "energy-meter",
+      point: "main-breaker-tripped",
+      raised: 1
+    }
+    expect(eventSentence(flapping)).toContain("Alarm raised 1 time in 15 min")
+    expect(eventSentence({ ...flapping, raised: 1200 })).toContain("Alarm raised 1,200 times in 15 min")
+    const settled: GatewayEvent = {
+      id: 10,
+      at: now,
+      type: "alarm-settled",
+      device: "energy-meter",
+      point: "main-breaker-tripped",
+      active: false,
+      since: now,
+      unlisted: 1
+    }
+    expect(eventSentence(settled)).toContain("after 1 unlisted change:")
+    expect(eventSentence({ ...settled, unlisted: 3 })).toContain("after 3 unlisted changes:")
+  })
+
   it("name the point where the page knows its name", () => {
     expect(eventSentence(raised, names)).toBe("Alarm raised: Main breaker tripped on energy-meter")
     expect(eventSentence({ ...raised, first: true }, names)).toBe(
@@ -292,5 +320,55 @@ describe("sharedCauseNotes", () => {
 describe("nothingYet", () => {
   it("says since when, to the minute", () => {
     expect(nothingYet(at(12, 16, 2), now)).toBe("Nothing has happened since the gateway started at 12:16.")
+  })
+})
+
+const breakerNames = (device: string, point: string) =>
+  device === "energy-meter" && point === "breaker" ? "Main breaker tripped" : undefined
+const idsOf = (events: ReadonlyArray<{ readonly id: number }>) => events.map((event) => event.id)
+
+describe("filterEvents and eventCounts", () => {
+  const breakerRaised: GatewayEvent = {
+    id: 8,
+    at: at(12, 20, 0),
+    type: "alarm-raised",
+    device: "energy-meter",
+    point: "breaker",
+    value: true
+  }
+  const all = [started, failing, recovered, brokerGone, brokerBack, drained, conflict, breakerRaised]
+  it("sorts every event into a device's, an alarm's or the gateway's own", () => {
+    expect(all.map(eventKind)).toEqual([
+      "gateway",
+      "devices",
+      "devices",
+      "gateway",
+      "gateway",
+      "gateway",
+      "gateway",
+      "alarms"
+    ])
+  })
+
+  it("narrows by kind, problems being the bad news, newest first", () => {
+    expect(idsOf(filterEvents(all, "all", "", breakerNames, now))).toEqual([8, 7, 6, 5, 4, 3, 2, 1])
+    expect(idsOf(filterEvents(all, "problems", "", breakerNames, now))).toEqual([8, 7, 4, 2])
+    expect(idsOf(filterEvents(all, "devices", "", breakerNames, now))).toEqual([3, 2])
+    expect(idsOf(filterEvents(all, "alarms", "", breakerNames, now))).toEqual([8])
+    expect(idsOf(filterEvents(all, "gateway", "", breakerNames, now))).toEqual([7, 6, 5, 4, 1])
+  })
+
+  it("finds every word of a search in the sentence, the point's name and the ids", () => {
+    expect(idsOf(filterEvents(all, "all", "energy-meter refused", breakerNames, now))).toEqual([2])
+    expect(idsOf(filterEvents(all, "all", "MAIN BREAKER", breakerNames, now))).toEqual([8])
+    expect(idsOf(filterEvents(all, "all", "breaker", undefined, now))).toEqual([8])
+    expect(idsOf(filterEvents(all, "all", "buffer-drained", breakerNames, now))).toEqual([6])
+    expect(idsOf(filterEvents(all, "devices", "broker", breakerNames, now))).toEqual([])
+    expect(idsOf(filterEvents(all, "all", "   ", breakerNames, now))).toHaveLength(all.length)
+  })
+
+  it("counts each kind for the filter's labels", () => {
+    expect(eventCounts(all)).toEqual({ all: 8, problems: 4, devices: 2, alarms: 1, gateway: 5 })
+    expect(eventCounts([])).toEqual({ all: 0, problems: 0, devices: 0, alarms: 0, gateway: 0 })
   })
 })

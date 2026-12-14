@@ -87,6 +87,7 @@ import {
   pageLogins,
   publishFailures,
   type StatusSettings,
+  topicPrefixOf,
   valuesPublished
 } from "@ot-gateway/core"
 import { ByteSize, Clock, Duration, Effect, FileSystem, Layer, Metric, Option, Schema } from "effect"
@@ -173,8 +174,8 @@ export const webBuildStale = (fs: FileSystem.FileSystem, webRoot: string) =>
 export interface StatusState {
   /**
    * Note a message the gateway is publishing: the latest per topic under the
-   * site and building, for the messages view, and values
-   * (`site/building/device/point`) for the devices. Called before the publish,
+   * topic prefix, for the messages view, and values
+   * (`{prefix}/device/point`) for the devices. Called before the publish,
    * so the page shows what the devices read even while the broker is down.
    */
   readonly recordPublish: (
@@ -207,7 +208,7 @@ export interface StatusState {
     outcome: CommandOutcome
   ) => void
   /** The whole status; `"none"` leaves out every point (each device keeps its `pointCount`). */
-  readonly snapshot: (points?: "all" | "none", alarms?: "all" | "none") => Effect.Effect<GatewayStatus>
+  readonly snapshot: (points?: "all" | "none", alarms?: "all" | "recent" | "none") => Effect.Effect<GatewayStatus>
   /** The last reads of the points named by comma-separated `device/point` keys, configured ones only. */
   readonly values: (keys: string) => Effect.Effect<PointReadings, ValuesQueryInvalid>
   /** The latest message per topic since start: every topic, or the page `page` asks for (MessagesPage.ts). */
@@ -220,6 +221,20 @@ export interface StatusState {
   readonly points: Effect.Effect<PointCatalog>
   /** The running config without its points, for the Settings tab: built once. */
   readonly config: Effect.Effect<ConfigView>
+}
+
+/**
+ * The status's `alarms`: every alarm point (`all`), or only those that are active, flapping or were raised in the
+ * last 15 minutes (`recent`, the status page's badge); none for `none`, or without alarm points (or recent ones).
+ */
+const alarmsField = (
+  asked: "all" | "recent" | "none",
+  points: ReadonlyArray<AlarmStatus> | undefined
+): { readonly alarms?: ReadonlyArray<AlarmStatus> } => {
+  if (asked === "none" || points === undefined) return {}
+  const listed =
+    asked === "all" ? points : points.filter((alarm) => alarm.active === true || alarm.flapping || alarm.raised > 0)
+  return listed.length === 0 ? {} : { alarms: listed }
 }
 
 /** Where the page's host section comes from: the host monitor's last sample, when there is a monitor. */
@@ -240,9 +255,9 @@ export const makeStatusState = (
   /** The monotonic clock in ms, for the messages per minute: the gateway's `Clock`, a test's `TestClock`. */
   monotonicMs: () => number = () => performance.now()
 ): StatusState => {
-  const prefix = `${config.site}/${config.building}/`
+  const prefix = `${topicPrefixOf(config)}/`
   /** The gateway's own health topic: kept past `MAX_TOPICS`, so a full site still shows that the gateway is up. */
-  const ownHealth = healthTopic(config.site, config.building, config.id)
+  const ownHealth = healthTopic(topicPrefixOf(config), config.id)
   // The last payload per point, decoded only when someone asks for a snapshot: publishing stays cheap.
   const payloads = new Map<string, string>()
   // The last read per device/point: one entry per configured point, so bounded by the config.
@@ -367,7 +382,7 @@ export const makeStatusState = (
           bufferDropReasons.map((reason) => [reason, total(bufferDropped.id, { reason })])
         )
         const dropped = Object.values(droppedBy).reduce((sum, count) => sum + count, 0)
-        const alarmPoints = points === "all" || withAlarms === "all" ? alarms?.snapshot() : undefined
+        const alarmPoints = points === "all" || withAlarms !== "none" ? alarms?.snapshot() : undefined
         // Only for the points asked for: a lookup per point, by device then point, without a key string each.
         const alarmOf = new Map<string, Map<string, AlarmStatus>>()
         if (points === "all") {
@@ -412,6 +427,7 @@ export const makeStatusState = (
         return {
           site: config.site,
           building: config.building,
+          prefix: topicPrefixOf(config),
           id: config.id,
           since,
           now,
@@ -448,9 +464,7 @@ export const makeStatusState = (
             ? {}
             : { host: { version: host.version, node: process.versions.node, ...sample } }),
           devices,
-          ...(withAlarms !== "all" || alarmPoints === undefined || alarmPoints.length === 0
-            ? {}
-            : { alarms: alarmPoints }),
+          ...alarmsField(withAlarms, alarmPoints),
           commands: [...commands]
         }
       }),

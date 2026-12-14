@@ -70,9 +70,18 @@ export const editFields: Readonly<Record<EditCard, ReadonlyArray<EditField>>> = 
       label: "Site",
       kind: "text",
       optional: false,
-      hint: "Lower-case letters, digits and dashes; the first part of every topic."
+      hint: "Lower-case letters, digits and dashes; {site} in the topic prefix."
     },
     { key: "building", path: ["building"], label: "Building", kind: "text", optional: false },
+    {
+      key: "topicPrefix",
+      path: ["topicPrefix"],
+      label: "Topic prefix",
+      kind: "text",
+      optional: true,
+      placeholder: "v1/{site}/{building}",
+      hint: "What every topic starts with; may use {site} and {building}. Changing it moves every topic, so subscribers must follow."
+    },
     {
       key: "id",
       path: ["id"],

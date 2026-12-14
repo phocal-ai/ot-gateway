@@ -26,7 +26,7 @@ import { Publish } from "./Publish.ts"
  * consumer may ignore); anything else is a major version. Not the gateway's release version: most releases change
  * no topic or payload at all.
  */
-export const contractVersion = "1.1"
+export const contractVersion = "2.0"
 
 /** Where the project site serves the JSON Schemas (`apps/site/scripts/content.ts` copies them): each one's `$id`. */
 export const contractSchemaBaseUrl = "https://ot-gateway.vercel.app/mqtt-contract"
@@ -75,7 +75,7 @@ const DriverReason = Schema.Literals([
 ])
 
 // ---------------------------------------------------------------------------------------------------------------
-// Values: `site/building/device/point`
+// Values: `{prefix}/device/point`
 
 export const SampleValuePayload = Schema.Struct({
   value: SampleValue,
@@ -146,12 +146,12 @@ export type AggregateValuePayload = typeof AggregateValuePayload.Type
 export const ValuePayload = Schema.Union([AggregateValuePayload, SampleValuePayload]).annotate({
   title: "Value message",
   description:
-    "The payload on site/building/device/point. Its point's $meta says which form: publish.mode aggregate sends the aggregate form, sample and change the plain one."
+    "The payload on {prefix}/device/point. Its point's $meta says which form: publish.mode aggregate sends the aggregate form, sample and change the plain one."
 })
 export type ValuePayload = typeof ValuePayload.Type
 
 // ---------------------------------------------------------------------------------------------------------------
-// Metadata: `site/building/device/point/$meta`
+// Metadata: `{prefix}/device/point/$meta`
 
 export const MetaPayload = Schema.Struct({
   name: Schema.String.annotate({ description: "The point's name, for people." }),
@@ -175,12 +175,12 @@ export const MetaPayload = Schema.Struct({
 }).annotate({
   title: "Point metadata",
   description:
-    "A point's description on site/building/device/point/$meta. Published retained with QoS 1 when the gateway starts; an empty retained message clears it when the point leaves the config."
+    "A point's description on {prefix}/device/point/$meta. Published retained with QoS 1 when the gateway starts; an empty retained message clears it when the point leaves the config."
 })
 export type MetaPayload = typeof MetaPayload.Type
 
 // ---------------------------------------------------------------------------------------------------------------
-// Health: `site/building/$gateway/<id>/health`
+// Health: `{prefix}/$gateway/<id>/health`
 
 export const DeviceHealthPayload = Schema.Struct({
   status: Schema.Literals(["starting", "ok", "failing"]).annotate({
@@ -228,6 +228,10 @@ export const OnlineHealthPayload = Schema.Struct({
   contract: Schema.String.annotate({
     description: "The version of this contract the gateway speaks, major.minor: a consumer checks the major."
   }),
+  prefix: Schema.String.annotate({
+    description:
+      "The topic prefix every topic of this gateway starts with, such as v1/demo-site/building-a: values on {prefix}/{device}/{point}, commands on {prefix}/{device}/{point}/$set. Since 2.0."
+  }),
   since: UnixMillis.annotate({ description: "When the gateway started (Unix ms)." }),
   ts: UnixMillis.annotate({
     description: "When this message was written (Unix ms): it advances with every heartbeat."
@@ -251,12 +255,12 @@ export type OfflineHealthPayload = typeof OfflineHealthPayload.Type
 export const HealthPayload = Schema.Union([OnlineHealthPayload, OfflineHealthPayload]).annotate({
   title: "Gateway health",
   description:
-    "The payload on site/building/$gateway/<id>/health, retained with QoS 1: online on connect, after a device's status changes and on every heartbeat (health.intervalMs), offline on a clean stop or as the last will."
+    "The payload on {prefix}/$gateway/<id>/health, retained with QoS 1: online on connect, after a device's status changes and on every heartbeat (health.intervalMs), offline on a clean stop or as the last will."
 })
 export type HealthPayload = typeof HealthPayload.Type
 
 // ---------------------------------------------------------------------------------------------------------------
-// Commands: `site/building/device/point/$set` and `…/$set/result`
+// Commands: `{prefix}/device/point/$set` and `…/$set/result`
 
 export const CommandPayload = Schema.Struct({
   value: Schema.Union([Schema.Finite, Schema.Boolean, Schema.Null]).annotate({
@@ -266,7 +270,7 @@ export const CommandPayload = Schema.Struct({
 }).annotate({
   title: "Command",
   description:
-    'Sent to site/building/device/point/$set, live (never retained), to a point whose $meta says writable. Exactly {"value": …}: anything else is rejected as invalid-payload. MQTT 5 correlation data is echoed on the result, and a message expiry shortens how long the command may wait.'
+    'Sent to {prefix}/device/point/$set, live (never retained), to a point whose $meta says writable. Exactly {"value": …}: anything else is rejected as invalid-payload. MQTT 5 correlation data is echoed on the result, and a message expiry shortens how long the command may wait.'
 })
 export type CommandPayload = typeof CommandPayload.Type
 
@@ -313,7 +317,7 @@ export const CommandResultPayload = Schema.Union([
 ]).annotate({
   title: "Command result",
   description:
-    "One per command whose topic can name a point, on site/building/device/point/$set/result with the command's correlation data. QoS 1, not retained, and never buffered: delivered now or not at all."
+    "One per command whose topic can name a point, on {prefix}/device/point/$set/result with the command's correlation data. QoS 1, not retained, and never buffered: delivered now or not at all."
 })
 export type CommandResultPayload = typeof CommandResultPayload.Type
 
@@ -340,50 +344,53 @@ export interface ContractTopic {
   readonly qos: 0 | 1
 }
 
-/** Every topic of the contract. */
+/** Every topic of the contract. `{prefix}` is the gateway's topic prefix (`topicPrefix`, Topic.ts), one or more levels. */
 export const contractTopics: ReadonlyArray<ContractTopic> = [
-  { message: "value", pattern: "{site}/{building}/{device}/{point}", direction: "publish", retained: false, qos: 1 },
-  {
-    message: "meta",
-    pattern: "{site}/{building}/{device}/{point}/$meta",
-    direction: "publish",
-    retained: true,
-    qos: 1
-  },
-  {
-    message: "health",
-    pattern: "{site}/{building}/$gateway/{gateway}/health",
-    direction: "publish",
-    retained: true,
-    qos: 1
-  },
-  {
-    message: "command",
-    pattern: "{site}/{building}/{device}/{point}/$set",
-    direction: "subscribe",
-    retained: false,
-    qos: 1
-  },
+  { message: "value", pattern: "{prefix}/{device}/{point}", direction: "publish", retained: false, qos: 1 },
+  { message: "meta", pattern: "{prefix}/{device}/{point}/$meta", direction: "publish", retained: true, qos: 1 },
+  { message: "health", pattern: "{prefix}/$gateway/{gateway}/health", direction: "publish", retained: true, qos: 1 },
+  { message: "command", pattern: "{prefix}/{device}/{point}/$set", direction: "subscribe", retained: false, qos: 1 },
   {
     message: "command-result",
-    pattern: "{site}/{building}/{device}/{point}/$set/result",
+    pattern: "{prefix}/{device}/{point}/$set/result",
     direction: "publish",
     retained: false,
     qos: 1
   }
 ]
 
+/** Which message the levels after the prefix carry: `device/point`, `device/point/$meta`, `$gateway/id/health`, … */
+const messageOfLevels = (levels: ReadonlyArray<string>): ContractMessage | undefined => {
+  const [first = "", second = "", third, fourth] = levels
+  if (first === "" || second === "") return undefined
+  if (first === "$gateway") return levels.length === 3 && third === "health" ? "health" : undefined
+  if (first.startsWith("$") || second.startsWith("$")) return undefined
+  if (levels.length === 2) return "value"
+  if (levels.length === 3 && third === "$meta") return "meta"
+  if (levels.length === 3 && third === "$set") return "command"
+  if (levels.length === 4 && third === "$set" && fourth === "result") return "command-result"
+  return undefined
+}
+
 /**
  * Which contract message a topic carries, or undefined for a topic outside the contract (the broker check's
- * `$gateway/<id>/check/…`, anything another client publishes).
+ * `$gateway/<id>/check/…`, anything another client publishes). With the gateway's `prefix`, only a topic under it
+ * counts. Without one, the topic is read from its end, as a client that does not know the prefix would: no prefix
+ * level starts with `$`, so the contract's suffixes cannot be mistaken for it, but a topic of another application
+ * with at least three levels reads as a value.
  */
-export const contractMessageOf = (topic: string): ContractMessage | undefined => {
+export const contractMessageOf = (topic: string, prefix?: string): ContractMessage | undefined => {
+  if (prefix !== undefined) {
+    return topic.startsWith(`${prefix}/`) ? messageOfLevels(topic.slice(prefix.length + 1).split("/")) : undefined
+  }
   const levels = topic.split("/")
-  if (levels.length === 4) return levels[2] === "$gateway" ? undefined : "value"
-  if (levels.length === 5 && levels[2] === "$gateway") return levels[4] === "health" ? "health" : undefined
-  if (levels.length === 5 && levels[4] === "$meta") return "meta"
-  if (levels.length === 5 && levels[4] === "$set") return "command"
-  if (levels.length === 6 && levels[4] === "$set" && levels[5] === "result") return "command-result"
+  // The shortest tail first: `x/$gateway/id/health` is health, not a value under `x/$gateway`.
+  for (const tail of [2, 3, 4]) {
+    if (levels.length <= tail) break
+    const message = messageOfLevels(levels.slice(-tail))
+    const head = levels.slice(0, -tail)
+    if (message !== undefined && head.every((level) => level !== "" && !level.startsWith("$"))) return message
+  }
   return undefined
 }
 

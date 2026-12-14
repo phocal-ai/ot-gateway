@@ -79,7 +79,7 @@ describe("devices export", () => {
         publish: "sample",
         points: 2,
         writable: 1,
-        topics: "plant/hall/meter/+"
+        topics: "v1/plant/hall/meter/+"
       },
       {
         device: "ahu",
@@ -92,7 +92,7 @@ describe("devices export", () => {
         publish: "aggregate/change",
         points: 3,
         writable: 1,
-        topics: "plant/hall/ahu/+"
+        topics: "v1/plant/hall/ahu/+"
       },
       {
         device: "sim",
@@ -101,7 +101,7 @@ describe("devices export", () => {
         publish: "sample",
         points: 1,
         writable: 0,
-        topics: "plant/hall/sim/+"
+        topics: "v1/plant/hall/sim/+"
       }
     ])
     expect(exportCsv(list).split("\n")[0]).toBe(
@@ -120,23 +120,23 @@ describe("topics export", () => {
 
   it("maps the health topic and each point's value and $meta, and $set and $set/result only of a writable point", () => {
     expect(list.rows.map((row) => `${row["message"]} ${row["topic"]}`)).toEqual([
-      "health plant/hall/$gateway/edge/health",
-      "value plant/hall/meter/power",
-      "meta plant/hall/meter/power/$meta",
-      "value plant/hall/meter/relay",
-      "meta plant/hall/meter/relay/$meta",
-      "command plant/hall/meter/relay/$set",
-      "command-result plant/hall/meter/relay/$set/result",
-      "value plant/hall/ahu/fan",
-      "meta plant/hall/ahu/fan/$meta",
-      "value plant/hall/ahu/fan-oos",
-      "meta plant/hall/ahu/fan-oos/$meta",
-      "value plant/hall/ahu/setpoint",
-      "meta plant/hall/ahu/setpoint/$meta",
-      "command plant/hall/ahu/setpoint/$set",
-      "command-result plant/hall/ahu/setpoint/$set/result",
-      "value plant/hall/sim/wave",
-      "meta plant/hall/sim/wave/$meta"
+      "health v1/plant/hall/$gateway/edge/health",
+      "value v1/plant/hall/meter/power",
+      "meta v1/plant/hall/meter/power/$meta",
+      "value v1/plant/hall/meter/relay",
+      "meta v1/plant/hall/meter/relay/$meta",
+      "command v1/plant/hall/meter/relay/$set",
+      "command-result v1/plant/hall/meter/relay/$set/result",
+      "value v1/plant/hall/ahu/fan",
+      "meta v1/plant/hall/ahu/fan/$meta",
+      "value v1/plant/hall/ahu/fan-oos",
+      "meta v1/plant/hall/ahu/fan-oos/$meta",
+      "value v1/plant/hall/ahu/setpoint",
+      "meta v1/plant/hall/ahu/setpoint/$meta",
+      "command v1/plant/hall/ahu/setpoint/$set",
+      "command-result v1/plant/hall/ahu/setpoint/$set/result",
+      "value v1/plant/hall/sim/wave",
+      "meta v1/plant/hall/sim/wave/$meta"
     ])
   })
 
@@ -145,8 +145,8 @@ describe("topics export", () => {
   })
 
   it("says for a point's topics its unit, whether the value is a number or a boolean, and how it publishes", () => {
-    expect(of("plant/hall/meter/relay/$set")).toEqual({
-      topic: "plant/hall/meter/relay/$set",
+    expect(of("v1/plant/hall/meter/relay/$set")).toEqual({
+      topic: "v1/plant/hall/meter/relay/$set",
       message: "command",
       direction: "subscribe",
       retained: "no",
@@ -158,25 +158,24 @@ describe("topics export", () => {
       writable: "yes",
       publish: "sample"
     })
-    expect(of("plant/hall/ahu/fan")).toMatchObject({ value: "boolean", writable: "no", publish: "aggregate" })
+    expect(of("v1/plant/hall/ahu/fan")).toMatchObject({ value: "boolean", writable: "no", publish: "aggregate" })
     // The device types another property's value: the map does not guess.
-    expect(of("plant/hall/ahu/fan-oos")?.["value"]).toBeUndefined()
-    expect(of("plant/hall/ahu/setpoint/$meta")).toMatchObject({
+    expect(of("v1/plant/hall/ahu/fan-oos")?.["value"]).toBeUndefined()
+    expect(of("v1/plant/hall/ahu/setpoint/$meta")).toMatchObject({
       retained: "yes",
       unit: "unit:DEG_C",
       value: "number",
       publish: "change"
     })
-    expect(of("plant/hall/meter/power")).toMatchObject({ value: "number", unit: "unit:KiloW", retained: "no" })
+    expect(of("v1/plant/hall/meter/power")).toMatchObject({ value: "number", unit: "unit:KiloW", retained: "no" })
   })
 })
 
 describe("gateways export", () => {
   const online: FleetGateway = {
-    site: "plant",
-    building: "hall",
+    prefix: "v1/plant/hall",
     id: "edge",
-    name: "plant/hall/edge",
+    name: "v1/plant/hall/edge",
     status: "online",
     contract: "1.0",
     since: Date.UTC(2026, 10, 28, 7, 0),
@@ -187,10 +186,9 @@ describe("gateways export", () => {
     ]
   }
   const offline: FleetGateway = {
-    site: "plant",
-    building: "office",
+    prefix: "v1/plant/office",
     id: "main",
-    name: "plant/office/main",
+    name: "v1/plant/office/main",
     status: "offline",
     reason: "connection-lost",
     devices: []
@@ -200,9 +198,8 @@ describe("gateways export", () => {
     const list = exportGateways([online, offline])
     expect(list.rows).toEqual([
       {
-        gateway: "plant/hall/edge",
-        site: "plant",
-        building: "hall",
+        gateway: "v1/plant/hall/edge",
+        prefix: "v1/plant/hall",
         id: "edge",
         status: "online",
         contract: "1.0",
@@ -212,28 +209,26 @@ describe("gateways export", () => {
         ok: 1,
         failing: 1,
         starting: 0,
-        health_topic: "plant/hall/$gateway/edge/health"
+        health_topic: "v1/plant/hall/$gateway/edge/health"
       },
       {
-        gateway: "plant/office/main",
-        site: "plant",
-        building: "office",
+        gateway: "v1/plant/office/main",
+        prefix: "v1/plant/office",
         id: "main",
         status: "offline",
         reason: "connection-lost",
-        health_topic: "plant/office/$gateway/main/health"
+        health_topic: "v1/plant/office/$gateway/main/health"
       }
     ])
     expect(exportCsv(list).split("\n")[2]).toBe(
-      "plant/office/main,plant,office,main,offline,connection-lost,,,,,,,,plant/office/$gateway/main/health"
+      "v1/plant/office/main,v1/plant/office,main,offline,connection-lost,,,,,,,,v1/plant/office/$gateway/main/health"
     )
   })
 })
 
 describe("gateways export from an untrusted broker", () => {
   const base: FleetGateway = {
-    site: "=HYPERLINK(1)",
-    building: "b",
+    prefix: "=HYPERLINK(1)/b",
     id: "g",
     name: "=HYPERLINK(1)/b/g",
     status: "online",
@@ -251,6 +246,6 @@ describe("gateways export from an untrusted broker", () => {
 
   it("puts a ' before a field a spreadsheet would read as a formula, and keeps numbers", () => {
     const [row] = spreadsheetSafe(exportGateways([base])).rows
-    expect(row).toMatchObject({ gateway: "'=HYPERLINK(1)/b/g", site: "'=HYPERLINK(1)", building: "b", devices: 0 })
+    expect(row).toMatchObject({ gateway: "'=HYPERLINK(1)/b/g", prefix: "'=HYPERLINK(1)/b", devices: 0 })
   })
 })

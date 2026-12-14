@@ -23,7 +23,7 @@ Read [features/README.md](features/README.md) before driving: it maps each user-
 
 - writes `.verify/<run-id>/gateway.json`: `examples/gateway.json` with the MQTT broker, the Modbus device, the BACnet device, the gateway's own BACnet port and the status page on free ports the kernel gave this run, the buffer and history in `.verify/<run-id>/data/`, `cov` on for the BACnet device, and a writable `heat-pump/setpoint` (15 to 25 °C) for commands (`scripts/config.mjs`);
 - starts three processes from it: `bench.ts --only broker`, `bench.ts --only devices` and `main.ts` (the gateway), logs in `.verify/<run-id>/logs/`, PIDs and ports in `.verify/<run-id>/run.env`;
-- builds the status page first when `apps/web/out` has none (`turbo run build --filter=@ot-gateway/web`, cached);
+- builds the status page first (`turbo run build --filter=@ot-gateway/web`): a cache hit when its sources did not change, a rebuild after a pull that changed them, so the page is never older than the checkout;
 - is ready when `/api/status` answers, the broker is connected and every device reports `ok` (90 s at most, usually 2 s).
 
 **Budgets:** launch 16 s with the status page to build, 3 s with it built; cleanup 6 s (a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of three runs on 2026-12-13). Each drive's budget is at the top of its feature file. `/verify:maintain` times runs against them on the same kind of machine.
@@ -40,7 +40,7 @@ It refuses to start while the run in `.verify/current` still has processes: run 
   - `status` exits 0 and lists `pv-inverter`, `energy-meter` and `heat-pump` as `ok`, the broker connected, the buffer near empty;
   - `messages` has every point's value topic and its retained `$meta`, plus the retained `$gateway/main/health`, with "reached the broker" equal to "sent". The aggregated points publish once a minute, so `check` first waits until the run is a minute old;
   - `events` since the start shows no failure the run did not cause; `--caused` names the faults it caused.
-- `$S page [label] [--expect ok|broker-down]` drives the status page with Playwright (`scripts/page.mjs`): the Status cards (Broker, Devices, Buffer, one card per device), the heat-pump dialog, the Points table and the Messages table, by ARIA role and accessible name. Not the Chrome tools: a script any session can run.
+- `$S page [label] [--expect ok|broker-down]` drives the status page with Playwright (`scripts/page.mjs`): the Status cards (Broker, Devices, Buffer, one row per device), the Alarms, Devices and Events dialogs, the heat-pump dialog, the Points table and the Messages table, by ARIA role and accessible name. Not the Chrome tools: a script any session can run.
 - `$S cli <command> [args…]` runs any `ot-gateway` command with `--url` set to this run's gateway, keeps the transcript and exits with the command's exit code: use it to exercise the change itself.
 - `$S cfg <command> [args…]` does the same with `--config` set to this run's `gateway.json`, for the commands that read or edit the config rather than ask the gateway: `write`, `publish`, `read`, `config set|undo`.
 - `$S stop broker|devices` and `$S start broker|devices` are the faults, by recorded PID only; `start` refuses while that process still runs.

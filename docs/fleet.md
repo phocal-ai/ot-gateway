@@ -7,8 +7,8 @@ Every gateway already keeps two kinds of retained messages on its broker: its he
 flowchart LR
   subgraph sites["Your sites"]
     direction TB
-    a["site-1/building-a/main"]
-    b["site-1/building-b/main"]
+    a["v1/site-1/building-a/main"]
+    b["v1/site-1/building-b/main"]
     c["site-2/plant/main<br/>last will: offline"]
   end
   broker[("Your MQTT broker<br/>retained: …/$gateway/&lt;id&gt;/health<br/>and …/&lt;point&gt;/$meta")]
@@ -26,29 +26,29 @@ flowchart LR
 
 ```bash
 ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer   # every gateway: online or offline, its devices by status
-ot-gateway gateways status site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # one gateway: each device and why it fails, its machine
-ot-gateway gateways points site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # its points from their retained $meta: name, unit, writable
+ot-gateway gateways status v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # one gateway: each device and why it fails, its machine
+ot-gateway gateways points v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # its points from their retained $meta: name, unit, writable
 ```
 
 `ot-gateway gateways export -o ~/Downloads/gateways.csv` writes the list as a CSV (or `--format json`), one row per gateway with its status, contract, start and last heartbeat, and devices by status ([Operations](operations.md)).
 
 `--broker` checks the broker's certificate against the CAs the system trusts and sends no client certificate. For a broker with a private CA or one that asks for client certificates, run the commands in a folder whose `ot-gateway.json` names the broker and its certificate files under [`mqtt.tls`](configuration.md#tls) (`"devices": []` is enough), or name that config with `--config`.
 
-A gateway that is gone for good stays on the list as offline, because the broker keeps its last health. `ot-gateway gateways forget site-1/building-b/old` takes it off: it clears that retained health and the retained `$meta` of its points (`--dry-run` names the topics first). It refuses a gateway that is online, which would publish both again.
+A gateway that is gone for good stays on the list as offline, because the broker keeps its last health. `ot-gateway gateways forget v1/site-1/building-b/old` takes it off: it clears that retained health and the retained `$meta` of its points (`--dry-run` names the topics first). It refuses a gateway that is online, which would publish both again.
 
 `gateways list` prints one line per gateway:
 
 ```text
 3 gateways on mqtts://broker.example:8883
-  site-1/building-a/main  online      3 devices: 3 ok, up since 08:12:40, heartbeat 21 s ago
-  site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
+  v1/site-1/building-a/main  online      3 devices: 3 ok, up since 08:12:40, heartbeat 21 s ago
+  v1/site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
   site-2/plant/main       offline     connection-lost
 ```
 
 `gateways status` gives one of them with its machine, and exits with 1 when it is offline or a device fails. With `--all` it goes device by device:
 
 ```text
-site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
+v1/site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
   MQTT contract 1.1
   host: memory 139 MB, event-loop lag 5 ms, disk free 6012 MB, 52 °C
   energy-meter  ok, last read 4 s ago
@@ -58,7 +58,7 @@ site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:4
 `gateways points --all` lists what it publishes:
 
 ```text
-site-1/building-b/main: 3 points on 2 devices
+v1/site-1/building-b/main: 3 points on 2 devices
   energy-meter/active-power  Active power  [unit:KiloW]
   heat-pump/flow-temp        Flow temperature  [unit:DEG_C]
   heat-pump/setpoint         Room setpoint  [unit:DEG_C]  writable
@@ -70,7 +70,7 @@ A terminal lists only the failing devices and the writable points, the first few
 
 ## Why it needs nothing else
 
-The topics are the source of truth. A gateway publishes its health retained on `site/building/$gateway/<id>/health` when it connects, every minute and within a second of a device changing status, and the broker publishes `offline` for it as its MQTT last will when it disappears. Each point's `$meta` is retained too and names the gateway that owns it. A command that subscribes to `+/+/$gateway/+/health` and `+/+/+/+/$meta` therefore gets the state of the whole fleet in one round trip, from the broker alone. [The MQTT contract](mqtt-contract.md) defines both messages.
+The topics are the source of truth. A gateway publishes its health retained on `v1/site/building/$gateway/<id>/health` when it connects, every minute and within a second of a device changing status, and the broker publishes `offline` for it as its MQTT last will when it disappears. Each point's `$meta` is retained too and names the gateway that owns it. A command that subscribes to `v1/+/+/$gateway/+/health` and `v1/+/+/+/+/$meta` (with the default prefix; under every depth when the prefixes are not known) therefore gets the state of the whole fleet in one round trip, from the broker alone. [The MQTT contract](mqtt-contract.md) defines both messages.
 
 That means:
 
@@ -96,28 +96,28 @@ Then ask in plain words:
 > Which of our gateways on mqtts://broker.example:8883 need attention? Log in as viewer.
 
   otg gateways list    3 gateways: 2 online, 1 offline
-  otg gateways status  site-1/building-b/main
+  otg gateways status  v1/site-1/building-b/main
 
 Two of three need a look:
-- site-1/building-b/main is running, but heat-pump has failed since 10:41 with a timeout:
+- v1/site-1/building-b/main is running, but heat-pump has failed since 10:41 with a timeout:
   the device connects and does not answer. Check it is powered and its BACnet settings unchanged.
 - site-2/plant/main went offline with connection-lost: the gateway, its machine or its network went away.
   On that machine, ot-gateway status says which.
-site-1/building-a/main is fine: 3 of 3 devices ok.
+v1/site-1/building-a/main is fine: 3 of 3 devices ok.
 ```
 
 Each tool returns the command's `--json`, so the agent reads the same fields you would. The commands take `--broker` and `--username` (the password still comes from `OT_GATEWAY_BROKER_PASSWORD`), and they only read: nothing in them can change a gateway or a device. [Headless setup](headless.md#as-mcp-tools) lists every tool.
 
 ## When it says something else
 
-| Code                | What it means                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `no-broker`         | No `--broker`, and no config in this folder to take one from.                                                   |
-| `subscribe-refused` | The login may not read the health or `$meta` topics: grant read on the two filters.                             |
-| `gateway-not-found` | No gateway of that name keeps its health on this broker: `gateways list` shows names.                           |
-| `gateway-ambiguous` | Several gateways share that id: name it as `site/building/id`.                                                  |
-| `gateway-offline`   | `gateways status`: the gateway stopped (`shutdown`) or went away (`connection-lost`).                           |
-| `gateway-unhealthy` | `gateways status`: the gateway runs and a device fails; the report says which and why.                          |
-| `health-unreadable` | Its health is not a message this CLI reads: a newer release, or something else publishes there. Update the CLI. |
+| Code                | What it means                                                                                                                                                  |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-broker`         | No `--broker`, and no config in this folder to take one from.                                                                                                  |
+| `subscribe-refused` | The login may not read the health or `$meta` topics: grant read on `{prefix}/$gateway/+/health` and `{prefix}/+/+/$meta` (`v1/+/+/…` with the default prefix). |
+| `gateway-not-found` | No gateway of that name keeps its health on this broker: `gateways list` shows names.                                                                          |
+| `gateway-ambiguous` | Several gateways share that id: name it as `v1/site/building/id`.                                                                                              |
+| `gateway-offline`   | `gateways status`: the gateway stopped (`shutdown`) or went away (`connection-lost`).                                                                          |
+| `gateway-unhealthy` | `gateways status`: the gateway runs and a device fails; the report says which and why.                                                                         |
+| `health-unreadable` | Its health is not a message this CLI reads: a newer release, or something else publishes there. Update the CLI.                                                |
 
 `ot-gateway explain <code>` says more about each, and [Troubleshooting](troubleshooting.md#codes) lists them all.

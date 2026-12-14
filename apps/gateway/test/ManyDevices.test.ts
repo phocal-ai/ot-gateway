@@ -216,7 +216,7 @@ describe("check with many devices", () => {
 const point = (device: string, id: string, error?: string): PointRead => ({
   id,
   name: id,
-  topic: `s/b/${device}/${id}`,
+  topic: `v1/s/b/${device}/${id}`,
   ok: error === undefined,
   ...(error === undefined ? { value: 21 } : { error: { code: "device-exception", message: error } })
 })
@@ -342,10 +342,9 @@ describe("status with many devices", () => {
 
 describe("gateways with many devices and points", () => {
   const gateway: FleetGateway = {
-    site: "s",
-    building: "b",
+    prefix: "s/b",
     id: "main",
-    name: "s/b/main",
+    name: "v1/s/b/main",
     status: "online",
     devices: [
       ...ids("ahu", 30).map((id) => ({ id, status: "ok" as const })),
@@ -372,17 +371,17 @@ describe("gateways with many devices and points", () => {
     const points = ids("ahu", 30).map((id) => ({
       device: id,
       point: "t",
-      topic: `s/b/${id}/t`,
+      topic: `v1/s/b/${id}/t`,
       name: "T",
       writable: id === "ahu-007"
     }))
-    expect(formatGatewayPoints({ gateway: "s/b/main", status: "online", points }, { brief: true }).split("\n")).toEqual(
-      [
-        "s/b/main: 30 points on 30 devices, 1 writable:",
-        "  ahu-007/t  T  writable",
-        "  --all lists every point, --json each with its topic"
-      ]
-    )
+    expect(
+      formatGatewayPoints({ gateway: "v1/s/b/main", status: "online", points }, { brief: true }).split("\n")
+    ).toEqual([
+      "v1/s/b/main: 30 points on 30 devices, 1 writable:",
+      "  ahu-007/t  T  writable",
+      "  --all lists every point, --json each with its topic"
+    ])
   })
 })
 
@@ -409,10 +408,12 @@ describe("diff with many devices", () => {
   it("sums the topics up per device in a terminal, the first ten devices", () => {
     const diff = diffConfigs(side("ahu"), side("fcu"))
     const lines = formatDiff(diff, "title", { command: "ot-gateway" }, { brief: true }).split("\n")
-    expect(lines).toContain("  + s/b/fcu-001/…  3 new topics")
+    expect(lines).toContain("  + v1/s/b/fcu-001/…  3 new topics")
     expect(lines).toContain("  … and 2 more devices")
     expect(lines.filter((line) => line.startsWith("  + "))).toHaveLength(10)
-    expect(formatDiff(diff, "title", { command: "ot-gateway" }).split("\n")).toContain("  + s/b/fcu-012/c  new topic")
+    expect(formatDiff(diff, "title", { command: "ot-gateway" }).split("\n")).toContain(
+      "  + v1/s/b/fcu-012/c  new topic"
+    )
   })
 })
 
@@ -441,18 +442,18 @@ describe("messages and watch with many devices", () => {
 
   it("picks the topics that did not reach the broker, then the busiest", () => {
     const messages = [
-      ...ids("ahu", 30).map((id, index) => message(`s/b/${id}/t`, index, index)),
-      message("s/b/meter/p", 5, 2)
+      ...ids("ahu", 30).map((id, index) => message(`v1/s/b/${id}/t`, index, index)),
+      message("v1/s/b/meter/p", 5, 2)
     ]
     const picked = briefMessages(messages)
     expect(picked.shortCount).toBe(1)
-    expect(picked.short.map((each) => each.topic)).toEqual(["s/b/meter/p"])
+    expect(picked.short.map((each) => each.topic)).toEqual(["v1/s/b/meter/p"])
     expect(picked.busiest.map((each) => each.topic)).toEqual([
-      "s/b/ahu-030/t",
-      "s/b/ahu-029/t",
-      "s/b/ahu-028/t",
-      "s/b/ahu-027/t",
-      "s/b/ahu-026/t"
+      "v1/s/b/ahu-030/t",
+      "v1/s/b/ahu-029/t",
+      "v1/s/b/ahu-028/t",
+      "v1/s/b/ahu-027/t",
+      "v1/s/b/ahu-026/t"
     ])
   })
 

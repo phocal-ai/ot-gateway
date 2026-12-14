@@ -144,11 +144,11 @@ describe("mergeDiscovered", () => {
       const fileText = JSON.stringify(base)
       const merged = yield* mergeDiscovered("ot-gateway.json", fileText, [newPoint])
       const diff = diffConfigs(sideOfConfig(merged.before), sideOfConfig(merged.config))
-      expect(diff.added.map((each) => each.topic)).toEqual(["plant-3/main/demo-room/temperature-setpoint"])
+      expect(diff.added.map((each) => each.topic)).toEqual(["v1/plant-3/main/demo-room/temperature-setpoint"])
       expect(diff.settings).toEqual([])
       expect(formatDiff(diff, "What saving changes on the broker:", { command: "ot-gateway" }).split("\n")).toEqual([
         "What saving changes on the broker:",
-        "  + plant-3/main/demo-room/temperature-setpoint  new topic",
+        "  + v1/plant-3/main/demo-room/temperature-setpoint  new topic",
         "1 new"
       ])
     })

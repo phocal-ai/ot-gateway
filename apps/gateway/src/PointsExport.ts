@@ -26,7 +26,8 @@ import {
   type ModbusDevice,
   type ModbusPoint,
   pointTopic,
-  type Publish
+  type Publish,
+  topicPrefixOf
 } from "@ot-gateway/core"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { homedir } from "node:os"
@@ -201,20 +202,20 @@ const deviceSettings = (device: ModbusDevice | BacnetDevice): ReadonlyArray<stri
 
 /** The detail columns that every protocol has: the topic, and whether (and within what) it takes commands. */
 const detailFields = (
-  config: Pick<GatewayConfig, "site" | "building">,
+  config: Pick<GatewayConfig, "site" | "building" | "topicPrefix">,
   device: ModbusDevice | BacnetDevice,
   point: ModbusPoint | BacnetPoint
 ): Record<string, string | number> => ({
   protocol: device.protocol,
   writable: point.writable ? "yes" : "no",
   ...(point.limits === undefined ? {} : { min: point.limits.min, max: point.limits.max }),
-  topic: pointTopic({ site: config.site, building: config.building, device: device.id, point: point.id })
+  topic: pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: point.id })
 })
 
 /** How a device's rows are written: the notes they add to, and the config for the detail columns (undefined without). */
 interface RowContext {
   readonly notes: Array<NotCarried>
-  readonly details: Pick<GatewayConfig, "site" | "building"> | undefined
+  readonly details: Pick<GatewayConfig, "site" | "building" | "topicPrefix"> | undefined
   /** Keep the points an importable list leaves out (a register's bit, another property): for `common`. */
   readonly everyPoint: boolean
 }
@@ -323,7 +324,7 @@ const deviceRows = (device: Device, context: RowContext): ReadonlyArray<ExportRo
  * protocol's devices; `columns` says which columns (see the top of this file).
  */
 export const exportPointsList = (
-  config: Pick<GatewayConfig, "devices" | "site" | "building">,
+  config: Pick<GatewayConfig, "devices" | "site" | "building" | "topicPrefix">,
   options: ExportOptions = {}
 ): PointsExport => {
   const notes: Array<NotCarried> = []

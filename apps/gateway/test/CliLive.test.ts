@@ -140,7 +140,7 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       const before = control.messages.length
       const published = yield* cliJson(["read", SETPOINT, config, "--publish"])
       expect(published).toMatchObject({ published: { ok: true, sent: 1 } })
-      expect(control.messages.slice(before).map((message) => message.topic)).toContain(`s/b/${SETPOINT}`)
+      expect(control.messages.slice(before).map((message) => message.topic)).toContain(`v1/s/b/${SETPOINT}`)
     })
   )
 
@@ -178,7 +178,7 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       expect(JSON.stringify(history)).toContain("room-temperature")
 
       const messages = yield* cliJson(["messages", DEVICE, config, "--since", "10m"])
-      expect(JSON.stringify(messages)).toContain(`s/b/${DEVICE}/`)
+      expect(JSON.stringify(messages)).toContain(`v1/s/b/${DEVICE}/`)
       const twoConfigs = yield* cliJsonFailure(["messages", config, "--config", `${config}.other.json`])
       expect(twoConfigs).toMatchObject({ ok: false, error: expect.stringContaining("two configs") })
 
@@ -217,29 +217,29 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
     Effect.gen(function* () {
       const { config, control } = yield* Bench
       expect(yield* cliJson(["broker", config])).toMatchObject({ ok: true })
-      const retained = yield* cliJson(["publish", "s/b/test/retained", "42", "--config", config, "--retain"])
-      expect(retained).toMatchObject({ topic: "s/b/test/retained", qos: 1, retain: true, cleared: false })
+      const retained = yield* cliJson(["publish", "v1/s/b/test/retained", "42", "--config", config, "--retain"])
+      expect(retained).toMatchObject({ topic: "v1/s/b/test/retained", qos: 1, retain: true, cleared: false })
       // QoS 1: the broker confirmed it before the command ended.
-      expect(control.retained.get("s/b/test/retained")).toBe("42")
-      const plain = yield* cliJson(["publish", "s/b/test/plain", "x", "--config", config, "--qos", "0"])
+      expect(control.retained.get("v1/s/b/test/retained")).toBe("42")
+      const plain = yield* cliJson(["publish", "v1/s/b/test/plain", "x", "--config", config, "--qos", "0"])
       expect(plain).toMatchObject({ qos: 0, retain: false })
-      const cleared = yield* cliJson(["publish", "s/b/test/retained", "--config", config, "--retain"])
+      const cleared = yield* cliJson(["publish", "v1/s/b/test/retained", "--config", config, "--retain"])
       expect(cleared).toMatchObject({ retain: true, cleared: true })
-      expect(control.retained.has("s/b/test/retained")).toBe(false)
+      expect(control.retained.has("v1/s/b/test/retained")).toBe(false)
     })
   )
 
   it.effect("watch stops after --seconds and keeps to --topic", () =>
     Effect.gen(function* () {
       const { config } = yield* Bench
-      const run = yield* cli(["watch", config, "--topic", `s/b/${DEVICE}/#`, "--seconds", "1", "--json"])
+      const run = yield* cli(["watch", config, "--topic", `v1/s/b/${DEVICE}/#`, "--seconds", "1", "--json"])
       expect(Exit.isSuccess(run.exit)).toBe(true)
       const topics = run.out.flatMap((line) => {
         const parsed = record(JSON.parse(line))
         return typeof parsed["topic"] === "string" ? [parsed["topic"]] : []
       })
       expect(topics.length).toBeGreaterThan(0)
-      expect(topics.every((topic) => topic.startsWith(`s/b/${DEVICE}/`))).toBe(true)
+      expect(topics.every((topic) => topic.startsWith(`v1/s/b/${DEVICE}/`))).toBe(true)
     })
   )
 
@@ -249,13 +249,13 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
       Effect.gen(function* () {
         const { config, broker, control } = yield* Bench
         const list = yield* cliJson(["gateways", "list", "--config", config, "--wait", "1"])
-        expect(JSON.stringify(list)).toContain("s/b/bench")
+        expect(JSON.stringify(list)).toContain("v1/s/b/bench")
         expect(yield* cliJson(["gateways", "ls", "--broker", broker, "--wait", "1"])).toMatchObject({
           broker: list["broker"]
         })
 
-        const status = yield* cliJson(["gateways", "status", "s/b/bench", "--broker", broker, "--wait", "1"])
-        expect(status).toMatchObject({ gateway: { name: "s/b/bench" } })
+        const status = yield* cliJson(["gateways", "status", "v1/s/b/bench", "--broker", broker, "--wait", "1"])
+        expect(status).toMatchObject({ gateway: { name: "v1/s/b/bench" } })
         const points = yield* cliJson(["gateways", "points", "bench", "--config", config, "--wait", "1"])
         expect(JSON.stringify(points)).toContain("temperature-setpoint")
 
@@ -264,17 +264,17 @@ layer(bench, { excludeTestServices: true, timeout: "60 seconds" })("against a ru
 
         // The running gateway stays; one that is gone (its offline health retained) is cleared, a dry run first.
         expect(
-          yield* cliJsonFailure(["gateways", "forget", "s/b/bench", "--broker", broker, "--wait", "1"])
+          yield* cliJsonFailure(["gateways", "forget", "v1/s/b/bench", "--broker", broker, "--wait", "1"])
         ).toMatchObject({
           code: "gateway-online"
         })
         const offline = JSON.stringify({ status: "offline", reason: "connection-lost" })
-        yield* cliJson(["publish", "s/b/$gateway/old/health", offline, "--config", config, "--retain"])
-        const dry = yield* cliJson(["gateways", "forget", "s/b/old", "--broker", broker, "--wait", "1", "--dry-run"])
+        yield* cliJson(["publish", "v1/s/b/$gateway/old/health", offline, "--config", config, "--retain"])
+        const dry = yield* cliJson(["gateways", "forget", "v1/s/b/old", "--broker", broker, "--wait", "1", "--dry-run"])
         expect(dry).toMatchObject({ dryRun: true })
-        expect(control.retained.has("s/b/$gateway/old/health")).toBe(true)
+        expect(control.retained.has("v1/s/b/$gateway/old/health")).toBe(true)
         yield* cliJson(["gateways", "forget", "old", "--config", config, "--wait", "1"])
-        expect(control.retained.has("s/b/$gateway/old/health")).toBe(false)
+        expect(control.retained.has("v1/s/b/$gateway/old/health")).toBe(false)
       }),
     { timeout: 30_000 }
   )

@@ -26,7 +26,7 @@ describe("contract", () => {
     expect(text).toContain(`MQTT contract ${contractVersion}`)
     for (const topic of contractTopics) expect(text).toContain(topic.pattern)
     for (const message of contractMessageNames) expect(text).toContain(`${message}: `)
-    expect(text).toContain("https://ot-gateway.vercel.app/mqtt-contract/v1/")
+    expect(text).toContain("https://ot-gateway.vercel.app/mqtt-contract/v2/")
   })
 
   it("lists every field of every form of a message, and which are optional", () => {
@@ -55,7 +55,7 @@ describe("contract", () => {
     expect(json).toMatchObject({ ok: true, version: contractVersion })
     expect(json.schemas).toEqual(contractJsonSchemas())
     expect(json.topics.map((topic) => topic.message)).toEqual(contractTopics.map((topic) => topic.message))
-    expect(json.topics[0]?.schema).toBe("https://ot-gateway.vercel.app/mqtt-contract/v1/value.schema.json")
+    expect(json.topics[0]?.schema).toBe("https://ot-gateway.vercel.app/mqtt-contract/v2/value.schema.json")
   })
 
   it("names a field's type in a few characters", () => {

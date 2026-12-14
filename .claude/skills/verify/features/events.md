@@ -12,17 +12,19 @@ A person asks what broke: `ot-gateway events` lists what happened since the gate
 - `events-failures`: `broker-disconnected`, `device-failing` (with `reason`, `error` and the hint), `buffer-drained`, `device-recovered`.
 - `events-alarms`: `alarm-raised`, `alarm-cleared`, then `alarm-flapping` and `alarm-settled` of the breaker point.
 - `events-since`: `--since 1h`, `--follow`.
+- `events-dialog`: on the status page, Recent events' "Show all (N)" opens every event, with a search and a filter by kind (driven by `$S page`, see [Status page](./status-page.md)).
 
 ## How to get to it (user POV)
 
 - `pnpm ot-gateway events --since 1h` (`--json`, `--follow`).
-- The status page's Recent events, on the Status tab and in a device's dialog.
+- The status page's Recent events, on the Status tab and in a device's dialog; "Show all" opens the Events dialog with search and a filter.
 
 ## Driving it with control.sh
 
 Preconditions: the baseline.
 
 - **No failure we did not cause:** `$S check` → `ok no failure we did not cause: N event(s) since <launch>`. Transcripts: `evidence/check-events.txt` and `.json`.
+- **On the page:** `$S page` → `ok page events dialog: N event(s), N row(s) drawn, a search with no match says so`; `evidence/<label>-1d-events.png`.
 - **After a fault:** the journeys call `check --caused broker`, `--caused devices --since <fault>` or `--caused config` (config-save: `config-applied` and `config-apply-failed`); any other failure type fails the check with its time, device and error.
 
 ## Gotchas

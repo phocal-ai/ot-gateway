@@ -4,7 +4,7 @@
  * the config does not change while the gateway runs.
  */
 import type { ConfigEntry, ConfigView } from "@ot-gateway/api"
-import { everyRead, GatewayConfig } from "@ot-gateway/core"
+import { defaultTopicPrefix, everyRead, GatewayConfig } from "@ot-gateway/core"
 import { Schema } from "effect"
 import { publishLabel } from "./PointCatalog.ts"
 
@@ -24,7 +24,9 @@ export const configView = (config: GatewayConfig): ConfigView => {
   const encoded = asJson(encodeConfig(config))
   if (!isObject(encoded)) return { sections: [], devices: [] }
   const usesBacnet = config.devices.some((device) => device.protocol === "bacnet-ip")
+  // The topic prefix shows with its default too: every topic starts with it, so the page always names it.
   const top = Object.entries(encoded)
+  if (!("topicPrefix" in encoded)) top.push(["topicPrefix", defaultTopicPrefix])
   const sections = [
     { key: "gateway", entries: top.filter(([, value]) => !isObject(value) && !Array.isArray(value)) },
     ...top

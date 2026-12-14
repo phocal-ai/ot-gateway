@@ -9,7 +9,7 @@ import { Eyebrow, Figure } from "./figure.tsx"
 type Status = "online" | "failing" | "offline"
 
 const gateways: ReadonlyArray<{ readonly name: string; readonly status: Status; readonly detail: string }> = [
-  { name: "site-1/building-a/main", status: "online", detail: "3 devices ok" },
+  { name: "v1/site-1/building-a/main", status: "online", detail: "3 devices ok" },
   { name: "site-1/building-b/main", status: "failing", detail: "heat-pump failing: timeout" },
   { name: "site-2/plant/main", status: "offline", detail: "last will: connection-lost" }
 ]

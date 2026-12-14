@@ -9,6 +9,7 @@
  * so the demo takes the first of `publicBrokers` that accepts a connection. Only the simulated devices run: the
  * config refuses a public broker for anything else (see Config.ts).
  */
+import { prefixFilter, topicPrefixOf } from "@ot-gateway/core"
 import type { GatewayConfig } from "@ot-gateway/core"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import { Console, Deferred, Effect, Fiber, FileSystem, Random, Schema } from "effect"
@@ -172,7 +173,7 @@ export const demoBanner = (config: GatewayConfig, options: DemoOptions, addresse
     (host) => `http://${host.includes(":") ? `[${host}]` : host}:${port}`
   )
   const fromElsewhere = remoteUrls.length === 0 ? "" : ` (from another computer: ${remoteUrls.join(" or ")})`
-  const topics = `${config.site}/${config.building}/#`
+  const topics = prefixFilter(topicPrefixOf(config))
   const devices = config.devices.map((device) => `${device.id} (${protocolNames[device.protocol]})`).join(", ")
   const remote = options.public
   const intro =
@@ -206,7 +207,7 @@ export const demoBanner = (config: GatewayConfig, options: DemoOptions, addresse
     "",
     `  1. Look     http://localhost:${port}${fromElsewhere}: every device, its latest values and the messages sent`,
     ...watchHere,
-    "              topics are site/building/device/point; .../$meta describes a point, .../$gateway/<id>/health the gateway",
+    "              topics are v1/site/building/device/point; .../$meta describes a point, .../$gateway/<id>/health the gateway",
     `  3. Next     ${remote === undefined ? "demo --public to watch the same data from any MQTT app, or " : ""}init to describe your own building`,
     "",
     remote === undefined ? "Ctrl-C stops the demo. The messages follow." : "Ctrl-C stops the demo.",
