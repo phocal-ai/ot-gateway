@@ -4,6 +4,40 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.31.0 (2026-12-14)
+
+A hardened gateway: the status page over HTTPS, a Compose folder the gateway cannot change, signed release images pinned by digest, and the fixes from a security audit and a design review.
+
+What an existing setup notices:
+
+- **A Compose folder keeps the config in `config/`.** `compose.yaml` now mounts `config/` alone at `/etc/ot-gateway`, so the gateway can no longer change `compose.yaml` or put a `compose.override.yaml` or `.env` beside it. `up`, `restart` and `upgrade` refuse a folder made before, with `ot-gateway.json` next to `compose.yaml` (`compose-config-name`). Move it first: `mkdir -p config && mv ot-gateway.json* ot-gateway.env config/`, then in `compose.yaml` mount `./config` instead of `.` and read `./config/ot-gateway.env`, keeping its tag (or fetch this release's `compose.yaml`). See [Docker Compose](docs/operations.md#docker-compose-recommended).
+- **The container runs locked down.** This release's `compose.yaml` adds a read-only root file system, a tmpfs `/tmp`, no Linux capabilities, `no-new-privileges` and a limit of 256 processes, and pins `NODE_OPTIONS`, `NODE_PATH` and the loader's `LD_*` variables empty. An older `compose.yaml` keeps its own settings until these lines are copied in.
+- **`upgrade` pins the image by digest.** After the pull it writes `v0.31.0@sha256:…` into `compose.yaml` and starts that exact image, so the tag cannot be moved under the site. Release images carry an SBOM and a signed build attestation: `gh attestation verify oci://ghcr.io/phocal-ai/ot-gateway:v0.31.0 --owner phocal-ai` checks one. Reinstall the Docker wrapper (`packaging/ot-gateway`) on machines that use it: the old one cannot read a pinned reference.
+- **Browsers sign in again after a gateway restart.** Page sessions are signed with a key drawn at each start, so a cookie can no longer be forged or cracked offline. Sign-out ends the session on the gateway too.
+- **The kept broker password goes only to its own broker.** A status page save, an Undo or a test that moves the broker to another host or port, from `mqtts://` to `mqtt://`, or changes its TLS files or server name needs the password typed again. On the CLI, `gateways --broker` with `--username` sends `OT_GATEWAY_BROKER_PASSWORD` only to the broker `OT_GATEWAY_BROKER_URL` names (`broker-password-held`), and `--url` sends `OT_GATEWAY_PAGE_PASSWORD` only to `OT_GATEWAY_PAGE_URL`. Set the URL variable beside the password.
+- **The edit token needs 16 characters.** A shorter `OT_GATEWAY_EDIT_TOKEN` keeps editing off (`secret set edit-token --generate` makes one, `edit-token-too-short`), and wrong tokens slow down like wrong page passwords.
+- **The env file cannot steer the CLI.** `ot-gateway.env` no longer sets `DOCKER_*`, `COMPOSE_*`, `LD_*`, `NODE_OPTIONS`, `PATH`, `OT_GATEWAY_TAG`, the TLS and proxy variables and the like for the CLI; set them in the shell.
+- **A config edit stays in the data folder.** A status page save, its Undo and `config set` refuse a new `status.webRoot`, and a buffer or history path that is not a database file in the data folder (`path-not-here`). A hand edit still can.
+- **Exports write only lists.** `--output` writes only a `.csv` or `.json` file, never a hidden one (`output-not-a-list`). A CSV field a spreadsheet would read as a formula starts with `'`; `import` takes it off again.
+- **Only `v1/` topics.** The gateway no longer asks for the 1.x topics on connect, so a broker rule for `{prefix}/#` alone connects without errors. `gateways` commands read a 1.x gateway's health as unreadable.
+- **Text from the network is printed safely.** Control characters from devices, other gateways, the broker and logs show as `?` in the terminal.
+
+New:
+
+- `status.tls` (`certFile`, `keyFile`, `port`, 8443 by default): the status page over HTTPS (TLS 1.2 or later) on the network, with plain HTTP kept on loopback for the CLI and an SSH tunnel. A certificate that cannot be read keeps the page on loopback. A page on the network without it logs a warning at start. See [status.tls](docs/configuration.md#statustls).
+- Security headers on every answer of the status page (no framing, `nosniff`, no referrer).
+- `events` and the status page name a shared cause when devices' data stopped together, even when one took longer to be called failing.
+- Commands rejected on a writable point are logged as one run per point.
+
+Fixed:
+
+- Status page: visible keyboard focus, Messages topics that read apart on a phone, a clear state while the page is not reaching the gateway, Points values that keep their unit, cards in two columns on a phone, search fields that do not zoom an iPhone, no jump when the Messages prefix arrives, larger touch targets.
+- Buffer and history: a file without SQLite's header is never moved aside or replaced.
+- An empty retained publish (a clear) is no longer replayed after a reconnect.
+- The pid file, `init`'s config and every temporary file are written without following a link planted at their name.
+
+Docs site: wide tables stack on a phone, and code no longer runs under the copy button.
+
 ## v0.30.0 (2026-12-14)
 
 MQTT contract 2.0 with versioned topics, a calmer status page, and the status page fixed for phones and contrast.
