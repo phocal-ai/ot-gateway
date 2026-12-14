@@ -56,7 +56,9 @@ import {
 import { checkIdentity, gatewayName, type GatewayTarget } from "./GatewayTarget.ts"
 import { jsonLineWithLocalTimes, printJsonWithLocalTimes } from "./JsonTimes.ts"
 import { localTime, printResult } from "./Output.ts"
-import { PAGE_PASSWORD_VARIABLE, pagePassword } from "./PageLogin.ts"
+import { isLoopbackAddress } from "./EditGuard.ts"
+import { envSource } from "./EnvFile.ts"
+import { PAGE_PASSWORD_VARIABLE, PAGE_URL_VARIABLE, pagePassword } from "./PageLogin.ts"
 import { readVersion } from "./Version.ts"
 import { count, firstOf, LISTED, named, plural } from "./Words.ts"
 
@@ -625,6 +627,50 @@ export const transportReason = (error: HttpClientError.HttpClientError) => {
  */
 const pageSecret = Effect.orElseSucceed(pagePassword, () => Option.none<Redacted.Redacted>())
 
+/**
+ * Whether the page password may go to `url`: only to the origin `OT_GATEWAY_PAGE_URL` names, so a `--url` an agent
+ * or a mistyped address names never receives it. A URL from an env file counts only when the password came from the
+ * same file, as the gateway's own container can write that file. `sources` says which file set a variable.
+ */
+export const pagePasswordBound = (
+  url: string,
+  env: Readonly<Record<string, string | undefined>>,
+  sources: (name: string) => string | undefined
+) => {
+  const bound = URL.parse(env[PAGE_URL_VARIABLE] ?? "")
+  const target = URL.parse(url)
+  const urlSource = sources(PAGE_URL_VARIABLE)
+  return (
+    bound !== null &&
+    target !== null &&
+    bound.origin === target.origin &&
+    (urlSource === undefined || urlSource === sources(PAGE_PASSWORD_VARIABLE))
+  )
+}
+
+/** The page password for `url` when it may go there (`pagePasswordBound`); `held` when one is set but may not. */
+const pageSecretFor = Effect.fnUntraced(function* (url: string, warn = true) {
+  const secret = yield* pageSecret
+  if (Option.isNone(secret)) return { secret, held: false }
+  if (!pagePasswordBound(url, process.env, envSource)) return { secret: Option.none<Redacted.Redacted>(), held: true }
+  const target = URL.parse(url)
+  if (
+    warn &&
+    target !== null &&
+    target.protocol === "http:" &&
+    !isLoopbackAddress(target.hostname.replace(/^\[|\]$/g, ""))
+  ) {
+    yield* Console.error(
+      "ot-gateway: the page password crosses the network unencrypted: set status.tls on the gateway and use https://"
+    )
+  }
+  return { secret, held: false }
+})
+
+/** Sent with a password: a redirect is answered as it is, never followed with the password to where it points. */
+const noRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, FetchHttpClient.RequestInit, { redirect: "manual" })
+
 /** The page's typed client, with `secret` as a bearer when given. */
 const gatewayClient = (url: string, secret: Option.Option<Redacted.Redacted> = Option.none()) =>
   HttpApiClient.make(OtGatewayApi, {
@@ -647,6 +693,7 @@ const answerStatus = (error: HttpClientError.HttpClientError) =>
  * page on loopback, and one that is not this folder's gateway and asks for nothing, never see it.
  */
 const withSignIn = <A, R>(
+  url: string,
   ask: (
     secret: Option.Option<Redacted.Redacted>
   ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError | ValuesQueryInvalid, R>
@@ -654,8 +701,9 @@ const withSignIn = <A, R>(
   ask(Option.none()).pipe(
     Effect.catchTag("HttpClientError", (error) =>
       Effect.gen(function* () {
-        const secret = answerStatus(error) === 401 ? yield* pageSecret : Option.none<Redacted.Redacted>()
-        return yield* Option.isNone(secret) ? Effect.fail(error) : ask(secret)
+        const secret =
+          answerStatus(error) === 401 ? (yield* pageSecretFor(url)).secret : Option.none<Redacted.Redacted>()
+        return yield* Option.isNone(secret) ? Effect.fail(error) : noRedirect(ask(secret))
       })
     )
   )
@@ -664,10 +712,10 @@ const withSignIn = <A, R>(
 const getFromGateway = Effect.fnUntraced(function* (url: string) {
   const response = yield* HttpClient.get(url)
   if (response.status !== 401) return response
-  const secret = yield* pageSecret
+  const { secret } = yield* pageSecretFor(url)
   if (Option.isNone(secret)) return response
-  return yield* HttpClient.execute(
-    HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(Redacted.value(secret.value)))
+  return yield* noRedirect(
+    HttpClient.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(Redacted.value(secret.value))))
   )
 })
 
@@ -675,7 +723,7 @@ const getFromGateway = Effect.fnUntraced(function* (url: string) {
  * A status page bound to the network that this machine has not signed in to: 401, 403 without a password set, or
  * 429 while its sign-in waits after wrong passwords.
  */
-const loginRequired = (url: string, status: number) =>
+const loginRequired = (url: string, status: number, held = false) =>
   new GatewayUnreachable({
     url,
     code: "page-login-required",
@@ -690,7 +738,9 @@ const loginRequired = (url: string, status: number) =>
         ? "On the gateway, run ot-gateway secret set page-password and restart it. Commands run on the gateway itself need no password."
         : status === 429
           ? `Wait a minute and run this again; if ${PAGE_PASSWORD_VARIABLE} here is not the page's password, correct it first.`
-          : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
+          : held
+            ? `${PAGE_PASSWORD_VARIABLE} was not sent: it goes only to the page ${PAGE_URL_VARIABLE} names. If ${withoutControls(URL.parse(url)?.origin ?? url)} is your gateway, set ${PAGE_URL_VARIABLE}=${withoutControls(URL.parse(url)?.origin ?? url)} beside the password (in this folder's ot-gateway.env, or the environment) and run this again; on the gateway itself no password is needed.`
+            : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command, and ${PAGE_URL_VARIABLE} to this page's address (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
   })
 
 /** A call to the gateway at `url` through the page's typed client, within three seconds. */
@@ -700,7 +750,7 @@ export const askGateway = <A>(
     client: Effect.Success<ReturnType<typeof gatewayClient>>
   ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError | ValuesQueryInvalid>
 ): Effect.Effect<A, GatewayUnreachable | GatewayAnswerUnreadable, FileSystem.FileSystem> =>
-  withSignIn((secret) => Effect.flatMap(gatewayClient(url, secret), ask)).pipe(
+  withSignIn(url, (secret) => Effect.flatMap(gatewayClient(url, secret), ask)).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.catchTags({
       // Nothing answered, or not over HTTP: the gateway is not there.
@@ -720,7 +770,9 @@ export const askGateway = <A>(
             error.reason.response.status === 401 ||
               error.reason.response.status === 403 ||
               error.reason.response.status === 429
-            ? Effect.fail(loginRequired(url, error.reason.response.status))
+            ? Effect.flatMap(pageSecretFor(url, false), ({ held }) =>
+                Effect.fail(loginRequired(url, answerStatus(error) ?? 401, held))
+              )
             : unreadableAnswer(url, error.message),
       // It answered, in a form this CLI does not read: another release, most likely.
       SchemaError: (error) => unreadableAnswer(url, error.message),

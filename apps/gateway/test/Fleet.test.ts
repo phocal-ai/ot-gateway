@@ -9,6 +9,7 @@ import { publishOnce } from "../src/Broker.ts"
 import {
   forgetGateway,
   formatForgotten,
+  brokerPasswordHeld,
   brokerSettings,
   fleetBroker,
   formatGatewayList,
@@ -175,6 +176,35 @@ describe("text", () => {
       ]
     })
     expect(text).toContain("room/setpoint  Setpoint  [unit:DEG_C]  writable")
+  })
+})
+
+/** No variable came from an env file. */
+const none = () => undefined
+/** Only the URL came from an env file. */
+const urlFromFile = (name: string) => (name === "OT_GATEWAY_BROKER_URL" ? "/gw/ot-gateway.env" : undefined)
+
+describe("brokerPasswordHeld", () => {
+  it("lets the password go only to the broker OT_GATEWAY_BROKER_URL names: same scheme, host and port", () => {
+    const env = { OT_GATEWAY_BROKER_URL: "mqtts://Broker.example:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtts://broker.example", env, none)).toBeUndefined()
+    expect(brokerPasswordHeld("mqtts://broker.example:8883", env, none)).toBeUndefined()
+    for (const other of ["mqtts://evil.example:8883", "mqtts://broker.example:9883", "mqtt://broker.example:8883"]) {
+      expect(brokerPasswordHeld(other, env, none)).toMatchObject({
+        code: "broker-password-held",
+        message: expect.stringContaining("kept for mqtts://Broker.example:8883")
+      })
+    }
+    expect(brokerPasswordHeld("mqtt://broker:1883", { OT_GATEWAY_BROKER_PASSWORD: "pw" }, none)).toMatchObject({
+      code: "broker-password-held",
+      message: expect.stringContaining("OT_GATEWAY_BROKER_URL is not set")
+    })
+  })
+
+  it("takes a URL from an env file only when the password came from the same file", () => {
+    const env = { OT_GATEWAY_BROKER_URL: "mqtt://broker:1883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtt://broker:1883", env, urlFromFile)?.code).toBe("broker-password-held")
+    expect(brokerPasswordHeld("mqtt://broker:1883", env, () => "/gw/ot-gateway.env")).toBeUndefined()
   })
 })
 

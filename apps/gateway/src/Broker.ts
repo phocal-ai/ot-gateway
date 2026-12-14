@@ -35,6 +35,22 @@ const ROUND_TRIP_TIMEOUT = "5 seconds"
  * sent. Over TLS, the broker's certificate did not pass (`broker-certificate`), or the broker asked for a client
  * certificate and did not get one it accepts (`client-certificate`).
  */
+/** A broker's host and port, the port by its scheme when the URL leaves it out (1883, or 8883 for TLS). */
+export const brokerEndpoint = (url: URL) =>
+  `${url.hostname.toLowerCase()}:${url.port === "" ? (url.protocol === "mqtts:" ? "8883" : "1883") : url.port}`
+
+/** Whether two broker URLs name the same broker: the same scheme (mqtt or mqtts), host and port. */
+export const sameBroker = (a: string, b: string) => {
+  const first = URL.parse(a)
+  const second = URL.parse(b)
+  return (
+    first !== null &&
+    second !== null &&
+    first.protocol === second.protocol &&
+    brokerEndpoint(first) === brokerEndpoint(second)
+  )
+}
+
 export const BrokerFailureCode = Schema.Literals([
   "broker-unreachable",
   "broker-timeout",

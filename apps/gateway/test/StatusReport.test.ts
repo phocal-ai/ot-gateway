@@ -7,6 +7,7 @@ import { TestConsole } from "effect/testing"
 import { localTime } from "../src/Output.ts"
 import {
   adviseEvents,
+  pagePasswordBound,
   ago,
   eventJson,
   eventsWithin,
@@ -880,5 +881,28 @@ describe("one outage of devices and broker on this machine", () => {
     expect(formatEvents({ ...outage, events: [] }, 20 * 60_000, "20m", onLoopback, { started })).toBe(
       "the gateway started at 12:11:30: nothing is known before that\nno events in the last 20m"
     )
+  })
+})
+
+/** No variable came from an env file. */
+const none = () => undefined
+/** Only the URL came from an env file. */
+const urlFromFile = (name: string) => (name === "OT_GATEWAY_PAGE_URL" ? "/gw/ot-gateway.env" : undefined)
+
+describe("pagePasswordBound", () => {
+  it("sends the page password only to the origin OT_GATEWAY_PAGE_URL names", () => {
+    const env = { OT_GATEWAY_PAGE_URL: "https://gateway.lan:8443", OT_GATEWAY_PAGE_PASSWORD: "plant room 4" }
+    expect(pagePasswordBound("https://gateway.lan:8443", env, none)).toBe(true)
+    expect(pagePasswordBound("https://gateway.lan:8443/", env, none)).toBe(true)
+    expect(pagePasswordBound("http://gateway.lan:8443", env, none)).toBe(false)
+    expect(pagePasswordBound("https://evil.example:8443", env, none)).toBe(false)
+    expect(pagePasswordBound("https://gateway.lan:8080", env, none)).toBe(false)
+    expect(pagePasswordBound("https://gateway.lan:8443", { OT_GATEWAY_PAGE_PASSWORD: "x" }, none)).toBe(false)
+  })
+
+  it("takes an address from an env file only when the password came from the same file", () => {
+    const env = { OT_GATEWAY_PAGE_URL: "http://gateway:8080", OT_GATEWAY_PAGE_PASSWORD: "plant room 4" }
+    expect(pagePasswordBound("http://gateway:8080", env, urlFromFile)).toBe(false)
+    expect(pagePasswordBound("http://gateway:8080", env, () => "/gw/ot-gateway.env")).toBe(true)
   })
 })

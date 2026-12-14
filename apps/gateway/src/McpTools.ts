@@ -142,7 +142,9 @@ const deploys: ToolAnnotations = {
 const waitSeconds = count("Seconds to wait until every point has a value (default 120)", 1, 3600)
 
 const configArgument = optionalText("Path of the gateway's JSON config (default ./config/ot-gateway.json)")
-const urlArgument = flagText("Ask the status page at this address instead of the one the config gives")
+const urlArgument = flagText(
+  "Ask the status page at this address instead of the one the config gives; the page password goes only to the address OT_GATEWAY_PAGE_URL names"
+)
 
 /**
  * A value for `write`: a number in the point's unit, true or false for a switch, null to release a BACnet priority
@@ -158,7 +160,9 @@ const writeValueArgument = (value: number | boolean | null | string) => (value =
 /** Which broker a `gateways` tool asks, and how long it waits for retained messages. */
 const fleetInput = {
   broker: optionalText("The broker, mqtt://host:1883 or mqtts://host:8883; the config's broker when left out"),
-  username: optionalText("The broker login; its password is read from OT_GATEWAY_BROKER_PASSWORD"),
+  username: optionalText(
+    "The broker login; its password is read from OT_GATEWAY_BROKER_PASSWORD and sent only to the broker OT_GATEWAY_BROKER_URL names"
+  ),
   config: optionalText("The config whose broker to ask when there is no broker (default ./config/ot-gateway.json)"),
   wait: Schema.optionalKey(count("Seconds to wait for the broker's retained messages (default 2)", 1, 60))
 }

@@ -45,6 +45,16 @@ export const isRefusedFromFile = (name: string) =>
 const fromFiles = new WeakMap<object, Map<string, { readonly file: string; readonly value: string }>>()
 
 /**
+ * The env file `name` came from in `env`, when a file set it and it still has that file's value; undefined when the
+ * shell (or whoever started the process) set it, or it is not set. A secret kept in a file goes only where the same
+ * file says, since the gateway's own container can write that file.
+ */
+export const envSource = (name: string, env: Readonly<Record<string, string | undefined>> = process.env) => {
+  const from = fromFiles.get(env)?.get(name)
+  return from !== undefined && env[name] === from.value ? from.file : undefined
+}
+
+/**
  * Adds the variables of `./ot-gateway.env` that are not set already to `process.env`. Read again (the MCP server
  * does before each tool call, since `secret set` changes the file while it runs), a variable this file set
  * earlier takes the file's value now; one the shell or another file set stays.
