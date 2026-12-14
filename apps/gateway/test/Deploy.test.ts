@@ -440,6 +440,22 @@ describe("up", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("says a missing config before it refuses Docker Desktop, whose next command needs that config", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const docker = scriptedDocker()
+      const missing = join(directory, "elsewhere", "ot-gateway.json")
+      for (const platform of ["darwin", "win32", "linux"]) {
+        const failure = yield* up(missing, { ...context, cwd: directory, recreate: false, platform }).pipe(
+          Effect.provide(docker.layer),
+          Effect.flip
+        )
+        expect(failure).toMatchObject({ code: "no-config" })
+      }
+      expect(docker.calls).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("refuses on Docker Desktop unless forced, and a config compose.yaml does not run", () =>
     Effect.gen(function* () {
       const directory = folder()
