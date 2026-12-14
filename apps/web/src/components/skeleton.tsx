@@ -129,23 +129,6 @@ export const StatusSkeleton = ({
   readonly heights: BlockHeights | undefined
 }) => (
   <Loading>
-    {shape.alarms === 0 ? null : (
-      <div
-        className="flex flex-col gap-1 rounded-xl border bg-muted/40 px-4 py-3 text-sm"
-        style={blockStyle(heights, "alarms")}
-      >
-        <p className="font-semibold">
-          <Bar className="w-28" />
-        </p>
-        <ul className="flex flex-col gap-0.5">
-          {times(shape.alarms).map((index) => (
-            <li key={index}>
-              <Bar className={cn(width(index), "sm:w-64")} />
-            </li>
-          ))}
-        </ul>
-      </div>
-    )}
     {shape.devices === 0 ? null : (
       <>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" style={blockStyle(heights, "overview")}>

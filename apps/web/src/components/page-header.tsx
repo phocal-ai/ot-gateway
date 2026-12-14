@@ -3,6 +3,7 @@
  * The header every page shares: the gateway's name and where it runs, the pages, and the Live badge.
  */
 import Link from "next/link"
+import { AlarmsBadge } from "@/components/alarms"
 import { LiveBadge, type Load, statusOf } from "@/components/live"
 import { formatNumber } from "@/lib/format"
 import { since } from "@/lib/status"
@@ -63,6 +64,7 @@ export const PageHeader = ({
           >
             {counted}
           </span>
+          <AlarmsBadge load={load} />
           <LiveBadge load={load} />
         </div>
         {/* As tall before the status comes as after: two cut-off lines on a phone, one from 640 px. */}

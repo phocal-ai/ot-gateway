@@ -297,7 +297,11 @@ describe("the status of alarm points", () => {
         ["contact", "off", undefined],
         ["speed", undefined, undefined]
       ])
-      // The status page's poll asks for neither, and an alarm point still marks its row with `points: "all"`.
+      // The status page's poll asks only for the recent ones: active, flapping or raised lately.
+      expect((yield* state.snapshot("none", "recent")).alarms).toEqual([
+        { device: "pump", point: "trip", alarmWhen: "on", active: true, since: 0, raised: 1, flapping: false }
+      ])
+      // Neither, and an alarm point still marks its row with `points: "all"`.
       expect(yield* state.snapshot("none", "none")).not.toHaveProperty("alarms")
       const pointsOnly = yield* state.snapshot("all", "none")
       expect(pointsOnly).not.toHaveProperty("alarms")
