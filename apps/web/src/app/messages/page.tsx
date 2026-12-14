@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { schedulePoll } from "@/lib/poll"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { POLL_MS, statusOf } from "@/components/live"
+import { MiddleCut } from "@/components/middle-cut"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
@@ -38,6 +39,7 @@ import {
   messageRanges,
   pageFor,
   pageTotals,
+  rowTopic,
   totalsNote,
   wholePage,
   windowSince
@@ -72,7 +74,10 @@ const MessagesHead = ({ range }: { readonly range: MessageRange }) => (
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
         <TableHead className="pl-4">Topic</TableHead>
-        <TableHead className="truncate">Latest payload</TableHead>
+        <TableHead className="truncate">
+          <span className="lg:hidden">Payload</span>
+          <span className="hidden lg:inline">Latest payload</span>
+        </TableHead>
         <TableHead className="hidden truncate text-right sm:table-cell">
           Messages{range.minutes === undefined ? "" : ` (${range.label})`}
         </TableHead>
@@ -301,6 +306,13 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
+  const prefixNote =
+    prefix === "" ? null : (
+      <p className="text-sm text-muted-foreground">
+        Every topic starts with <code className="font-mono text-xs break-all text-foreground">{prefix}</code>; the rows
+        leave that part out.
+      </p>
+    )
   // Not before the status either: it names the topic prefix every topic starts with, set apart in each row.
   if (list === undefined || status === undefined)
     return (
@@ -311,18 +323,22 @@ const MessagesPage = () => {
             The gateway does not answer{failed === undefined ? "." : `: ${failed}`}
           </p>
         ) : (
-          <TableSkeleton
-            cells={skeletonCells}
-            head={<MessagesHead range={countRange} />}
-            rowHeight={ROW_HEIGHT}
-            rows={SKELETON_ROWS}
-          />
+          <>
+            {prefixNote}
+            <TableSkeleton
+              cells={skeletonCells}
+              head={<MessagesHead range={countRange} />}
+              rowHeight={ROW_HEIGHT}
+              rows={SKELETON_ROWS}
+            />
+          </>
         )}
       </>
     )
   return (
     <>
       {controls}
+      {prefixNote}
       <Card className="py-0">
         <CardContent className="px-0">
           {matching === 0 ? (
@@ -370,7 +386,7 @@ const MessagesPage = () => {
                       </TableRow>
                     )
                   const kind = topicKind(message.topic)
-                  const relative = message.topic.startsWith(prefix) ? message.topic.slice(prefix.length) : message.topic
+                  const parts = rowTopic(message.topic, prefix)
                   return (
                     <TableRow
                       aria-rowindex={index + 2}
@@ -387,7 +403,7 @@ const MessagesPage = () => {
                         <button
                           aria-haspopup="dialog"
                           aria-label={`Earlier messages on ${message.topic}`}
-                          className="block max-w-full truncate rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="block max-w-full rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(event) => {
                             event.stopPropagation()
                             openRow(message.topic, event.currentTarget)
@@ -395,8 +411,14 @@ const MessagesPage = () => {
                           title={`${message.topic}: show earlier messages`}
                           type="button"
                         >
-                          <span className="text-muted-foreground">{prefix}</span>
-                          {relative}
+                          {/* The device gives way first, in its middle; the point (and its $meta) stays readable. */}
+                          <span className="flex min-w-0">
+                            <span className="sr-only">{prefix}</span>
+                            {parts.head === "" ? null : (
+                              <MiddleCut className="text-muted-foreground" keep={4} text={parts.head} />
+                            )}
+                            <span className="max-w-full shrink-0 truncate">{parts.tail}</span>
+                          </span>
                         </button>
                         <div className="mt-1 flex gap-1">
                           <Badge variant={kindBadge[kind]}>{kind}</Badge>

@@ -8,6 +8,7 @@ import {
   pageFor,
   pageTotals,
   topicHistoryNote,
+  rowTopic,
   totalsNote,
   wholePage,
   windowSince
@@ -145,5 +146,26 @@ describe("topicHistoryNote", () => {
     // The row is not listed now: no count to compare with.
     expect(topicHistoryNote(2, undefined, 100, 15)).toBe("2 messages in the last 15 minutes, newest first.")
     expect(topicHistoryNote(0, 3, 100, 60)).toBe("No message kept in the last 60 minutes.")
+  })
+})
+
+describe("rowTopic", () => {
+  const prefix = "v1/demo-site/building/"
+  it("leaves out the page-wide prefix and keeps everything after the device", () => {
+    expect(rowTopic("v1/demo-site/building/vav-box-floor-3/supply-temp", prefix)).toEqual({
+      head: "vav-box-floor-3/",
+      tail: "supply-temp"
+    })
+    expect(rowTopic("v1/demo-site/building/vav-box-floor-3/supply-temp/$set/result", prefix)).toEqual({
+      head: "vav-box-floor-3/",
+      tail: "supply-temp/$set/result"
+    })
+    expect(rowTopic("v1/demo-site/building/$gateway/main/health", prefix)).toEqual({
+      head: "",
+      tail: "$gateway/main/health"
+    })
+  })
+  it("shows a topic outside the prefix whole", () => {
+    expect(rowTopic("other/x", prefix)).toEqual({ head: "", tail: "other/x" })
   })
 })

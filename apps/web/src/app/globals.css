@@ -24,7 +24,8 @@
   --destructive-foreground: oklch(1 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* Focus rings and outlines: at least 3:1 against the page and the card (WCAG 1.4.11), here about 4.7:1. */
+  --ring: oklch(0.556 0 0);
   --success: oklch(0.627 0.17 149.2);
   --success-foreground: oklch(0.145 0 0);
   --warning: oklch(0.769 0.165 70.1);
@@ -48,7 +49,7 @@
     --destructive-foreground: oklch(0.145 0 0);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --ring: oklch(0.708 0 0);
     --success: oklch(0.723 0.19 149.6);
     --success-foreground: oklch(0.145 0 0);
     --warning: oklch(0.828 0.17 74.3);
@@ -85,7 +86,12 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+  }
+  /* One focus mark for everything a keyboard reaches that sets none of its own: 2 px in the ring colour. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   /* Room for the scrollbar on every page, so the column does not jump sideways between a long page and a short one. */
   html {

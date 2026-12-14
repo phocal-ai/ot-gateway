@@ -14,6 +14,7 @@ import { useCatalog } from "@/components/catalog"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { statusOf, useValues } from "@/components/live"
 import { NoDevicesYet } from "@/components/no-devices"
+import { MiddleCut } from "@/components/middle-cut"
 import { PointSheet } from "@/components/point-sheet"
 import { PointRead, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
@@ -59,10 +60,10 @@ const PointsHead = () => (
   <>
     <colgroup>
       {/* The point's name takes what the others leave, so they stay as narrow as their content allows: a name next
-          to its writable badge is the first thing cut. The value fits "1,250.485 kWh" on a phone too. */}
+          to its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. */}
       <col />
       <col className="hidden md:table-column md:w-32 lg:w-36" />
-      <col className="w-36" />
+      <col className="w-40 sm:w-44" />
       <col className="hidden sm:table-column sm:w-32" />
       <col className="hidden md:table-column md:w-40 lg:w-52 xl:w-56" />
       <col className="hidden lg:table-column lg:w-36" />
@@ -360,7 +361,7 @@ const PointsList = () => {
                     <TableRow
                       aria-rowindex={index + 2}
                       aria-selected={key === open}
-                      className="h-14 cursor-pointer aria-selected:bg-muted"
+                      className="h-14 cursor-pointer focus-visible:-outline-offset-2 aria-selected:bg-muted"
                       data-row={index}
                       key={key}
                       tabIndex={0}
@@ -378,16 +379,21 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        <p className="truncate pl-4 text-xs text-muted-foreground" title={key}>
-                          <span className="font-mono">
-                            <span className="md:hidden">{point.device}/</span>
-                            {point.id}
-                          </span>
-                          {point.brick === undefined ? "" : ` · ${point.brick}`}
+                        {/* On a phone the device is cut first, so points of devices that share a start still differ. */}
+                        <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
+                          <MiddleCut className="font-mono md:hidden" keep={4} text={`${point.device}/`} />
+                          <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
+                          {point.brick === undefined ? null : (
+                            // whitespace-pre keeps the space before the dot, a plain one, in the row's accessible name too.
+                            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{` · ${point.brick}`}</span>
+                          )}
                         </p>
                       </TableCell>
-                      <TableCell className="hidden truncate font-mono text-muted-foreground md:table-cell">
-                        <span title={point.device}>{point.device}</span>
+                      <TableCell className="hidden font-mono text-muted-foreground md:table-cell">
+                        {/* Cut in the middle: devices that share a start ("vav-box-floor-…") differ at the end. */}
+                        <span className="flex min-w-0" title={point.device}>
+                          <MiddleCut text={point.device} />
+                        </span>
                       </TableCell>
                       <TableCell className="truncate text-right font-mono tabular-nums">
                         <PointValue

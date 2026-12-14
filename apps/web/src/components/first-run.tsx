@@ -26,7 +26,7 @@ const Command = ({ children }: { readonly children: string }) => (
 )
 
 const action =
-  "inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium text-foreground shadow-xs hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+  "inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium text-foreground shadow-xs hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
 
 /** One step: its number (a check once done), its title, and what to do while it is the next one. */
 const Step = ({
