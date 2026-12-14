@@ -87,6 +87,7 @@ import {
   pageLogins,
   publishFailures,
   type StatusSettings,
+  type StatusTls,
   topicPrefixOf,
   valuesPublished
 } from "@ot-gateway/core"
@@ -94,6 +95,7 @@ import { ByteSize, Clock, Duration, Effect, FileSystem, Layer, Metric, Option, S
 import { HttpIncomingMessage, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { createServer, ServerResponse } from "node:http"
+import { createServer as createHttpsServer } from "node:https"
 import { fileURLToPath } from "node:url"
 
 /** Commands kept for the page, newest first. */
@@ -721,44 +723,85 @@ export const serveStatus = (
           )
         )
     // An open page asks every two seconds: neither a log line nor a trace per request (the edge log budget).
-    // One throttle for a password typed into the page and one sent as a bearer: both are guesses.
-    const login: PageLogin = { page, throttle: makeLoginThrottle(), bindAddress: settings.bindAddress }
-    const guards = Layer.mergeAll(hostCheck(settings), pageGate(login), writeGuard(editor))
-    const server = HttpRouter.serve(Layer.mergeAll(api, web, sessionRoutes(login), guards), {
-      disableLogger: true,
-      disableListenLog: true
-    }).pipe(
-      Layer.provide(
-        NodeHttpServer.layer(
-          () => {
-            // Slow or idle clients cannot pile up: few connections, and short header and request deadlines.
-            const node = createServer({
-              headersTimeout: 10_000,
-              requestTimeout: 30_000,
-              keepAliveTimeout: 5_000,
-              ServerResponse: HardenedResponse
-            })
-            node.maxConnections = MAX_CONNECTIONS
-            return node
-          },
-          { port: settings.port, host: settings.bindAddress }
-        )
-      ),
-      Layer.provide(Layer.succeed(HttpMiddleware.TracerDisabledWhen)(() => true))
-    )
-    yield* Effect.logInfo("status page").pipe(
-      Effect.annotateLogs({
-        url: `http://${settings.bindAddress}:${settings.port}/`,
-        web: hasWeb ? webRoot : "not built"
-      })
-    )
+    // One throttle for a password typed into the page and one sent as a bearer, on every listener: all are guesses.
+    const throttle = makeLoginThrottle()
+    const tls = settings.tls === undefined ? undefined : yield* readStatusTls(fs, settings.tls)
+    // With TLS, the network gets HTTPS and plain HTTP stays on this machine (the CLI, an SSH tunnel).
+    // A certificate that cannot be read keeps it there too: the network never gets the page without the TLS it was given.
+    const plainHost =
+      settings.tls !== undefined && !isLoopbackAddress(settings.bindAddress) ? "127.0.0.1" : settings.bindAddress
+    const listeners: ReadonlyArray<Listener> = [
+      { host: plainHost, port: settings.port },
+      ...(tls === undefined ? [] : [{ host: settings.bindAddress, port: tls.port, tls }])
+    ]
+    if (settings.tls === undefined && !isLoopbackAddress(settings.bindAddress)) {
+      yield* Effect.logWarning(
+        "the status page listens on the network over plain HTTP: its password, the session cookie and the edit token cross it unencrypted"
+      ).pipe(
+        Effect.annotateLogs({
+          bindAddress: settings.bindAddress,
+          fix: "set status.tls (certFile, keyFile) to serve it over HTTPS (docs/operations.md, HTTPS for the status page)"
+        })
+      )
+    }
+    const serveOn = (listener: Listener) => {
+      const login: PageLogin = { page, throttle, bindAddress: listener.host, secure: listener.tls !== undefined }
+      const guards = Layer.mergeAll(
+        hostCheck({ ...settings, bindAddress: listener.host, port: listener.port }),
+        pageGate(login),
+        writeGuard(editor)
+      )
+      const options = {
+        headersTimeout: 10_000,
+        requestTimeout: 30_000,
+        keepAliveTimeout: 5_000,
+        ServerResponse: HardenedResponse
+      }
+      return HttpRouter.serve(Layer.mergeAll(api, web, sessionRoutes(login), guards), {
+        disableLogger: true,
+        disableListenLog: true
+      }).pipe(
+        Layer.provide(
+          NodeHttpServer.layer(
+            () => {
+              // Slow or idle clients cannot pile up: few connections, and short header and request deadlines.
+              const node =
+                listener.tls === undefined
+                  ? createServer(options)
+                  : createHttpsServer({
+                      ...options,
+                      cert: listener.tls.cert,
+                      key: listener.tls.key,
+                      minVersion: "TLSv1.2"
+                    })
+              node.maxConnections = MAX_CONNECTIONS
+              return node
+            },
+            { port: listener.port, host: listener.host }
+          )
+        ),
+        Layer.provide(Layer.succeed(HttpMiddleware.TracerDisabledWhen)(() => true))
+      )
+    }
+    for (const listener of listeners) {
+      yield* Effect.logInfo("status page").pipe(
+        Effect.annotateLogs({
+          url: `${listener.tls === undefined ? "http" : "https"}://${listener.host}:${listener.port}/`,
+          web: hasWeb ? webRoot : "not built"
+        })
+      )
+    }
     if (hasWeb && (yield* webBuildStale(fs, webRoot))) {
       // Only in a checkout, and nothing wrong with the gateway: info, so an agent reading warnings is not sent after it.
       yield* Effect.logInfo(
         "the status page's build is older than its sources (a checkout only; the gateway and its API are unaffected): pnpm demo and pnpm gateway rebuild it, or pnpm --filter @ot-gateway/web build"
       ).pipe(Effect.annotateLogs({ web: webRoot }))
     }
-    return yield* Layer.launch(server)
+    // Each listener is a server of its own, built apart, so their routers and guards are not shared.
+    return yield* Effect.forEach(listeners, (listener) => Layer.launch(serveOn(listener)), {
+      concurrency: "unbounded",
+      discard: true
+    })
   }).pipe(
     Effect.catchTag("ServeError", (error) =>
       Effect.logError("status page not served; the gateway runs on without it").pipe(
@@ -841,12 +884,38 @@ const pathOf = (url: string) => {
 /** The paths a machine that has not signed in may ask: whether it must, signing in and signing out. */
 const isSessionPath = (path: string) => path === SESSION_PATH || path === LOGIN_PATH || path === LOGOUT_PATH
 
-/** The page's access, the throttle its sign-ins share, and the address it listens on. */
+/** The page's access, the throttle its sign-ins share, the address it listens on, and whether it is HTTPS. */
 interface PageLogin {
   readonly page: PageAccess
   readonly throttle: LoginThrottle
   readonly bindAddress: string
+  /** HTTPS: the session cookie is sent back only over HTTPS (`Secure`). */
+  readonly secure: boolean
 }
+
+/** Where the page listens: plain HTTP, or HTTPS with the certificate and key read at start. */
+interface Listener {
+  readonly host: string
+  readonly port: number
+  readonly tls?: { readonly cert: string; readonly key: string; readonly port: number }
+}
+
+/**
+ * The certificate and key of `status.tls`, read once at start. One that cannot be read leaves the page on plain
+ * HTTP on this machine only, with an error that says why: never on the network without the TLS it was given.
+ */
+const readStatusTls = (fs: FileSystem.FileSystem, tls: StatusTls) =>
+  Effect.all({ cert: fs.readFileString(tls.certFile), key: fs.readFileString(tls.keyFile) }).pipe(
+    Effect.map(({ cert, key }) => ({ cert, key, port: tls.port })),
+    Effect.catch((error) =>
+      Effect.as(
+        Effect.logError(
+          "status page: its TLS certificate or key cannot be read, so it is served on this machine only"
+        ).pipe(Effect.annotateLogs({ certFile: tls.certFile, keyFile: tls.keyFile, error: error.message })),
+        undefined
+      )
+    )
+  )
 
 /** What the page gate and the session routes judge a request by. */
 const readRequestOf = (request: HttpServerRequest.HttpServerRequest, bindAddress: string): ReadRequest => ({
@@ -987,7 +1056,7 @@ const sessionRoutes = (login: PageLogin) => {
         HttpServerResponse.setCookieUnsafe(
           SESSION_COOKIE,
           issueSession(page.sessionKey, attempt.secret, yield* Clock.currentTimeMillis),
-          { httpOnly: true, sameSite: "strict", path: "/", maxAge: Duration.millis(SESSION_MS) }
+          { httpOnly: true, sameSite: "strict", secure: login.secure, path: "/", maxAge: Duration.millis(SESSION_MS) }
         )
       )
     })

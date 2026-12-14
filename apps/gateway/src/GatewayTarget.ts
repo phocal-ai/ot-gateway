@@ -62,7 +62,8 @@ export class GatewayMismatch extends Schema.TaggedError<GatewayMismatch>()("Gate
  * interface (`0.0.0.0`) is asked on loopback.
  */
 export const statusUrlOf = (settings: StatusSettings) =>
-  `http://${settings.bindAddress === "0.0.0.0" ? "127.0.0.1" : settings.bindAddress}:${settings.port}`
+  // With TLS on the network, plain HTTP stays on loopback only.
+  `http://${settings.bindAddress === "0.0.0.0" || settings.tls !== undefined ? "127.0.0.1" : settings.bindAddress}:${settings.port}`
 
 /** The target for a config already read from `path`, with `url` instead of its status block when given. */
 export const targetOf = (path: string, config: GatewayConfig, url: string | undefined) =>

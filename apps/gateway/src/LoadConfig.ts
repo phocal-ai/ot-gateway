@@ -67,11 +67,24 @@ export const resolveTlsPaths = (mqtt: MqttSettings, folder: string): MqttSetting
 
 /**
  * `config` with its relative file paths resolved: `buffer.path` and `history.path` against the folder `base`,
- * the files of `mqtt.tls` against `folder`, the config's own (`base` when none is given).
+ * the files of `mqtt.tls` and `status.tls` against `folder`, the config's own (`base` when none is given).
  */
 export const resolveConfigPaths = (config: GatewayConfig, base: string, folder: string = base): GatewayConfig => ({
   ...config,
   mqtt: resolveTlsPaths(config.mqtt, folder),
+  // The status page's certificate is put next to the config by a person, as the broker's are.
+  ...(config.status?.tls === undefined
+    ? {}
+    : {
+        status: {
+          ...config.status,
+          tls: {
+            ...config.status.tls,
+            certFile: resolve(folder, config.status.tls.certFile),
+            keyFile: resolve(folder, config.status.tls.keyFile)
+          }
+        }
+      }),
   ...(config.buffer === undefined ? {} : { buffer: { ...config.buffer, path: resolvePath(base, config.buffer.path) } }),
   ...(config.history === undefined
     ? {}

@@ -6,13 +6,14 @@ The short version: the gateway only reads unless you allow a point to take comma
 
 ## What it opens on the network
 
-| Connection                | Direction | Default                    | What it is for                                      |
-| ------------------------- | --------- | -------------------------- | --------------------------------------------------- |
-| MQTT to your broker       | outbound  | the `mqtt.url` you set     | values, metadata, health, and commands coming back  |
-| Modbus TCP to each device | outbound  | TCP 502                    | reads, and writes to points you allowed             |
-| BACnet/IP                 | both      | UDP 47808 on every network | reads, change-of-value notifications, discovery     |
-| Status page and local API | inbound   | TCP 8080 on `127.0.0.1`    | the status page, `ot-gateway status` and the like   |
-| OpenTelemetry             | outbound  | off                        | metrics, logs and traces, only when `OTEL_*` is set |
+| Connection                | Direction | Default                     | What it is for                                      |
+| ------------------------- | --------- | --------------------------- | --------------------------------------------------- |
+| MQTT to your broker       | outbound  | the `mqtt.url` you set      | values, metadata, health, and commands coming back  |
+| Modbus TCP to each device | outbound  | TCP 502                     | reads, and writes to points you allowed             |
+| BACnet/IP                 | both      | UDP 47808 on every network  | reads, change-of-value notifications, discovery     |
+| Status page and local API | inbound   | TCP 8080 on `127.0.0.1`     | the status page, `ot-gateway status` and the like   |
+| Status page over HTTPS    | inbound   | TCP 8443, with `status.tls` | the status page from a phone or a laptop on the LAN |
+| OpenTelemetry             | outbound  | off                         | metrics, logs and traces, only when `OTEL_*` is set |
 
 Nothing else listens. The site's firewall needs no inbound rule from the internet, because the gateway dials out to the broker and commands come back on that connection.
 
@@ -59,7 +60,7 @@ The status page listens on `127.0.0.1` by default, and answers only requests add
 Bound to the network (`status.bindAddress: "0.0.0.0"`, to open it from a phone), it needs a sign-in:
 
 - Without a page password (`ot-gateway secret set page-password`) or an edit token, it answers other machines nothing but how to set one.
-- The password gets the browser a session cookie for 30 days (HttpOnly, SameSite=Strict). The cookie is signed with the password and a random key the gateway draws when it starts and keeps only in memory, so nobody can make a cookie by guessing the password, and a copied one cannot be cracked offline. A restart or a new password signs everyone out.
+- The password gets the browser a session cookie for 30 days (HttpOnly, SameSite=Strict, and Secure over HTTPS). The cookie is signed with the password and a random key the gateway draws when it starts and keeps only in memory, so nobody can make a cookie by guessing the password, and a copied one cannot be cracked offline. A restart or a new password signs everyone out.
 - After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s.
 - Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own.
 
@@ -73,7 +74,7 @@ Every answer carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Fr
 
 A save writes the config through a temporary file, keeps the previous one as `.bak`, and rolls back when the new config does not start. [Editing in the status page](operations.md#editing-in-the-status-page) has the details.
 
-The page serves plain HTTP. On a LAN the password, the cookie and the edit token cross the network unencrypted, so on a network you do not trust keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front.
+Give a page on the network a certificate with `status.tls` ([configuration](configuration.md#statustls)): it then serves the LAN over HTTPS only (TLS 1.2 or later), and plain HTTP stays on `127.0.0.1`. A certificate that cannot be read keeps the page on `127.0.0.1` rather than on the network in clear text. Without `status.tls`, the password, the cookie and the edit token cross the network unencrypted and the gateway warns at every start: on a network you do not trust, keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front.
 
 ## Secrets
 

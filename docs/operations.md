@@ -454,7 +454,15 @@ Then open `http://<the gateway's IP address>:8080` on the phone. The page asks f
 - **Wrong passwords slow the sign-in down.** After five in a row, typed into the page or sent by a script, the next try waits, 1 s doubling to 60 s, for everyone; the gateway logs a warning when that starts and counts sign-ins in `ot_gateway_page_logins_total` by outcome. A browser that is signed in reads on; a script's password waits with the rest.
 - **A restart or a new password signs everyone out.** The session is a cookie signed with the password and a random key the gateway draws when it starts and never writes down, so nobody can make one by guessing the password, and a copied cookie cannot be cracked offline. A restart of the gateway, or a new password (`secret set page-password` again, then `restart`), ends every session and the page asks again.
 - **Saving still needs the edit token.** The password lets a browser read. The Settings tab saves from the network only with `OT_GATEWAY_EDIT_TOKEN` ([Editing in the status page](#editing-in-the-status-page)); the token signs in too.
-- **Plain HTTP.** The password, the cookie and the page's data cross the network unencrypted, readable to whoever can capture its traffic. On a network you do not trust, keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front (and its name into `status.hostNames`).
+- **HTTPS with `status.tls`.** Without it the password, the cookie and the page's data cross the network unencrypted, and the gateway warns about that when it starts. Give the page a certificate (a self-signed one is enough; [status.tls](configuration.md#statustls) has the command) and it serves the network over HTTPS on port 8443, the cookie only over HTTPS, while plain HTTP on 8080 stays on `127.0.0.1` for the CLI and an SSH tunnel:
+
+  ```bash
+  ot-gateway config set status.tls '{"certFile": "certs/status.pem", "keyFile": "certs/status.key"}'
+  ot-gateway restart
+  ```
+
+  Then open `https://<the gateway's IP address>:8443`. The browser asks once whether to trust a self-signed certificate. A TLS reverse proxy in front works too (its name into `status.hostNames`).
+
 - **The demo stays open.** `ot-gateway demo --listen 0.0.0.0` shows simulated values only and asks for no password.
 
 The page asks the gateway every two seconds while it is shown, and nothing while its tab is in the background or the screen is off. Its scripts (about 0.37 MB compressed) are kept by the browser until the next release, so after the first visit a load over the tunnel fetches only the page and its data.
