@@ -9,10 +9,6 @@ import {
   alarmCount,
   alarmNote,
   alarmTrips,
-  CLEARED_SHOWN_MS,
-  clearedAlarms,
-  clearedCount,
-  clearedNote,
   alarmWhen,
   glanceKeys,
   glancePoints,
@@ -285,11 +281,8 @@ const breakerCleared = (id: number, when: number): PageEvent => ({
   activeMs: 15_000
 })
 
-describe("clearedAlarms", () => {
+describe("alarmTrips", () => {
   const later = clock(14, 7)
-  const breaker = point({ device: "energy-meter", id: "breaker", name: "Main breaker tripped", alarmWhen: "on" })
-  const smoke = point({ device: "ahu-1", id: "smoke", name: "Smoke detected", alarmWhen: "on" })
-  const power = point({ device: "energy-meter", id: "power" })
   const flapping: ReadonlyArray<PageEvent> = [
     breakerRaised(1, afternoon(5, 0), true),
     breakerCleared(2, afternoon(5, 30)),
@@ -299,32 +292,20 @@ describe("clearedAlarms", () => {
     breakerCleared(6, afternoon(6, 32))
   ]
 
-  it("keeps an alarm that cleared a moment ago, with when and how often it tripped", () => {
-    const [alarm, ...rest] = clearedAlarms([breaker, smoke, power], [], flapping, later)
-    expect(rest).toEqual([])
-    expect(alarm).toEqual({ point: breaker, clearedAt: afternoon(6, 32), raised: 2, flapping: false })
-    expect(alarm === undefined ? undefined : clearedNote(alarm, later)).toBe(
-      "cleared 14:06:32, raised 2 times in 15 min"
-    )
-    expect(clearedCount(1)).toBe("1 alarm cleared recently")
+  it("counts trips only, not a first read, and says nothing for a single one", () => {
+    expect(alarmTrips(flapping, "energy-meter", "breaker", later)).toEqual({ raised: 2, flapping: false })
+    expect(tripsNote({ raised: 1, flapping: false })).toBeUndefined()
   })
 
-  it("lets it go five minutes after it cleared, and leaves out the ones the banner lists as active", () => {
-    expect(clearedAlarms([breaker], [], flapping, afternoon(6, 32) + CLEARED_SHOWN_MS + 1)).toEqual([])
-    expect(clearedAlarms([breaker], [{ point: breaker }], flapping, later)).toEqual([])
-  })
-
-  it("keeps a flapping alarm, with the count the gateway gives, until it settles", () => {
+  it("takes the gateway's count while an alarm flaps, until it settles", () => {
     const flaps: ReadonlyArray<PageEvent> = [
       ...flapping,
       { id: 7, at: afternoon(6, 40), type: "alarm-flapping", device: "energy-meter", point: "breaker", raised: 6 }
     ]
     const long = afternoon(6, 40) + 10 * 60_000
-    const [alarm] = clearedAlarms([breaker], [], flaps, long)
-    expect(alarm).toEqual({ point: breaker, raised: 6, flapping: true })
-    expect(alarm === undefined ? undefined : clearedNote(alarm, long)).toBe(
-      "off now, flapping, raised 6 times in 15 min"
-    )
+    const trips = alarmTrips(flaps, "energy-meter", "breaker", long)
+    expect(trips).toEqual({ raised: 6, flapping: true })
+    expect(tripsNote(trips)).toBe("flapping, raised 6 times in 15 min")
     const settled: ReadonlyArray<PageEvent> = [
       ...flaps,
       {
@@ -338,11 +319,6 @@ describe("clearedAlarms", () => {
         unlisted: 9
       }
     ]
-    expect(clearedAlarms([breaker], [], settled, long)).toEqual([])
-  })
-
-  it("counts trips only, not a first read, and says nothing for a single one", () => {
-    expect(alarmTrips(flapping, "energy-meter", "breaker", later)).toEqual({ raised: 2, flapping: false })
-    expect(tripsNote({ raised: 1, flapping: false })).toBeUndefined()
+    expect(alarmTrips(settled, "energy-meter", "breaker", long).flapping).toBe(false)
   })
 })

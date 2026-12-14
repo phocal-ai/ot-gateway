@@ -49,10 +49,6 @@ import {
   alarmCount,
   alarmNote,
   alarmTrips,
-  type ClearedAlarm,
-  clearedAlarms,
-  clearedCount,
-  clearedNote,
   tripsNote,
   glanceKeys,
   glancePoints,
@@ -838,22 +834,18 @@ const AlarmPoint = ({ point }: { readonly point: PointInfo }) => (
  * The alarm points that are on (lib/glance.ts), above everything else: how many, and each by name with its device,
  * a link to the point on the Points tab. An alarm whose value is stale (its device does not answer) is listed muted,
  * as its value is, and counted apart: it is only last known to be active. Without one known to be on now, the banner
- * is muted too. An alarm that cleared a moment ago, or keeps coming and going, stays listed muted after them with when
- * it cleared and how often it tripped (`clearedAlarms`), so an alarm that flaps does not make the banner appear and
- * vanish and push the cards under it up and down.
+ * is muted too. Nothing once every alarm is off: Recent events lists when each cleared.
  */
 const AlarmNotice = ({
   alarms,
-  cleared,
   events,
   now
 }: {
   readonly alarms: ReadonlyArray<ShownAlarm>
-  readonly cleared: ReadonlyArray<ClearedAlarm>
   readonly events: ReadonlyArray<PageEvent>
   readonly now: number
 }) => {
-  if (alarms.length === 0 && cleared.length === 0) return null
+  if (alarms.length === 0) return null
   const lastKnown = alarms.filter((alarm) => alarm.lastKnown !== undefined).length
   const active = alarms.length - lastKnown
   return (
@@ -864,9 +856,7 @@ const AlarmNotice = ({
       }`}
       role={active > 0 ? "alert" : "status"}
     >
-      <p className="font-semibold">
-        {alarms.length === 0 ? clearedCount(cleared.length) : alarmCount(active, lastKnown)}
-      </p>
+      <p className="font-semibold">{alarmCount(active, lastKnown)}</p>
       <ul className="flex flex-col gap-0.5">
         {alarms.map((alarm) => {
           const { point } = alarm
@@ -884,12 +874,6 @@ const AlarmNotice = ({
             </li>
           )
         })}
-        {cleared.map((alarm) => (
-          <li className="min-w-0 truncate text-muted-foreground" data-cleared="" key={pointKey(alarm.point)}>
-            <AlarmPoint point={alarm.point} />
-            <span>: {clearedNote(alarm, now)}</span>
-          </li>
-        ))}
       </ul>
     </div>
   )
@@ -1175,12 +1159,11 @@ const StatusView = () => {
   const laidOutShape = ((): StatusShape | undefined => {
     if (status === undefined || !laidOut) return undefined
     const thisRun = known?.since === status.since ? known.events : []
-    const cleared = glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)
     return {
       // The rows a load lists: the first few, not those added with "Show more".
       devices: status.devices.length === 0 ? 0 : listedDevices(status, DEVICE_ROWS).listed.length,
       events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0,
-      alarms: (glance?.alarms.length ?? 0) + cleared.length
+      alarms: glance?.alarms.length ?? 0
     }
   })()
   const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
@@ -1226,12 +1209,7 @@ const StatusView = () => {
   return (
     <>
       {status.host === undefined ? null : <MachineNotice host={status.host} upMs={status.now - status.since} />}
-      <AlarmNotice
-        alarms={glance?.alarms ?? []}
-        cleared={glance === undefined ? [] : clearedAlarms(glance.points, glance.alarms, thisRun, status.now)}
-        events={thisRun}
-        now={status.now}
-      />
+      <AlarmNotice alarms={glance?.alarms ?? []} events={thisRun} now={status.now} />
       {showsGuide(status.devices.length, guide) ? <FirstRun onClose={() => setGuide(false)} status={status} /> : null}
       {status.devices.length === 0 ? null : (
         <>
