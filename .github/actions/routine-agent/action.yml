@@ -155,6 +155,12 @@ runs:
         report="$RUNNER_TEMP/report.md"
         out="$RUNNER_TEMP/routine-out"
         mkdir -p "$out"
+        # The report becomes the run's public summary, and then a pull request or issue: it must not contain the
+        # token, checked before it is written to the summary.
+        if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$report"; then
+          echo "::error::report.md contains the Claude token; nothing is shown or published."
+          exit 1
+        fi
         cat "$report" >> "$GITHUB_STEP_SUMMARY"
         outcome=$({ grep -E '^OUTCOME: ' "$report" || true; } | tail -n 1 | cut -d' ' -f2 | tr -cd 'a-z-')
         case "$ROUTINE:$outcome" in
@@ -178,13 +184,11 @@ runs:
         if [ "$outcome" = updates ] || [ "$outcome" = fix ]; then
           [ -s "$out/change.patch" ] || { echo "::error::OUTCOME is $outcome but nothing changed."; exit 1; }
         fi
-        # The report becomes a public pull request or issue: it must not contain the token.
-        for file in "$report" "$out/change.patch"; do
-          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$file"; then
-            echo "::error::$(basename "$file") contains the Claude token; nothing is published."
-            exit 1
-          fi
-        done
+        # The change becomes a public pull request too.
+        if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$out/change.patch"; then
+          echo "::error::change.patch contains the Claude token; nothing is published."
+          exit 1
+        fi
         # Everything above the OUTCOME and TEST lines is the body.
         grep -vE '^(OUTCOME|TEST): ' "$report" > "$out/report.md"
         printf '%s\n' "$outcome" > "$out/outcome"
