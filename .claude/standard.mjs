@@ -5,10 +5,15 @@
 //   node standard.mjs resolve  --standard DIR --profiles base,effect,node
 //   node standard.mjs render  [--repo DIR] [--standard DIR]
 //   node standard.mjs lock     --standard DIR [--repo DIR]
+//   node standard.mjs recommended [--repo DIR] [--standard DIR]
 //
 // check compares the repository against its own lock (.claude/standard.lock.json), offline, unless --standard
 // names a plugin's standard/ directory: then it resolves that standard with the repository's profiles. A
 // difference that `.claude/standard.json` lists under `overrides` is reported as overridden, not as drift.
+//
+// The recommended setup (standard/recommended.json) maps what a repository is (its files, profiles and dependencies)
+// to the Claude Code plugins, settings env and MCP servers it should turn on; check reports what a matching
+// repository lacks, render includes it, and `recommended` lists which entries apply and why.
 //
 // lock writes .claude/standard.lock.json from --standard, copies this file to .claude/standard.mjs and sets the
 // `standard` version in .claude/standard.json. The copy in a repository is generated: change the plugin's.
@@ -17,11 +22,12 @@
 
 import { execFileSync } from "node:child_process"
 import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { argv, exit, stdout } from "node:process"
 import { fileURLToPath } from "node:url"
 
 const DECLARATION = ".claude/standard.json"
+const MCP = ".mcp.json"
 const LOCK = ".claude/standard.lock.json"
 const COPY = ".claude/standard.mjs"
 const EFFECT_PLUGIN = "@effect/language-service"
@@ -97,7 +103,13 @@ export const resolveStandard = (dir, profiles) => {
     const fragment = readJson(join(dir, "profiles", `${profile}.json`))
     resolved = merge(resolved, { check: fragment.check ?? {}, render: fragment.render ?? {} })
   }
-  return { version: base.version, profiles: ["base", ...profiles.filter((p) => p !== "base")], ...resolved }
+  const recommended = readJsonIfExists(join(dir, "recommended.json"))
+  return {
+    version: base.version,
+    profiles: ["base", ...profiles.filter((p) => p !== "base")],
+    ...resolved,
+    ...(recommended === undefined ? {} : { recommended })
+  }
 }
 
 // ------------------------------------------------------------------------------------------- versions
@@ -269,6 +281,45 @@ const workspaceManifests = (repo) => {
       const manifest = join(repo, dir, "package.json")
       if (existsSync(manifest)) out.push(manifest)
     }
+  }
+  return out
+}
+
+/**
+ * The recommended setups that apply to the repository, each with the signals that matched: a file at the root or
+ * in a workspace package, a declared profile, a dependency any manifest declares, or the setup's name listed under
+ * `recommended` in the declaration. `optedOut` is set when an override covers `recommended.<name>`.
+ */
+export const recommendedFor = (repo, standard, declaration) => {
+  const setups = standard.recommended?.setups ?? {}
+  const profiles = declaration.profiles ?? standard.profiles ?? []
+  const dirs = [".", ...workspaceDirs(repo).map((dir) => relative(repo, dir))]
+  const manifests = [join(repo, files(declaration).packageJson), ...workspaceManifests(repo)]
+    .map(readJsonIfExists)
+    .filter(Boolean)
+  const depends = (name) =>
+    manifests.some((m) =>
+      [m.dependencies, m.devDependencies, m.optionalDependencies, m.peerDependencies].some((d) => d?.[name])
+    )
+  const chosen = Array.isArray(declaration.recommended) ? declaration.recommended : []
+  const out = []
+  for (const [name, setup] of Object.entries(setups)) {
+    if (name.startsWith("$")) continue
+    const when = setup.when ?? {}
+    const signals = [
+      ...(chosen.includes(name) ? [`listed in ${DECLARATION}`] : []),
+      ...(when.files ?? []).flatMap((file) =>
+        dirs.filter((dir) => existsSync(join(repo, dir, file))).map((dir) => `file ${join(dir, file)}`)
+      ),
+      ...(when.profiles ?? []).filter((p) => profiles.includes(p)).map((p) => `profile ${p}`),
+      ...(when.dependencies ?? []).filter(depends).map((d) => `dependency ${d}`)
+    ]
+    // An override on the setup opts the repository out: render leaves it out, and the check still reports what is
+    // missing so the override counts as used.
+    const optedOut = (declaration.overrides ?? []).some(
+      (o) => typeof o.path === "string" && covers(o, `recommended.${name}`)
+    )
+    if (signals.length) out.push({ name, setup, signals, optedOut })
   }
   return out
 }
@@ -489,6 +540,53 @@ export const compare = (repo, standard, declaration) => {
     }
   }
 
+  // Recommended setup: for each entry that applies, its plugins enabled, their marketplaces added, its env set and
+  // its MCP servers configured
+  const recommended = recommendedFor(repo, standard, declaration)
+  if (recommended.length) {
+    const settings = readJsonIfExists(join(repo, paths.claudeSettings)) ?? {}
+    const mcp = readJsonIfExists(join(repo, MCP)) ?? {}
+    const marketplaces = standard.recommended?.marketplaces ?? {}
+    for (const { name, setup, signals } of recommended) {
+      const why = ` (${signals.join(", ")})`
+      const added = new Set()
+      for (const key of setup.plugins ?? []) {
+        if (settings.enabledPlugins?.[key] !== true) {
+          add(
+            `recommended.${name}.enabledPlugins.${key}`,
+            `true${why}`,
+            settings.enabledPlugins?.[key] ?? "unset",
+            paths.claudeSettings
+          )
+        }
+        const source = key.slice(key.lastIndexOf("@") + 1)
+        // The standard's own marketplace is checked above.
+        if (source === marketplace?.name || added.has(source)) continue
+        added.add(source)
+        const repoName = marketplaces[source]
+        const actual = repoOf(settings.extraKnownMarketplaces?.[source])
+        if (repoName !== undefined && actual !== repoName) {
+          add(
+            `recommended.${name}.marketplace.${source}`,
+            `github ${repoName}${why}`,
+            actual ?? "missing",
+            paths.claudeSettings
+          )
+        }
+      }
+      for (const [key, value] of Object.entries(setup.env ?? {})) {
+        if (settings.env?.[key] !== value) {
+          add(`recommended.${name}.env.${key}`, `${value}${why}`, settings.env?.[key] ?? "unset", paths.claudeSettings)
+        }
+      }
+      for (const server of Object.keys(setup.mcpServers ?? {})) {
+        if (mcp.mcpServers?.[server] === undefined) {
+          add(`recommended.${name}.mcp.${server}`, `configured${why}`, "missing", MCP)
+        }
+      }
+    }
+  }
+
   return sortFindings(findings, declaration)
 }
 
@@ -518,8 +616,11 @@ const sortFindings = (findings, declaration) => {
 
 // ------------------------------------------------------------------------------------------- rendering
 
-/** The config files the standard implies, for /standard:apply to merge into a repository's own. */
-export const render = (standard) => {
+/**
+ * The config files the standard implies, for /standard:apply to merge into a repository's own. `recommended` is
+ * what recommendedFor returned for the repository: their plugins, env and MCP servers join the settings.
+ */
+export const render = (standard, recommended = []) => {
   const { check, render: seed } = standard
   const effectPlugin =
     check.effectDiagnostics === undefined
@@ -567,6 +668,26 @@ export const render = (standard) => {
         }),
     permissions: { deny: check.claude?.deny ?? [] }
   }
+  const marketplaces = standard.recommended?.marketplaces ?? {}
+  const env = {}
+  const mcpServers = {}
+  for (const { setup, optedOut } of recommended) {
+    if (optedOut) continue
+    for (const key of setup.plugins ?? []) {
+      const source = key.slice(key.lastIndexOf("@") + 1)
+      claudeSettings.extraKnownMarketplaces ??= {}
+      if (marketplaces[source] !== undefined && claudeSettings.extraKnownMarketplaces[source] === undefined) {
+        claudeSettings.extraKnownMarketplaces[source] = {
+          source: { source: "github", repo: marketplaces[source] },
+          autoUpdate: true
+        }
+      }
+      claudeSettings.enabledPlugins = { ...claudeSettings.enabledPlugins, [key]: true }
+    }
+    Object.assign(env, setup.env)
+    Object.assign(mcpServers, setup.mcpServers)
+  }
+  if (Object.keys(env).length) claudeSettings.env = env
   return structuredClone({
     ".oxlintrc.json": oxlint,
     ".oxfmtrc.json": oxfmt,
@@ -579,7 +700,8 @@ export const render = (standard) => {
       packageManager: check.runtime?.packageManager,
       scripts: seed.scripts,
       devDependencies: { ...check.devDependencies, ...seed.devDependencies }
-    }
+    },
+    ...(Object.keys(mcpServers).length ? { [MCP]: { mcpServers } } : {})
   })
 }
 
@@ -660,7 +782,23 @@ const main = () => {
     }
     case "render": {
       const declaration = readDeclaration(opts.repo)
-      write(JSON.stringify(render(standardFor(opts, declaration)), null, 2))
+      const standard = standardFor(opts, declaration)
+      write(JSON.stringify(render(standard, recommendedFor(opts.repo, standard, declaration)), null, 2))
+      break
+    }
+    case "recommended": {
+      const declaration = readDeclaration(opts.repo)
+      const standard = standardFor(opts, declaration)
+      const applies = recommendedFor(opts.repo, standard, declaration)
+      if (applies.length === 0) write("No recommended setup applies to this repository.")
+      for (const { name, setup, signals, optedOut } of applies) {
+        const parts = [
+          ...(setup.plugins ?? []).map((p) => `plugin ${p}`),
+          ...Object.entries(setup.env ?? {}).map(([k, v]) => `env ${k}=${v}`),
+          ...Object.keys(setup.mcpServers ?? {}).map((s) => `MCP ${s}`)
+        ]
+        write(`${name}: ${parts.join(", ")} (${signals.join(", ")})${optedOut ? "; opted out by an override" : ""}`)
+      }
       break
     }
     case "lock": {
@@ -688,7 +826,7 @@ const main = () => {
     }
     default:
       write(
-        "Usage: standard.mjs check|resolve|render|lock [--repo DIR] [--standard DIR] [--profiles a,b] [--json] [--strict]"
+        "Usage: standard.mjs check|resolve|render|lock|recommended [--repo DIR] [--standard DIR] [--profiles a,b] [--json] [--strict]"
       )
       exit(2)
   }

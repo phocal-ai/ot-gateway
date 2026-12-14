@@ -1,5 +1,5 @@
 {
-  "profiles": ["base", "effect", "node"],
+  "profiles": ["base", "effect", "node", "react", "next", "tailwind"],
   "gate": "pnpm check",
   "hooks": {
     "installOnStart": true,
@@ -8,12 +8,49 @@
     "proofOnStop": true,
     "stampCommits": "observe"
   },
-  "overrides": [],
+  "overrides": [
+    {
+      "path": "oxlint.plugins.react",
+      "value": "missing",
+      "reason": "44 findings in 16 status page and docs site files (set-state-in-effect, jsx-key, exhaustive deps, refs, purity); fixing them changes product code, so it is its own change",
+      "review": "2027-01-15"
+    },
+    {
+      "path": "oxlint.rules.react/rules-of-hooks",
+      "value": "unset",
+      "reason": "Needs the react plugin, which waits on its 44 findings (see oxlint.plugins.react)",
+      "review": "2027-01-15"
+    },
+    {
+      "path": "oxlint.rules.react/exhaustive-deps",
+      "value": "unset",
+      "reason": "Needs the react plugin, which waits on its 44 findings (see oxlint.plugins.react)",
+      "review": "2027-01-15"
+    },
+    {
+      "path": "oxlint.plugins.jsx-a11y",
+      "value": "missing",
+      "reason": "34 findings in 20 status page and docs site files (mostly prefer-tag-over-role on role=status and role=group); fixing them changes product code, so it is its own change",
+      "review": "2027-01-15"
+    },
+    {
+      "path": "oxlint.plugins.nextjs",
+      "value": "missing",
+      "reason": "1 finding (no-assign-module-variable) in the status page; fixed in its own change with the react plugin",
+      "review": "2027-01-15"
+    },
+    {
+      "path": "oxfmt.sortTailwindcss",
+      "value": "unset",
+      "reason": "Sorting class lists rewrites 31 status page and docs site files; done as its own formatting commit listed in .git-blame-ignore-revs",
+      "review": "2027-01-15"
+    }
+  ],
   "additions": [
     {
       "path": "oxlint.rules.eslint/no-restricted-imports",
       "reason": "The @effect/platform-node barrel costs the gateway about 30 MB of memory"
     }
   ],
-  "standard": "2.4.2"
+  "standard": "2.5.0"
 }

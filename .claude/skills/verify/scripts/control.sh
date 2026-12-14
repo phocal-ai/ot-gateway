@@ -105,7 +105,8 @@ cmd_launch() {
   fi
   # Always through turbo: a cache hit when the page's sources are unchanged, a rebuild after a pull that changed them,
   # so a run never serves a page older than the checkout.
-  pnpm exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only
+  # Without telemetry, as CI builds it: a run sends nothing to Vercel or Next.js.
+  NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1 pnpm exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only
   local id=${1:-$(date +%Y%m%dT%H%M%S)-$$}
   RUN_DIR=$verify/$id
   mkdir -p "$RUN_DIR/logs" "$RUN_DIR/evidence"

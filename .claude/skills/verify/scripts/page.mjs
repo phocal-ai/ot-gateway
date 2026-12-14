@@ -5,7 +5,9 @@
 //   node page.mjs <url> <evidence-prefix> [--expect ok|broker-down]
 //
 // 1. Status: the header names the gateway, the Broker card says connected (or, with --expect broker-down, not
-//    connected and values waiting in the Buffer card), the Devices card 3/3 answering, one card per device.
+//    connected and values waiting in the Buffer card), the Devices card 3/3 answering, one row per device. Then the
+//    Alarms badge opens its dialog, the Devices card its dialog (3 answering), and Recent events' "Show all" the
+//    Events dialog, whose search says when nothing matches.
 // 2. A device: opening the config's last device (heat-pump) shows its dialog, Answering, with its points; Esc closes it.
 // 3. Points: the nav link opens the points table with a row per point of the config.
 // 4. Messages: the nav link opens the topics table with the retained health topic and every $meta.
@@ -94,6 +96,79 @@ try {
   const cards = deviceIds.filter((_, index) => shown[index])
   step("status device cards", cards.length === deviceIds.length, `ok: ${cards.join(", ") || "none"}`)
   await capture("1-status")
+
+  // 1b. The Status tab's dialogs: the header's Alarms badge, the Devices card and every event. Each opens a dialog
+  // named after it that Esc closes. The bench's breaker raises and clears an alarm every 30 s, so the badge's count
+  // is not asserted, only that the dialog's headline is the badge's.
+  const closes = async (dialog) => {
+    await page.keyboard.press("Escape")
+    return dialog.waitFor({ state: "hidden", timeout: 5000 }).then(
+      () => true,
+      () => false
+    )
+  }
+  const badge = page.getByRole("button", { name: /^Alarms: .*\. Details$/ })
+  if (await visible(badge)) {
+    const headline = /^Alarms: (.*)\. Details$/.exec((await badge.getAttribute("aria-label")) ?? "")?.[1] ?? ""
+    await badge.click()
+    const alarms = page.getByRole("dialog", { name: "Alarms" })
+    // The dialog's headline is the badge's. The breaker can flip between reading the badge and opening the dialog, so
+    // the badge's label read again with the dialog open counts too.
+    const opened = await visible(alarms)
+    const after = /^Alarms: (.*)\. Details$/.exec((await badge.getAttribute("aria-label")) ?? "")?.[1] ?? ""
+    const said =
+      opened &&
+      ((await alarms.getByText(headline, { exact: true }).isVisible()) ||
+        (await alarms.getByText(after, { exact: true }).isVisible()))
+    if (said) await capture("1b-alarms", alarms)
+    step("alarms dialog", said && (await closes(alarms)), `badge "${headline}", dialog ${said ? "opened" : "missing"}`)
+  } else step("alarms dialog", false, "no Alarms badge in the header")
+
+  await page.getByRole("button", { name: /^Devices: / }).click()
+  const devicesDialog = page.getByRole("dialog", { name: "Devices" })
+  const answeringCount = (await visible(devicesDialog))
+    ? await devicesDialog
+        .getByText("Answering", { exact: true })
+        .locator("xpath=preceding-sibling::span[1]")
+        .textContent({ timeout: 5000 })
+        .catch(() => null)
+    : null
+  if (answeringCount !== null) await capture("1c-devices", devicesDialog)
+  step(
+    "devices dialog",
+    answeringCount === String(deviceIds.length) && (await closes(devicesDialog)),
+    `Answering ${answeringCount ?? "not shown"} of ${deviceIds.length}`
+  )
+
+  // "Show all" comes with the first incident: the bench's breaker raises its first alarm within 30 s of launch, so a
+  // drive right after launch waits for it (35 s at most) rather than skip the dialog.
+  const showAll = page.getByRole("button", { name: /^Show all \(\d+\)$/ })
+  const incident = await showAll
+    .first()
+    .waitFor({ timeout: 35_000 })
+    .then(() => true)
+    .catch(() => false)
+  if (!incident)
+    step("events dialog", false, "no Show all on Recent events 35 s in: no incident, not even the breaker's alarm")
+  if (await showAll.isVisible()) {
+    const total = Number(/\d+/.exec((await showAll.textContent()) ?? "")?.[0] ?? 0)
+    await showAll.click()
+    const eventsDialog = page.getByRole("dialog", { name: "Events" })
+    const list = eventsDialog.getByRole("list", { name: "Events, newest first" })
+    const rows = (await visible(list.getByRole("listitem"))) ? await list.getByRole("listitem").count() : 0
+    // A search nothing matches empties the list and says so; clearing it brings the rows back.
+    const search = eventsDialog.getByRole("searchbox", { name: "Search the events" })
+    await search.fill("no-such-event-zz")
+    const none = await visible(eventsDialog.getByText("No event matches."))
+    await search.fill("")
+    const back = await visible(list.getByRole("listitem"))
+    if (rows > 0) await capture("1d-events", eventsDialog)
+    step(
+      "events dialog",
+      rows > 0 && none && back && (await closes(eventsDialog)),
+      `${total} event(s), ${rows} row(s) drawn, a search with no match ${none ? "says so" : "does not say so"}`
+    )
+  } else step("events dialog", false, "no Show all button on Recent events")
 
   // 2. A device's dialog
   // The last device of the config (heat-pump in examples/gateway.json).
