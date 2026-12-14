@@ -1087,7 +1087,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "output-not-a-list",
     area: "cli",
-    reportedBy: ["points export", "devices export", "topics export", "gateways export"],
+    reportedBy: ["points export", "devices export", "topics export", "gateways export", "simulate modbus"],
     meaning:
       "The --output path is not a .csv or .json file, or it is hidden or in a hidden folder (such as ~/.ssh), so nothing was written.",
     fix: "Name a .csv or .json file in a folder such as ~/Downloads.",

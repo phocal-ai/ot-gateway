@@ -54,7 +54,20 @@ describe("parseDelimited", () => {
   })
 
   it("reads back what csvLine wrote: a formula's guard comes off, numbers and plain text stay", () => {
-    const fields = ["=HYPERLINK(1)", "+cmd", "@SUM(A1)", " -x", "-5", "+3.2", "plain", "-"]
+    const fields = [
+      "=HYPERLINK(1)",
+      "+cmd",
+      "@SUM(A1)",
+      " -x",
+      "-5",
+      "+3.2",
+      "plain",
+      "-",
+      "'=x",
+      "'+24V'",
+      "'-5",
+      "''=y"
+    ]
     expect(parseDelimited(`${csvLine(fields)}\n`)).toEqual([fields])
     expect(csvLine(["=1+1", "-5", 7])).toBe("'=1+1,-5,7")
   })
