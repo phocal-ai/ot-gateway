@@ -526,7 +526,9 @@ describe("up", () => {
       )
       expect(moved).toMatchObject({
         code: "compose-config-name",
-        next: expect.stringContaining("mv ot-gateway.json* ot-gateway.env config/")
+        next: expect.stringContaining(
+          "mv ot-gateway.json* config/ && { [ ! -e ot-gateway.env ] || mv ot-gateway.env config/; }"
+        )
       })
       expect(docker.calls).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))

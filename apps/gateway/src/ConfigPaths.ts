@@ -16,16 +16,33 @@ const DATABASE_FILE = /^(\.\/)?([A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-
 
 export const isEditableDatabasePath = (path: string) => path === ":memory:" || DATABASE_FILE.test(path)
 
+/** The resolved database paths a gateway has run with, per block. */
+export interface RanWith {
+  readonly buffer: ReadonlySet<string>
+  readonly history: ReadonlySet<string>
+}
+
+/** Adds `config`'s resolved database paths to `ranWith`. */
+export const rememberPaths = (ranWith: { buffer: Set<string>; history: Set<string> }, config: GatewayConfig) => {
+  for (const block of ["buffer", "history"] as const) {
+    const path = config[block]?.path
+    if (path !== undefined) ranWith[block].add(path)
+  }
+}
+
 /**
  * Why `candidate` may not be saved by an edit, by path: its web root differs from `current`'s, or a database path
  * that differs from `current`'s is not a file in the data folder. `resolved` is `candidate` with its paths resolved
  * as `current`'s are (the running config's are; a config read from the file is its own resolution), so a hand-set
- * path the edit leaves alone still compares equal.
+ * path the edit leaves alone still compares equal. `ranWith` holds the resolved database paths of the configs this
+ * process has run (its start config and every config a save applied since): one of those may come back, so turning
+ * the history off and then Undo, before a restart, brings back a hand-set path, which points at no new file.
  */
 export const pathIssues = (
   candidate: GatewayConfig,
   resolved: GatewayConfig,
-  current: GatewayConfig
+  current: GatewayConfig,
+  ranWith: RanWith = { buffer: new Set(), history: new Set() }
 ): ReadonlyArray<ConfigIssue> => {
   const issues: Array<ConfigIssue> = []
   // Taken out, the page is served from the shipped web app again: nothing else comes into reach.
@@ -39,7 +56,14 @@ export const pathIssues = (
   }
   for (const block of ["buffer", "history"] as const) {
     const path = candidate[block]?.path
-    if (path === undefined || resolved[block]?.path === current[block]?.path || isEditableDatabasePath(path)) continue
+    const resolvedPath = resolved[block]?.path
+    if (
+      path === undefined ||
+      resolvedPath === current[block]?.path ||
+      (resolvedPath !== undefined && ranWith[block].has(resolvedPath)) ||
+      isEditableDatabasePath(path)
+    )
+      continue
     issues.push({
       path: [block, "path"],
       message: `${JSON.stringify(path)} is not a database file in the gateway's data folder: give a name such as ./ot-gateway-${block}.sqlite, or edit the config file by hand for another place`
