@@ -287,7 +287,7 @@ export const pickGateway = (
     return Effect.fail(
       new FleetError({
         code: "gateway-ambiguous",
-        message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => gateway.name).join(", ")}`,
+        message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => withoutControls(gateway.name)).join(", ")}`,
         hint: `name one by its prefix and id, such as ot-gateway gateways status ${matching[0]?.name ?? ""}`
       })
     )
@@ -430,7 +430,7 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
   if (gateway.status === "online") {
     return yield* new FleetError({
       code: "gateway-online",
-      message: `${gateway.name} is online, so it stays on the broker's list`,
+      message: `${withoutControls(gateway.name)} is online, so it stays on the broker's list`,
       hint: "stop it first on its machine (ot-gateway stop or down in its folder); a gateway that runs publishes its health again"
     })
   }
@@ -438,7 +438,7 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
   if (gateway.status !== "offline") {
     return yield* new FleetError({
       code: "health-unreadable",
-      message: `${gateway.name} keeps health this CLI does not read, so whether it runs is unknown and it stays on the broker's list`,
+      message: `${withoutControls(gateway.name)} keeps health this CLI does not read, so whether it runs is unknown and it stays on the broker's list`,
       hint: "use the release of ot-gateway that the gateway runs (ot-gateway upgrade --check), or clear its health topic by hand once you know it is gone"
     })
   }
@@ -544,7 +544,7 @@ export const formatGatewayList = (
       "  A gateway publishes it retained on {prefix}/$gateway/<id>/health once it connects: check the broker it is configured with."
     ].join("\n")
   }
-  const width = Math.max(...report.gateways.map((gateway) => gateway.name.length))
+  const width = Math.max(...report.gateways.map((gateway) => withoutControls(gateway.name).length))
   return [
     `${plural(report.gateways.length, "gateway")} on ${report.broker}`,
     ...report.gateways.map((gateway) => gatewayLine(gateway, now, width))
@@ -582,14 +582,16 @@ export const formatGatewayStatus = (gateway: FleetGateway, now: number, options:
             `event-loop lag ${Math.round(host.eventLoopLagMs)} ms`,
             host.diskFreeBytes === undefined ? undefined : `disk free ${diskSize(host.diskFreeBytes)}`,
             host.temperatureC === undefined ? undefined : `${Math.round(host.temperatureC)} °C`,
-            host.throttled === undefined || host.throttled.length === 0 ? undefined : host.throttled.join(", ")
+            host.throttled === undefined || host.throttled.length === 0
+              ? undefined
+              : host.throttled.map(withoutControls).join(", ")
           ]
             .filter((part) => part !== undefined)
             .join(", ")}`
         ]
   return [
     gatewayLine(gateway, now, gateway.name.length).trimStart(),
-    ...(gateway.contract === undefined ? [] : [`  MQTT contract ${gateway.contract}`]),
+    ...(gateway.contract === undefined ? [] : [`  MQTT contract ${withoutControls(gateway.contract)}`]),
     ...hostLine,
     ...shown.map((device) => {
       const id = withoutControls(device.id).padEnd(width)
@@ -615,8 +617,8 @@ export const formatGatewayPoints = (
 ) => {
   if (report.points.length === 0) {
     return report.status === "online"
-      ? `${report.gateway}: the broker keeps no $meta of its points`
-      : `${report.gateway}: no $meta names it. It is ${report.status}, so its devices are not known, and the $meta of a release before $meta named its gateway cannot be told apart.`
+      ? `${withoutControls(report.gateway)}: the broker keeps no $meta of its points`
+      : `${withoutControls(report.gateway)}: no $meta names it. It is ${report.status}, so its devices are not known, and the $meta of a release before $meta named its gateway cannot be told apart.`
   }
   const devices = new Set(report.points.map((point) => point.device)).size
   const writable = report.points.filter((point) => point.writable)
@@ -625,7 +627,7 @@ export const formatGatewayPoints = (
   const { shown, more } = brief ? firstOf(writable, LISTED) : { shown: report.points, more: 0 }
   const width = Math.max(0, ...shown.map((point) => `${point.device}/${point.point}`.length))
   return [
-    `${report.gateway}: ${plural(report.points.length, "point")} on ${plural(devices, "device")}${brief ? `, ${count(writable.length)} writable${writable.length > 0 ? ":" : ""}` : ""}`,
+    `${withoutControls(report.gateway)}: ${plural(report.points.length, "point")} on ${plural(devices, "device")}${brief ? `, ${count(writable.length)} writable${writable.length > 0 ? ":" : ""}` : ""}`,
     ...shown.map((point) =>
       [
         `  ${withoutControls(`${point.device}/${point.point}`).padEnd(width)}`,
@@ -646,14 +648,14 @@ export const statusFailure = (gateway: FleetGateway) => {
   if (gateway.status === "unreadable") {
     return new FleetError({
       code: "health-unreadable",
-      message: `${gateway.name}: its health is not a message this CLI reads, so it may well be online`,
+      message: `${withoutControls(gateway.name)}: its health is not a message this CLI reads, so it may well be online`,
       hint: "the gateway likely runs another release than this CLI, a newer one or one from before MQTT contract 2.0 (bring both to the same release: npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints; ot-gateway upgrade in the gateway's folder), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
     })
   }
   if (gateway.status !== "online") {
     return new FleetError({
       code: "gateway-offline",
-      message: `${gateway.name} is ${gateway.status}${gateway.reason === undefined ? "" : ` (${gateway.reason})`}`,
+      message: `${withoutControls(gateway.name)} is ${gateway.status}${gateway.reason === undefined ? "" : ` (${gateway.reason})`}`,
       hint: "connection-lost is its last will: the gateway, its machine or its network to the broker went away. shutdown is a clean stop."
     })
   }
@@ -661,7 +663,7 @@ export const statusFailure = (gateway: FleetGateway) => {
   if (failing.length === 0) return undefined
   return new FleetError({
     code: "gateway-unhealthy",
-    message: `${gateway.name}: ${plural(failing.length, "device")} failing: ${named(failing)}`,
+    message: `${withoutControls(gateway.name)}: ${plural(failing.length, "device")} failing: ${named(failing.map(withoutControls))}`,
     hint: "on the gateway's machine, ot-gateway status says what to check for each, and ot-gateway events since when"
   })
 }
