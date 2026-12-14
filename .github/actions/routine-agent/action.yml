@@ -156,7 +156,7 @@ runs:
         out="$RUNNER_TEMP/routine-out"
         mkdir -p "$out"
         # The report becomes the run's public summary, and then a pull request or issue: it must not contain the
-        # token, checked before any of it is shown.
+        # token, checked before it is written to the summary.
         if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && grep -qF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$report"; then
           echo "::error::report.md contains the Claude token; nothing is shown or published."
           exit 1
