@@ -12,7 +12,7 @@ import type { GatewayConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { randomBytes } from "node:crypto"
 import { parseEnv } from "node:util"
-import { EDIT_TOKEN_VARIABLE, isLoopbackAddress } from "./EditGuard.ts"
+import { EDIT_TOKEN_VARIABLE, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 import { MIN_PAGE_PASSWORD_LENGTH, PAGE_PASSWORD_VARIABLE } from "./PageLogin.ts"
 import { envFileName } from "./EnvFile.ts"
 import { defaultConfigPath } from "./Import.ts"
@@ -241,6 +241,14 @@ export const setSecret = Effect.fn("setSecret")(function* (
       hint: `a few words are easier to type on a phone than a short jumble: ${cli} secret set ${name} again`
     })
   }
+  // The gateway turns editing off with a shorter edit token: said here, before the restart.
+  if (variable === EDIT_TOKEN_VARIABLE && secret.length < MIN_EDIT_TOKEN_LENGTH) {
+    return yield* new SecretFailed({
+      message: `the edit token must be ${MIN_EDIT_TOKEN_LENGTH} characters or more: nothing was written`,
+      code: "edit-token-too-short",
+      hint: `let the CLI make a long random one: ${cli} secret set ${name} --generate`
+    })
+  }
   // A script sends it in an HTTP header (Authorization: Bearer), which holds printable ASCII only.
   if (variable === PAGE_PASSWORD_VARIABLE && !/^[\x20-\x7e]+$/.test(secret)) {
     return yield* new SecretFailed({
@@ -301,7 +309,10 @@ export const secretStatuses = (
   env: Readonly<Record<string, string | undefined>>
 ): ReadonlyArray<SecretStatus> => {
   const file = parseEnv(fileText)
-  const isSet = (variable: string) => (file[variable] ?? "") !== "" || (env[variable] ?? "") !== ""
+  const valueOf = (variable: string) => file[variable] || env[variable] || ""
+  // An edit token too short for the gateway to take counts as not set, so secret list names it as missing.
+  const isSet = (variable: string) =>
+    variable === EDIT_TOKEN_VARIABLE ? valueOf(variable).length >= MIN_EDIT_TOKEN_LENGTH : valueOf(variable) !== ""
   const passwordEnv = config.mqtt.passwordEnv
   const lan = config.status !== undefined && !isLoopbackAddress(config.status.bindAddress)
   const known = [

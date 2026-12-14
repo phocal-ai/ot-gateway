@@ -21,7 +21,7 @@ import {
 
 const none = Option.none<Redacted.Redacted>()
 const password = Redacted.make("a-page-password")
-const token = Redacted.make("an-edit-token")
+const token = Redacted.make("an-edit-token-long-enough")
 const now = 1_800_000_000_000
 const key = new Uint8Array(32).fill(7)
 
@@ -137,7 +137,7 @@ describe("readRefusal", () => {
 
 describe("matchingSecret", () => {
   it("finds the secret a text equals, and none for an empty or wrong one", () => {
-    expect(matchingSecret("an-edit-token", [password, token])).toBe(token)
+    expect(matchingSecret("an-edit-token-long-enough", [password, token])).toBe(token)
     expect(matchingSecret("a-page-password", [password, token])).toBe(password)
     expect(matchingSecret("", [password, token])).toBeUndefined()
     expect(matchingSecret("a-page-passwor", [password])).toBeUndefined()
@@ -163,7 +163,7 @@ describe("the sign-in's throttle", () => {
     expect(throttle.attempt("a-page-password", secrets, 600)).toEqual({ _tag: "throttled", waitMs: 500 })
     expect(throttle.attempt("wrong", secrets, 1100)).toEqual({ _tag: "wrong", lockMs: 2000 })
     expect(throttle.attempt("wrong", secrets, 3099)).toEqual({ _tag: "throttled", waitMs: 1 })
-    expect(throttle.attempt("an-edit-token", secrets, 3100)).toEqual({ _tag: "right", secret: token })
+    expect(throttle.attempt("an-edit-token-long-enough", secrets, 3100)).toEqual({ _tag: "right", secret: token })
     expect(throttle.attempt("wrong", secrets, 3100)).toEqual({ _tag: "wrong", lockMs: 0 })
   })
 })

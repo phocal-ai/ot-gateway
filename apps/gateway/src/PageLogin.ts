@@ -26,7 +26,7 @@
  */
 import { Config, Option, Redacted } from "effect"
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { EDIT_TOKEN_VARIABLE, isLoopbackAddress } from "./EditGuard.ts"
+import { EDIT_TOKEN_VARIABLE, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 
 /** The variable that holds the status page's password. */
 export const PAGE_PASSWORD_VARIABLE = "OT_GATEWAY_PAGE_PASSWORD"
@@ -78,7 +78,9 @@ export const pageAccess = (
   sessionKey: Uint8Array = makeSessionKey()
 ): PageAccess => {
   if (isLoopbackAddress(bindAddress)) return { _tag: "open" }
-  const secrets = [...Option.toArray(password), ...Option.toArray(editToken)]
+  // An edit token too short to edit with (`MIN_EDIT_TOKEN_LENGTH`) does not sign in either.
+  const token = Option.filter(editToken, (each) => Redacted.value(each).length >= MIN_EDIT_TOKEN_LENGTH)
+  const secrets = [...Option.toArray(password), ...Option.toArray(token)]
   return secrets.length === 0
     ? { _tag: "closed", message: closedMessage(bindAddress) }
     : { _tag: "login", secrets, sessionKey }
@@ -254,6 +256,31 @@ export const makeLoginThrottle = (): LoginThrottle => {
       const lockMs = lockMsAfter(failures)
       lockedUntil = nowMs + lockMs
       return { _tag: "wrong", lockMs }
+    }
+  }
+}
+
+/**
+ * Wrong edit tokens in a row, for everyone at once (an address is free to choose on a LAN), waited out as the
+ * sign-in does (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are monotonic milliseconds.
+ */
+export interface EditThrottle {
+  /** How long a write must still wait before its token is looked at; 0 when it may be. */
+  readonly waitMs: (nowMs: number) => number
+  /** The write's token was judged: wrong counts, right starts the count over. The wait it starts, in ms. */
+  readonly judged: (right: boolean, nowMs: number) => number
+}
+
+export const makeEditThrottle = (): EditThrottle => {
+  let failures = 0
+  let lockedUntil = 0
+  return {
+    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
+    judged: (right, nowMs) => {
+      failures = right ? 0 : failures + 1
+      const lockMs = right ? 0 : lockMsAfter(failures)
+      lockedUntil = nowMs + lockMs
+      return lockMs
     }
   }
 }

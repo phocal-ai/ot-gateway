@@ -46,7 +46,7 @@ import { parseConfig } from "@ot-gateway/core"
 import type { BacnetDevice, GatewayConfig, Network } from "@ot-gateway/core"
 import { Console, Context, Effect, FileSystem, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
-import { basename, dirname, join } from "node:path"
+import { temporaryBeside } from "./TempFile.ts"
 import { toCsv } from "./Csv.ts"
 import { isEde } from "./Ede.ts"
 import { printJson, shellArgument } from "./Output.ts"
@@ -1181,13 +1181,14 @@ export const pointsListNext = (path: string, options: PointsListOptions) =>
     : importCommand(path, options.configPath, options.command)
 
 /**
- * `text` at `path` in one step: written next to it under a temporary name, then renamed over it, so an
- * interrupted run leaves the old file or the new one, never half of one. The temporary file goes on failure.
+ * `text` at `path` in one step: written next to it under a new random name (`temporaryBeside`, opened with `wx`, so a
+ * link planted under a name guessed ahead is never followed), then renamed over it, so an interrupted run leaves the
+ * old file or the new one, never half of one. The temporary file goes on failure.
  */
 export const writeAtomically = Effect.fn("writeAtomically")(function* (path: string, text: string) {
   const fs = yield* FileSystem.FileSystem
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
-  yield* fs.writeFileString(temporary, text).pipe(
+  const temporary = temporaryBeside(path)
+  yield* fs.writeFileString(temporary, text, { flag: "wx" }).pipe(
     Effect.andThen(fs.rename(temporary, path)),
     Effect.onError(() => fs.remove(temporary).pipe(Effect.ignore))
   )

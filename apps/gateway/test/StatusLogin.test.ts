@@ -12,6 +12,7 @@ import { createServer } from "node:net"
 import { gatewayEventsLayer } from "../src/Events.ts"
 import { type PageAccess, pageAccess } from "../src/PageLogin.ts"
 import { makeStatusState, SECURITY_HEADERS, serveStatus } from "../src/Status.ts"
+import type { ConfigEditor } from "../src/ConfigEditor.ts"
 
 const config = parseConfig(
   JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, status: {}, devices: [] })
@@ -81,7 +82,7 @@ const ask = (
   )
 
 /** The page on a free port with `page` as its access, until the test's scope closes; answers once it listens. */
-const served = (page: PageAccess) =>
+const served = (page: PageAccess, editor?: ConfigEditor) =>
   Effect.gen(function* () {
     const port = yield* freePort
     const state = makeStatusState(yield* config, makeHealthRegistry([]), 500)
@@ -89,7 +90,7 @@ const served = (page: PageAccess) =>
       { bindAddress: "0.0.0.0", port, webRoot: "/nonexistent" },
       state,
       undefined,
-      undefined,
+      editor,
       undefined,
       page
     ).pipe(Effect.provide([NodeServices.layer, gatewayEventsLayer()]), Effect.forkChild)
@@ -273,6 +274,65 @@ describe("a status page bound to the network", () => {
       const port = yield* served({ _tag: "open" })
       expect((yield* ask(port, { path: "/api/status" })).status).toBe(200)
       expect(JSON.parse((yield* ask(port, { path: "/api/session" })).body)).toEqual({ state: "open" })
+    }).pipe(Effect.scoped)
+  )
+})
+
+const EDIT_TOKEN = "an-edit-token-long-enough"
+
+/** An editor that only lets writes through: every handler behind the guard dies, which answers 500, not 403. */
+const tokenEditor: ConfigEditor = {
+  access: { allowed: true, auth: "token" },
+  token: Option.some(Redacted.make(EDIT_TOKEN)),
+  status: Effect.die("not in this test"),
+  file: Effect.die("not in this test"),
+  previous: Effect.die("not in this test"),
+  check: () => Effect.die("not in this test"),
+  save: () => Effect.die("not in this test")
+}
+
+/** One check from the page, as a write: the edit guard judges it before the handler. */
+const write = (
+  port: number,
+  options: { readonly token?: string; readonly remote?: boolean; readonly cookie?: string }
+) =>
+  ask(port, {
+    method: "POST",
+    path: "/api/config/check",
+    ...(options.remote === undefined ? {} : { remote: options.remote }),
+    headers: {
+      ...fromPage(port),
+      ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
+      ...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` })
+    },
+    body: JSON.stringify({ text: "{}" })
+  })
+
+describe("the edit token on a page bound to the network", () => {
+  // A machine that is not signed in never gets this far: its bearer is a sign-in guess, counted by the sign-in.
+  // These are the guesses of one that is, with the page password.
+  const withToken = pageAccess(
+    "0.0.0.0",
+    Option.some(Redacted.make("a-page-password")),
+    Option.some(Redacted.make(EDIT_TOKEN))
+  )
+  it.live("makes wrong tokens from another machine wait, never a write without one or this machine's", () =>
+    Effect.gen(function* () {
+      const port = yield* served(withToken, tokenEditor)
+      const cookie = ((yield* login(port, "a-page-password")).cookie ?? "").split(";")[0] ?? ""
+      // Writes without a token are no guesses: as many as a form's checks while typing.
+      for (let i = 0; i < 8; i++) expect((yield* write(port, { cookie })).status).toBe(403)
+      // This machine's wrong tokens are not counted either.
+      for (let i = 0; i < 8; i++) expect((yield* write(port, { token: "wrong", remote: false })).status).toBe(403)
+      for (let i = 0; i < 5; i++) expect((yield* write(port, { cookie, token: "wrong" })).status).toBe(403)
+      const waiting = yield* write(port, { cookie, token: EDIT_TOKEN })
+      expect([waiting.status, JSON.parse(waiting.body).message, waiting.headers["retry-after"]]).toEqual([
+        403,
+        "Too many wrong edit tokens. Try again in 1 s.",
+        "1"
+      ])
+      // This machine, or an SSH tunnel, is not made to wait: the right token goes through to the handler.
+      expect((yield* write(port, { token: EDIT_TOKEN, remote: false })).status).not.toBe(403)
     }).pipe(Effect.scoped)
   )
 })

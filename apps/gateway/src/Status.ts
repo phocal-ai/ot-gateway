@@ -47,12 +47,14 @@ import type { SetupTools } from "./SetupTools.ts"
 import { configView } from "./ConfigView.ts"
 import { webAssets } from "./WebAssets.ts"
 import { plainHostOf } from "./GatewayTarget.ts"
-import { isLoopbackAddress, isReadOnlyMethod, isSameOrigin, writeRefusal } from "./EditGuard.ts"
+import { isLoopbackAddress, isReadOnlyMethod, isSameOrigin, TOKEN_REFUSAL, writeRefusal } from "./EditGuard.ts"
 import {
   bearerOf,
   isLocalRequest,
   issueSession,
   type LoginThrottle,
+  type EditThrottle,
+  makeEditThrottle,
   makeLoginThrottle,
   type PageAccess,
   readRefusal,
@@ -727,6 +729,8 @@ export const serveStatus = (
     // An open page asks every two seconds: neither a log line nor a trace per request (the edge log budget).
     // One throttle for a password typed into the page and one sent as a bearer, on every listener: all are guesses.
     const throttle = makeLoginThrottle()
+    // And one for the edit token sent with writes, on every listener too: each wrong one is a guess.
+    const editThrottle = makeEditThrottle()
     const tls = settings.tls === undefined ? undefined : yield* readStatusTls(fs, settings.tls)
     // With TLS, the network gets HTTPS and plain HTTP stays on this machine (the CLI, an SSH tunnel).
     // A certificate that cannot be read keeps it there too: the network never gets the page without the TLS it was given.
@@ -754,7 +758,7 @@ export const serveStatus = (
           listener.tls === undefined ? "http" : "https"
         ),
         pageGate(login),
-        writeGuard(editor)
+        writeGuard(editor, editThrottle, listener.host)
       )
       const options = {
         headersTimeout: 10_000,
@@ -856,14 +860,34 @@ const noEditorStatus: EditStatus = { enabled: false, auth: "none", path: "", ...
  * Every request that is not a GET or HEAD goes through the edit guard (EditGuard.ts): same origin, the
  * `X-OT-Gateway` header, a loopback bind or the token. Refused with 403 and the reason, as `EditingDisabled`, so
  * the page's typed client reads it like any other answer. CORS preflights (OPTIONS) are refused too: never granted.
+ * A wrong edit token sent to the API from another machine counts in `throttle`: while it waits, such a write is
+ * refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
+ * tunnel) is never made to wait, so a stranger on the LAN cannot lock the owner out of the config.
  */
-const writeGuard = (editor: ConfigEditor | undefined) =>
+const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bindAddress: string) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         // Signing in and out change nothing on the gateway: their own handlers check where they come from.
         if (isReadOnlyMethod(request.method) || isSessionPath(pathOf(request.url))) return yield* httpEffect
+        const judgesToken =
+          editor !== undefined &&
+          editor.access.allowed &&
+          Option.isSome(editor.token) &&
+          bearerOf(request.headers["authorization"]) !== undefined &&
+          isApiPath(pathOf(request.url)) &&
+          !isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress)
+        const nowMs = yield* monotonicMillis
+        const waitMs = judgesToken ? throttle.waitMs(nowMs) : 0
+        if (waitMs > 0) {
+          const seconds = Math.ceil(waitMs / 1000)
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "EditingDisabled", message: `Too many wrong edit tokens. Try again in ${seconds} s.` },
+            // 403 as every refusal here, which the page's typed client reads; Retry-After says how long.
+            { status: 403 }
+          ).pipe(HttpServerResponse.setHeader("retry-after", String(seconds)))
+        }
         const refusal =
           editor === undefined
             ? `${noEditor.reason} ${noEditor.fix}`
@@ -877,6 +901,14 @@ const writeGuard = (editor: ConfigEditor | undefined) =>
                 editor.access,
                 editor.token
               )
+        // Only the token's own verdict counts: a request from another site or without the header never got that far.
+        if (judgesToken && (refusal === undefined || refusal === TOKEN_REFUSAL)) {
+          const lockMs = throttle.judged(refusal === undefined, nowMs)
+          if (lockMs > 0)
+            yield* Effect.logWarning("wrong edit tokens in a row: writes with a token wait before the next try").pipe(
+              Effect.annotateLogs({ waitSeconds: lockMs / 1000 })
+            )
+        }
         // Bodies are bounded: a points list of MAX_IMPORT_BYTES, as JSON, with room for its escaping.
         if (refusal === undefined)
           return yield* httpEffect.pipe(Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_BODY))

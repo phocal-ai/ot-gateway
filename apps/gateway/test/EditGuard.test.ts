@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Option, Redacted, Schema } from "effect"
 import { describeConfigChange } from "../src/ConfigChange.ts"
 import { editAccess, isReadOnlyMethod, isSameOrigin, writeRefusal } from "../src/EditGuard.ts"
+import { makeEditThrottle, pageAccess } from "../src/PageLogin.ts"
 import { GatewayConfig } from "@ot-gateway/core"
 
 const parseConfigSync = Schema.decodeUnknownSync(GatewayConfig)
@@ -15,7 +16,7 @@ const simulated = (id: string, max = 1) => ({
   points: [{ id: "p", name: "P", waveform: "sine", min: 0, max, periodSeconds: 60 }]
 })
 const noToken = Option.none<Redacted.Redacted>()
-const token = Option.some(Redacted.make("s3cret-token"))
+const token = Option.some(Redacted.make("s3cret-token-long-enough"))
 const fromPage = { host: "127.0.0.1:8080", origin: "http://127.0.0.1:8080", "x-ot-gateway": "1" }
 
 describe("editAccess", () => {
@@ -30,6 +31,16 @@ describe("editAccess", () => {
     })
     expect(editAccess("0.0.0.0", token)).toEqual({ allowed: true, auth: "token" })
     expect(editAccess("127.0.0.1", token)).toEqual({ allowed: true, auth: "token" })
+  })
+
+  it("keeps editing off with a token shorter than 16 characters, on loopback too", () => {
+    const short = Option.some(Redacted.make("s3cret-token"))
+    for (const bind of ["0.0.0.0", "127.0.0.1"])
+      expect(editAccess(bind, short)).toMatchObject({
+        allowed: false,
+        reason: expect.stringContaining("shorter than 16"),
+        fix: expect.stringContaining("--generate")
+      })
   })
 })
 
@@ -63,11 +74,13 @@ describe("writeRefusal", () => {
     expect(writeRefusal({ ...lanPage, authorization: "s3cret-token" }, withToken, token)).toContain(
       "Authorization: Bearer"
     )
-    expect(writeRefusal({ ...lanPage, authorization: "Bearer s3cret-token" }, withToken, token)).toBeUndefined()
+    expect(
+      writeRefusal({ ...lanPage, authorization: "Bearer s3cret-token-long-enough" }, withToken, token)
+    ).toBeUndefined()
     // A token never makes a foreign origin acceptable.
     expect(
       writeRefusal(
-        { ...lanPage, origin: "http://evil.example", authorization: "Bearer s3cret-token" },
+        { ...lanPage, origin: "http://evil.example", authorization: "Bearer s3cret-token-long-enough" },
         withToken,
         token
       )
@@ -152,5 +165,29 @@ describe("describeConfigChange", () => {
     const change = describeConfigChange(same, parseConfigSync({ ...base, status: { port: 9090 } }))
     expect(change.restartNeeded).toEqual(["status page"])
     expect(change.summary).toBe("status page added (status page: after a restart)")
+  })
+})
+
+describe("makeEditThrottle", () => {
+  it("lets five wrong tokens through, then waits 1 s doubling, and starts over after a right one", () => {
+    const throttle = makeEditThrottle()
+    for (let i = 0; i < 4; i++) throttle.judged(false, 0)
+    expect(throttle.waitMs(0)).toBe(0)
+    throttle.judged(false, 0)
+    expect(throttle.waitMs(0)).toBe(1000)
+    expect(throttle.waitMs(1000)).toBe(0)
+    throttle.judged(false, 1000)
+    expect(throttle.waitMs(1000)).toBe(2000)
+    throttle.judged(true, 3000)
+    expect(throttle.waitMs(3000)).toBe(0)
+    throttle.judged(false, 3000)
+    expect(throttle.waitMs(3000)).toBe(0)
+  })
+})
+
+describe("pageAccess with a short edit token", () => {
+  it("does not sign in with it: the page stays closed without a password", () => {
+    expect(pageAccess("0.0.0.0", noToken, Option.some(Redacted.make("short")))).toMatchObject({ _tag: "closed" })
+    expect(pageAccess("0.0.0.0", noToken, token)).toMatchObject({ _tag: "login" })
   })
 })

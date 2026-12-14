@@ -52,7 +52,7 @@ import {
   Option,
   Path,
   Queue,
-  type Redacted,
+  Redacted,
   Result,
   Schedule,
   Schema,
@@ -60,7 +60,7 @@ import {
 } from "effect"
 import { describeConfigChange, withPasswordChange } from "./ConfigChange.ts"
 import { type ConfigFileSource, makeConfigEditor } from "./ConfigEditor.ts"
-import { editToken } from "./EditGuard.ts"
+import { EDIT_TOKEN_VARIABLE, editToken, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 import {
   isUsablePassword,
   MIN_PAGE_PASSWORD_LENGTH,
@@ -908,6 +908,12 @@ export const runGateway = Effect.fn("Gateway")(
         yield* Effect.logWarning("the status page is closed to other machines until it has a password").pipe(
           Effect.annotateLogs({ bindAddress: config.status.bindAddress, fix: page.message })
         )
+      }
+      const token = yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
+      if (Option.isSome(token) && Redacted.value(token.value).length < MIN_EDIT_TOKEN_LENGTH) {
+        yield* Effect.logWarning(
+          `${EDIT_TOKEN_VARIABLE} is shorter than ${MIN_EDIT_TOKEN_LENGTH} characters: the status page does not edit or sign in with it`
+        ).pipe(Effect.annotateLogs({ fix: "ot-gateway secret set edit-token --generate, then restart the gateway" }))
       }
       if (page._tag !== "open") {
         const set = yield* Effect.orElseSucceed(pagePasswordAsSet, () => Option.none<Redacted.Redacted>())

@@ -8,7 +8,8 @@
  *   server never grants, so even a browser that left `Origin` out could not get a write through.
  * - **Loopback, or a token.** Bound to 127.0.0.1 (the default), the page is reached through SSH or on the machine
  *   itself, and the rules above are enough. Bound to the LAN, editing is off unless `OT_GATEWAY_EDIT_TOKEN` is set,
- *   and then every write must carry it as `Authorization: Bearer <token>`.
+ *   and then every write must carry it as `Authorization: Bearer <token>`. A token shorter than 16 characters
+ *   keeps editing off, and wrong tokens from another machine make the next ones wait (`makeEditThrottle`).
  *
  * Reading a page bound to the LAN has its own rule, the sign-in (PageLogin.ts); a write passes both.
  *
@@ -36,13 +37,22 @@ export type EditAccess =
   | { readonly allowed: true; readonly auth: "none" | "token" }
   | { readonly allowed: false; readonly reason: string; readonly fix: string }
 
+/** The shortest edit token the gateway takes: a shorter one is guessed too soon, throttle or not. */
+export const MIN_EDIT_TOKEN_LENGTH = 16
+
 export const editAccess = (bindAddress: string, token: Option.Option<Redacted.Redacted>): EditAccess => {
+  if (Option.isSome(token) && Redacted.value(token.value).length < MIN_EDIT_TOKEN_LENGTH)
+    return {
+      allowed: false,
+      reason: `${EDIT_TOKEN_VARIABLE} is shorter than ${MIN_EDIT_TOKEN_LENGTH} characters, too short to keep guesses out, so editing is off.`,
+      fix: `Set a long random one with ot-gateway secret set edit-token --generate (or openssl rand -hex 32 in ot-gateway.env) and restart the gateway.`
+    }
   if (Option.isSome(token)) return { allowed: true, auth: "token" }
   if (isLoopbackAddress(bindAddress)) return { allowed: true, auth: "none" }
   return {
     allowed: false,
     reason: `The status page listens on ${bindAddress}, where other machines reach it, and editing is off without a token.`,
-    fix: `Set ${EDIT_TOKEN_VARIABLE} in ot-gateway.env to a long random secret (openssl rand -hex 32) and restart the gateway; the page asks for it once. Or set status.bindAddress to 127.0.0.1 and open the page through an SSH tunnel.`
+    fix: `Set ${EDIT_TOKEN_VARIABLE} to a long random secret (ot-gateway secret set edit-token --generate) and restart the gateway; the page asks for it once. Or set status.bindAddress to 127.0.0.1 and open the page through an SSH tunnel.`
   }
 }
 
@@ -69,6 +79,9 @@ export const isSameOrigin = (origin: string | undefined, host: string | undefine
   return asked !== null && parsed.host === asked.host
 }
 
+/** The refusal of a write whose token is missing or wrong: the one the edit throttle counts. */
+export const TOKEN_REFUSAL = `Refused: editing on this gateway needs the token set in ${EDIT_TOKEN_VARIABLE}, as Authorization: Bearer <token>.`
+
 /**
  * Why a write must be refused, or undefined when it may go on. The messages say what to do, and never echo a
  * header back.
@@ -88,8 +101,7 @@ export const writeRefusal = (
   if (Option.isSome(token)) {
     const authorization = headers.authorization ?? ""
     const given = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined
-    if (given === undefined || !sameToken(given, token.value))
-      return `Refused: editing on this gateway needs the token set in ${EDIT_TOKEN_VARIABLE}, as Authorization: Bearer <token>.`
+    if (given === undefined || !sameToken(given, token.value)) return TOKEN_REFUSAL
   }
   return undefined
 }
