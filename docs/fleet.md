@@ -42,14 +42,14 @@ A gateway that is gone for good stays on the list as offline, because the broker
 3 gateways on mqtts://broker.example:8883
   v1/site-1/building-a/main  online      3 devices: 3 ok, up since 08:12:40, heartbeat 21 s ago
   v1/site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
-  site-2/plant/main       offline     connection-lost
+  v1/site-2/plant/main       offline     connection-lost
 ```
 
 `gateways status` gives one of them with its machine, and exits with 1 when it is offline or a device fails. With `--all` it goes device by device:
 
 ```text
 v1/site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
-  MQTT contract 1.1
+  MQTT contract 2.0
   host: memory 139 MB, event-loop lag 5 ms, disk free 6012 MB, 52 °C
   energy-meter  ok, last read 4 s ago
   heat-pump     failing since 10:41:07 (timeout), last read 12 min ago

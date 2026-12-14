@@ -177,7 +177,7 @@ describe("gateways export", () => {
     id: "edge",
     name: "v1/plant/hall/edge",
     status: "online",
-    contract: "1.0",
+    contract: "2.0",
     since: Date.UTC(2026, 10, 28, 7, 0),
     ts: Date.UTC(2026, 10, 28, 8, 0),
     devices: [
@@ -202,7 +202,7 @@ describe("gateways export", () => {
         prefix: "v1/plant/hall",
         id: "edge",
         status: "online",
-        contract: "1.0",
+        contract: "2.0",
         since: "2026-11-28T07:00:00.000Z",
         heartbeat: "2026-11-28T08:00:00.000Z",
         devices: 2,
@@ -232,7 +232,7 @@ describe("gateways export from an untrusted broker", () => {
     id: "g",
     name: "=HYPERLINK(1)/b/g",
     status: "online",
-    contract: "1.0",
+    contract: "2.0",
     since: 9_000_000_000_000_000,
     ts: 0,
     devices: []

@@ -627,11 +627,8 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     drivers,
     routing: writable ? yield* makeCommandRouting(config, guard.handle) : undefined
   }
-  // What a former prefix left retained goes: the 1.x layout's `site/building`, and the config before this one's.
-  const formerPrefixes = [
-    `${config.site}/${config.building}`,
-    ...(shared.lastPrefix === undefined ? [] : [shared.lastPrefix])
-  ]
+  // What the config before this one left retained under its prefix goes, when this one moved it.
+  const formerPrefixes = shared.lastPrefix === undefined ? [] : [shared.lastPrefix]
   shared.lastPrefix = topicPrefixOf(config)
   const staleMeta = yield* makeStaleMetaCleaner({ ...config, formerPrefixes })
   const otherGateways = makeOtherGatewaysCheck(config, startedAt, (overlap) =>

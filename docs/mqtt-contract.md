@@ -95,13 +95,13 @@ The contract has its own version, `major.minor` (`contractVersion`, now `2.0`), 
 - **Minor** (1.0 → 1.1): only additions a consumer can ignore. A new optional field, a new value of a `reason`, a new topic under `$gateway` or a new `$`-suffix.
 - **Major** (1.x → 2.0): anything else. Removing or renaming a field or topic level, changing a type, unit or meaning, making a field required, or a new required topic level.
 - A consumer treats an unknown `reason` as "failing" or "rejected for another reason", and ignores fields it does not know. So the published schemas take any string as a `reason` and list the known ones as `examples`, while the gateway's own strict tests keep the closed list. The flags in a `quality` are open in the same way. Statuses (`online`, `ok`, `written`, …) stay closed: a new one is a major version.
-- The JSON Schemas for each major live in their own folder (`v1/`, `v2/`), each carrying `x-ot-gateway-contract` with the exact version. The `v1/` schemas stay where they are for consumers of 1.x.
+- The JSON Schemas of the current major live in their own folder (`v2/`), each carrying `x-ot-gateway-contract` with the exact version.
 - A gateway says which version it speaks in its online health message (`"contract": "2.0"`): one retained field per gateway, readable on MQTT 3.1.1 too. A consumer checks the major and ignores the minor. An MQTT 5 user property on every message was the alternative; it costs bytes on every value and does not exist on 3.1.1.
-- A major version is announced in the release notes and on this page. A gateway publishes one major: 2.0 has no 1.x mode, and a gateway that has to keep 1.x topics for a while sets `"topicPrefix": "{site}/{building}"`, which gives the 1.x topics with 2.0 payloads (only the health message gains `prefix`).
+- A major version is announced in the release notes and on this page. A gateway publishes one major and reads nothing of an older one.
 - The `v1` level of the default prefix names the layout of the topics, not the contract's version: a contract version that changes no topic keeps it.
 
 ### Versions
 
-- **2.0**: every topic starts with the gateway's topic prefix, `v1/{site}/{building}` by default or the config's `topicPrefix`, instead of `{site}/{building}`; the online health message names it (`prefix`, required). Payloads are otherwise those of 1.1. To move a consumer: subscribe under the new prefix (`v1/site/building/#` for `site/building/#`), or keep the old topics for a while with `"topicPrefix": "{site}/{building}"`. A 2.0 gateway clears its own retained `$meta` and health under the 1.x topics when it connects ([Topic prefix](configuration.md#topic-prefix)).
+- **2.0**: every topic starts with the gateway's topic prefix, `v1/{site}/{building}` by default or the config's `topicPrefix`, instead of `{site}/{building}`; the online health message names it (`prefix`, required). Payloads are otherwise those of 1.1. One broker rule, `{prefix}/#`, covers everything a gateway publishes and subscribes to ([Topic prefix](configuration.md#topic-prefix)).
 - **1.1**: `quality` on a value and on an aggregate, `text` on a value, and text as a `value` ([Quality and text](#quality-and-text)).
 - **1.0**: the first version.

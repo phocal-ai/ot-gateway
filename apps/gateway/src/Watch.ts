@@ -183,7 +183,7 @@ export interface ContractSummary {
   readonly off: number
 }
 
-/** `-- 120 messages checked against the MQTT contract 1.0: 2 off it`. */
+/** `-- 120 messages checked against the MQTT contract 2.0: 2 off it`. */
 export const formatContractSummary = (summary: ContractSummary) =>
   `-- ${plural(summary.checked, "message")} checked against the MQTT contract ${summary.version}: ${summary.off === 0 ? "all on it" : `${summary.off} off it`}`
 

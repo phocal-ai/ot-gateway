@@ -12,11 +12,10 @@ What an existing setup notices:
 
 - **Breaking: every topic moves under a topic prefix, `v1/{site}/{building}` by default (MQTT contract 2.0).** A gateway that published `site/building/device/point` publishes `v1/site/building/device/point` after this upgrade, and so do its `$meta`, `$set`, `$set/result` and `$gateway/{id}/health` topics. The online health message says `"contract": "2.0"` and names its `"prefix"`. See [the MQTT contract](docs/mqtt-contract.md) and [Topic prefix](docs/configuration.md#topic-prefix).
 - **Upgrade in this order.**
-  1. On the broker, add an ACL rule for `v1/site/building/#` beside the old `site/building/#` one. Do not remove the old rule yet: the running gateway still publishes there, and the new one clears its old retained `$meta` and health there when it connects.
+  1. On the broker, add an ACL rule for `v1/site/building/#` beside the old `site/building/#` one. Do not remove the old rule yet: the running gateway still publishes there.
   2. Subscribe your consumers (dashboards, historians, anything that sends commands) to `v1/site/building/#` as well.
   3. Upgrade when the buffer has nothing waiting (the Buffer card, or `ot-gateway status`). Values buffered before the upgrade are delivered under the old topics.
-  4. Once the new gateway has connected and its values arrive under `v1/`, drop the old subscriptions. Keep the old ACL rule: a 2.0 gateway asks for its old retained messages each time it connects, and logs an error when the broker refuses.
-- **To keep the old topics for a while**, upgrade first, then `ot-gateway config set topicPrefix "{site}/{building}"` and restart. That gives the 1.x topics with 2.0 payloads. Setting the key before the upgrade does not work: the older release rejects it and its gateway does not start.
+  4. Once the new gateway has connected and its values arrive under `v1/`, drop the old subscriptions and the old ACL rule. v0.30.0 itself still asks for its old retained messages each time it connects and logs an error when the broker refuses them; the release after it no longer does, and needs only the `v1/` rule.
 - **A CLI or plugin at this release cannot `watch` or `write` to a gateway still on an older one**, since it uses the new topics. Upgrade the gateway along with them, or run the older CLI (`npx ot-gateway@0.29.0`).
 - **`gateways` commands name a gateway by its prefix**: `v1/site/building/main` where it was `site/building/main`. `gateways list --json` and `gateways export` give `prefix` instead of `site` and `building`. A machine that watches the fleet needs the `v1/` health and `$meta` topics in its ACL.
 - **Rolling back to a release before this one** rejects a config with `topicPrefix`, as it does any key it does not know. Before going back, stop the gateway, run `ot-gateway gateways forget v1/site/building/<id>` with this release so no ghost gateway stays on the broker, and take the key out (`config unset topicPrefix`).
@@ -26,7 +25,7 @@ What an existing setup notices:
 New:
 
 - `topicPrefix`: a template with `{site}` and `{building}` (`acme/ot/{site}/{building}`) to fit a broker's own topic plan, checked with the config (no wildcards, no `$` level, at most 8 levels). Everything under it keeps its shape, so a gateway's topics are all under `{prefix}/#`. Settings shows the prefix and edits it.
-- `gateways list`, `status`, `points` and `forget` find gateways under any prefix, and still read 1.x health that names none.
+- `gateways list`, `status`, `points` and `forget` find gateways under any prefix.
 - Status page: the Alarms badge and dialog (active, last known active, raised in the last 15 minutes); an Events dialog with search, a filter by kind and long lists drawn as they scroll; overview cards that keep their height and device rows that stay in config order, so the page no longer moves while devices fail and recover.
 - `GET /api/status?alarms=recent`: only the alarm points that are active, flapping or raised in the last 15 minutes. The status page asks for it every 2 s.
 

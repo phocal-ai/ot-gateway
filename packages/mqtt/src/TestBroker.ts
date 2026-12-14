@@ -10,7 +10,7 @@
  *
  * A client that goes away without DISCONNECT has its last will published, as
  * a real broker would. `BrokerControl` injects faults: refuse connections,
- * withhold PUBACKs, PINGRESPs or SUBACKs, refuse messages or filters, or drop the client on a
+ * withhold PUBACKs, PINGRESPs or SUBACKs, refuse messages or filters (one by one, or by access rules), or drop the client on a
  * message above a size limit it never announced.
  */
 import { Effect, Queue, Result } from "effect"
@@ -79,6 +79,13 @@ export interface BrokerControl {
   routeMessages: boolean
   /** Topic filters refused with 0x87 (not authorized) in the SUBACK. */
   readonly refusedFilters: Set<string>
+  /**
+   * Access rules as topic filters (`v1/#`), as a broker's ACL: a message or a will whose topic matches none, and a
+   * subscription whose filter none covers, is refused with 0x87 and recorded in `denied`. Unset, everything is allowed.
+   */
+  allowedTopics?: ReadonlyArray<string>
+  /** Topics and filters the access rules refused, in order. */
+  readonly denied: Array<string>
   /** Answer SUBSCRIBE with this packet id instead of its own: a SUBACK for no pending SUBSCRIBE. */
   subackPacketId?: number
   readonly connects: Array<Omit<Connect, "password"> & { readonly hasPassword: boolean }>
@@ -114,6 +121,7 @@ export const makeBrokerControl = (): BrokerControl => ({
   ackSubscribes: true,
   routeMessages: true,
   refusedFilters: new Set(),
+  denied: [],
   connects: [],
   messages: [],
   retained: new Map(),
@@ -122,6 +130,18 @@ export const makeBrokerControl = (): BrokerControl => ({
   subscribers: new Set(),
   retainedMessages: new Map()
 })
+
+/**
+ * Whether the access rules allow `topic`, or every topic of a filter (its wildcards read as levels of their own, so
+ * `v1/#` covers `v1/s/+/$meta` and not `#`). A refused one is recorded in `denied`.
+ */
+const allowed = (control: BrokerControl, topic: string) => {
+  if (control.allowedTopics === undefined || control.allowedTopics.some((rule) => topicMatches(rule, topic))) {
+    return true
+  }
+  control.denied.push(topic)
+  return false
+}
 
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
@@ -242,6 +262,8 @@ const serveConnection = (control: BrokerControl) =>
               clientId = connect.success.clientId
               subscriber.clientId = clientId
               will = connect.success.will
+              // A will on a topic the rules do not allow is never published.
+              if (will !== undefined && !allowed(control, will.topic)) will = undefined
               control.subscribers.add(subscriber)
               break
             }
@@ -250,7 +272,8 @@ const serveConnection = (control: BrokerControl) =>
               if (Result.isFailure(publish) || clientId === undefined) return
               const { topic, qos, retain, packetId, responseTopic, correlationData } = publish.success
               const payload = decoder.decode(publish.success.payload)
-              const reasonCode = control.refusedTopics.has(topic) ? 0x87 : control.pubackReason
+              const reasonCode =
+                control.refusedTopics.has(topic) || !allowed(control, topic) ? 0x87 : control.pubackReason
               if (reasonCode < 0x80) {
                 accept(control, {
                   clientId,
@@ -271,8 +294,16 @@ const serveConnection = (control: BrokerControl) =>
             case PacketType.SUBSCRIBE: {
               const subscribe = decodeSubscribe(split.body, subscriber.version)
               if (Result.isFailure(subscribe) || clientId === undefined) return
+              const refused = new Set(
+                subscribe.success.subscriptions
+                  .filter(
+                    (subscription) =>
+                      control.refusedFilters.has(subscription.filter) || !allowed(control, subscription.filter)
+                  )
+                  .map((subscription) => subscription.filter)
+              )
               const granted = subscribe.success.subscriptions.filter(
-                (subscription) => !control.refusedFilters.has(subscription.filter)
+                (subscription) => !refused.has(subscription.filter)
               )
               subscriber.subscriptions.push(...granted)
               if (control.ackSubscribes) {
@@ -281,7 +312,7 @@ const serveConnection = (control: BrokerControl) =>
                     {
                       packetId: control.subackPacketId ?? subscribe.success.packetId,
                       reasonCodes: subscribe.success.subscriptions.map((subscription) =>
-                        control.refusedFilters.has(subscription.filter) ? 0x87 : subscription.qos
+                        refused.has(subscription.filter) ? 0x87 : subscription.qos
                       )
                     },
                     subscriber.version
