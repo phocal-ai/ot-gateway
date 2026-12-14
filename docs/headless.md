@@ -362,7 +362,7 @@ ot-gateway contract value --json    # one message's JSON Schema alone, to hand t
 ot-gateway watch --check --seconds 60 --json
 ```
 
-`watch --check` checks every message under the site and building against the contract, with the same strict check as the gateway's own tests, and prints only the ones off it, each with `contract: {message, issues[]}` next to the message. After the usual `{"event":"summary"}` line (when the config has points) comes `{"event":"contract","version":"1.0","checked":120,"off":0}`, and then, when one was off, a failure with `code: off-contract`. A check that saw no message under the site and building fails with `code: nothing-checked`, since that proves nothing. With `--until-values` as well, missing values keep the code `values-missing` and the `error` adds the messages off the contract. Use it when a consumer chokes on something: it tells whether the gateway or another publisher sent it.
+`watch --check` checks every message under the topic prefix against the contract, with the same strict check as the gateway's own tests, and prints only the ones off it, each with `contract: {message, issues[]}` next to the message. After the usual `{"event":"summary"}` line (when the config has points) comes `{"event":"contract","version":"2.0","checked":120,"off":0}`, and then, when one was off, a failure with `code: off-contract`. A check that saw no message under the topic prefix fails with `code: nothing-checked`, since that proves nothing. With `--until-values` as well, missing values keep the code `values-missing` and the `error` adds the messages off the contract. Use it when a consumer chokes on something: it tells whether the gateway or another publisher sent it.
 
 ## When something fails
 
@@ -434,8 +434,8 @@ flowchart TD
 | `code: password-unset` (`run` logs `MQTT_PASSWORD is not set`) | `broker`, `watch`, `run`   | the config names a password variable that has no value                | put it in `ot-gateway.env`                                              |
 | `code: broker-…`, or `ok: false` with `warnings`               | `broker`, `watch`          | the broker cannot be reached, refuses, or does not return the message | step 6's table                                                          |
 | `code: values-missing`                                         | `watch --until-values`     | some points sent nothing in time                                      | `ot-gateway status --json`                                              |
-| `code: off-contract`                                           | `watch --check`            | a message under the site and building is not what the contract says   | its `contract.issues[]`; `ot-gateway contract <message>`                |
-| `code: nothing-checked`                                        | `watch --check`            | no message under the site and building arrived to check               | `ot-gateway status --json`                                              |
+| `code: off-contract`                                           | `watch --check`            | a message under the topic prefix is not what the contract says        | its `contract.issues[]`; `ot-gateway contract <message>`                |
+| `code: nothing-checked`                                        | `watch --check`            | no message under the topic prefix arrived to check                    | `ot-gateway status --json`                                              |
 | `code: gateway-unreachable`                                    | `status`, `events`, `logs` | no gateway answers on the status port                                 | `ot-gateway up`; `docker compose logs gateway` when it does not stay up |
 | a device `failing`                                             | `status`                   | the device does not answer as configured                              | follow its `hints.checks`, then [Troubleshooting](troubleshooting.md)   |
 

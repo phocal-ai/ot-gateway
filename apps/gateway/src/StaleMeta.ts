@@ -12,10 +12,11 @@
  * Only retained deliveries count: the broker sends those on subscribing, and the gateway's own live metadata
  * comes back without the flag.
  *
- * The same goes for the topics a former prefix left behind (`formerPrefixes`: the 1.x layout `site/building`, and
- * the prefix of the config before one applied from the page). Under one of those, every retained `$meta` this gateway
- * published is stale whatever its point, and so is the retained health on its own id: both are cleared, so an
- * upgrade or a new `topicPrefix` leaves no ghost gateway or points behind.
+ * The same goes for the topics a former prefix left behind (`formerPrefixes`: the prefix of the config before one
+ * applied from the page). Under it, every retained `$meta` this gateway published is stale whatever its point, and
+ * so is the retained health on its own id: both are cleared, so a new `topicPrefix` leaves no ghost gateway or points
+ * behind. Without such a change the gateway asks for nothing outside its own prefix, so a broker whose rules allow
+ * `{prefix}/#` alone refuses none of it.
  */
 import { levelsUnder, Publisher, topicPrefixOf } from "@ot-gateway/core"
 import type { InboundMessage, Subscription } from "@ot-gateway/mqtt"

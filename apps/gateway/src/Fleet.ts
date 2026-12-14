@@ -147,28 +147,14 @@ export const healthTopicParts = (topic: string) => {
   return { prefix: prefix.join("/"), id }
 }
 
-const decodeHealthJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
-const decodeHealthValue = Schema.decodeUnknownOption(HealthPayload)
-
-/**
- * A health message, also from a gateway on contract 1.x: its online message names no prefix, which its topic gives.
- * A broker mid-upgrade has both, and the older ones must not read as unreadable.
- */
-const decodeHealth = (payload: string, prefix: string) =>
-  Option.flatMap(decodeHealthJson(payload), (value) =>
-    decodeHealthValue(
-      typeof value === "object" && value !== null && !Array.isArray(value) && !("prefix" in value)
-        ? { ...value, prefix }
-        : value
-    )
-  )
+const decodeHealth = Schema.decodeUnknownOption(Schema.fromJsonString(HealthPayload))
 
 /** A gateway from its health message; undefined for a topic that is not a health topic or an empty (cleared) one. */
 export const gatewayOf = (message: Pick<InboundMessage, "topic" | "payload">): FleetGateway | undefined => {
   const where = healthTopicParts(message.topic)
   if (where === undefined || message.payload === "") return undefined
   const base = { ...where, name: `${where.prefix}/${where.id}` }
-  const health = Option.getOrUndefined(decodeHealth(message.payload, where.prefix))
+  const health = Option.getOrUndefined(decodeHealth(message.payload))
   if (health === undefined) return { ...base, status: "unreadable", devices: [] }
   if (health.status === "offline") return { ...base, status: "offline", reason: health.reason, devices: [] }
   return {
@@ -395,7 +381,7 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
       hint: "stop it first on its machine (ot-gateway stop or down in its folder); a gateway that runs publishes its health again"
     })
   }
-  // Health this CLI cannot read is most likely a newer release's, of a gateway that runs: only offline is gone.
+  // Health this CLI cannot read is most likely another release's, of a gateway that may run: only offline is gone.
   if (gateway.status !== "offline") {
     return yield* new FleetError({
       code: "health-unreadable",
@@ -608,7 +594,7 @@ export const statusFailure = (gateway: FleetGateway) => {
     return new FleetError({
       code: "health-unreadable",
       message: `${gateway.name}: its health is not a message this CLI reads, so it may well be online`,
-      hint: "the gateway likely runs a newer release than this CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
+      hint: "the gateway likely runs another release than this CLI, a newer one or one from before MQTT contract 2.0 (bring both to the same release: npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints; ot-gateway upgrade in the gateway's folder), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
     })
   }
   if (gateway.status !== "online") {

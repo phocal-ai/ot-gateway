@@ -27,8 +27,8 @@ import {
 
 const now = Date.UTC(2026, 10, 27, 9, 0, 0)
 
-const online = (devices: Record<string, unknown>) =>
-  JSON.stringify({ status: "online", contract: "1.0", since: now - 3_600_000, ts: now - 20_000, devices })
+const online = (devices: Record<string, unknown>, prefix = "s/b") =>
+  JSON.stringify({ status: "online", contract: "2.0", prefix, since: now - 3_600_000, ts: now - 20_000, devices })
 
 const healthOf = (name: string, payload: string) => ({
   topic: name.replace(/\/([^/]+)$/, "/$gateway/$1/health"),
@@ -53,14 +53,19 @@ describe("gatewayOf", () => {
     expect(gateway?.devices.map((device) => device.id)).toEqual(["ahu", "meter"])
   })
 
-  it("reads a gateway under any prefix, and one of contract 1.x whose health names none", () => {
-    const v2 = JSON.stringify({ ...JSON.parse(online({})), contract: "2.0", prefix: "acme/ot/plant-3" })
+  it("reads a gateway under any prefix, and online health that names no prefix as unreadable", () => {
+    const v2 = online({}, "acme/ot/plant-3")
     expect(gatewayOf(healthOf("acme/ot/plant-3/main", v2))).toMatchObject({
       name: "acme/ot/plant-3/main",
       prefix: "acme/ot/plant-3",
       status: "online"
     })
-    expect(gatewayOf(healthOf("v1/s/b/main", online({})))).toMatchObject({ prefix: "v1/s/b", status: "online" })
+    expect(gatewayOf(healthOf("v1/s/b/main", online({}, "v1/s/b")))).toMatchObject({
+      prefix: "v1/s/b",
+      status: "online"
+    })
+    const noPrefix = JSON.stringify({ status: "online", contract: "1.0", since: now, ts: now, devices: {} })
+    expect(gatewayOf(healthOf("s/b/main", noPrefix))?.status).toBe("unreadable")
     expect(gatewayOf({ topic: "$gateway/main/health", payload: v2 })).toBeUndefined()
     expect(gatewayOf({ topic: "a/$x/$gateway/main/health", payload: v2 })).toBeUndefined()
   })
@@ -97,7 +102,7 @@ describe("gateway names", () => {
   it("says when an id alone names two gateways", () =>
     Effect.gen(function* () {
       const gateways = [
-        gatewayOf(healthOf("s/a/main", online({}))),
+        gatewayOf(healthOf("s/a/main", online({}, "s/a"))),
         gatewayOf(healthOf("s/b/main", online({})))
       ].flatMap((gateway) => (gateway === undefined ? [] : [gateway]))
       const error = yield* Effect.flip(pickGateway(gateways, { id: "main" }, "main"))

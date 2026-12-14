@@ -345,8 +345,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: fleetCommands,
     meaning:
-      "A gateway's retained health is not a message this CLI reads: the gateway runs a newer release, or something else publishes on its health topic. It may well be online.",
-    fix: "Update the CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), then look at what the topic holds.",
+      "A gateway's retained health is not a message this CLI reads: the gateway runs a newer release, or one from before MQTT contract 2.0, or something else publishes on its health topic. It may well be online.",
+    fix: "Bring the CLI and the gateway to the same release (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints; ot-gateway upgrade in the gateway's folder), then look at what the topic holds.",
     next: "ot-gateway watch --topic 'v1/+/+/$gateway/#' --seconds 5"
   },
   {
