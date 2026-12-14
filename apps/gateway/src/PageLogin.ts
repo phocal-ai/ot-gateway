@@ -31,6 +31,9 @@ import { EDIT_TOKEN_VARIABLE, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from ".
 /** The variable that holds the status page's password. */
 export const PAGE_PASSWORD_VARIABLE = "OT_GATEWAY_PAGE_PASSWORD"
 
+/** The page the CLI's page password is kept for (`http(s)://host:port`): it is sent to that origin and no other. */
+export const PAGE_URL_VARIABLE = "OT_GATEWAY_PAGE_URL"
+
 /** The shortest page password the gateway takes: a shorter one counts as not set. */
 export const MIN_PAGE_PASSWORD_LENGTH = 8
 

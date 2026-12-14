@@ -11,7 +11,8 @@
  *
  * A gateway is `{prefix}/id` (`v1/demo-site/building-a/main` with the default prefix), or only its id when no other
  * gateway on the broker has it. The broker is
- * `--broker <url>` (with `--username` and the password in `OT_GATEWAY_BROKER_PASSWORD`), or else the config's.
+ * `--broker <url>` (with `--username` and the password in `OT_GATEWAY_BROKER_PASSWORD`, sent only to the broker
+ * `OT_GATEWAY_BROKER_URL` names), or else the config's.
  *
  * Retained messages come right after the subscription, so a command connects, waits `--wait` seconds (2 by default)
  * and answers from what arrived; `status` answers as soon as the one health message is in.
@@ -28,7 +29,8 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { BrokerCommandError, brokerClient, firstDialOf } from "./Broker.ts"
+import { BrokerCommandError, brokerClient, brokerEndpoint, firstDialOf, sameBroker } from "./Broker.ts"
+import { envSource } from "./EnvFile.ts"
 import { withoutControls } from "./Discover.ts"
 import { type ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { localTime, UsageMistake } from "./Output.ts"
@@ -37,6 +39,9 @@ import { count, firstOf, LISTED, named, plural } from "./Words.ts"
 
 /** Where `--broker` takes the password from, as the config's `mqtt.passwordEnv` would name it. */
 export const BROKER_PASSWORD_ENV = "OT_GATEWAY_BROKER_PASSWORD"
+
+/** The broker `OT_GATEWAY_BROKER_PASSWORD` is kept for: `--broker` sends it to that broker and no other. */
+export const BROKER_URL_ENV = "OT_GATEWAY_BROKER_URL"
 
 /** How long a command waits for retained messages after the broker accepted its subscription, by default. */
 export const DEFAULT_WAIT_SECONDS = 2
@@ -47,6 +52,7 @@ const SUBSCRIBE_TIMEOUT = "10 seconds"
 /** Why a `gateways` command gave no answer: which gateway, or that there was none to name. */
 export const FleetCode = Schema.Literals([
   "no-broker",
+  "broker-password-held",
   "gateway-not-found",
   "gateway-ambiguous",
   "gateway-offline",
@@ -83,6 +89,48 @@ export const brokerSettings = (url: string, username: string | undefined) =>
   )
 
 /**
+ * Why `OT_GATEWAY_BROKER_PASSWORD` may not go to `broker`, or undefined when it may: it goes only to the broker
+ * `OT_GATEWAY_BROKER_URL` names (same scheme, host and port), so an agent that names another broker does not get it
+ * sent there. A URL from an env file counts only when the password came from the same file, as the gateway's own
+ * container can write that file. `sources` says which file set a variable (`envSource`).
+ */
+export const brokerPasswordHeld = (
+  broker: string,
+  env: Readonly<Record<string, string | undefined>>,
+  sources: (name: string) => string | undefined
+): FleetError | undefined => {
+  const shown = withoutControls(broker)
+  // Asked first: with no password there is nothing to keep, and the second error after setting the URL is spared.
+  if ((env[BROKER_PASSWORD_ENV] ?? "") === "") {
+    return new FleetError({
+      code: "broker-password-held",
+      message: `--broker ${shown} --username: ${BROKER_PASSWORD_ENV} is not set, so there is no password to send`,
+      hint: `set ${BROKER_PASSWORD_ENV} and ${BROKER_URL_ENV}=${shown} (in the environment, or both in this folder's ot-gateway.env) and run this again; a broker without a login takes no --username`
+    })
+  }
+  const bound = URL.parse(env[BROKER_URL_ENV] ?? "")
+  const urlSource = sources(BROKER_URL_ENV)
+  // A URL with a login in it is not taken (as --broker refuses one), and its login is never printed.
+  const kept =
+    bound !== null &&
+    bound.username === "" &&
+    bound.password === "" &&
+    (urlSource === undefined || urlSource === sources(BROKER_PASSWORD_ENV))
+      ? bound
+      : undefined
+  if (kept !== undefined && sameBroker(kept.href, broker)) return undefined
+  return new FleetError({
+    code: "broker-password-held",
+    message: `--broker ${shown}: ${BROKER_PASSWORD_ENV} is not sent there; it is kept for ${
+      kept === undefined
+        ? `no broker (${BROKER_URL_ENV} is not set beside it, or holds a login)`
+        : withoutControls(`${kept.protocol}//${brokerEndpoint(kept)}`)
+    }`,
+    hint: `if ${shown} is your broker, set ${BROKER_URL_ENV}=${shown} beside ${BROKER_PASSWORD_ENV} (in the environment, or in this folder's ot-gateway.env with the password) and run this again; a broker without a login takes no --username`
+  })
+}
+
+/**
  * The broker a `gateways` command asks: `--broker`, or else the broker of the config (./ot-gateway.json unless one is
  * named), so the commands work in a gateway's folder as they are and anywhere else with `--broker`.
  */
@@ -91,7 +139,12 @@ export const fleetBroker = Effect.fn("fleetBroker")(function* (options: {
   readonly username: string | undefined
   readonly config: string
 }) {
-  if (options.broker !== undefined) return yield* brokerSettings(options.broker, options.username)
+  if (options.broker !== undefined) {
+    const settings = yield* brokerSettings(options.broker, options.username)
+    const held = options.username === undefined ? undefined : brokerPasswordHeld(options.broker, process.env, envSource)
+    if (held !== undefined) return yield* held
+    return settings
+  }
   if (options.username !== undefined) {
     return yield* new UsageMistake({
       code: "usage",
@@ -107,7 +160,7 @@ export const fleetBroker = Effect.fn("fleetBroker")(function* (options: {
             new FleetError({
               code: "no-broker",
               message: `no broker to ask: no --broker, and no config at ${options.config}`,
-              hint: "pass --broker mqtt://host:1883 (with --username and OT_GATEWAY_BROKER_PASSWORD when it needs a login), or run it in a gateway's folder"
+              hint: "pass --broker mqtt://host:1883 (with --username, OT_GATEWAY_BROKER_PASSWORD and OT_GATEWAY_BROKER_URL when it needs a login), or run it in a gateway's folder"
             })
           )
         : Effect.fail(error)

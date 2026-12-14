@@ -25,6 +25,7 @@ flowchart LR
 ## Three commands
 
 ```bash
+export OT_GATEWAY_BROKER_URL=mqtts://broker.example:8883   # with OT_GATEWAY_BROKER_PASSWORD: the password goes to that broker only
 ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer   # every gateway: online or offline, its devices by status
 ot-gateway gateways status v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # one gateway: each device and why it fails, its machine
 ot-gateway gateways points v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # its points from their retained $meta: name, unit, writable
@@ -76,7 +77,7 @@ That means:
 
 - **No extra service.** Nothing to install, back up or keep up besides the broker you already run.
 - **Read-only.** The commands only subscribe. A broker login that may read those two topic filters is enough, so give your laptop, a dashboard or an agent a `viewer` login that cannot publish.
-- **Works from anywhere.** Your laptop, a CI job or a server in the cloud, as long as it reaches the broker. Outside a gateway's folder, name the broker with `--broker`; in one, the config's broker is used. With `--username`, the password comes from `OT_GATEWAY_BROKER_PASSWORD` (or `ot-gateway.env`), never from a flag.
+- **Works from anywhere.** Your laptop, a CI job or a server in the cloud, as long as it reaches the broker. Outside a gateway's folder, name the broker with `--broker`; in one, the config's broker is used. With `--username`, the password comes from `OT_GATEWAY_BROKER_PASSWORD` (or `ot-gateway.env`), never from a flag, and goes only to the broker `OT_GATEWAY_BROKER_URL` names, so set both: `--broker` naming another broker fails with `broker-password-held` before it dials.
 - **Honest when stale.** A gateway that lost power cannot report it, but its last will can: it shows `offline` within the broker's keepalive timeout, and `heartbeat … ago` shows when an online one last spoke.
 
 Your own software can read the same topics the same way: [the MQTT contract](mqtt-contract.md) publishes a JSON Schema for each.
@@ -106,7 +107,7 @@ Two of three need a look:
 v1/site-1/building-a/main is fine: 3 of 3 devices ok.
 ```
 
-Each tool returns the command's `--json`, so the agent reads the same fields you would. The commands take `--broker` and `--username` (the password still comes from `OT_GATEWAY_BROKER_PASSWORD`), and they only read: nothing in them can change a gateway or a device. [Headless setup](headless.md#as-mcp-tools) lists every tool.
+Each tool returns the command's `--json`, so the agent reads the same fields you would. The commands take `--broker` and `--username` (the password still comes from `OT_GATEWAY_BROKER_PASSWORD`, and goes only to the broker `OT_GATEWAY_BROKER_URL` names, so an agent cannot send it to a broker of its own), and they only read: nothing in them can change a gateway or a device. [Headless setup](headless.md#as-mcp-tools) lists every tool.
 
 ## When it says something else
 

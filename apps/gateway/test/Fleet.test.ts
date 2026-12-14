@@ -9,6 +9,7 @@ import { publishOnce } from "../src/Broker.ts"
 import {
   forgetGateway,
   formatForgotten,
+  brokerPasswordHeld,
   brokerSettings,
   fleetBroker,
   formatGatewayList,
@@ -178,6 +179,50 @@ describe("text", () => {
   })
 })
 
+/** No variable came from an env file. */
+const none = () => undefined
+/** Only the URL came from an env file. */
+const urlFromFile = (name: string) => (name === "OT_GATEWAY_BROKER_URL" ? "/gw/ot-gateway.env" : undefined)
+
+describe("brokerPasswordHeld", () => {
+  it("lets the password go only to the broker OT_GATEWAY_BROKER_URL names: same scheme, host and port", () => {
+    const env = { OT_GATEWAY_BROKER_URL: "mqtts://Broker.example:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtts://broker.example", env, none)).toBeUndefined()
+    expect(brokerPasswordHeld("mqtts://broker.example:8883", env, none)).toBeUndefined()
+    for (const other of ["mqtts://evil.example:8883", "mqtts://broker.example:9883", "mqtt://broker.example:8883"]) {
+      expect(brokerPasswordHeld(other, env, none)).toMatchObject({
+        code: "broker-password-held",
+        message: expect.stringContaining("kept for mqtts://broker.example:8883")
+      })
+    }
+    expect(brokerPasswordHeld("mqtt://broker:1883", { OT_GATEWAY_BROKER_PASSWORD: "pw" }, none)).toMatchObject({
+      code: "broker-password-held",
+      message: expect.stringContaining("OT_GATEWAY_BROKER_URL is not set")
+    })
+  })
+
+  it("asks for the password first, and neither takes nor prints a URL with a login in it", () => {
+    expect(
+      brokerPasswordHeld("mqtt://broker:1883", { OT_GATEWAY_BROKER_URL: "mqtt://broker:1883" }, none)
+    ).toMatchObject({
+      code: "broker-password-held",
+      message: expect.stringContaining("OT_GATEWAY_BROKER_PASSWORD is not set")
+    })
+    const env = { OT_GATEWAY_BROKER_URL: "mqtts://viewer:hunter2@broker:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    const held = brokerPasswordHeld("mqtts://broker:8883", env, none)
+    expect(held?.code).toBe("broker-password-held")
+    expect(JSON.stringify(held)).not.toContain("hunter2")
+    const other = { OT_GATEWAY_BROKER_URL: "mqtts://broker:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtts://evil:8883", other, none)?.message).toContain("kept for mqtts://broker:8883")
+  })
+
+  it("takes a URL from an env file only when the password came from the same file", () => {
+    const env = { OT_GATEWAY_BROKER_URL: "mqtt://broker:1883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtt://broker:1883", env, urlFromFile)?.code).toBe("broker-password-held")
+    expect(brokerPasswordHeld("mqtt://broker:1883", env, () => "/gw/ot-gateway.env")).toBeUndefined()
+  })
+})
+
 describe("brokerSettings", () => {
   it("checks the URL as a config's, and reads the password from OT_GATEWAY_BROKER_PASSWORD with a login", () =>
     Effect.gen(function* () {
@@ -308,6 +353,26 @@ describe("refusals", () => {
       const error = yield* Effect.flip(listGateways(settings, "200 millis"))
       expect(error._tag === "FleetError" ? error.code : error._tag).toBe("subscribe-refused")
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks the kept broker with --username before it dials, and not without a login", () =>
+    Effect.gen(function* () {
+      const saved = process.env["OT_GATEWAY_BROKER_URL"]
+      delete process.env["OT_GATEWAY_BROKER_URL"]
+      try {
+        const withLogin = yield* Effect.flip(
+          fleetBroker({ broker: "mqtt://other:1883", username: "viewer", config: "x.json" })
+        )
+        expect(withLogin._tag === "FleetError" ? withLogin.code : withLogin._tag).toBe("broker-password-held")
+        expect(
+          yield* fleetBroker({ broker: "mqtt://other:1883", username: undefined, config: "x.json" })
+        ).toMatchObject({
+          url: "mqtt://other:1883"
+        })
+      } finally {
+        if (saved !== undefined) process.env["OT_GATEWAY_BROKER_URL"] = saved
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
   )
 
   it.effect("refuses --username without --broker, and calls unreadable health unreadable, not offline", () =>
