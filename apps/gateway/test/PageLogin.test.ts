@@ -11,6 +11,7 @@ import {
   isValidSession,
   lockMsAfter,
   makeLoginThrottle,
+  makeSessionKey,
   matchingSecret,
   pageAccess,
   readRefusal,
@@ -22,16 +23,26 @@ const none = Option.none<Redacted.Redacted>()
 const password = Redacted.make("a-page-password")
 const token = Redacted.make("an-edit-token")
 const now = 1_800_000_000_000
+const key = new Uint8Array(32).fill(7)
 
 describe("pageAccess", () => {
   it("is open on loopback, asks for a secret on the network, and is closed there without one", () => {
     expect(pageAccess("127.0.0.1", none, none)).toEqual({ _tag: "open" })
     expect(pageAccess("127.0.0.1", Option.some(password), none)).toEqual({ _tag: "open" })
-    expect(pageAccess("0.0.0.0", Option.some(password), none)).toEqual({ _tag: "login", secrets: [password] })
-    expect(pageAccess("192.168.1.20", none, Option.some(token))).toEqual({ _tag: "login", secrets: [token] })
-    expect(pageAccess("0.0.0.0", Option.some(password), Option.some(token))).toEqual({
+    expect(pageAccess("0.0.0.0", Option.some(password), none, key)).toEqual({
       _tag: "login",
-      secrets: [password, token]
+      secrets: [password],
+      sessionKey: key
+    })
+    expect(pageAccess("192.168.1.20", none, Option.some(token), key)).toEqual({
+      _tag: "login",
+      secrets: [token],
+      sessionKey: key
+    })
+    expect(pageAccess("0.0.0.0", Option.some(password), Option.some(token), key)).toEqual({
+      _tag: "login",
+      secrets: [password, token],
+      sessionKey: key
     })
     const closed = pageAccess("0.0.0.0", none, none)
     expect(closed).toMatchObject({ _tag: "closed", message: expect.stringContaining("secret set page-password") })
@@ -63,30 +74,37 @@ describe("isLocalRequest", () => {
 
 describe("sessions", () => {
   it("lasts 30 days, for the secret that signed it", () => {
-    const session = issueSession(password, now)
-    expect(isValidSession(session, [password], now)).toBe(true)
-    expect(isValidSession(session, [token, password], now + SESSION_MS - 1)).toBe(true)
-    expect(isValidSession(session, [password], now + SESSION_MS)).toBe(false)
+    const session = issueSession(key, password, now)
+    expect(isValidSession(session, [password], key, now)).toBe(true)
+    expect(isValidSession(session, [token, password], key, now + SESSION_MS - 1)).toBe(true)
+    expect(isValidSession(session, [password], key, now + SESSION_MS)).toBe(false)
     // A changed password ends every session.
-    expect(isValidSession(session, [Redacted.make("another-password")], now)).toBe(false)
-    expect(isValidSession(session, [], now)).toBe(false)
+    expect(isValidSession(session, [Redacted.make("another-password")], key, now)).toBe(false)
+    expect(isValidSession(session, [], key, now)).toBe(false)
+  })
+
+  it("needs the gateway's own key: a cookie signed for the right password under another key is refused", () => {
+    // Without the random key, anyone could sign a cookie for a guessed password and try it with no throttle.
+    const forged = issueSession(makeSessionKey(), password, now)
+    expect(isValidSession(forged, [password], key, now)).toBe(false)
+    expect(makeSessionKey()).not.toEqual(makeSessionKey())
   })
 
   it("refuses a cookie that was changed or is no session", () => {
-    const session = issueSession(password, now)
+    const session = issueSession(key, password, now)
     const [expiresAt = "", signed = ""] = session.split(".")
-    expect(isValidSession(`${Number(expiresAt) + 1}.${signed}`, [password], now)).toBe(false)
+    expect(isValidSession(`${Number(expiresAt) + 1}.${signed}`, [password], key, now)).toBe(false)
     expect(
-      isValidSession(`${expiresAt}.${signed.replace(/.$/, (last) => (last === "0" ? "1" : "0"))}`, [password], now)
+      isValidSession(`${expiresAt}.${signed.replace(/.$/, (last) => (last === "0" ? "1" : "0"))}`, [password], key, now)
     ).toBe(false)
     for (const cookie of [undefined, "", ".", expiresAt, `${expiresAt}.`, `.${signed}`, "a.b", `1e99.${signed}`]) {
-      expect([cookie, isValidSession(cookie, [password], now)]).toEqual([cookie, false])
+      expect([cookie, isValidSession(cookie, [password], key, now)]).toEqual([cookie, false])
     }
   })
 })
 
 describe("readRefusal", () => {
-  const login = pageAccess("0.0.0.0", Option.some(password), Option.some(token))
+  const login = pageAccess("0.0.0.0", Option.some(password), Option.some(token), key)
   const closed = pageAccess("0.0.0.0", none, none)
   const remote = { local: false }
 
@@ -99,7 +117,7 @@ describe("readRefusal", () => {
   it("asks another machine to sign in, and takes its session", () => {
     expect(readRefusal(login, remote, now)).toMatchObject({ _tag: "LoginRequired" })
     expect(sessionState(login, remote, now)).toBe("login")
-    const session = issueSession(password, now)
+    const session = issueSession(key, password, now)
     expect(readRefusal(login, { ...remote, session }, now)).toBeUndefined()
     expect(sessionState(login, { ...remote, session }, now)).toBe("signed-in")
     expect(readRefusal(login, { ...remote, session }, now + SESSION_MS)).toMatchObject({ _tag: "LoginRequired" })
