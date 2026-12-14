@@ -125,6 +125,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25"
   },
   {
+    code: "path-not-here",
+    area: "config",
+    reportedBy: ["config set", "config unset"],
+    meaning:
+      "The change would move the folder the status page is served from (status.webRoot), or put the buffer or history database outside the gateway's data folder, which config set and the status page never do: the page would serve every file in that folder, and the gateway would create or replace a file elsewhere.",
+    fix: "Give the database a file name in the data folder, such as ./ot-gateway-buffer.sqlite; for another place, or another web root, edit ot-gateway.json by hand and restart the gateway.",
+    next: "ot-gateway config set buffer.path ./ot-gateway-buffer.sqlite"
+  },
+  {
     code: "no-backup",
     area: "config",
     reportedBy: ["config undo"],

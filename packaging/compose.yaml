@@ -67,8 +67,15 @@ services:
     tmpfs:
       - /tmp:size=64m
     # SQLite's temporary files (a large sort of the history) on the data volume, not in that small /tmp in memory.
+    # The variables that load code into Node or the loader are pinned empty: `environment` wins over env_file, and
+    # config/ot-gateway.env is in a folder the container may write, so it must not decide what the next start runs.
     environment:
       SQLITE_TMPDIR: /var/lib/ot-gateway
+      NODE_OPTIONS: ""
+      NODE_PATH: ""
+      LD_PRELOAD: ""
+      LD_LIBRARY_PATH: ""
+      LD_AUDIT: ""
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

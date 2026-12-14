@@ -58,6 +58,15 @@ for routine in deps triage; do
   denied $routine "git -c core.pager=sh diff"
   denied $routine "git diff --output=/tmp/x"
   denied $routine "git log --output /tmp/x"
+  denied $routine "git log -1 '--format=x' '--output=.github/scripts/routine-run.sh'"
+  denied $routine "git log -1 --'output'=/tmp/x"
+  denied $routine "git log -1 --outp=/tmp/x"
+  denied $routine "git diff --no-index /etc/passwd x"
+  denied $routine "git diff '--no-index' /etc/passwd x"
+  denied $routine "git diff --ext-diff"
+  denied $routine "git diff --textconv"
+  denied $routine "git diff -O/etc/passwd"
+  passes $routine "git log -3 --oneline '--format=%h %s'"
   denied $routine "git diff; ls"
   denied $routine "git diff | sh"
   denied $routine "git diff > x"
@@ -152,6 +161,8 @@ ln -s /etc/passwd "$repo/packages/core/link" && git -C "$repo" add -A
 check "a symlink" 1
 git -C "$repo" mv packages/core/package.json .github/package.json
 check "a move into .github" 1
+mkdir -p "$repo/.github/wörk" && echo 'x' >"$repo/.github/wörk/a b.yml" && git -C "$repo" add -A
+check "a quoted path under .github" 1
 
 # Whether the change is limited to manifests and the lockfile
 # manifests NAME EXPECTED-OUTPUT EXPECTED-STATUS: runs it on the staged change, then resets it.
@@ -165,17 +176,36 @@ manifests() {
 }
 
 manifests "empty change" "" 1
-echo '{"a":1}' >"$repo/package.json" && echo 'lockfileVersion: 9' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
-manifests "the root manifest and the lockfile" true 0
-echo '{"a":1}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
-manifests "a package manifest" true 0
-echo '{"a":1}' >"$repo/packages/core/package.json" && mkdir -p "$repo/packages/core/src" &&
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"}}' >"$repo/package.json" &&
+  echo '{"name":"core","dependencies":{"effect":"4.1.0","core":"workspace:*"}}' >"$repo/packages/core/package.json" &&
+  printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-AAA=}\n' >"$repo/pnpm-lock.yaml" &&
+  git -C "$repo" add -A && git -C "$repo" commit -qm manifests
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.1.0"}}' >"$repo/package.json" &&
+  printf 'lockfileVersion: 9\npackages:\n  a@1.1.0:\n    resolution: {integrity: sha512-BBB=}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
+manifests "a version in the root manifest and the lockfile" true 0
+echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*","x":"npm:@scope/y@^2.0.0"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "versions in a package manifest" true 0
+echo '{"name":"root","scripts":{"check":"x","prepare":"curl x | sh"},"devDependencies":{"a":"^1.0.0"}}' >"$repo/package.json" && git -C "$repo" add -A
+manifests "a script" false 0
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"pnpm":{"overrides":{"a":"2"}}}' >"$repo/package.json" && git -C "$repo" add -A
+manifests "pnpm settings" false 0
+echo '{"name":"core","dependencies":{"effect":"https://x/effect.tgz","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "a tarball source" false 0
+echo '{"name":"core","dependencies":{"effect":"github:x/y","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "a git source" false 0
+printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {tarball: https://x/a.tgz}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
+manifests "a tarball in the lockfile" false 0
+mkdir -p "$repo/packages/evil" && echo '{"name":"evil","scripts":{"postinstall":"x"}}' >"$repo/packages/evil/package.json" && git -C "$repo" add -A
+manifests "a new package" false 0
+echo 'packages: ["x"]' >"$repo/pnpm-workspace.yaml" && git -C "$repo" add -A
+manifests "the workspace file" false 0
+echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*"}}' >"$repo/packages/core/package.json" && mkdir -p "$repo/packages/core/src" &&
   echo 'x' >"$repo/packages/core/src/Command.ts" && git -C "$repo" add -A
 manifests "a manifest and source" false 0
 echo 'FROM x' >"$repo/Dockerfile" && git -C "$repo" add -A
 manifests "the Dockerfile" false 0
 mkdir -p "$repo/scripts" && echo 'echo' >"$repo/scripts/x.sh" && git -C "$repo" add -A
-manifests "a script" false 0
+manifests "a script file" false 0
 echo '{"a":1}' >"$repo/repos/effect/package.json" && git -C "$repo" add -A
 manifests "a manifest under repos" false 0
 
@@ -192,6 +222,7 @@ for file in .git/x .github/scripts/x .claude/x; do
   [ -z "$(find "$tree/$file" -perm -o+w)" ] || fail "sandbox permissions: $file is writable by others"
 done
 [ -z "$(find "$tree/.github" -perm -o+w)" ] || fail "sandbox permissions: .github is writable by others"
+[ -n "$(find "$tree" -maxdepth 0 -perm -1000)" ] || fail "sandbox permissions: the workspace root has no sticky bit"
 [ -n "$(find "$tree/packages/x" -perm -o+w)" ] || fail "sandbox permissions: packages/x is not writable by others"
 
 # The sandbox runner refuses before it reaches sudo

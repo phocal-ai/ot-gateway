@@ -23,7 +23,8 @@ export const missingFromEnv = (text: string, env: Readonly<Record<string, string
  * and the CLI starts `docker` and `docker compose` with its own environment: a variable that points Docker at
  * another daemon, plugin folder or compose file, loads a library into a program, runs code in Node or picks the
  * image's tag would let a compromised gateway run what it likes as the person at the next `up` or `upgrade`.
- * Compose still passes the whole file into the container, where the gateway reads it.
+ * Compose still passes the whole file into the container, where the gateway reads it; packaging/compose.yaml pins
+ * NODE_OPTIONS, NODE_PATH and the loader's LD_ variables empty there, as `environment` wins over `env_file`.
  */
 export const isRefusedFromFile = (name: string) =>
   /^(DOCKER_|COMPOSE_|BUILDKIT_|BUILDX_|LD_|DYLD_)/.test(name) ||

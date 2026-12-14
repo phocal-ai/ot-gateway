@@ -40,6 +40,7 @@ import {
   FileSystem,
   Layer,
   Metric,
+  Option,
   Path,
   Result,
   Schedule,
@@ -240,6 +241,28 @@ interface Opened {
   readonly close: Effect.Effect<void>
 }
 
+/** The 16 bytes every SQLite database starts with (https://sqlite.org/fileformat.html, 1.3 "The database header"). */
+const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0")
+
+/**
+ * Whether the file at `path` may be moved aside: it starts with SQLite's header, so it was a database, or it is
+ * empty. Any other file is not one this gateway made (a config edit pointed the path at it), and it stays as it is.
+ */
+const isDatabaseFile = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem
+  const head = yield* fs.open(path, { flag: "r" }).pipe(
+    Effect.flatMap((file) => file.readAlloc(SQLITE_HEADER.length)),
+    Effect.scoped,
+    Effect.orElseSucceed(() => Option.none<Uint8Array>())
+  )
+  return Option.match(head, {
+    onNone: () => true,
+    onSome: (bytes) =>
+      bytes.length === 0 ||
+      (bytes.length === SQLITE_HEADER.length && bytes.every((byte, index) => byte === SQLITE_HEADER[index]))
+  })
+})
+
 /** Rename the file at `path` and its WAL files to `<path>.corrupt-<time>`; returns the new name. */
 const moveAside = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem
@@ -268,6 +291,11 @@ const open = Effect.fnUntraced(function* (path: string, scope: Scope.Scope) {
   const first = yield* openIn(path, scope).pipe(Effect.result)
   if (Result.isSuccess(first)) return { opened: first.success } as const
   if (!first.failure.corrupt) return { reason: first.failure.message } as const
+  if (!(yield* isDatabaseFile(path))) {
+    return {
+      reason: `${path} is not a SQLite database, so the gateway leaves it as it is: give history.path a file of its own`
+    } as const
+  }
   const moved = yield* Effect.result(moveAside(path))
   if (Result.isFailure(moved)) {
     return { reason: `${first.failure.message}; moving it aside failed: ${moved.failure.message}` } as const

@@ -321,7 +321,10 @@ describe("chaos: buffer", () => {
       const directory = yield* tempDirectory
       const path = `${directory}/buffer.sqlite`
       const fs = yield* FileSystem.FileSystem
-      yield* fs.writeFile(path, new Uint8Array(8192).fill(0x41))
+      // A database's header, then garbage: a file the gateway made, damaged.
+      const damaged = new Uint8Array(8192).fill(0x41)
+      damaged.set(new TextEncoder().encode("SQLite format 3\0"))
+      yield* fs.writeFile(path, damaged)
       const inner = makeInner()
       inner.state.up = false
       const publisher = yield* openBuffer(path, inner.publisher, yield* Effect.scope)
@@ -330,6 +333,19 @@ describe("chaos: buffer", () => {
       expect(yield* gauge(bufferRows, { test: "corrupt" })).toBe(1)
       expect(yield* gauge(bufferDisabled, { test: "corrupt" })).toBe(0)
     }).pipe(withMetricAttributes({ test: "corrupt" }), Effect.provide(NodeServices.layer))
+  )
+
+  it.live("leaves a file that is no database as it is, and runs unbuffered", () =>
+    Effect.gen(function* () {
+      const directory = yield* tempDirectory
+      // buffer.path pointed at another file, such as the env file next to the config.
+      const path = `${directory}/ot-gateway.env`
+      writeFileSync(path, "MQTT_PASSWORD=secret\n")
+      const inner = makeInner()
+      yield* openBuffer(path, inner.publisher, yield* Effect.scope)
+      expect(readdirSync(directory)).toEqual(["ot-gateway.env"])
+      expect(yield* gauge(bufferDisabled, { test: "not-a-database" })).toBe(1)
+    }).pipe(withMetricAttributes({ test: "not-a-database" }), Effect.provide(NodeServices.layer))
   )
 
   it.live("runs unbuffered when no file can be opened, and says so", () =>
