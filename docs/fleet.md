@@ -25,6 +25,7 @@ flowchart LR
 ## Three commands
 
 ```bash
+export OT_GATEWAY_BROKER_URL=mqtts://broker.example:8883   # with OT_GATEWAY_BROKER_PASSWORD: the password goes to that broker only
 ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer   # every gateway: online or offline, its devices by status
 ot-gateway gateways status v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # one gateway: each device and why it fails, its machine
 ot-gateway gateways points v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # its points from their retained $meta: name, unit, writable

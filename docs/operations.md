@@ -703,6 +703,7 @@ The `online` message also carries `host`, the machine's last sample (below): `me
 `ot-gateway gateways` reads those retained messages back, from any machine that reaches the broker, with no config, status page or database: the topics are the source of truth. [See your whole fleet](fleet.md) shows it with example output and an AI agent.
 
 ```bash
+export OT_GATEWAY_BROKER_URL=mqtts://broker.example:8883   # with OT_GATEWAY_BROKER_PASSWORD: the password goes to that broker only
 ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer   # every gateway: online or offline, its devices by status
 ot-gateway gateways status v1/site-1/building-a/main --broker mqtts://broker.example:8883 --username viewer   # one gateway: each device and why it fails, its machine
 ot-gateway gateways points main --broker mqtts://broker.example:8883 --username viewer --json             # its points from their retained $meta: topic, name, unit, writable

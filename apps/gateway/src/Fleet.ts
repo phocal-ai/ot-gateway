@@ -29,7 +29,7 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { BrokerCommandError, brokerClient, firstDialOf, sameBroker } from "./Broker.ts"
+import { BrokerCommandError, brokerClient, brokerEndpoint, firstDialOf, sameBroker } from "./Broker.ts"
 import { envSource } from "./EnvFile.ts"
 import { withoutControls } from "./Discover.ts"
 import { type ConfigFileError, loadConfig } from "./LoadConfig.ts"
@@ -99,16 +99,32 @@ export const brokerPasswordHeld = (
   env: Readonly<Record<string, string | undefined>>,
   sources: (name: string) => string | undefined
 ): FleetError | undefined => {
-  const bound = env[BROKER_URL_ENV] ?? ""
-  const urlSource = sources(BROKER_URL_ENV)
-  const kept =
-    bound !== "" && (urlSource === undefined || urlSource === sources(BROKER_PASSWORD_ENV)) ? bound : undefined
-  if (kept !== undefined && sameBroker(kept, broker)) return undefined
   const shown = withoutControls(broker)
+  // Asked first: with no password there is nothing to keep, and the second error after setting the URL is spared.
+  if ((env[BROKER_PASSWORD_ENV] ?? "") === "") {
+    return new FleetError({
+      code: "broker-password-held",
+      message: `--broker ${shown} --username: ${BROKER_PASSWORD_ENV} is not set, so there is no password to send`,
+      hint: `set ${BROKER_PASSWORD_ENV} and ${BROKER_URL_ENV}=${shown} (in the environment, or both in this folder's ot-gateway.env) and run this again; a broker without a login takes no --username`
+    })
+  }
+  const bound = URL.parse(env[BROKER_URL_ENV] ?? "")
+  const urlSource = sources(BROKER_URL_ENV)
+  // A URL with a login in it is not taken (as --broker refuses one), and its login is never printed.
+  const kept =
+    bound !== null &&
+    bound.username === "" &&
+    bound.password === "" &&
+    (urlSource === undefined || urlSource === sources(BROKER_PASSWORD_ENV))
+      ? bound
+      : undefined
+  if (kept !== undefined && sameBroker(kept.href, broker)) return undefined
   return new FleetError({
     code: "broker-password-held",
     message: `--broker ${shown}: ${BROKER_PASSWORD_ENV} is not sent there; it is kept for ${
-      kept === undefined ? `no broker (${BROKER_URL_ENV} is not set beside it)` : withoutControls(kept)
+      kept === undefined
+        ? `no broker (${BROKER_URL_ENV} is not set beside it, or holds a login)`
+        : withoutControls(`${kept.protocol}//${brokerEndpoint(kept)}`)
     }`,
     hint: `if ${shown} is your broker, set ${BROKER_URL_ENV}=${shown} beside ${BROKER_PASSWORD_ENV} (in the environment, or in this folder's ot-gateway.env with the password) and run this again; a broker without a login takes no --username`
   })

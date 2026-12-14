@@ -56,9 +56,8 @@ import {
 import { checkIdentity, gatewayName, type GatewayTarget } from "./GatewayTarget.ts"
 import { jsonLineWithLocalTimes, printJsonWithLocalTimes } from "./JsonTimes.ts"
 import { localTime, printResult } from "./Output.ts"
-import { isLoopbackAddress } from "./EditGuard.ts"
 import { envSource } from "./EnvFile.ts"
-import { PAGE_PASSWORD_VARIABLE, PAGE_URL_VARIABLE, pagePassword } from "./PageLogin.ts"
+import { isLoopbackPeer, PAGE_PASSWORD_VARIABLE, PAGE_URL_VARIABLE, pagePassword } from "./PageLogin.ts"
 import { readVersion } from "./Version.ts"
 import { count, firstOf, LISTED, named, plural } from "./Words.ts"
 
@@ -648,6 +647,9 @@ export const pagePasswordBound = (
   )
 }
 
+/** Whether this run said already that the page password crosses the network unencrypted: once is enough. */
+let warnedPlainHttp = false
+
 /** The page password for `url` when it may go there (`pagePasswordBound`); `held` when one is set but may not. */
 const pageSecretFor = Effect.fnUntraced(function* (url: string, warn = true) {
   const secret = yield* pageSecret
@@ -656,10 +658,12 @@ const pageSecretFor = Effect.fnUntraced(function* (url: string, warn = true) {
   const target = URL.parse(url)
   if (
     warn &&
+    !warnedPlainHttp &&
     target !== null &&
     target.protocol === "http:" &&
-    !isLoopbackAddress(target.hostname.replace(/^\[|\]$/g, ""))
+    !isLoopbackPeer(target.hostname.replace(/^\[|\]$/g, ""))
   ) {
+    warnedPlainHttp = true
     yield* Console.error(
       "ot-gateway: the page password crosses the network unencrypted: set status.tls on the gateway and use https://"
     )
@@ -739,7 +743,7 @@ const loginRequired = (url: string, status: number, held = false) =>
         : status === 429
           ? `Wait a minute and run this again; if ${PAGE_PASSWORD_VARIABLE} here is not the page's password, correct it first.`
           : held
-            ? `${PAGE_PASSWORD_VARIABLE} was not sent: it goes only to the page ${PAGE_URL_VARIABLE} names. If ${withoutControls(URL.parse(url)?.origin ?? url)} is your gateway, set ${PAGE_URL_VARIABLE}=${withoutControls(URL.parse(url)?.origin ?? url)} beside the password (in this folder's ot-gateway.env, or the environment) and run this again; on the gateway itself no password is needed.`
+            ? `${PAGE_PASSWORD_VARIABLE} was not sent: it goes only to the page ${PAGE_URL_VARIABLE} names. If ${withoutControls(URL.parse(url)?.origin ?? url)} is your gateway, set ${PAGE_URL_VARIABLE}=${withoutControls(URL.parse(url)?.origin ?? url)} beside the password (ot-gateway secret set OT_GATEWAY_PAGE_URL in this folder, or the environment) and run this again; on the gateway itself no password is needed.`
             : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command, and ${PAGE_URL_VARIABLE} to this page's address (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
   })
 

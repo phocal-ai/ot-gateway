@@ -348,7 +348,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "A gateways command with --broker and --username did not send OT_GATEWAY_BROKER_PASSWORD: it goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set.",
     fix: "If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
-    next: "ot-gateway secret list"
+    next: "ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer"
   },
   {
     code: "subscribe-refused",
