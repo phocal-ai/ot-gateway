@@ -2,6 +2,8 @@
 
 Guidance for AI coding assistants (and humans) working in this repo. Read [docs/VISION.md](docs/VISION.md) for the why; this file is the how.
 
+Before building or changing UI, read DESIGN.md.
+
 ## What OT Gateway is
 
 An Effect-native OT gateway for buildings and industrial sites: Modbus TCP and BACnet/IP in, standard MQTT out, safe commands back. It runs unattended in Docker on small hardware (a Raspberry Pi, an industrial PC), set up and debugged with an AI agent, so reliability and a clear experience for people and agents beat features. Public copy names no controller or router brands and no customer.
