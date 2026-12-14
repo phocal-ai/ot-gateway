@@ -450,8 +450,16 @@ describe("up", () => {
           Effect.provide(docker.layer),
           Effect.flip
         )
-        expect(failure).toMatchObject({ code: "no-config" })
+        expect(failure).toMatchObject({ _tag: "ConfigFileError", code: "no-config" })
       }
+      // A config that is there but not valid is said first too.
+      const broken = folder()
+      writeFileSync(join(broken, "ot-gateway.json"), "{ not json")
+      const invalid = yield* up(broken, { ...context, cwd: broken, recreate: false, platform: "darwin" }).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(invalid).toMatchObject({ _tag: "ConfigFileError", code: "invalid-config" })
       expect(docker.calls).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))
   )
