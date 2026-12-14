@@ -8,7 +8,7 @@
  * take milliseconds of a 25-second deadline; here the clock waits for them, so it moves only while the gateway waits
  * on time.
  */
-import { Effect, Fiber } from "effect"
+import { type Duration, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 
 /**
@@ -46,6 +46,19 @@ export const settle = (steps: number) =>
       yield* pause(2)
       yield* fileWorkDone
       yield* TestClock.adjust("500 millis")
+    }
+  })
+
+/**
+ * Move the clock `step` at a time, each step once no file operation is in flight, until `done` or after `steps`
+ * steps. For a test that drives one fiber over real files to its end, such as an upgrade waiting on its timeouts.
+ */
+export const stepUntil = (done: () => boolean, step: Duration.Input, steps: number) =>
+  Effect.gen(function* () {
+    for (let index = 0; index < steps && !done(); index++) {
+      yield* pause(1)
+      yield* fileWorkDone
+      yield* TestClock.adjust(step)
     }
   })
 

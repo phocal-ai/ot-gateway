@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import type { DeviceStatus } from "@ot-gateway/api"
 import { Deferred, Effect, Exit, Fiber, Layer, Option } from "effect"
-import { TestClock } from "effect/testing"
+import { stepUntil } from "./support/VirtualTime.ts"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -171,11 +171,8 @@ describe("start", () => {
         deployFailure,
         Effect.forkChild
       )
-      // Real file I/O between the waits: the clock a second at a time, with a moment for it.
-      for (let second = 0; second < 30 && fiber.pollUnsafe() === undefined; second += 1) {
-        yield* TestClock.adjust("1 second")
-        yield* Effect.promise(() => new Promise((done) => setTimeout(done, 1)))
-      }
+      // Real file I/O between the waits: the clock a second at a time, each step once the disk is done.
+      yield* stepUntil(() => fiber.pollUnsafe() !== undefined, "1 second", 30)
       const failure = yield* Fiber.join(fiber)
       expect(failure.code).toBe("wrong-gateway")
       expect(failure.hint).toContain("8099")
