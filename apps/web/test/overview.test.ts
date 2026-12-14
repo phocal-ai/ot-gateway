@@ -6,6 +6,7 @@ import {
   bufferRate,
   bufferView,
   deviceCounts,
+  devicesCard,
   dropReasons,
   protocolCounts,
   reconnects,
@@ -37,6 +38,28 @@ describe("deviceCounts", () => {
         now
       )
     ).toEqual({ live: 1, starting: 1, late: 1, failing: 1 })
+  })
+})
+
+describe("devicesCard", () => {
+  it("counts a late device as its dialog does, not as answering", () => {
+    const now = 100_000
+    expect(
+      devicesCard(
+        [
+          device({}),
+          device({ id: "b", lastSuccess: now - 60_000 }),
+          device({ id: "c", status: "starting" }),
+          device({ id: "d", status: "failing", reason: "timeout" })
+        ],
+        now
+      )
+    ).toEqual({ title: "1/4", note: "devices answering, 1 failing, 1 late, 1 starting", bad: true })
+  })
+
+  it("says all answer, and none without devices", () => {
+    expect(devicesCard([device({})], 100_000)).toEqual({ title: "1/1", note: "devices answering", bad: false })
+    expect(devicesCard([], 100_000)).toEqual({ title: "none", note: "no devices on this gateway yet", bad: false })
   })
 })
 

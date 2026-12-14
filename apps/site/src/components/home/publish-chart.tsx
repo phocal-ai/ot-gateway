@@ -4,7 +4,9 @@
  * mode. The modes are listed beside the chart, each with what it is for; choosing one redraws the marks. Hovering a
  * mark names its time and value; the table under it lists the same messages.
  */
-import { useState } from "react"
+import type * as React from "react"
+import { useId, useState } from "react"
+import { tabAfterKey } from "@/lib/tabs.ts"
 import { aggregates, changes, DEADBAND, READ_EVERY_SECONDS, readings, WINDOW_MINUTES } from "./readings.ts"
 
 const width = 640
@@ -64,6 +66,17 @@ const Dot = ({ minute, value, title }: { minute: number; value: number; title: s
 
 export const PublishChart = () => {
   const [mode, setMode] = useState<Mode>("aggregate")
+  const radioId = useId()
+  /** The WAI-ARIA radio group: one Tab stop, the arrow keys (up and down too) choose the next or previous mode. */
+  const onRadioKey = (event: React.KeyboardEvent) => {
+    const key = event.key === "ArrowDown" ? "ArrowRight" : event.key === "ArrowUp" ? "ArrowLeft" : event.key
+    const next = tabAfterKey(key, modeOrder.indexOf(mode), modeOrder.length)
+    const option = next === undefined ? undefined : modeOrder[next]
+    if (next === undefined || option === undefined) return
+    event.preventDefault()
+    setMode(option)
+    document.getElementById(`${radioId}-${next}`)?.focus()
+  }
   const path = data
     .map((reading, index) => `${index === 0 ? "M" : "L"}${x(reading.minute)},${y(reading.value)}`)
     .join(" ")
@@ -223,13 +236,16 @@ export const PublishChart = () => {
         </details>
       </figure>
       <div aria-label="Publish mode" className="flex flex-col gap-2" role="radiogroup">
-        {modeOrder.map((option) => (
+        {modeOrder.map((option, index) => (
           <button
             aria-checked={mode === option}
             className={`rounded-lg border p-3 text-left text-sm transition-colors ${mode === option ? "bg-fd-card border-[var(--series-2)]" : "hover:bg-fd-accent border-transparent"}`}
+            id={`${radioId}-${index}`}
             key={option}
             onClick={() => setMode(option)}
+            onKeyDown={onRadioKey}
             role="radio"
+            tabIndex={mode === option ? 0 : -1}
             type="button"
           >
             <span className={`font-medium ${mode === option ? "" : "text-fd-muted-foreground"}`}>

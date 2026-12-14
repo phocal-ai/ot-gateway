@@ -13,6 +13,7 @@ import {
   topicKind
 } from "@ot-gateway/api"
 import { formatNumber } from "./format"
+import { clockTime } from "./status"
 
 export interface MessageFilter {
   /** Words that must each appear in the topic or the payload, in any case. */
@@ -38,20 +39,24 @@ export type MessageRange = (typeof messageRanges)[number]
 export const windowSince = (minutes: number, now: number) => now - minutes * 60_000
 
 /**
- * What the Messages column counts, under the table: "since the gateway started at 08:02", or "from 14:27 to 14:42,
- * in whole minutes, …" for a window, which starts at the gateway's start when that is later (`startedAt`, Unix ms).
+ * What the Messages column counts, under the table: "since the gateway started at 08:02" ("at Dec 11 08:02" when that
+ * was not today on the gateway's clock, `now`), or "from 14:27 to 14:42, in whole minutes, …" for a window, which
+ * starts at the gateway's start when that is later (`startedAt`, Unix ms).
  */
-export const countsNote = (answer: Messages, startedAt: number | undefined) => {
+export const countsNote = (answer: Messages, startedAt: number | undefined, now: number) => {
   if (answer.window === undefined)
     return startedAt === undefined
       ? "Messages counts every message since the gateway started."
-      : `Messages counts every message since the gateway started at ${minuteClock(startedAt)}.`
+      : `Messages counts every message since the gateway started at ${startMinute(startedAt, now)}.`
   const from =
     startedAt !== undefined && startedAt > answer.window.from
-      ? `the gateway's start at ${minuteClock(startedAt)}`
+      ? `the gateway's start at ${startMinute(startedAt, now)}`
       : minuteClock(answer.window.from)
   return `Messages counts from ${from} to ${minuteClock(answer.window.to)}, in whole minutes, and lists only topics with a message in that time: the gateway keeps counts per minute for the last ${MESSAGE_WINDOW_MINUTES} minutes.`
 }
+
+/** The gateway's start to the minute, with the date when it was not today: "08:02", "Dec 11 08:02". */
+const startMinute = (at: number, now: number) => clockTime(at, now).slice(0, -3)
 
 /** 14:27 on the 24-hour clock, as a window's minute edges are. */
 const minuteClock = (at: number) =>

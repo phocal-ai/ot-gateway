@@ -11,10 +11,23 @@ import { source } from "@/lib/source.ts"
  */
 const reserveToc = "xl:[--fd-toc-width:268px] max-xl:[--fd-toc-popover-height:--spacing(10)]"
 
+/** The first Tab stop: past the header and the sidebar (some 29 Tabs) to the page itself, Fumadocs' `#nd-page`. */
+const SkipLink = () => (
+  <a
+    className="bg-fd-background sr-only z-50 rounded-md border px-3 py-2 text-sm font-medium focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+    href="#nd-page"
+  >
+    Skip to content
+  </a>
+)
+
 const Layout = ({ children }: { readonly children: React.ReactNode }) => (
-  <DocsLayout containerProps={{ className: reserveToc }} tree={source.getPageTree()} {...baseOptions()}>
-    {children}
-  </DocsLayout>
+  <>
+    <SkipLink />
+    <DocsLayout containerProps={{ className: reserveToc }} tree={source.getPageTree()} {...baseOptions()}>
+      {children}
+    </DocsLayout>
+  </>
 )
 
 export default Layout

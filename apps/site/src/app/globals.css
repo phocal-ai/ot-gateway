@@ -5,6 +5,11 @@
 
 @source "../";
 
+/* Muted text at 5.7:1 on the light background; Fumadocs' neutral grey was 4.35:1. Dark mode keeps its own. */
+@theme {
+  --color-fd-muted-foreground: hsl(0, 0%, 40%);
+}
+
 /*
  * The home page's diagrams. Series colors are the dataviz reference palette's first two slots, validated for
  * colour-blind separation and contrast in both modes; status colors are its fixed good and critical steps.
@@ -15,11 +20,14 @@
   --viz-grid: #e4e3df;
   --status-good: #0ca30c;
   --status-critical: #d03b3b;
+  /* Status words in text, at least 4.5:1 on the background; on a dark one the critical step is too dark (3.7:1). */
+  --status-critical-text: #d03b3b;
 }
 .dark .viz {
   --series-1: #3987e5;
   --series-2: #d95926;
   --viz-grid: #383835;
+  --status-critical-text: #f07a7a;
 }
 
 /* The home page's margin outside its frame: a quiet dot grid, as on Cloudflare's pages. */
@@ -146,4 +154,39 @@
  */
 [data-toc-popover-trigger] code {
   line-height: 1;
+}
+
+/*
+ * A long, wide docs table (src/content/tables.ts) on a phone: one block per row, each cell under its column's name,
+ * the first cell (the row's name, such as a code) as the block's title.
+ */
+@media (max-width: 767px) {
+  .prose table.stacked,
+  .prose table.stacked tbody,
+  .prose table.stacked tr,
+  .prose table.stacked td {
+    display: block;
+  }
+  .prose table.stacked thead {
+    display: none;
+  }
+  .prose table.stacked tr {
+    border-bottom: 1px solid var(--color-fd-border);
+    padding: 0.75rem 0;
+  }
+  .prose table.stacked td {
+    border: 0;
+    padding: 0.125rem 0;
+    overflow-wrap: anywhere;
+  }
+  .prose table.stacked td:first-child {
+    font-weight: 600;
+  }
+  .prose table.stacked td:not(:first-child)::before {
+    content: attr(data-label);
+    display: block;
+    margin-top: 0.5rem;
+    color: var(--color-fd-muted-foreground);
+    font-size: 0.75rem;
+  }
 }

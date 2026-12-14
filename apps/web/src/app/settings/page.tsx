@@ -24,7 +24,7 @@
 import type { ConfigEntry, ConfigView, EditStatus } from "@ot-gateway/api"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { DetailDialog } from "@/components/detail-dialog"
+import { DetailDialog, factsGrid, factValue } from "@/components/detail-dialog"
 import { DeviceEditor } from "@/components/device-editor"
 import { DiscoverPanel } from "@/components/discover-panel"
 import { ModbusScanPanel } from "@/components/modbus-scan-panel"
@@ -77,7 +77,7 @@ const SettingRow = ({ entry }: { readonly entry: ConfigEntry }) => (
     <dt className="text-muted-foreground" title={entry.key}>
       {settingLabel(entry.key)}
     </dt>
-    <dd className="min-w-0 text-right break-words">
+    <dd className={factValue}>
       {isPathSetting(entry.key) && typeof entry.value === "string" ? (
         <PathValue path={entry.value} />
       ) : (
@@ -96,7 +96,7 @@ const Advanced = ({ entries }: { readonly entries: ReadonlyArray<ConfigEntry> })
   entries.length === 0 ? null : (
     <details className="mt-3 text-sm">
       <summary className="cursor-pointer text-muted-foreground">Advanced</summary>
-      <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2">
+      <dl className={`mt-2 ${factsGrid}`}>
         {entries.map((entry) => (
           <SettingRow key={entry.key} entry={entry} />
         ))}
@@ -499,7 +499,7 @@ const SettingsPage = () => {
                 </CardHeader>
                 <CardContent>
                   <SavedNote saved={saved} card={section.key} onDismiss={dismissSaved} onUndo={undo} />
-                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+                  <dl className={`${factsGrid} text-sm`}>
                     {splitTuning(section.entries).main.map((entry) => (
                       <SettingRow key={entry.key} entry={entry} />
                     ))}
@@ -507,7 +507,7 @@ const SettingsPage = () => {
                       // The file a save writes; the previous version is kept beside it as .bak.
                       <div className="contents">
                         <dt className="text-muted-foreground">Config file</dt>
-                        <dd className="min-w-0 text-right break-words">
+                        <dd className={factValue}>
                           <PathValue
                             path={edit.path}
                             title={
@@ -522,7 +522,7 @@ const SettingsPage = () => {
                     {section.key === "mqtt" && edit?.password !== undefined ? (
                       <div className="contents">
                         <dt className="text-muted-foreground">Password</dt>
-                        <dd className="min-w-0 text-right break-words">
+                        <dd className={factValue}>
                           {edit.password.set ? "set" : "not set"} ({edit.password.variable})
                         </dd>
                       </div>

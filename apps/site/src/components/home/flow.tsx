@@ -45,7 +45,7 @@ const Column = ({
       {items.map(({ icon: Icon, title: itemTitle, detail }) => (
         <li className="flex items-center gap-3" key={itemTitle}>
           <Icon className="text-fd-muted-foreground size-5 shrink-0" />
-          <span className="text-sm md:whitespace-nowrap">
+          <span className="text-sm xl:whitespace-nowrap">
             {itemTitle} <span className="text-fd-muted-foreground">· {detail}</span>
           </span>
         </li>
@@ -76,13 +76,15 @@ const Pipe = ({ label, note }: { readonly label: string; readonly note?: string 
   </div>
 )
 
+/* The boxes share what the pipes leave and their lines wrap below 1280 px: kept on one line, the broker's box ran
+   off a 1024 px screen. */
 export const Flow = () => (
-  <div className="viz grid items-center md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+  <div className="viz grid items-center md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
     <Column items={devices} title="On site" />
     <Pipe label="polls" />
     <div className="rounded-xl border-2 border-[var(--series-1)] p-4">
       <p className="mb-3 text-sm font-semibold whitespace-nowrap">OT Gateway</p>
-      <ul className="text-fd-muted-foreground space-y-2 text-sm md:whitespace-nowrap">
+      <ul className="text-fd-muted-foreground space-y-2 text-sm xl:whitespace-nowrap">
         <li>collects data from devices</li>
         <li>aggregates or sends changes</li>
         <li>buffers while offline</li>

@@ -440,7 +440,7 @@ const MessagesPage = () => {
           {totalsNote(pageTotals(about.totals), matching, status?.buffer)}
         </p>
       )}
-      <p className="text-sm text-muted-foreground">{countsNote(list, status?.since)}</p>
+      <p className="text-sm text-muted-foreground">{countsNote(list, status?.since, now)}</p>
       {openTopic === undefined ? null : (
         <TopicMessagesDialog
           count={openCount}
@@ -454,8 +454,9 @@ const MessagesPage = () => {
       )}
       {list.droppedTopics > 0 ? (
         <p className="text-sm text-muted-foreground">
-          {formatNumber(list.droppedTopics)} more topics are not shown, and search does not find them: the gateway keeps
-          as many topics as it can hold.
+          {formatNumber(list.droppedTopics)} more {list.droppedTopics === 1 ? "topic is" : "topics are"} not shown, and
+          search does not find {list.droppedTopics === 1 ? "it" : "them"}: the gateway keeps as many topics as it can
+          hold.
         </p>
       ) : null}
     </>

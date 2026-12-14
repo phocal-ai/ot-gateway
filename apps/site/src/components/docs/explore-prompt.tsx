@@ -76,11 +76,12 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
         </div>
         {/*
          * Every prompt is laid out in the same cell and only the selected one is shown, so the box is as tall as
-         * the longest prompt whichever tab is open, and switching tabs never moves the page under it.
+         * the longest prompt whichever tab is open, and switching tabs never moves the page under it. The column may
+         * shrink below a URL's width and the URL breaks anywhere, or it is cut off on a 320 px phone.
          */}
         <div
           aria-labelledby={`${id}-tab-${selected}`}
-          className="bg-fd-background grid p-4 font-mono text-[0.8125rem] leading-relaxed break-words whitespace-pre-wrap"
+          className="bg-fd-background grid grid-cols-[minmax(0,1fr)] p-4 font-mono text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
           id={`${id}-panel`}
           role="tabpanel"
         >

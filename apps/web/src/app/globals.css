@@ -20,10 +20,13 @@
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Text on a filled badge, at least 4.5:1 on its fill: white on the green is only 3.3:1, on the dark red 2.9:1. */
+  --destructive-foreground: oklch(1 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
   --success: oklch(0.627 0.17 149.2);
+  --success-foreground: oklch(0.145 0 0);
   --warning: oklch(0.769 0.165 70.1);
 }
 
@@ -42,10 +45,12 @@
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
+    --destructive-foreground: oklch(0.145 0 0);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
     --success: oklch(0.723 0.19 149.6);
+    --success-foreground: oklch(0.145 0 0);
     --warning: oklch(0.828 0.17 74.3);
     --series-1: oklch(0.72 0.14 250);
   }
@@ -69,10 +74,12 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
 }
 

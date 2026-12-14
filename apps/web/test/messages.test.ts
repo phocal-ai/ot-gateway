@@ -62,16 +62,20 @@ describe("message counts over a window", () => {
 
   it("says what the column counts, and the 60-minute limit for a window", () => {
     const started = new Date(2026, 10, 11, 8, 2, 11).getTime()
-    expect(countsNote({ messages: [], droppedTopics: 0 }, started)).toBe(
+    expect(countsNote({ messages: [], droppedTopics: 0 }, started, started + 3_600_000)).toBe(
       "Messages counts every message since the gateway started at 08:02."
+    )
+    // A gateway that has run for days says the day it started.
+    expect(countsNote({ messages: [], droppedTopics: 0 }, started, started + 3 * 86_400_000)).toBe(
+      "Messages counts every message since the gateway started at Nov 11 08:02."
     )
     const from = new Date(2026, 10, 11, 14, 27).getTime()
     const window = { from, to: from + 900_000 }
-    const note = countsNote({ messages: [], droppedTopics: 0, window }, started)
+    const note = countsNote({ messages: [], droppedTopics: 0, window }, started, window.to)
     expect(note).toContain("from 14:27 to 14:42, in whole minutes")
     expect(note).toContain("the last 60 minutes")
     // A window that reaches back before the gateway's start counts from the start.
-    expect(countsNote({ messages: [], droppedTopics: 0, window }, from + 120_000)).toContain(
+    expect(countsNote({ messages: [], droppedTopics: 0, window }, from + 120_000, window.to)).toContain(
       "from the gateway's start at 14:29 to 14:42"
     )
   })

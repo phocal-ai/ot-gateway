@@ -99,7 +99,7 @@ const Card = ({ children, className = "" }: { readonly children: React.ReactNode
 
 const Badge = ({ failing }: { readonly failing: string | undefined }) =>
   failing === undefined ? (
-    <span className="rounded-md bg-[var(--status-good)] px-1.5 py-0.5 text-[0.65rem] leading-none font-medium text-white">
+    <span className="rounded-md bg-[var(--status-good)] px-1.5 py-0.5 text-[0.65rem] leading-none font-medium text-black">
       ok
     </span>
   ) : (
@@ -123,7 +123,7 @@ const Overview = ({
     <p className="text-fd-muted-foreground text-[0.7rem]">{label}</p>
     <p className="mt-0.5 text-base font-semibold tabular-nums">{value}</p>
     <p
-      className={`mt-0.5 truncate text-[0.7rem] ${bad ? "text-[var(--status-critical)]" : "text-fd-muted-foreground"}`}
+      className={`mt-0.5 truncate text-[0.7rem] ${bad ? "text-[var(--status-critical-text)]" : "text-fd-muted-foreground"}`}
     >
       {note}
     </p>
