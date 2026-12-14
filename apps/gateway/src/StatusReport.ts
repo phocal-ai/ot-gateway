@@ -31,7 +31,7 @@ import {
   preciseDuration,
   type Protocol,
   roughDuration,
-  SHARED_CAUSE_WINDOW_MS,
+  stoppedTogether,
   firstNames,
   sharedCauseLine,
   sharedCauses,
@@ -124,20 +124,22 @@ export const sharedHostOf = (devices: ReadonlyArray<DeviceStatus>) => {
 
 /**
  * `all 3 devices stopped answering within 6 s of each other: …` when every device of two or more fails and their
- * failures began within `SHARED_CAUSE_WINDOW_MS`; undefined otherwise. Devices on one host say so: the host itself is
+ * failures began within `SHARED_CAUSE_WINDOW_MS`, or their data stopped before the first was called failing
+ * (`stoppedTogether`); undefined otherwise. Devices on one host say so: the host itself is
  * then the likelier cause than a switch on the way. With `broker`, a broker on that host (loopback in any spelling is
  * this machine) that is away since then is named too: `all 2 devices and the broker stopped answering …`.
  */
 export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewayStatus["broker"]) => {
   const devices = deviceSide(all)
   if (devices.length < 2) return undefined
-  const starts: Array<number> = []
+  const failures: Array<{ readonly at: number; readonly lastReadAt: number | undefined }> = []
   for (const device of devices) {
     if (device.status !== "failing" || device.failingSince === undefined) return undefined
-    starts.push(device.failingSince)
+    failures.push({ at: device.failingSince, lastReadAt: device.lastSuccess })
   }
+  if (!stoppedTogether(failures)) return undefined
+  const starts = failures.map((failure) => failure.at)
   const spread = Math.max(...starts) - Math.min(...starts)
-  if (spread > SHARED_CAUSE_WINDOW_MS) return undefined
   const host = sharedHostOf(devices)
   const who =
     devices.length === all.length

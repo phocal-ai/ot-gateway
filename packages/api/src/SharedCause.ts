@@ -8,6 +8,14 @@ import { gatewaySideFailure } from "./Hints.ts"
 /** Failing devices that all started failing within this much of each other point at one cause, not at each device. */
 export const SHARED_CAUSE_WINDOW_MS = 10_000
 
+/**
+ * How far apart two devices may be called failing and still share a cause by their data: each is called failing only
+ * after its poll interval and its timeouts and retries, which differ by protocol (a refused Modbus connection fails
+ * at once, a silent BACnet device after several timeouts). Their data stopping before either was called failing is
+ * the evidence; this caps how far that reaches, so a device read every hour does not join every outage.
+ */
+export const SHARED_CAUSE_DETECTION_MS = 120_000
+
 /** `12 s`, `4 min`, `3 h`, `2 d`: a duration as coarse as a glance needs. */
 export const roughDuration = (milliseconds: number) => {
   const seconds = Math.max(0, Math.round(milliseconds / 1000))
@@ -115,9 +123,30 @@ export interface DeviceFailure {
   readonly at: number
   /** The driver's words: a failure on the gateway's own side (`gatewaySideFailure`) shares no cause with others. */
   readonly error?: string | undefined
+  /** Unix ms of its last good read before it failed: its data stopped after this. */
+  readonly lastReadAt?: number | undefined
 }
 
-/** Failures of two or more devices that began within `SHARED_CAUSE_WINDOW_MS` of the first of them. */
+/**
+ * Whether devices called failing at `at` stopped together: within `SHARED_CAUSE_WINDOW_MS` of each other, or, when
+ * every one read fine before, all their data had stopped before the first was called failing, within
+ * `SHARED_CAUSE_DETECTION_MS`: the outages began in one span of time, and only their detection took longer for some.
+ */
+export const stoppedTogether = (
+  failures: ReadonlyArray<{ readonly at: number; readonly lastReadAt?: number | undefined }>
+) => {
+  const times = failures.map((failure) => failure.at)
+  const spread = Math.max(...times) - Math.min(...times)
+  if (spread <= SHARED_CAUSE_WINDOW_MS) return true
+  if (spread > SHARED_CAUSE_DETECTION_MS) return false
+  const lastReads = failures.map((failure) => failure.lastReadAt)
+  return lastReads.every((read) => read !== undefined && read <= Math.min(...times))
+}
+
+/**
+ * Failures of two or more devices that began within `SHARED_CAUSE_WINDOW_MS` of the first of them, or whose data
+ * stopped in one span before any was called failing (`stoppedTogether`).
+ */
 export interface SharedCause {
   /** The failures' event ids, oldest first. */
   readonly ids: ReadonlyArray<number>
@@ -153,11 +182,11 @@ export const sharedCauses = (
     const first = devicesSide[index]
     if (first === undefined) break
     let end = index + 1
-    while (
-      end < devicesSide.length &&
-      (devicesSide[end]?.at ?? Number.POSITIVE_INFINITY) - first.at <= SHARED_CAUSE_WINDOW_MS
-    )
+    while (end < devicesSide.length) {
+      const next = devicesSide[end]
+      if (next === undefined || !stoppedTogether(devicesSide.slice(index, end + 1))) break
       end++
+    }
     const group = devicesSide.slice(index, end)
     const devices = [...new Set(group.map((failure) => failure.device))]
     if (devices.length >= 2) {

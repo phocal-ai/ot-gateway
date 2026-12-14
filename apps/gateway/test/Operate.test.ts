@@ -214,6 +214,15 @@ describe("status: what to check", () => {
     expect(sharedCause([failingDevice("a", at(12, 18, 20))])).toBeUndefined()
     expect(formatStatus(failing)).not.toContain("shared cause")
   })
+
+  it("names a shared cause when the data stopped together, though one device was called failing 15 s later", () => {
+    // A refused connection fails at the next poll; a silent device after its timeouts.
+    const meter = { ...failingDevice("meter", at(12, 18, 21)), lastSuccess: at(12, 18, 12) }
+    const pump = { ...failingDevice("pump", at(12, 18, 36)), lastSuccess: at(12, 18, 18) }
+    expect(sharedCause([meter, pump])).toMatch(/^all 2 devices stopped answering within 15 s of each other/)
+    // pump still read after meter was called failing: its outage began later.
+    expect(sharedCause([meter, { ...pump, lastSuccess: at(12, 18, 30) }])).toBeUndefined()
+  })
 })
 
 const log = (events: EventLog["events"]): EventLog => ({ now, capacity: 500, dropped: 0, events })
