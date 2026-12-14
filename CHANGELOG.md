@@ -4,6 +4,30 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.30.0 (2026-12-14)
+
+MQTT contract 2.0 with versioned topics, a calmer status page, and the status page fixed for phones and contrast.
+
+What an existing setup notices:
+
+- **Breaking: every topic moves under a topic prefix, `v1/{site}/{building}` by default (MQTT contract 2.0).** A gateway that published `site/building/device/point` publishes `v1/site/building/device/point` after this upgrade, and so do its `$meta`, `$set`, `$set/result` and `$gateway/{id}/health` topics. Before you upgrade, move subscribers, broker ACLs and anything that sends commands to `v1/site/building/#`, or keep the old topics for a while with `"topicPrefix": "{site}/{building}"` in the config, which keeps the 1.x topics with 2.0 payloads. The online health message says `"contract": "2.0"` and names its `"prefix"`. When it connects, the gateway clears its own retained `$meta` and health under the old topics. See [the MQTT contract](docs/mqtt-contract.md) and [Topic prefix](docs/configuration.md#topic-prefix).
+- **Rolling back to a release before this one** rejects a config with `topicPrefix`, as it does any key it does not know. Take it out first (`config unset topicPrefix`), and the gateway publishes under the old topics again.
+- The status page's alarm banner is gone. An Alarms badge beside Live, on every tab, opens the active alarms instead, and the Devices card counts a late device as late, not as answering.
+
+New:
+
+- `topicPrefix`: a template with `{site}` and `{building}` (`acme/ot/{site}/{building}`) to fit a broker's own topic plan, checked with the config (no wildcards, no `$` level, at most 8 levels). Everything under it keeps its shape, so one ACL, `{prefix}/#`, covers a gateway. Settings shows the prefix and edits it.
+- `gateways list`, `status`, `points` and `forget` find gateways under any prefix, and still read 1.x health that names none.
+- Status page: the Alarms badge and dialog (active, last known active, raised in the last 15 minutes); an Events dialog with search, a filter by kind and long lists drawn as they scroll; overview cards that keep their height and device rows that stay in config order, so the page no longer moves while devices fail and recover.
+- `GET /api/status?alarms=recent`: only the alarm points that are active, flapping or raised in the last 15 minutes. The status page asks for it every 2 s.
+
+Fixed:
+
+- `up`, `restart` and `upgrade` on macOS and Windows say a missing config before they say Docker Desktop.
+- Status page on a phone: the tabs no longer widen the page at 320 px, a list's count stays in view, label and value rows stack so numbers and times no longer break in the middle. Badges reach 4.5:1 contrast in both modes. The Messages note gives the date of a start that was not today. Device rows read as their id, protocol, state and point count to a screen reader.
+
+Docs site: no sideways scroll on the home page, the troubleshooting codes as one block per code on a phone, heading links without an invisible Tab stop, a skip link and a real 404 page.
+
 ## v0.29.0 (2026-12-13)
 
 Setup in the browser, a page password for the network, BACnet beyond the local subnet, MQTT with a private CA, and point quality and text in the MQTT contract 1.1.
