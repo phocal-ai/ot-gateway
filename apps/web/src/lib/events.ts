@@ -350,6 +350,27 @@ export const pointCounterEvents = (
 export const latestEvents = (events: ReadonlyArray<PageEvent>, count: number): ReadonlyArray<PageEvent> =>
   events.slice(Math.max(0, events.length - count)).toReversed()
 
+/**
+ * The newest `count` events for the Status tab's card, newest first, with one alarm event per point: its newest. A
+ * flapping alarm raises and clears every few seconds and would push the device failures off a short list; Show all
+ * keeps every one.
+ */
+export const cardEvents = (events: ReadonlyArray<PageEvent>, count: number): ReadonlyArray<PageEvent> => {
+  const shown: Array<PageEvent> = []
+  const points = new Set<string>()
+  for (let index = events.length - 1; index >= 0 && shown.length < count; index--) {
+    const event = events[index]
+    if (event === undefined) continue
+    if (eventKind(event) === "alarms" && "point" in event) {
+      const key = `${event.device}/${event.point}`
+      if (points.has(key)) continue
+      points.add(key)
+    }
+    shown.push(event)
+  }
+  return shown
+}
+
 /** What the card says when nothing happened: "Nothing has happened since the gateway started at 12:16." */
 export const nothingYet = (since: number, now: number) =>
   `Nothing has happened since the gateway started at ${clockTime(since, now).slice(0, -3)}.`

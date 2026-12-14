@@ -38,7 +38,15 @@ import { guideStarted, showsGuide } from "@/lib/first-run"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { formatNumber } from "@/lib/format"
 import { statusOf, useValuesLoad } from "@/components/live"
-import { glanceKeys, glancePoints, alarmWhen, pointFreshness, pointsByDevice, readsOnChange } from "@/lib/glance"
+import {
+  alarmWhen,
+  glanceKeys,
+  glancePoints,
+  nameInDevice,
+  pointFreshness,
+  pointsByDevice,
+  readsOnChange
+} from "@/lib/glance"
 import { machineCard, machineFine, machineProblems, NOT_MEASURED, powerLabel } from "@/lib/host"
 import { deviceAddress } from "@/lib/device"
 import {
@@ -51,7 +59,7 @@ import {
   hostsOf,
   isIncident,
   type KnownEvents,
-  latestEvents,
+  cardEvents,
   type EventFilter,
   eventCounts,
   eventFilters,
@@ -69,6 +77,8 @@ import {
   type BufferView,
   bufferRate,
   bufferView,
+  DROP_WARNING_MS,
+  lastDropAt,
   deviceCounts,
   devicesCard,
   dropReasons,
@@ -191,7 +201,7 @@ const DeviceValues = ({
             key={point.id}
             title={`${point.id}: ${point.name}`}
           >
-            <span className="max-w-48 truncate text-muted-foreground">{point.name}</span>
+            <span className="max-w-72 truncate text-muted-foreground">{nameInDevice(point.name, device.id)}</span>
             <PointValue
               alarm={alarmWhen(point)}
               className="shrink-0 font-mono whitespace-nowrap tabular-nums"
@@ -331,6 +341,19 @@ const useBufferRate = (status: GatewayStatus) => {
   return rate
 }
 
+/** When the page last saw the buffer drop values (`lastDropAt`), so its card stays amber for an hour after. */
+const useLastDrop = (status: GatewayStatus) => {
+  const seen = useRef<{ readonly dropped: number; readonly at: number | undefined } | undefined>(undefined)
+  const [at, setAt] = useState<number | undefined>(undefined)
+  const dropped = status.buffer?.dropped ?? 0
+  useEffect(() => {
+    const next = lastDropAt(seen.current, dropped, status.now)
+    seen.current = { dropped, at: next }
+    setAt(next)
+  }, [dropped, status.now])
+  return at
+}
+
 type Panel = "broker" | "devices" | "buffer" | "machine"
 
 const panelTitles = { broker: "Broker", devices: "Devices", buffer: "Buffer", machine: "Machine" } as const
@@ -347,6 +370,7 @@ const OverviewCard = ({
   hint,
   bad,
   stale,
+  warn = false,
   onOpen,
   cardRef
 }: {
@@ -359,10 +383,15 @@ const OverviewCard = ({
   readonly bad: boolean
   /** The page lost the gateway: title and note are the last known ones, shown muted. */
   readonly stale: boolean
+  /** Something to look at that is not broken now: an amber edge. */
+  readonly warn?: boolean
   readonly onOpen: () => void
   readonly cardRef: (element: HTMLDivElement | null) => void
 }) => (
-  <Card className="group relative transition-colors has-[button:hover]:bg-muted/40" ref={cardRef}>
+  <Card
+    className={`group relative transition-colors has-[button:hover]:bg-muted/40 ${warn && !bad && !stale ? "border-warning" : ""}`}
+    ref={cardRef}
+  >
     <CardHeader>
       <div className="flex items-center justify-between gap-2">
         <CardDescription>
@@ -383,10 +412,12 @@ const OverviewCard = ({
           Details →
         </span>
       </div>
-      <CardTitle className={`text-2xl tabular-nums ${stale ? "text-muted-foreground" : bad ? "text-destructive" : ""}`}>
+      <CardTitle
+        className={`min-w-0 text-lg break-words tabular-nums sm:text-2xl ${stale ? "text-muted-foreground" : bad ? "text-destructive" : ""}`}
+      >
         {title}
       </CardTitle>
-      <CardDescription className="truncate" title={hint ?? note}>
+      <CardDescription className="line-clamp-2 break-words" title={hint ?? note}>
         {note}
       </CardDescription>
       {extra}
@@ -678,6 +709,7 @@ const Overview = ({
   const cards = useRef<Partial<Record<Panel, HTMLDivElement | null>>>({})
   const devices = devicesCard(status.devices, status.now)
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
+  const droppedAt = useLastDrop(status)
   const machine = machineCard(status.host, status.now - status.since)
 
   const openPanel = (panel: Panel) => {
@@ -698,7 +730,10 @@ const Overview = ({
   })
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-skeleton="overview">
+    <div
+      className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]"
+      data-skeleton="overview"
+    >
       {stale ? (
         <p className="col-span-full -mb-1 text-sm text-destructive" role="status">
           The page is not reaching the gateway, so everything below is as it was at {clockTime(status.now, Date.now())}.
@@ -730,6 +765,7 @@ const Overview = ({
       <OverviewCard
         {...cardProps("buffer")}
         bad={buffer.bad}
+        warn={!stale && droppedAt !== undefined && status.now - droppedAt < DROP_WARNING_MS}
         label="Buffer"
         note={
           buffer.dropped === 0 ? buffer.note : `${formatNumber(buffer.dropped)} dropped since start, ${buffer.note}`
@@ -1094,7 +1130,7 @@ const RecentEvents = ({
       <div className="px-3 py-3">
         {happened ? (
           <EventList
-            events={latestEvents(events, CARD_EVENTS)}
+            events={cardEvents(events, CARD_EVENTS)}
             names={names}
             now={status.now}
             onOpenDevice={onOpenDevice}
@@ -1200,7 +1236,7 @@ const StatusView = () => {
     return {
       // The rows a load lists: the first few, not those added with "Show more".
       devices: status.devices.length === 0 ? 0 : listedDevices(status, DEVICE_ROWS).listed.length,
-      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0
+      events: thisRun.some(isIncident) ? cardEvents(thisRun, CARD_EVENTS).length : 0
     }
   })()
   const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
@@ -1227,7 +1263,20 @@ const StatusView = () => {
   }
 
   if (load._tag === "unreachable" && status === undefined)
-    return <p className="text-muted-foreground">The gateway does not answer.</p>
+    return (
+      <div className="flex flex-col gap-2 text-sm text-muted-foreground" role="status">
+        <p className="text-base text-foreground">The gateway does not answer. The page keeps asking.</p>
+        <p>
+          The gateway may be starting, stopped, or restarting after a crash, or this page may be open on another address
+          than the one it serves.
+        </p>
+        <p>
+          On the gateway&apos;s machine, <code className="font-mono text-foreground">ot-gateway status</code> says
+          whether it runs, and <code className="font-mono text-foreground">ot-gateway logs --level warn</code> why it
+          stopped.
+        </p>
+      </div>
+    )
   // Until then, the page's skeleton in the shape it had last time, so the page takes its place without a jump.
   if (status === undefined || !laidOut)
     return shape === undefined ? null : <StatusSkeleton heights={heights} shape={shape} />

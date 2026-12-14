@@ -46,7 +46,7 @@ export const PointValue = ({
   return (
     <span
       key={value?.ts}
-      className={`rounded px-1 ${changed ? "motion-safe:animate-[value-changed_1.2s_ease-out]" : ""} ${tone} ${className}`}
+      className={`rounded px-1 ${changed ? "motion-safe:animate-[value-changed_600ms_ease-out]" : ""} ${tone} ${className}`}
       data-stale={stale ? "" : undefined}
       title={read}
     >

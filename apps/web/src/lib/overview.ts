@@ -157,3 +157,21 @@ export const bufferView = (
     dropped
   }
 }
+
+/** How long the Buffer card stays amber after values were last dropped. */
+export const DROP_WARNING_MS = 60 * 60 * 1000
+
+/**
+ * When the page last saw the buffer drop values: `previous` again while the count holds, `now` when it grew or when
+ * the first poll already finds drops (their time is unknown, so they count as recent), undefined with none. A gateway
+ * that restarted counts from zero again, and a lower count is a restart.
+ */
+export const lastDropAt = (
+  previous: { readonly dropped: number; readonly at: number | undefined } | undefined,
+  dropped: number,
+  now: number
+): number | undefined => {
+  if (dropped === 0) return undefined
+  if (previous === undefined || dropped > previous.dropped) return now
+  return dropped < previous.dropped ? now : previous.at
+}

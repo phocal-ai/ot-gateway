@@ -13,6 +13,7 @@ import {
   eventTone,
   filterEvents,
   isIncident,
+  cardEvents,
   latestEvents,
   mergeEvents,
   nothingYet,
@@ -370,5 +371,23 @@ describe("filterEvents and eventCounts", () => {
   it("counts each kind for the filter's labels", () => {
     expect(eventCounts(all)).toEqual({ all: 8, problems: 4, devices: 2, alarms: 1, gateway: 5 })
     expect(eventCounts([])).toEqual({ all: 0, problems: 0, devices: 0, alarms: 0, gateway: 0 })
+  })
+})
+
+describe("cardEvents", () => {
+  const alarm = (id: number, type: "alarm-raised" | "alarm-cleared", point = "breaker"): GatewayEvent =>
+    type === "alarm-raised"
+      ? { id, at: now + id, type, device: "energy-meter", point, value: true }
+      : { id, at: now + id, type, device: "energy-meter", point, value: false, activeMs: 1_000 }
+  it("keeps one alarm event per point, so a flapping alarm does not push device failures off the card", () => {
+    const events = [
+      failing,
+      alarm(10, "alarm-raised"),
+      alarm(11, "alarm-cleared"),
+      alarm(12, "alarm-raised"),
+      alarm(13, "alarm-raised", "other")
+    ]
+    expect(cardEvents(events, 10).map((event) => event.id)).toEqual([13, 12, failing.id])
+    expect(cardEvents(events, 2).map((event) => event.id)).toEqual([13, 12])
   })
 })

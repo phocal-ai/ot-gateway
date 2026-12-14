@@ -10,7 +10,8 @@ import {
   dropReasons,
   protocolCounts,
   reconnects,
-  roughly
+  roughly,
+  lastDropAt
 } from "../src/lib/overview.ts"
 
 const device = (fields: Partial<DeviceStatus>): DeviceStatus => ({
@@ -192,5 +193,15 @@ describe("bufferView", () => {
       bad: false,
       dropped: 2300
     })
+  })
+})
+
+describe("lastDropAt", () => {
+  it("is when the drop count last grew, recent when the first poll finds drops", () => {
+    expect(lastDropAt(undefined, 0, 1_000)).toBeUndefined()
+    expect(lastDropAt(undefined, 5, 1_000)).toBe(1_000)
+    expect(lastDropAt({ dropped: 5, at: 1_000 }, 5, 9_000)).toBe(1_000)
+    expect(lastDropAt({ dropped: 5, at: 1_000 }, 7, 9_000)).toBe(9_000)
+    expect(lastDropAt({ dropped: 5, at: 1_000 }, 2, 9_000)).toBe(9_000)
   })
 })

@@ -573,13 +573,13 @@ const SettingsPage = () => {
             Devices
           </h2>
           {canEdit ? (
+            // One order here and in the first-run guide: find first (the usual way), then add by hand, then a list.
             <div className="flex flex-wrap gap-2 sm:-my-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => openPanel({ _tag: "device", id: undefined, protocol: "modbus-tcp" })}
-              >
-                Add Modbus device
+              <Button size="sm" onClick={() => openPanel({ _tag: "discover" })}>
+                Find BACnet devices
+              </Button>
+              <Button size="sm" onClick={() => openPanel({ _tag: "scan" })}>
+                Find Modbus devices
               </Button>
               <Button
                 size="sm"
@@ -588,11 +588,12 @@ const SettingsPage = () => {
               >
                 Add BACnet device
               </Button>
-              <Button size="sm" variant="outline" onClick={() => openPanel({ _tag: "discover" })}>
-                Find BACnet devices
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => openPanel({ _tag: "scan" })}>
-                Find Modbus devices
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => openPanel({ _tag: "device", id: undefined, protocol: "modbus-tcp" })}
+              >
+                Add Modbus device
               </Button>
               <Button size="sm" variant="outline" onClick={() => openPanel({ _tag: "upload" })}>
                 Upload a points list

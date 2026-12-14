@@ -132,7 +132,7 @@ export const StatusSkeleton = ({
   <Loading>
     {shape.devices === 0 ? null : (
       <>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" style={blockStyle(heights, "overview")}>
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" style={blockStyle(heights, "overview")}>
           {["Broker", "Devices", "Buffer", "Machine"].map((label) => (
             <Card key={label}>
               <CardHeader>

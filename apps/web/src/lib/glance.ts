@@ -143,3 +143,18 @@ export const glancePoints = (
     : [...active, ...alarms.filter((point) => !active.includes(point)), ...rest].slice(0, max)
   return { shown, more: points.length - shown.length }
 }
+
+/**
+ * A point's name without its device's name in front, as the device's row already says it: "Flow temperature" for
+ * "Heat pump flow temperature" on heat-pump. The name stays whole when that would leave nothing, or when it does not
+ * start with the device's id read as words.
+ */
+export const nameInDevice = (name: string, device: string) => {
+  const words = device
+    .replace(/[-_.]+/g, " ")
+    .trim()
+    .toLowerCase()
+  if (words === "" || !name.toLowerCase().startsWith(`${words} `)) return name
+  const rest = name.slice(words.length + 1).trimStart()
+  return rest === "" ? name : `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`
+}
