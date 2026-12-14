@@ -141,7 +141,7 @@ const deploys: ToolAnnotations = {
 
 const waitSeconds = count("Seconds to wait until every point has a value (default 120)", 1, 3600)
 
-const configArgument = optionalText("Path of the gateway's JSON config (default ./ot-gateway.json)")
+const configArgument = optionalText("Path of the gateway's JSON config (default ./config/ot-gateway.json)")
 const urlArgument = flagText("Ask the status page at this address instead of the one the config gives")
 
 /**
@@ -159,7 +159,7 @@ const writeValueArgument = (value: number | boolean | null | string) => (value =
 const fleetInput = {
   broker: optionalText("The broker, mqtt://host:1883 or mqtts://host:8883; the config's broker when left out"),
   username: optionalText("The broker login; its password is read from OT_GATEWAY_BROKER_PASSWORD"),
-  config: optionalText("The config whose broker to ask when there is no broker (default ./ot-gateway.json)"),
+  config: optionalText("The config whose broker to ask when there is no broker (default ./config/ot-gateway.json)"),
   wait: Schema.optionalKey(count("Seconds to wait for the broker's retained messages (default 2)", 1, 60))
 }
 
@@ -697,7 +697,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       "File a draft of report_draft as a public issue on GitHub. Only with confirmed true does anything leave the machine, and only after the user has read the draft's text and said yes to filing it: with the GitHub CLI (gh) signed in it is filed under the user's account, otherwise the result is a link (url) for the user to open, with the text filled in. Without confirmed it returns what it would file and where. to: the number of an issue that reports the same bug (report_draft's existing), to add a comment there instead",
     input: {
       draft: text("The draft's path, as report_draft returned it (path)"),
-      config: flagText("Path of the gateway's JSON config (default ./ot-gateway.json)"),
+      config: flagText("Path of the gateway's JSON config (default ./config/ot-gateway.json)"),
       to: Schema.optionalKey(count("An issue that reports the same bug: add a comment there", 1, 10_000_000)),
       confirmed: Schema.optionalKey(
         Schema.Boolean.annotate({
@@ -734,7 +734,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "init",
     title: "Write a gateway's folder",
     description:
-      "Write a gateway's folder without asking anything: ot-gateway.json, ot-gateway.env (the broker password's line empty: the user fills it with ot-gateway secret set broker-password) and, on Linux, compose.yaml (on macOS and Windows, whose Docker Desktop reaches no device on the LAN, the gateway runs with start instead). To pick BACnet devices with the user: devices none here, then discover, then discover_save. Give site and broker, and devices or points; without them a run that writes (dryRun false) fails with missing, or pass yes for the defaults (a simulated device, a broker on localhost). dryRun defaults to true: work it out and return it, write nothing; a dry run fills what is not given with those defaults, so what it returns is not yet what the user chose. Returns the config, the files and next",
+      "Write a gateway's folder without asking anything: config/ot-gateway.json, config/ot-gateway.env (the broker password's line empty: the user fills it with ot-gateway secret set broker-password) and, on Linux, compose.yaml (on macOS and Windows, whose Docker Desktop reaches no device on the LAN, the gateway runs with start instead). To pick BACnet devices with the user: devices none here, then discover, then discover_save. Give site and broker, and devices or points; without them a run that writes (dryRun false) fails with missing, or pass yes for the defaults (a simulated device, a broker on localhost). dryRun defaults to true: work it out and return it, write nothing; a dry run fills what is not given with those defaults, so what it returns is not yet what the user chose. Returns the config, the files and next",
     input: {
       directory: optionalText("The gateway's folder, created if missing (default .)"),
       site: optionalText("The site, the first topic segment (a slug: site-1)"),

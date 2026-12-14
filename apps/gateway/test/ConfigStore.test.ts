@@ -144,7 +144,7 @@ describe("ConfigStore", () => {
   it.effect("names the compose.yaml mount as the fix in the container (/etc/ot-gateway)", () =>
     Effect.gen(function* () {
       const inContainer = yield* checkEditability("/etc/ot-gateway/gateway.json")
-      expect(inContainer).toMatchObject({ writable: false, fix: expect.stringContaining("- .:/etc/ot-gateway") })
+      expect(inContainer).toMatchObject({ writable: false, fix: expect.stringContaining("- ./config:/etc/ot-gateway") })
     }).pipe(Effect.provide(NodeServices.layer))
   )
   it.effect("waits for another process's lock, and refuses once it held on too long; the file is unchanged", () =>

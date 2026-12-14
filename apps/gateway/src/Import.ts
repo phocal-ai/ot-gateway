@@ -3,6 +3,7 @@
  * key it had; the result is checked with the gateway's schema before it is written, so a list that would break
  * the config changes nothing.
  */
+import { defaultConfigIn } from "./Folder.ts"
 import { type Device, type GatewayConfig, parseConfig } from "@ot-gateway/core"
 import { Console, Effect, FileSystem, Schema } from "effect"
 import { configIssues, etagOf, makeConfigStore } from "./ConfigStore.ts"
@@ -203,7 +204,7 @@ export const describeUnits = (units: ReadonlyArray<UnitMapping>) =>
       ]
 
 /** The config `import` adds to when the command names none, as every command that takes a config. */
-export const defaultConfigPath = "ot-gateway.json"
+export const defaultConfigPath = defaultConfigIn(process.cwd())
 
 /**
  * Where a dry run without a config checks the devices: a broker on this machine, so only the devices can be

@@ -46,7 +46,14 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
-import { folderConfigName, composeTemplatePath } from "./Folder.ts"
+import {
+  composeFolderOf,
+  composeTemplatePath,
+  configFolderName,
+  folderConfigName,
+  folderConfigPath,
+  isComposeConfig
+} from "./Folder.ts"
 import { gatewayVersionOf, parseRelease, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { dockerDesktopNote } from "./Init.ts"
@@ -168,7 +175,9 @@ export const dockerLayer = Layer.effect(
 
 /** What started the release about to start, for its `gateway-started` event (DeployRecord.ts). Best effort. */
 const recordDeploy = (paths: DeployPaths, record: Omit<DeployRecord, "at">) =>
-  Effect.flatMap(Clock.currentTimeMillis, (at) => writeDeployRecord(join(paths.folder, DEPLOY_FILE), { ...record, at }))
+  Effect.flatMap(Clock.currentTimeMillis, (at) =>
+    writeDeployRecord(join(paths.configFolder, DEPLOY_FILE), { ...record, at })
+  )
 
 /** A gateway log entry's first line: `[08:13:22.123] ERROR (#12): …`, as Effect's default logger writes it. */
 const LOG_ENTRY_START = /^\[[^\]]*\] (TRACE|DEBUG|INFO|WARN|ERROR|FATAL) \(#\d+\)/
@@ -244,20 +253,33 @@ export const dockerFailure = (result: DockerResult, code: DeployCode, what: stri
 // The folder
 
 export interface DeployPaths {
-  /** The config, as named (or the folder's ot-gateway.json). */
+  /** The config, as named (or the folder's config/ot-gateway.json). */
   readonly config: string
-  /** The folder, absolute: Compose sends absolute paths to the daemon. */
+  /** The folder that holds compose.yaml, absolute: Compose sends absolute paths to the daemon. */
   readonly folder: string
+  /** The config's own folder, absolute: the only one Compose mounts (`config/`). */
+  readonly configFolder: string
   readonly compose: string
 }
 
-/** The config and compose.yaml for `target`: a config file, or a folder holding ot-gateway.json. */
+/**
+ * The config and compose.yaml for `target`: a config file, or a folder holding `config/ot-gateway.json` (or, made
+ * before `config/`, `ot-gateway.json` at the top, which `up` then refuses with the move to make).
+ */
 export const deployPaths = Effect.fn("deployPaths")(function* (target: string) {
   const fs = yield* FileSystem.FileSystem
   const info = yield* fs.stat(target).pipe(Effect.option)
-  const config = Option.isSome(info) && info.value.type === "Directory" ? join(target, folderConfigName) : target
-  const folder = dirname(resolve(config))
-  return { config, folder, compose: join(folder, "compose.yaml") } satisfies DeployPaths
+  const isFolder = Option.isSome(info) && info.value.type === "Directory"
+  const older =
+    isFolder && !(yield* fs.exists(folderConfigPath(target))) && (yield* fs.exists(join(target, folderConfigName)))
+  const config = isFolder ? (older ? join(target, folderConfigName) : folderConfigPath(target)) : target
+  const folder = composeFolderOf(resolve(config))
+  return {
+    config,
+    folder,
+    configFolder: dirname(resolve(config)),
+    compose: join(folder, "compose.yaml")
+  } satisfies DeployPaths
 })
 
 /** The `docker compose` arguments for the folder's compose.yaml. */
@@ -526,19 +548,26 @@ const refuseDockerDesktop = (options: DeployOptions, config: string) =>
     : Effect.void
 
 /**
- * The config, checked: compose.yaml runs `./ot-gateway.json`, so the config must be named so. A config that is not
+ * The config, checked: compose.yaml runs `./config/ot-gateway.json`, so the config must be there. A config that is not
  * there or not valid is said first, before Docker Desktop is refused: the next command that refusal names (`start`,
  * `run`) needs the same config.
  */
 const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, options: DeployOptions) {
   const config = yield* loadConfig(paths.config)
   yield* refuseDockerDesktop(options, paths.config)
-  if (basename(paths.config) !== folderConfigName) {
+  if (!isComposeConfig(resolve(paths.config))) {
+    // A folder from before config/: its files move down one folder, and compose.yaml comes again from this release.
+    const older = basename(paths.config) === folderConfigName
+    const top = dirname(paths.config)
     return yield* new DeployFailed({
       code: "compose-config-name",
-      message: `compose.yaml runs ./${folderConfigName}; this config is ${basename(paths.config)}`,
-      hint: `Rename it to ${folderConfigName}, in a folder of its own`,
-      next: `mv ${shellArgument(paths.config)} ${shellArgument(join(dirname(paths.config), folderConfigName))}`
+      message: `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${paths.config}`,
+      hint: older
+        ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config and its env file there, then in compose.yaml mount ./${configFolderName} instead of . and read ./${configFolderName}/ot-gateway.env (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`
+        : `Put it in a folder named ${configFolderName}, as ${folderConfigName}, with compose.yaml in the folder above`,
+      next: older
+        ? `cd ${shellArgument(top)} && mkdir -p ${configFolderName} && mv ot-gateway.json* ot-gateway.env ${configFolderName}/`
+        : `mkdir -p ${shellArgument(join(top, configFolderName))} && mv ${shellArgument(paths.config)} ${shellArgument(join(top, configFolderName, folderConfigName))}`
     })
   }
   const points = config.devices.reduce((sum, device) => sum + device.points.length, 0)
@@ -1430,7 +1459,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
       "--network",
       "none",
       "-v",
-      `${paths.folder}:/etc/ot-gateway:ro`,
+      `${paths.configFolder}:/etc/ot-gateway:ro`,
       newImage,
       "check",
       `/etc/ot-gateway/${folderConfigName}`
@@ -1442,7 +1471,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
       code: "config-rejected",
       message: `${versionName(release.tag)} does not take ${paths.config}: ${lastLine(checked).replace(/^error:\s*/, "")}`,
       hint: `Nothing changed; ${versionName(current)} still runs. The release notes say what changed in the config: ${release.url}`,
-      next: `docker run --rm -v ${shellArgument(`${paths.folder}:/etc/ot-gateway:ro`)} ${newImage} check /etc/ot-gateway/${folderConfigName}`
+      next: `docker run --rm -v ${shellArgument(`${paths.configFolder}:/etc/ot-gateway:ro`)} ${newImage} check /etc/ot-gateway/${folderConfigName}`
     })
   }
   yield* Console.log(`✓ ${versionName(release.tag)} takes ${paths.config}`)

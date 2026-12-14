@@ -64,6 +64,7 @@ import { appendToPointsList } from "./PointsListAppend.ts"
 import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS, draftPublishFor } from "./PublishDefaults.ts"
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
+import { defaultConfigPath } from "./Import.ts"
 
 export { slugify }
 
@@ -660,7 +661,7 @@ export const movedDevices = (
     const to = whereOf(device).address
     if (known?.address === undefined || to === undefined || endpointText(known.address) === endpointText(to)) return []
     const config =
-      configPath === undefined || configPath === "ot-gateway.json" ? "" : ` --config=${shellArgument(configPath)}`
+      configPath === undefined || configPath === defaultConfigPath ? "" : ` --config=${shellArgument(configPath)}`
     return [
       {
         id: known.id,
@@ -1028,7 +1029,7 @@ export const discoveredJson = (
   const cli = options.command ?? "ot-gateway"
   // The folder's config needs no naming; one device asked by address is asked the same way again.
   const config =
-    (options.configPath === undefined || options.configPath === "ot-gateway.json"
+    (options.configPath === undefined || options.configPath === defaultConfigPath
       ? ""
       : ` ${shellArgument(options.configPath)}`) +
     (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`) +

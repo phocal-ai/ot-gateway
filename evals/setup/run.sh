@@ -99,7 +99,7 @@ How this request is run: you work alone, and nobody answers questions. Where the
           input_tokens: (($r.usage.input_tokens // 0) + ($r.usage.cache_read_input_tokens // 0) + ($r.usage.cache_creation_input_tokens // 0)) }' \
       <(jq -c . "$out/$name.result.json" 2>/dev/null || echo '{}') \
       <(jq -c . "$out/$name.grade.json" 2>/dev/null || echo 'null') >"$out/$name.run.json"
-    cp "$folder/ot-gateway.json" "$out/$name.ot-gateway.json" 2>/dev/null || true
+    cp "$folder/config/ot-gateway.json" "$out/$name.ot-gateway.json" 2>/dev/null || true
   done
 done
 

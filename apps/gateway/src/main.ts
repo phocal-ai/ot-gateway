@@ -19,6 +19,7 @@ import { Console, Effect, Logger } from "effect"
 import { identity } from "effect/Function"
 import { existsSync } from "node:fs"
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net"
+import { join } from "node:path"
 import {
   commandPath,
   isLongRunning,
@@ -28,7 +29,7 @@ import {
   withFirstRun,
   withJsonFromEnvironment
 } from "./Cli.ts"
-import { loadEnvFile } from "./EnvFile.ts"
+import { envFileName, loadEnvFile } from "./EnvFile.ts"
 import { hideSqliteExperimentalWarning } from "./NodeWarnings.ts"
 import {
   AgentHints,
@@ -41,6 +42,7 @@ import {
 } from "./Output.ts"
 import { gatewayTeardown } from "./Shutdown.ts"
 import { configFolder, installedScript, updateCommand, updateNoticeWanted, withUpdateNotice } from "./UpdateNotice.ts"
+import { configFolderName, defaultConfigIn } from "./Folder.ts"
 
 // First: Node 22's notice that node:sqlite is experimental is queued by the imports above and printed on the
 // next tick. It stays off stderr (NodeWarnings.ts); every other warning prints.
@@ -52,10 +54,12 @@ hideSqliteExperimentalWarning()
 // listens on the first address. Two seconds per address, well inside the 10 s connect timeout.
 setDefaultAutoSelectFamilyAttemptTimeout(2000)
 
-// Before anything reads process.env: the broker password and OTEL_* variables of the folder's ot-gateway.env,
+// Before anything reads process.env: the broker password and OTEL_* variables of the folder's ot-gateway.env (at
+// the top, or in config/ as init writes it),
 // then of the file OT_GATEWAY_ENV_FILE names (the image names /etc/ot-gateway/gateway.env, the layout before
 // the folder), each only when it is there.
 loadEnvFile()
+loadEnvFile(join(configFolderName, envFileName))
 const extraEnvFile = process.env["OT_GATEWAY_ENV_FILE"]
 if (extraEnvFile !== undefined && extraEnvFile !== "") loadEnvFile(extraEnvFile)
 
@@ -64,7 +68,7 @@ if (extraEnvFile !== undefined && extraEnvFile !== "") loadEnvFile(extraEnvFile)
 // The variable first: a first run's init stays the questions in a terminal.
 const argv = withFirstRun(withJsonFromEnvironment(process.argv.slice(2), process.env), {
   terminal: process.stdin.isTTY && process.stdout.isTTY,
-  configHere: existsSync("ot-gateway.json")
+  configHere: existsSync(defaultConfigIn(process.cwd()))
 })
 const json = isJsonMode(argv)
 // Under a coding agent, help and failures say where --json and mcp are; the output itself stays the same.

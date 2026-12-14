@@ -240,7 +240,7 @@ const instructions = [
   "OT Gateway reads Modbus TCP and BACnet/IP devices and publishes their values to MQTT, and takes guarded writes back.",
   "Each tool is an ot-gateway command with --json; its result is that command's JSON, and isError when the command failed (with code and hint, what to do next).",
   'Every command that only reads is the otg tool, with the command line as args: ["doctor"] when something is wrong, ["status"] for a running gateway, ["read"] to read points once without one, ["explain", "<code>"] for a code. A command that changes something is a tool of its own.',
-  "Paths are relative to the folder the server was started in; config defaults to ./ot-gateway.json.",
+  "Paths are relative to the folder the server was started in; config defaults to ./config/ot-gateway.json (./ot-gateway.json where a folder has it at the top).",
   "write changes a device: only writable points, within their limits, through the running gateway.",
   "points_allow_commands makes one point writable: only when the user asked for that point by name, with the limits they gave, never guessed.",
   "config_set, config_remove and config_undo change the config file (a dry run unless told otherwise), checked before it is written; restart makes the running gateway read it.",

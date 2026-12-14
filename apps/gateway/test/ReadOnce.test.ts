@@ -22,6 +22,7 @@ import {
 import { readPoints } from "../src/SetupTools.ts"
 import { simulateBacnet } from "../src/Simulate.ts"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
+import { defaultConfigPath } from "../src/Import.ts"
 
 const room = (address?: string) => ({
   protocol: "bacnet-ip",
@@ -101,8 +102,8 @@ describe("selectDevices", () => {
 
 describe("readArguments", () => {
   it("takes the points and the config in either order, the config by its .json", () => {
-    expect(readArguments(undefined, undefined, undefined)).toEqual({ config: "ot-gateway.json" })
-    expect(readArguments("room", undefined, undefined)).toEqual({ points: "room", config: "ot-gateway.json" })
+    expect(readArguments(undefined, undefined, undefined)).toEqual({ config: defaultConfigPath })
+    expect(readArguments("room", undefined, undefined)).toEqual({ points: "room", config: defaultConfigPath })
     expect(readArguments("site/ot-gateway.json", undefined, undefined)).toEqual({ config: "site/ot-gateway.json" })
     expect(readArguments("room", "a.json", undefined)).toEqual({ points: "room", config: "a.json" })
     expect(readArguments("a.json", "room", undefined)).toEqual({ points: "room", config: "a.json" })

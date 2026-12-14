@@ -21,7 +21,7 @@ import {
   EditingDisabled,
   type EditStatus
 } from "@ot-gateway/api"
-import type { GatewayConfig } from "@ot-gateway/core"
+import type { GatewayConfig, MqttSettings } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
 import { describeConfigChange } from "./ConfigChange.ts"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
@@ -81,7 +81,7 @@ export const pageIssues = (
   const kept = running.mqtt.passwordEnv
   if (variable === undefined) return []
   if (variable === kept) {
-    const moved = brokerMove(candidate.mqtt.url, running.mqtt.url)
+    const moved = brokerMove(candidate.mqtt, running.mqtt)
     return moved === undefined ? [] : [{ path: ["mqtt", "url"], message: moved }]
   }
   return [
@@ -95,25 +95,33 @@ export const pageIssues = (
   ]
 }
 
-/**
- * Why the stored broker password may not go to the broker `candidate` names without being typed again, or
- * undefined when it may: another host, or `mqtts://` to `mqtt://` on the same one. Whoever may edit (a local
- * process on a loopback page, a token holder on the network) would otherwise point the broker test or a save at a
- * host of theirs, and the gateway would log in there with the real password, or send it in clear text.
- */
 /** A broker's host and port, the port by its scheme when the URL leaves it out (1883, or 8883 for TLS). */
 const endpoint = (url: URL) =>
   `${url.hostname.toLowerCase()}:${url.port === "" ? (url.protocol === "mqtts:" ? "8883" : "1883") : url.port}`
 
-export const brokerMove = (candidate: string, running: string): string | undefined => {
-  const to = URL.parse(candidate)
-  const from = URL.parse(running)
+/**
+ * Why the stored broker password may not go to the broker `candidate` names without being typed again, or
+ * undefined when it may: another host or port, `mqtts://` to `mqtt://`, or other TLS settings (the CA, the client
+ * certificate, the name the broker's certificate is checked against), which decide who may answer as the broker.
+ * Whoever may edit (a local process on a loopback page, a token holder on the network) would otherwise point the
+ * broker test or a save at a broker of theirs, and the gateway would log in there with the real password, or send
+ * it in clear text.
+ */
+export const brokerMove = (
+  candidate: Pick<MqttSettings, "url" | "tls">,
+  running: Pick<MqttSettings, "url" | "tls">
+): string | undefined => {
+  const to = URL.parse(candidate.url)
+  const from = URL.parse(running.url)
   if (to === null || from === null) return undefined
   if (endpoint(to) !== endpoint(from)) {
     return `the broker moves to ${endpoint(to)}: type its password into the Password field, so the password kept for ${endpoint(from)} is never sent there`
   }
   if (from.protocol === "mqtts:" && to.protocol === "mqtt:") {
     return "mqtt:// would send the kept password without TLS: type it into the Password field to use it there"
+  }
+  if (JSON.stringify(candidate.tls ?? {}) !== JSON.stringify(running.tls ?? {})) {
+    return "the broker's TLS settings change (its CA, the client certificate or the name it is checked against): type the password into the Password field to send it there"
   }
   return undefined
 }

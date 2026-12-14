@@ -60,7 +60,7 @@ The results of `init` and `check` also carry `next`: the commands to run after t
 ```json
 {
   "ok": false,
-  "path": "ot-gateway.json",
+  "path": "config/ot-gateway.json",
   "error": "could not connect to mqtt://localhost:1884: connection refused by 127.0.0.1:1884",
   "code": "broker-unreachable",
   "hint": "is the broker running and listening there? Check mqtt.url (mqtt://localhost:1884); ot-gateway demo runs a test broker on this machine"
@@ -199,7 +199,7 @@ Fix the rows and run it again until `ok` is `true`. A clean list comes back as t
 
 ## 4. Write the folder
 
-`init` takes its answers as flags and writes the gateway's folder: `ot-gateway.json` (the config), `compose.yaml` (how Docker runs it) and `ot-gateway.env` (secrets).
+`init` takes its answers as flags and writes the gateway's folder: `compose.yaml` (how Docker runs it) and, in `config/`, `ot-gateway.json` (the config) and `ot-gateway.env` (secrets). Compose mounts `config/` alone, so the gateway can change its config but never `compose.yaml`.
 
 ```bash
 ot-gateway init site-1 --json \
@@ -225,7 +225,7 @@ The password is the one thing `init` does not take. With a `--username` it write
 
 ```bash
 # BROKER_PASSWORD comes from your secret store, not from the keyboard
-env=site-1/ot-gateway.env
+env=site-1/config/ot-gateway.env
 grep -v '^MQTT_PASSWORD=' "$env" > "$env.new"
 printf "MQTT_PASSWORD='%s'\n" "$BROKER_PASSWORD" >> "$env.new"   # printf is part of the shell: nothing shows in ps
 chmod 600 "$env.new" && mv "$env.new" "$env"
@@ -233,7 +233,7 @@ chmod 600 "$env.new" && mv "$env.new" "$env"
 
 The single quotes keep a password with spaces or a `#` whole. A password that itself contains a single quote goes in double quotes instead.
 
-`ot-gateway.env` is readable by you alone; keep it out of git. Docker Compose and every `ot-gateway` command read it from the folder.
+`ot-gateway.env` is readable by you alone; keep it out of git. Docker Compose and every `ot-gateway` command read it from `config/`.
 
 Run without a terminal and without its answers, `init` writes nothing, exits with 2 and says which flags it lacks, with a full command to copy:
 
@@ -247,7 +247,7 @@ Run without a terminal and without its answers, `init` writes nothing, exits wit
 }
 ```
 
-The commands from here on run in the folder (`cd site-1`), where they find `ot-gateway.json` by themselves. From elsewhere, name the config: `ot-gateway check site-1/ot-gateway.json`.
+The commands from here on run in the folder (`cd site-1`), where they find `config/ot-gateway.json` by themselves. From elsewhere, name the config: `ot-gateway check site-1/config/ot-gateway.json`.
 
 ## 5. Check the config
 
@@ -428,7 +428,7 @@ flowchart TD
 | -------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `code: missing-answers`, exit code 2                           | `init`                     | no terminal and not enough flags                                      | run the command in `hint`                                               |
 | `code: usage`, exit code 2                                     | any command                | an unknown flag or a missing argument                                 | `hint` names the `--help` to read                                       |
-| `code: no-config`                                              | any command with a config  | no `ot-gateway.json` here                                             | `cd` into the folder, or name the config                                |
+| `code: no-config`                                              | any command with a config  | no `config/ot-gateway.json` here                                      | `cd` into the folder, or name the config                                |
 | `issues[]` with `line`                                         | `import`, `init --points`  | mistakes in the points list                                           | fix those rows, run it again                                            |
 | `code: invalid-config`                                         | `check`                    | mistakes in `ot-gateway.json`                                         | fix each `path`, run it again                                           |
 | `code: password-unset` (`run` logs `MQTT_PASSWORD is not set`) | `broker`, `watch`, `run`   | the config names a password variable that has no value                | put it in `ot-gateway.env`                                              |

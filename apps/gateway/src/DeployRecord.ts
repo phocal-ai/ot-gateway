@@ -3,9 +3,9 @@
  * event of the release it started. The gateway's events live in memory and start empty with each container, so
  * without this the upgrade, a rollback or a recovery left no trace in `events` or on the status page.
  *
- * The CLI writes `.ot-gateway-deploy.json` next to compose.yaml just before it starts a release: `upgrade` before
- * the new one, a rollback before the old one again, a recovery before the release it puts back. The gateway reads
- * it as it starts and tells it only when it names the gateway's own release, was written in the last
+ * The CLI writes `.ot-gateway-deploy.json` next to the config (in config/, the folder Compose mounts) just before
+ * it starts a release: `upgrade` before the new one, a rollback before the old one again, a recovery before the
+ * release it puts back. The gateway reads it as it starts and tells it only when it names the gateway's own release, was written in the last
  * `DEPLOY_RECORD_FRESH_MS` and no run of the gateway started since (its run file, PreviousRun.ts), so a restart
  * later does not tell the upgrade again.
  *
@@ -13,6 +13,7 @@
  * the gateway's start. Each read and write has a deadline, as the run file's do (PreviousRun.ts).
  */
 import { Effect, FileSystem, Option, Schema } from "effect"
+import { temporaryBeside } from "./TempFile.ts"
 
 /** `by`: what started this release. `from`: the release it replaced (upgrade) or that failed or was stopped. */
 export const DeployRecord = Schema.Struct({
@@ -40,8 +41,8 @@ const sameRelease = (a: string, b: string) => a.replace(/^v/, "") === b.replace(
 export const writeDeployRecord = (file: string, record: DeployRecord) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const pending = `${file}.tmp`
-    yield* fs.writeFileString(pending, `${JSON.stringify(record)}\n`)
+    const pending = temporaryBeside(file)
+    yield* fs.writeFileString(pending, `${JSON.stringify(record)}\n`, { flag: "wx" })
     yield* fs.rename(pending, file).pipe(Effect.tapError(() => fs.remove(pending).pipe(Effect.ignore)))
   }).pipe(
     Effect.timeoutOrElse({ duration: DEADLINE, orElse: () => Effect.void }),

@@ -92,7 +92,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "no-config",
     area: "config",
     reportedBy: configCommands,
-    meaning: "No config file at the path given (ot-gateway.json in this folder when none is named).",
+    meaning:
+      "No config file at the path given (config/ot-gateway.json in this folder when none is named, or ./ot-gateway.json where the folder has it at the top).",
     fix: "Run the command in the gateway's folder, or name its config. To write one, run ot-gateway init; to see the gateway work first, ot-gateway demo.",
     next: "ot-gateway init"
   },
@@ -479,8 +480,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "compose-config-name",
     area: "deploy",
     reportedBy: ["up", "restart", "upgrade"],
-    meaning: "compose.yaml runs ./ot-gateway.json, and the config named has another name.",
-    fix: "Rename the config to ot-gateway.json, in a folder of its own."
+    meaning:
+      "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it.",
+    fix: "Move the config and its env file into config/ (mkdir -p config && mv ot-gateway.json* ot-gateway.env config/), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
   },
   {
     code: "no-compose",

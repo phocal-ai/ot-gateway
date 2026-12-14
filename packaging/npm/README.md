@@ -4,7 +4,7 @@ An open-source OT gateway for buildings and industrial sites: Modbus TCP and BAC
 
 ```bash
 npx ot-gateway demo                      # a simulated building, a test broker and the status page on http://127.0.0.1:8080
-npx ot-gateway init my-building          # a few questions → my-building/ with ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml
+npx ot-gateway init my-building          # a few questions → my-building/ with config/ot-gateway.json, config/ot-gateway.env and, on Linux, compose.yaml
 cd my-building
 npx ot-gateway discover                  # find BACnet/IP devices (or scan for Modbus TCP ones), pick their points, save them
 npx ot-gateway import points.csv         # or add the devices of a points list

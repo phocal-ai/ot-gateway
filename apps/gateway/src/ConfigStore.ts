@@ -5,7 +5,7 @@
  * A save is refused when the file changed since the page read it (the ETag is a hash of the text, so a hand edit, a
  * `git pull` or another browser is noticed), keeps the previous version as `<file>.bak` (unless it is the empty config
  * init has just written, and there is no `.bak` yet), and replaces the file
- * atomically: the new text goes to `<file>.tmp`, is synced to disk and renamed over the file, so a power cut leaves
+ * atomically: the new text goes to a new `<file>.<random>.tmp`, is synced to disk and renamed over the file, so a power cut leaves
  * the old config or the new one, never half of each. That needs the file's folder to be writable: a single file
  * bind-mounted into a container cannot be replaced by a rename (EBUSY), which is why compose.yaml mounts the folder.
  * `editability` says whether saving can work here, and if not, why and what to change.
@@ -36,6 +36,7 @@ import {
 } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { createHash, randomUUID } from "node:crypto"
+import { temporaryBeside } from "./TempFile.ts"
 
 /** The file's text and its ETag. */
 export interface ConfigText {
@@ -128,11 +129,12 @@ const writeFailed = (what: string) => (error: PlatformError) =>
 /** The image's config folder: a path there means the gateway runs in the container, set up by compose.yaml. */
 const containerFolder = "/etc/ot-gateway"
 
-/** What makes the config editable under Docker Compose: the folder mounted, not the file. */
+/** What makes the config editable under Docker Compose: config/ mounted, not the file (and never the whole folder). */
 export const composeFix =
-  "In compose.yaml, mount the gateway's folder instead of the file: replace the ot-gateway.json volume with " +
-  "`- .:/etc/ot-gateway` and add `command: [/etc/ot-gateway/ot-gateway.json]` to the gateway service, then run " +
-  "docker compose up -d (docs/operations.md, “Editing in the status page”)."
+  "In compose.yaml, mount the gateway's config/ folder instead of the file: move ot-gateway.json and " +
+  "ot-gateway.env into config/, replace the ot-gateway.json volume with `- ./config:/etc/ot-gateway` and add " +
+  "`command: [/etc/ot-gateway/ot-gateway.json]` to the gateway service, then run docker compose up -d " +
+  "(docs/operations.md, “Editing in the status page”)."
 
 /**
  * Why the file at `path` cannot be saved here, if it cannot: a read-only mount, a file or folder the gateway's user
@@ -237,13 +239,13 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     Effect.mapError(unreadable)
   )
 
-  /** `text` into `target` through `<target>.tmp`: written, synced, given `mode`, renamed over the target. */
+  /** `text` into `target` through a new `<target>.<random>.tmp`: written, synced, given `mode`, renamed over it. */
   const replaceFile = (target: string, text: string, mode: number) => {
-    const temporary = `${target}.tmp`
+    const temporary = temporaryBeside(target)
     return Effect.gen(function* () {
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const file = yield* fs.open(temporary, { flag: "w", mode })
+          const file = yield* fs.open(temporary, { flag: "wx", mode })
           yield* file.writeAll(new TextEncoder().encode(text))
           yield* file.sync
         })

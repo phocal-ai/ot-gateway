@@ -198,7 +198,10 @@ describe("initNext over SSH", () => {
 })
 
 describe("initNext", () => {
-  const compose = { written: ["site-1/ot-gateway.json", "site-1/compose.yaml", "site-1/ot-gateway.env"], kept: [] }
+  const compose = {
+    written: ["site-1/config/ot-gateway.json", "site-1/compose.yaml", "site-1/config/ot-gateway.env"],
+    kept: []
+  }
 
   it.effect("points at the status page without SSH too, as a URL apart from the commands", () =>
     Effect.gen(function* () {
@@ -213,26 +216,26 @@ describe("initNext", () => {
   it.effect("names the config in every command when its folder is not the working directory, with no cd", () =>
     Effect.gen(function* () {
       const config = yield* decode(initConfig(answers, []))
-      const { next } = initNext("site-1/ot-gateway.json", config, compose, { cwd: "/repo", platform: "linux" })
+      const { next } = initNext("site-1/config/ot-gateway.json", config, compose, { cwd: "/repo", platform: "linux" })
       const commands = next.map((step) => step.command)
       expect(commands).toEqual([
-        "ot-gateway broker site-1/ot-gateway.json",
+        "ot-gateway broker site-1/config/ot-gateway.json",
         "ot-gateway points template > site-1/points.csv",
-        "ot-gateway import site-1/points.csv site-1/ot-gateway.json",
-        "ot-gateway check site-1/ot-gateway.json",
+        "ot-gateway import site-1/points.csv site-1/config/ot-gateway.json",
+        "ot-gateway check site-1/config/ot-gateway.json",
         "docker compose -f site-1/compose.yaml up -d",
-        "ot-gateway status site-1/ot-gateway.json",
-        "ot-gateway watch site-1/ot-gateway.json --seconds 10"
+        "ot-gateway status site-1/config/ot-gateway.json",
+        "ot-gateway watch site-1/config/ot-gateway.json --seconds 10"
       ])
-      const spaced = initNext("/srv/site 1/ot-gateway.json", config, compose, { cwd: "/repo" })
-      expect(spaced.next[0]?.command).toBe("ot-gateway broker '/srv/site 1/ot-gateway.json'")
+      const spaced = initNext("/srv/site 1/config/ot-gateway.json", config, compose, { cwd: "/repo" })
+      expect(spaced.next[0]?.command).toBe("ot-gateway broker '/srv/site 1/config/ot-gateway.json'")
     })
   )
 
   it.effect("leaves the config's default name out in its own folder", () =>
     Effect.gen(function* () {
       const config = yield* decode(initConfig(answers, [simulatedDevice]))
-      const { next } = initNext("site-1/ot-gateway.json", config, compose, { cwd: "site-1", platform: "linux" })
+      const { next } = initNext("site-1/config/ot-gateway.json", config, compose, { cwd: "site-1", platform: "linux" })
       expect(next.map((step) => step.command).slice(0, 3)).toEqual([
         "ot-gateway broker",
         "ot-gateway check",
@@ -463,9 +466,9 @@ describe("configSummary", () => {
 describe("initTarget", () => {
   it.effect("takes a folder as create-next-app does, the default one with --yes, and a .json path as the config", () =>
     Effect.gen(function* () {
-      expect(yield* initTarget("site-1", false)).toBe("site-1/ot-gateway.json")
-      expect(yield* initTarget(".", false)).toBe("ot-gateway.json")
-      expect(yield* initTarget(undefined, true)).toBe(`${defaultFolder}/ot-gateway.json`)
+      expect(yield* initTarget("site-1", false)).toBe("site-1/config/ot-gateway.json")
+      expect(yield* initTarget(".", false)).toBe("config/ot-gateway.json")
+      expect(yield* initTarget(undefined, true)).toBe(`${defaultFolder}/config/ot-gateway.json`)
       expect(yield* initTarget("site.json", false)).toBe("site.json")
     }).pipe(Effect.provide(NodeServices.layer))
   )

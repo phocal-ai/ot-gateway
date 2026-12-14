@@ -17,6 +17,7 @@ import {
   readDelimited,
   unitsWritten
 } from "../src/PointsList.ts"
+import { dirname } from "node:path"
 
 const minimalConfig = { site: "s", building: "b", mqtt: { url: "mqtt://localhost:1883" } }
 
@@ -460,7 +461,7 @@ describe("importPointsList", () => {
 
       yield* importPointsList(examplePoints, configPath, { dryRun: false })
       expect(yield* fs.readFileString(`${configPath}.bak`)).toBe(original)
-      expect(yield* fs.exists(`${configPath}.tmp`)).toBe(false)
+      expect((yield* fs.readDirectory(dirname(configPath))).filter((name) => name.endsWith(".tmp"))).toEqual([])
       expect((yield* fs.stat(configPath)).mode & 0o777).toBe(0o600)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )

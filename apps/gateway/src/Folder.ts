@@ -1,8 +1,13 @@
 /**
- * The folder a gateway runs from with Docker Compose: `ot-gateway.json`, `compose.yaml` (packaging/compose.yaml,
- * which mounts that config and reads `ot-gateway.env`) and `ot-gateway.env`, the one place for what does not belong
+ * The folder a gateway runs from with Docker Compose: `compose.yaml` (packaging/compose.yaml) at the top, and in
+ * `config/` the gateway's own files: `ot-gateway.json` and `ot-gateway.env`, the one place for what does not belong
  * in the config: the broker password (left empty for the operator, when the broker needs a login) and the
- * telemetry variables (commented out). `init` writes the last two next to the config.
+ * telemetry variables (commented out). `init` writes compose.yaml above the config's folder and the env file next to
+ * the config.
+ *
+ * Compose mounts `config/` alone, writable (the status page saves the config there), and never the folder that
+ * holds compose.yaml: a gateway that could write there could add a `compose.override.yaml` or a `.env`, or change
+ * compose.yaml itself (privileged, the Docker socket, another image), and own the machine at the next `up`.
  *
  * On macOS and Windows there is no compose.yaml (`dockerDesktopReason`): the gateway runs there with `start`.
  *
@@ -11,6 +16,8 @@
  */
 import type { GatewayConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Path } from "effect"
+import { existsSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 /** packaging/compose.yaml, as installed next to this app: in a checkout, the npm package and the image alike. */
@@ -23,8 +30,31 @@ export const composeTemplatePath = fileURLToPath(new URL("../../../packaging/com
 export const dockerDesktopReason =
   "Docker Desktop on this machine cannot reach devices on the LAN, so the gateway runs here with ot-gateway start (up --force writes compose.yaml for simulated devices)"
 
-/** The config's name in the folder: compose.yaml mounts `./ot-gateway.json`. */
+/** The config's name: compose.yaml mounts `./config` and runs its `ot-gateway.json`. */
 export const folderConfigName = "ot-gateway.json"
+
+/** The folder beside compose.yaml that holds the gateway's files, the only one Compose mounts. */
+export const configFolderName = "config"
+
+/** Where a folder's config is: `config/ot-gateway.json`. */
+export const folderConfigPath = (folder: string) => join(folder, configFolderName, folderConfigName)
+
+/**
+ * The config a command reads when it names none: `./ot-gateway.json` where a folder has it at the top (a folder
+ * without Compose, or one made before `config/`), else `config/ot-gateway.json`, as init writes it.
+ */
+export const defaultConfigIn = (cwd: string) =>
+  existsSync(join(cwd, folderConfigName)) ? folderConfigName : join(configFolderName, folderConfigName)
+
+/** The folder that holds compose.yaml for the config at `config`: the one above its `config/`, else its own. */
+export const composeFolderOf = (config: string) => {
+  const folder = dirname(resolve(config))
+  return basename(folder) === configFolderName ? dirname(folder) : folder
+}
+
+/** Whether `config` is where compose.yaml runs it: `ot-gateway.json` in a folder named `config`. */
+export const isComposeConfig = (config: string) =>
+  basename(config) === folderConfigName && basename(dirname(resolve(config))) === configFolderName
 
 export interface FolderFiles {
   /** Files written now. */
@@ -63,8 +93,8 @@ export const envFileText = (passwordEnv: string | undefined, timeZone?: string) 
   ].join("\n")
 
 /**
- * Writes compose.yaml and ot-gateway.env next to the config at `configPath`. A dry run writes nothing and says
- * what it would write.
+ * Writes ot-gateway.env next to the config at `configPath`, and compose.yaml in the folder above its `config/`. A
+ * dry run writes nothing and says what it would write.
  */
 export const writeFolderFiles = Effect.fn("writeFolderFiles")(function* (
   configPath: string,
@@ -86,11 +116,16 @@ export const writeFolderFiles = Effect.fn("writeFolderFiles")(function* (
   const noCompose =
     options.platform === "darwin" || options.platform === "win32"
       ? dockerDesktopReason
-      : path.basename(configPath) === folderConfigName
+      : isComposeConfig(configPath)
         ? undefined
-        : `compose.yaml runs ./${folderConfigName}; this config is ${path.basename(configPath)}`
+        : `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${configPath}`
+  if (options.dryRun !== true) yield* fs.makeDirectory(folder, { recursive: true })
   if (noCompose === undefined) {
-    yield* create(path.join(folder, "compose.yaml"), yield* fs.readFileString(composeTemplatePath), 0o644)
+    yield* create(
+      path.join(composeFolderOf(configPath), "compose.yaml"),
+      yield* fs.readFileString(composeTemplatePath),
+      0o644
+    )
   }
   yield* create(path.join(folder, "ot-gateway.env"), envFileText(config.mqtt.passwordEnv, options.timeZone), 0o600)
   return { written, kept, noCompose } satisfies FolderFiles
