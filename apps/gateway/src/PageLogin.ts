@@ -18,17 +18,21 @@
  * The login protects reading. A change still goes through the edit guard (EditGuard.ts) and needs the edit token.
  * The page is plain HTTP: the password and the cookie cross the network unencrypted, as the page's data does.
  *
- * The session is the cookie itself: when it ends and an HMAC of that under a key made from the secret. The gateway
- * keeps no list of sessions, so they survive a restart, and changing the secret ends every one of them. Its end is
- * wall-clock time, the only kind that survives a restart: a clock that steps forward ends a session early, and the
- * page asks again.
+ * The session is the cookie itself: when it ends and an HMAC of that under a key made from the secret and a random
+ * key the gateway draws when it starts (`sessionKey`) and keeps nowhere else. Without that random key a cookie could
+ * be signed by anyone for a guessed password and tried with no throttle, and a sniffed cookie could be cracked
+ * offline. The gateway keeps no list of sessions; a restart or a changed secret ends every one, and the page asks
+ * again. A cookie's end is wall-clock time: a clock that steps forward ends a session early.
  */
 import { Config, Option, Redacted } from "effect"
-import { createHash, createHmac, timingSafeEqual } from "node:crypto"
-import { EDIT_TOKEN_VARIABLE, isLoopbackAddress } from "./EditGuard.ts"
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { EDIT_TOKEN_VARIABLE, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 
 /** The variable that holds the status page's password. */
 export const PAGE_PASSWORD_VARIABLE = "OT_GATEWAY_PAGE_PASSWORD"
+
+/** The page the CLI's page password is kept for (`http(s)://host:port`): it is sent to that origin and no other. */
+export const PAGE_URL_VARIABLE = "OT_GATEWAY_PAGE_URL"
 
 /** The shortest page password the gateway takes: a shorter one counts as not set. */
 export const MIN_PAGE_PASSWORD_LENGTH = 8
@@ -50,8 +54,17 @@ export const pagePassword = pagePasswordAsSet.pipe(Config.map(Option.filter(isUs
 export type PageAccess =
   /** A loopback page, or the demo (simulated values, no config): no sign-in. */
   | { readonly _tag: "open" }
-  /** Bound to the network with a secret: sign in with one of them. */
-  | { readonly _tag: "login"; readonly secrets: ReadonlyArray<Redacted.Redacted> }
+  /**
+   * Bound to the network with a secret: sign in with one of them. Sessions are signed with `sessionKey` too, random
+   * for each start of the gateway.
+   */
+  | {
+      readonly _tag: "login"
+      readonly secrets: ReadonlyArray<Redacted.Redacted>
+      readonly sessionKey: Uint8Array
+      /** Sessions signed out before they expired: refused from then on, though their signature holds. */
+      readonly signedOut?: SignedOut
+    }
   /** Bound to the network without a secret: nothing is served to it. */
   | { readonly _tag: "closed"; readonly message: string }
 
@@ -60,14 +73,55 @@ export const closedMessage = (bindAddress: string) =>
   `On the gateway, run ot-gateway secret set page-password and restart it (or set ${PAGE_PASSWORD_VARIABLE} in ` +
   `ot-gateway.env, ${MIN_PAGE_PASSWORD_LENGTH} characters or more); the page then asks for it once.`
 
+/** A key for signing sessions: 32 random bytes, drawn once for each start of the gateway. */
+export const makeSessionKey = (): Uint8Array => randomBytes(32)
+
+/** The most signed-out sessions kept: past it the oldest goes (it still expires on its own within 30 days). */
+export const MAX_SIGNED_OUT = 1024
+
+/** Cookies signed out before they expired, each until its own expiry; at most `MAX_SIGNED_OUT`, in memory. */
+export interface SignedOut {
+  readonly add: (cookie: string, nowMs: number) => void
+  readonly has: (cookie: string, nowMs: number) => boolean
+}
+
+/** A session cookie's expiry, the Unix ms before its dot. */
+const expiryOf = (cookie: string) => Number(cookie.slice(0, Math.max(cookie.indexOf("."), 0)))
+
+export const makeSignedOut = (): SignedOut => {
+  const cookies = new Map<string, number>()
+  const prune = (nowMs: number) => {
+    for (const [cookie, expiresAt] of cookies) if (expiresAt <= nowMs) cookies.delete(cookie)
+  }
+  return {
+    add: (cookie, nowMs) => {
+      prune(nowMs)
+      if (cookies.size >= MAX_SIGNED_OUT) {
+        const oldest = cookies.keys().next()
+        if (oldest.done !== true) cookies.delete(oldest.value)
+      }
+      cookies.set(cookie, expiryOf(cookie))
+    },
+    has: (cookie, nowMs) => {
+      const expiresAt = cookies.get(cookie)
+      return expiresAt !== undefined && expiresAt > nowMs
+    }
+  }
+}
+
 export const pageAccess = (
   bindAddress: string,
   password: Option.Option<Redacted.Redacted>,
-  editToken: Option.Option<Redacted.Redacted>
+  editToken: Option.Option<Redacted.Redacted>,
+  sessionKey: Uint8Array = makeSessionKey()
 ): PageAccess => {
   if (isLoopbackAddress(bindAddress)) return { _tag: "open" }
-  const secrets = [...Option.toArray(password), ...Option.toArray(editToken)]
-  return secrets.length === 0 ? { _tag: "closed", message: closedMessage(bindAddress) } : { _tag: "login", secrets }
+  // An edit token too short to edit with (`MIN_EDIT_TOKEN_LENGTH`) does not sign in either.
+  const token = Option.filter(editToken, (each) => Redacted.value(each).length >= MIN_EDIT_TOKEN_LENGTH)
+  const secrets = [...Option.toArray(password), ...Option.toArray(token)]
+  return secrets.length === 0
+    ? { _tag: "closed", message: closedMessage(bindAddress) }
+    : { _tag: "login", secrets, sessionKey, signedOut: makeSignedOut() }
 }
 
 /** A peer address of this machine itself: `127.x.x.x`, `::1`, or the first as an IPv4-mapped IPv6 address. */
@@ -116,21 +170,26 @@ export const matchingSecret = (given: string, secrets: ReadonlyArray<Redacted.Re
   return found
 }
 
-const signature = (secret: Redacted.Redacted, expiresAt: string) => {
-  const key = createHmac("sha256", Redacted.value(secret)).update("ot-gateway status page session v1").digest()
+/** The HMAC of `expiresAt` under a key made from the gateway's random `sessionKey` and `secret`. */
+const signature = (sessionKey: Uint8Array, secret: Redacted.Redacted, expiresAt: string) => {
+  const key = createHmac("sha256", sessionKey)
+    .update("ot-gateway status page session v2\0")
+    .update(Redacted.value(secret))
+    .digest()
   return createHmac("sha256", key).update(expiresAt).digest("hex")
 }
 
 /** A session cookie's value for a sign-in with `secret` at `nowMs` (Unix ms): `<expires at>.<signature>`. */
-export const issueSession = (secret: Redacted.Redacted, nowMs: number) => {
+export const issueSession = (sessionKey: Uint8Array, secret: Redacted.Redacted, nowMs: number) => {
   const expiresAt = String(Math.floor(nowMs) + SESSION_MS)
-  return `${expiresAt}.${signature(secret, expiresAt)}`
+  return `${expiresAt}.${signature(sessionKey, secret, expiresAt)}`
 }
 
-/** Whether a session cookie was issued for one of `secrets` and has not ended. */
+/** Whether a session cookie was issued under `sessionKey` for one of `secrets` and has not ended. */
 export const isValidSession = (
   cookie: string | undefined,
   secrets: ReadonlyArray<Redacted.Redacted>,
+  sessionKey: Uint8Array,
   nowMs: number
 ) => {
   if (cookie === undefined) return false
@@ -140,7 +199,7 @@ export const isValidSession = (
   if (!/^\d{1,16}$/.test(expiresAt) || !/^[0-9a-f]{64}$/.test(signed)) return false
   let valid = false
   for (const secret of secrets) {
-    if (sameText(signed, signature(secret, expiresAt))) valid = true
+    if (sameText(signed, signature(sessionKey, secret, expiresAt))) valid = true
   }
   return valid && Number(expiresAt) > nowMs
 }
@@ -174,7 +233,8 @@ export const LOGIN_REQUIRED_MESSAGE =
 export const readRefusal = (access: PageAccess, request: ReadRequest, nowMs: number): ReadRefusal | undefined => {
   if (access._tag === "open" || request.local) return undefined
   if (access._tag === "closed") return { _tag: "PageClosed", message: access.message }
-  if (isValidSession(request.session, access.secrets, nowMs)) return undefined
+  const signedOut = request.session !== undefined && access.signedOut?.has(request.session, nowMs) === true
+  if (!signedOut && isValidSession(request.session, access.secrets, access.sessionKey, nowMs)) return undefined
   return { _tag: "LoginRequired", message: LOGIN_REQUIRED_MESSAGE }
 }
 
@@ -235,6 +295,31 @@ export const makeLoginThrottle = (): LoginThrottle => {
       const lockMs = lockMsAfter(failures)
       lockedUntil = nowMs + lockMs
       return { _tag: "wrong", lockMs }
+    }
+  }
+}
+
+/**
+ * Wrong edit tokens in a row, for everyone at once (an address is free to choose on a LAN), waited out as the
+ * sign-in does (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are monotonic milliseconds.
+ */
+export interface EditThrottle {
+  /** How long a write must still wait before its token is looked at; 0 when it may be. */
+  readonly waitMs: (nowMs: number) => number
+  /** The write's token was judged: wrong counts, right starts the count over. The wait it starts, in ms. */
+  readonly judged: (right: boolean, nowMs: number) => number
+}
+
+export const makeEditThrottle = (): EditThrottle => {
+  let failures = 0
+  let lockedUntil = 0
+  return {
+    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
+    judged: (right, nowMs) => {
+      failures = right ? 0 : failures + 1
+      const lockMs = right ? 0 : lockMsAfter(failures)
+      lockedUntil = nowMs + lockMs
+      return lockMs
     }
   }
 }

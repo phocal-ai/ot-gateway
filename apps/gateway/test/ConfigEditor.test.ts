@@ -72,6 +72,19 @@ describe("ConfigEditor.save", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("refuses a save that serves the page from another folder, and leaves the file as it was", () =>
+    Effect.gen(function* () {
+      const { editor, read } = yield* setup("succeed")
+      const moved = `${JSON.stringify({ ...JSON.parse(oldText), status: { webRoot: "." } }, null, 2)}\n`
+      const error = yield* Effect.flip(editor.save(moved, etagOf(oldText)))
+      expect(error._tag).toBe("ConfigInvalid")
+      expect(error.message).toContain("served from")
+      expect(yield* read).toBe(oldText)
+      const check = yield* editor.check(moved)
+      expect(check.issues.map((issue) => issue.path)).toEqual([["status", "webRoot"]])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("puts the previous text back when the request is interrupted", () =>
     Effect.gen(function* () {
       const { editor, read } = yield* setup("fail")
@@ -151,16 +164,60 @@ const mqttConfig = (mqtt: Record<string, unknown>) =>
   parseConfig(JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://h:1883", ...mqtt }, devices: [] }))
 
 describe("pageIssues without a password", () => {
-  it.effect("lets the usual variable come back by name while its password is set (Undo), and no other", () =>
+  it.effect("keeps the variable the gateway runs with, and names no other without its password", () =>
     Effect.gen(function* () {
       const without = yield* mqttConfig({})
       const usual = yield* mqttConfig({ username: "u", passwordEnv: "MQTT_PASSWORD" })
       const other = yield* mqttConfig({ username: "u", passwordEnv: "OT_GATEWAY_EDIT_TOKEN" })
-      expect(pageIssues(usual, without, false, true)).toEqual([])
+      expect(pageIssues(usual, usual)).toEqual([])
+      // Named again after a login was removed: typed again, even while ot-gateway.env still holds it.
       expect(pageIssues(usual, without)[0]?.message).toMatch(/needs its password/)
+      expect(pageIssues(usual, without, true)).toEqual([])
       expect(pageIssues(without, usual)).toEqual([])
-      expect(pageIssues(other, without, false, true)[0]?.message).toMatch(/no password variable/)
+      expect(pageIssues(other, without)[0]?.message).toMatch(/no password variable/)
       expect(pageIssues(usual, other)[0]?.message).toMatch(/OT_GATEWAY_EDIT_TOKEN/)
+    })
+  )
+
+  it.effect("cannot send the kept password elsewhere in two saves: a login dropped, then named again there", () =>
+    Effect.gen(function* () {
+      const running = yield* mqttConfig({ url: "mqtts://broker.site", username: "u", passwordEnv: "MQTT_PASSWORD" })
+      const moved = yield* mqttConfig({ url: "mqtts://attacker.example" })
+      expect(pageIssues(moved, running)).toEqual([])
+      const named = yield* mqttConfig({ url: "mqtts://attacker.example", username: "u", passwordEnv: "MQTT_PASSWORD" })
+      expect(pageIssues(named, moved)[0]?.message).toMatch(/needs its password/)
+    })
+  )
+
+  it.effect("sends the kept password to no other host, and not from mqtts:// to mqtt://, unless it is typed", () =>
+    Effect.gen(function* () {
+      const at = (url: string) => mqttConfig({ url, username: "u", passwordEnv: "MQTT_PASSWORD" })
+      const running = yield* at("mqtts://broker.site:8883")
+      // The same host and port, however it is spelled, keeps the password.
+      expect(pageIssues(yield* at("mqtts://BROKER.site"), running)).toEqual([])
+      expect(pageIssues(yield* at("mqtts://broker.site:8883"), yield* at("mqtts://broker.site"))).toEqual([])
+      const elsewhere = pageIssues(yield* at("mqtts://attacker.example:8883"), running)
+      expect(elsewhere).toMatchObject([
+        { path: ["mqtt", "url"], message: expect.stringMatching(/attacker.example:8883/) }
+      ])
+      // Another port on the same host is another listener: a local process could take the password there.
+      expect(pageIssues(yield* at("mqtts://broker.site:9883"), running)[0]?.path).toEqual(["mqtt", "url"])
+      expect(pageIssues(yield* at("mqtt://127.0.0.1:1884"), yield* at("mqtt://127.0.0.1:1883"))).toHaveLength(1)
+      const clear = pageIssues(yield* at("mqtt://broker.site:8883"), running)
+      expect(clear).toMatchObject([{ path: ["mqtt", "url"], message: expect.stringMatching(/without TLS/) }])
+      // Typed into the same request, the password is the one for the new broker: no issue.
+      expect(pageIssues(yield* at("mqtts://attacker.example:8883"), running, true)).toEqual([])
+      // Another CA or certificate name decides who may answer as the broker: typed again too.
+      const withCa = yield* mqttConfig({
+        url: "mqtts://broker.site:8883",
+        username: "u",
+        passwordEnv: "MQTT_PASSWORD",
+        tls: { caFile: "attacker-ca.pem", serverName: "attacker.example" }
+      })
+      expect(pageIssues(withCa, running)[0]?.message).toMatch(/TLS settings/)
+      expect(pageIssues(withCa, running, true)).toEqual([])
+      // No password at all: nothing to send anywhere.
+      expect(pageIssues(yield* mqttConfig({ url: "mqtt://attacker.example" }), running)).toEqual([])
     })
   )
 })

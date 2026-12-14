@@ -19,7 +19,7 @@ set -eu
 
 image=${OT_GATEWAY_IMAGE:-ghcr.io/phocal-ai/ot-gateway}
 # Moved by each release with the other pins (CONTRIBUTING.md, "Branches").
-release=v0.30.0
+release=v0.31.0
 
 tag_of() {
   [ -f "$1" ] && sed -n 's/.*ot-gateway:\${OT_GATEWAY_TAG:-\([^}]*\)}.*/\1/p' "$1" | head -n 1
@@ -33,7 +33,8 @@ command -v docker >/dev/null 2>&1 || {
 tag=${OT_GATEWAY_TAG:-}
 if [ -z "$tag" ]; then
   running=$(docker inspect --format '{{.Config.Image}}' ot-gateway 2>/dev/null) || running=
-  case $running in "$image":*) tag=${running##*:} ;; esac
+  # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.31.0@sha256:…).
+  case $running in "$image":*) tag=${running#"$image":} ;; esac
 fi
 [ -n "$tag" ] || tag=$(tag_of ./compose.yaml) || true
 [ -n "$tag" ] || tag=$(tag_of "${OT_GATEWAY_HOME:-$HOME/ot-gateway}/compose.yaml") || true
@@ -109,7 +110,7 @@ fi
 
 # up, down, restart and upgrade drive Docker Compose for the folder: the CLI in the container gets this machine's
 # docker command, its Compose plugin and its socket, and the folder at the same path as here, since Compose hands
-# the daemon absolute paths (compose.yaml mounts its own folder). The docker command links only libc, which the
+# the daemon absolute paths (compose.yaml mounts its config/ folder). The docker command links only libc, which the
 # image's Debian has; Compose is static. Docker Desktop's VM reaches no devices on the LAN, so not there.
 deploy=
 case ${1:-} in up | down | restart | upgrade)
@@ -198,9 +199,14 @@ if [ -n "$deploy" ]; then
 else
   set -- -v "$PWD:/work" -w /work "$@"
 fi
+# Least privilege: no Linux capability, none gained through a setuid file, a bounded number of processes. A user
+# other than root has no capability to drop anyway; under sudo the command keeps root's, so it can still write a
+# folder that belongs to another user and listen on a port below 1024 (simulate modbus).
+least_privilege="--security-opt no-new-privileges --pids-limit 256"
+[ "$(id -u)" = 0 ] || least_privilege="--cap-drop ALL $least_privilege"
 if [ -t 0 ] && { [ -t 1 ] || [ -n "$typed" ]; }; then
-  exec docker run --rm -i -t --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
+  exec docker run --rm $least_privilege -i -t --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
     -e OT_GATEWAY_JSON -e AI_AGENT -e CLAUDECODE -e CURSOR_AGENT -e GEMINI_CLI -e CODEX_SANDBOX -e OT_GATEWAY_DATA_DIR= "$@"
 fi
-exec docker run --rm -i --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
+exec docker run --rm $least_privilege -i --network host --user "$(id -u):$(id -g)" -e SSH_CONNECTION -e USER -e TZ \
   -e OT_GATEWAY_JSON -e AI_AGENT -e CLAUDECODE -e CURSOR_AGENT -e GEMINI_CLI -e CODEX_SANDBOX -e OT_GATEWAY_DATA_DIR= "$@"

@@ -38,7 +38,15 @@ import { guideStarted, showsGuide } from "@/lib/first-run"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { formatNumber } from "@/lib/format"
 import { statusOf, useValuesLoad } from "@/components/live"
-import { glanceKeys, glancePoints, alarmWhen, pointFreshness, pointsByDevice, readsOnChange } from "@/lib/glance"
+import {
+  alarmWhen,
+  glanceKeys,
+  glancePoints,
+  nameInDevice,
+  pointFreshness,
+  pointsByDevice,
+  readsOnChange
+} from "@/lib/glance"
 import { machineCard, machineFine, machineProblems, NOT_MEASURED, powerLabel } from "@/lib/host"
 import { deviceAddress } from "@/lib/device"
 import {
@@ -51,7 +59,7 @@ import {
   hostsOf,
   isIncident,
   type KnownEvents,
-  latestEvents,
+  cardEvents,
   type EventFilter,
   eventCounts,
   eventFilters,
@@ -69,6 +77,9 @@ import {
   type BufferView,
   bufferRate,
   bufferView,
+  DROP_WARNING_MS,
+  lastDropAt,
+  type DropsSeen,
   deviceCounts,
   devicesCard,
   dropReasons,
@@ -78,6 +89,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { useScrollRows } from "@/lib/virtual"
+import { Chevron } from "@/components/chevron"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   byAttention,
@@ -95,7 +107,15 @@ import {
 } from "@/lib/status"
 import { canMorph, withTransition } from "@/lib/transition"
 
-const deviceBadge = (state: Freshness) => {
+/** The row's state; grey and marked as last known while the page is not reaching the gateway, which may have moved on. */
+const deviceBadge = (state: Freshness, stale = false) => {
+  if (stale) {
+    return (
+      <Badge title="Last known: the page is not reaching the gateway" variant="outline">
+        {state._tag === "live" ? "ok" : state._tag === "failing" ? failureLabel(state.reason) : state._tag}?
+      </Badge>
+    )
+  }
   switch (state._tag) {
     case "live":
       return <Badge variant="success">ok</Badge>
@@ -183,7 +203,7 @@ const DeviceValues = ({
             key={point.id}
             title={`${point.id}: ${point.name}`}
           >
-            <span className="max-w-48 truncate text-muted-foreground">{point.name}</span>
+            <span className="max-w-72 truncate text-muted-foreground">{nameInDevice(point.name, device.id)}</span>
             <PointValue
               alarm={alarmWhen(point)}
               className="shrink-0 font-mono whitespace-nowrap tabular-nums"
@@ -223,9 +243,12 @@ const Devices = ({
   onShowMore,
   onOpen,
   opened,
-  glance
+  glance,
+  stale
 }: {
   readonly status: GatewayStatus
+  /** The page lost the gateway: the states are the last known ones. */
+  readonly stale: boolean
   /** How many devices to list at least (`listedDevices`). */
   readonly limit: number
   readonly onShowMore: () => void
@@ -249,7 +272,7 @@ const Devices = ({
           className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           href="/points/"
         >
-          All points →
+          All points
         </Link>
       </div>
       <ul className="divide-y">
@@ -261,8 +284,8 @@ const Devices = ({
                 aria-expanded={device.id === opened}
                 aria-haspopup="dialog"
                 // The row as it reads, less its values: read out whole, its name ran to some 500 characters.
-                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stateWord(state)}`}
-                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
+                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stale ? "last known " : ""}${stateWord(state)}`}
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
                 data-device={device.id}
                 onClick={() => onOpen(device.id)}
                 type="button"
@@ -277,10 +300,8 @@ const Devices = ({
                 <span className="hidden text-sm text-muted-foreground tabular-nums sm:block">
                   {formatNumber(device.pointCount)} {device.pointCount === 1 ? "point" : "points"}
                 </span>
-                <span className="justify-self-end">{deviceBadge(state)}</span>
-                <span aria-hidden="true" className="hidden text-muted-foreground sm:block">
-                  →
-                </span>
+                <span className="justify-self-end">{deviceBadge(state, stale)}</span>
+                <Chevron className="hidden text-muted-foreground sm:block" />
                 {glance === undefined ? null : <DeviceValues device={device} glance={glance} now={status.now} />}
               </button>
             </li>
@@ -320,6 +341,21 @@ const useBufferRate = (status: GatewayStatus) => {
   return rate
 }
 
+/** What the page saw of the buffer's drops, kept across tab switches (not reloads) so a return is no first look. */
+let dropsSeen: DropsSeen | undefined = undefined
+
+/** When the page last saw the buffer drop values (`lastDropAt`), so its card stays amber for an hour after. */
+const useLastDrop = (status: GatewayStatus) => {
+  const [at, setAt] = useState<number | undefined>(dropsSeen?.at)
+  const dropped = status.buffer?.dropped ?? 0
+  useEffect(() => {
+    const next = lastDropAt(dropsSeen, dropped, status.since, status.now)
+    dropsSeen = { dropped, since: status.since, at: next }
+    setAt(next)
+  }, [dropped, status.since, status.now])
+  return at
+}
+
 type Panel = "broker" | "devices" | "buffer" | "machine"
 
 const panelTitles = { broker: "Broker", devices: "Devices", buffer: "Buffer", machine: "Machine" } as const
@@ -335,6 +371,8 @@ const OverviewCard = ({
   extra,
   hint,
   bad,
+  stale,
+  warn = false,
   onOpen,
   cardRef
 }: {
@@ -345,16 +383,23 @@ const OverviewCard = ({
   /** The note's tooltip, when it needs explaining; the note itself otherwise (it may be cut off). */
   readonly hint?: string
   readonly bad: boolean
+  /** The page lost the gateway: title and note are the last known ones, shown muted. */
+  readonly stale: boolean
+  /** Something to look at that is not broken now: an amber edge. */
+  readonly warn?: boolean
   readonly onOpen: () => void
   readonly cardRef: (element: HTMLDivElement | null) => void
 }) => (
-  <Card className="group relative transition-colors has-[button:hover]:bg-muted/40" ref={cardRef}>
+  <Card
+    className={`group relative transition-colors has-[button:hover]:bg-muted/40 ${warn && !bad && !stale ? "border-warning" : ""}`}
+    ref={cardRef}
+  >
     <CardHeader>
       <div className="flex items-center justify-between gap-2">
         <CardDescription>
           <button
             aria-haspopup="dialog"
-            aria-label={`${label}: ${title}, ${note}. Details`}
+            aria-label={`${label}: ${stale ? "last known " : ""}${title}, ${note}. Details`}
             className="outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
             onClick={onOpen}
             type="button"
@@ -364,13 +409,18 @@ const OverviewCard = ({
         </CardDescription>
         <span
           aria-hidden="true"
-          className="text-sm text-muted-foreground opacity-0 transition-opacity group-has-[button:hover]:opacity-100 group-has-[button:focus-visible]:opacity-100"
+          className="inline-flex items-center text-sm text-muted-foreground opacity-0 transition-opacity group-has-[button:hover]:opacity-100 group-has-[button:focus-visible]:opacity-100"
         >
-          Details →
+          Details
+          <Chevron />
         </span>
       </div>
-      <CardTitle className={`text-2xl tabular-nums ${bad ? "text-destructive" : ""}`}>{title}</CardTitle>
-      <CardDescription className="truncate" title={hint ?? note}>
+      <CardTitle
+        className={`min-w-0 text-lg break-words tabular-nums sm:text-2xl ${stale ? "text-muted-foreground" : bad ? "text-destructive" : ""}`}
+      >
+        {title}
+      </CardTitle>
+      <CardDescription className="line-clamp-2 break-words" title={hint ?? note}>
         {note}
       </CardDescription>
       {extra}
@@ -434,7 +484,7 @@ const BrokerDetails = ({ status }: { readonly status: GatewayStatus }) => {
       />
       <p className="text-xs text-muted-foreground">Counts since the gateway started.</p>
       <Link className="text-sm underline-offset-4 hover:underline" href="/messages/">
-        What it publishes →
+        What it publishes
       </Link>
     </>
   )
@@ -517,7 +567,7 @@ const DevicesDetails = ({
         </div>
       )}
       <Link className="text-sm underline-offset-4 hover:underline" href="/points/">
-        All points →
+        All points
       </Link>
     </>
   )
@@ -537,7 +587,7 @@ const BufferDetails = ({ status, view }: { readonly status: GatewayStatus; reado
           gateway.
         </p>
         <Link className="text-sm underline-offset-4 hover:underline" href="/settings/">
-          Settings →
+          Settings
         </Link>
       </>
     )
@@ -662,8 +712,9 @@ const Overview = ({
   const cards = useRef<Partial<Record<Panel, HTMLDivElement | null>>>({})
   const devices = devicesCard(status.devices, status.now)
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
+  const droppedAt = useLastDrop(status)
+  const recentDrop = !stale && droppedAt !== undefined && status.now - droppedAt < DROP_WARNING_MS
   const machine = machineCard(status.host, status.now - status.since)
-  const note = (text: string) => (stale ? "page is not reaching the gateway" : text)
 
   const openPanel = (panel: Panel) => {
     const transition = morphFrom(cards.current[panel] ?? null)
@@ -675,6 +726,7 @@ const Overview = ({
     morphFrom(cards.current[open] ?? null).close(() => setOpen(undefined))
   }
   const cardProps = (panel: Panel) => ({
+    stale,
     onOpen: () => openPanel(panel),
     cardRef: (element: HTMLDivElement | null) => {
       cards.current[panel] = element
@@ -682,12 +734,21 @@ const Overview = ({
   })
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-skeleton="overview">
+    <div
+      className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]"
+      data-skeleton="overview"
+    >
+      {stale ? (
+        <p className="col-span-full -mb-1 text-sm text-destructive" role="status">
+          The page is not reaching the gateway, so everything below is as it was at {clockTime(status.now, Date.now())}.
+          It keeps trying.
+        </p>
+      ) : null}
       <OverviewCard
         {...cardProps("broker")}
         bad={!status.broker.connected}
         label="Broker"
-        note={note(
+        note={
           status.broker.connected
             ? `to ${status.broker.url}`
             : `${status.buffer === undefined ? "values are lost" : "values wait in the buffer"}${
@@ -695,31 +756,34 @@ const Overview = ({
                   ? ""
                   : `, since ${sinceClock(status.broker.disconnectedSince, status.now)}`
               }`
-        )}
+        }
         title={status.broker.connected ? "connected" : "disconnected"}
       />
       <OverviewCard
         {...cardProps("devices")}
         bad={devices.bad}
         label="Devices"
-        note={note(devices.note)}
+        note={devices.note}
         title={devices.title}
       />
       <OverviewCard
         {...cardProps("buffer")}
-        bad={buffer.bad && !stale}
+        bad={buffer.bad}
+        warn={recentDrop}
         label="Buffer"
-        note={note(
-          buffer.dropped === 0 ? buffer.note : `${formatNumber(buffer.dropped)} dropped since start, ${buffer.note}`
-        )}
+        note={
+          buffer.dropped === 0
+            ? buffer.note
+            : `${formatNumber(buffer.dropped)} dropped since start${recentDrop ? ", some in the last hour" : ""}, ${buffer.note}`
+        }
         title={buffer.title}
       />
       <OverviewCard
         {...cardProps("machine")}
-        bad={machine.bad && !stale}
-        {...(machine.hint === undefined || stale ? {} : { hint: machine.hint })}
+        bad={machine.bad}
+        {...(machine.hint === undefined ? {} : { hint: machine.hint })}
         label="Machine"
-        note={note(machine.note)}
+        note={machine.note}
         title={machine.title}
       />
       {open === undefined ? null : (
@@ -792,7 +856,7 @@ const toneDot = {
 /**
  * One event, one line: a dot for bad news, a warning or good news, the local time and what happened, with a muted
  * detail after it (when a recovered device was detected failing) and a muted note under it (what a flapping alarm
- * usually means). Above the newest failure of devices that stopped answering within seconds of each other, a line
+ * usually means). Above the newest failure of devices that stopped answering together (`stoppedTogether`), a line
  * says they likely share a cause (their host, when they all sit on one). An event about a device opens it.
  */
 const EventRow = ({
@@ -988,7 +1052,7 @@ const AllEvents = ({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
           <p>{query.trim() === "" ? "No event of this kind." : "No event matches."}</p>
           <button
-            className="font-medium text-foreground underline-offset-4 hover:underline"
+            className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
             onClick={() => {
               setFilter("all")
               setQuery("")
@@ -1072,7 +1136,7 @@ const RecentEvents = ({
       <div className="px-3 py-3">
         {happened ? (
           <EventList
-            events={latestEvents(events, CARD_EVENTS)}
+            events={cardEvents(events, CARD_EVENTS)}
             names={names}
             now={status.now}
             onOpenDevice={onOpenDevice}
@@ -1178,7 +1242,7 @@ const StatusView = () => {
     return {
       // The rows a load lists: the first few, not those added with "Show more".
       devices: status.devices.length === 0 ? 0 : listedDevices(status, DEVICE_ROWS).listed.length,
-      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0
+      events: thisRun.some(isIncident) ? cardEvents(thisRun, CARD_EVENTS).length : 0
     }
   })()
   const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
@@ -1205,7 +1269,21 @@ const StatusView = () => {
   }
 
   if (load._tag === "unreachable" && status === undefined)
-    return <p className="text-muted-foreground">The gateway does not answer.</p>
+    return (
+      <div className="flex flex-col gap-2 text-sm text-muted-foreground" role="status">
+        <p className="text-base text-foreground">The gateway does not answer. The page keeps asking.</p>
+        <p>
+          The gateway may be starting, stopped, or restarting after a crash, or this page may be open on another address
+          than the one it serves.
+        </p>
+        <p>
+          On the gateway&apos;s machine, in its folder,{" "}
+          <code className="font-mono text-foreground">ot-gateway status</code> says whether it runs, and{" "}
+          <code className="font-mono text-foreground">docker compose logs --since 10m</code> why it stopped (
+          <code className="font-mono text-foreground">journalctl -u ot-gateway --since -10m</code> under systemd).
+        </p>
+      </div>
+    )
   // Until then, the page's skeleton in the shape it had last time, so the page takes its place without a jump.
   if (status === undefined || !laidOut)
     return shape === undefined ? null : <StatusSkeleton heights={heights} shape={shape} />
@@ -1230,6 +1308,7 @@ const StatusView = () => {
           <Overview onOpenDevice={openDevice} stale={load._tag !== "ok"} status={status} />
           <Devices
             glance={glance?.glance}
+            stale={load._tag !== "ok"}
             limit={deviceLimit}
             onOpen={openDevice}
             // From what is listed, which can be more than the limit (devices with a problem).

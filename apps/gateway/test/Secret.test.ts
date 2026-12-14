@@ -18,6 +18,7 @@ import {
   secretVariable,
   setSecret
 } from "../src/Secret.ts"
+import { dirname } from "node:path"
 
 const config = (extra: Readonly<Record<string, unknown>> = {}) => ({
   site: "s",
@@ -120,11 +121,18 @@ describe("secret names", () => {
         ["edit-token", true, false]
       ])
       // The edit token signs in too, so a page with one opens without a password of its own.
-      const withToken = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=t\n", {})
+      const withToken = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=an-edit-token-long-enough\n", {})
       expect(withToken.map((each) => [each.secret, each.needed, each.set])).toEqual([
         ["broker-password", true, false],
         ["page-password", false, false],
         ["edit-token", true, true]
+      ])
+      // One too short to edit or sign in with counts as missing, and the page needs its password again.
+      const short = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=t\n", {})
+      expect(short.map((each) => [each.secret, each.needed, each.set])).toEqual([
+        ["broker-password", true, false],
+        ["page-password", true, false],
+        ["edit-token", true, false]
       ])
     })
   )
@@ -153,7 +161,7 @@ describe("secret set", () => {
         expect(yield* fs.readFileString(envFile)).toBe("# mine\nMQTT_PASSWORD='p@ss w$rd'\n")
         // A file others could read is closed with the write.
         expect(statSync(envFile).mode & 0o777).toBe(0o600)
-        expect(yield* fs.exists(`${envFile}.tmp`)).toBe(false)
+        expect((yield* fs.readDirectory(dirname(envFile))).filter((name) => name.endsWith(".tmp"))).toEqual([])
         const again = yield* setSecret(path, "broker-password", { value: "second" })
         expect(again.replaced).toBe(true)
         expect(parseEnv(yield* fs.readFileString(envFile))).toEqual({ MQTT_PASSWORD: "second" })
@@ -171,6 +179,19 @@ describe("secret set", () => {
         expect(token).toMatch(/^[0-9a-f]{64}$/)
         expect(JSON.stringify(report)).not.toContain(token)
         expect(statSync(envFile).mode & 0o777).toBe(0o600)
+      })
+    )
+  )
+
+  it.effect("writes no edit token shorter than 16 characters", () =>
+    run(
+      Effect.gen(function* () {
+        const { fs, path, envFile } = yield* folder()
+        expect(yield* Effect.flip(setSecret(path, "edit-token", { value: "short-token" }))).toMatchObject({
+          _tag: "SecretFailed",
+          code: "edit-token-too-short"
+        })
+        expect(yield* fs.exists(envFile)).toBe(false)
       })
     )
   )

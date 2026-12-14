@@ -5,6 +5,7 @@
  * (lib/skeleton.ts), kept in this browser.
  */
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import { Chevron } from "@/components/chevron"
 import { factsGrid, factValue } from "@/components/detail-dialog"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -18,7 +19,10 @@ import { cn } from "@/lib/utils"
 export const Bar = ({ className }: { readonly className?: string }) => (
   <span
     aria-hidden="true"
-    className={cn("inline-block h-[0.8em] max-w-full animate-pulse rounded bg-muted align-middle", className)}
+    className={cn(
+      "inline-block h-[0.8em] max-w-full motion-safe:animate-pulse rounded bg-muted align-middle",
+      className
+    )}
   />
 )
 
@@ -132,7 +136,10 @@ export const StatusSkeleton = ({
   <Loading>
     {shape.devices === 0 ? null : (
       <>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" style={blockStyle(heights, "overview")}>
+        <div
+          className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]"
+          style={blockStyle(heights, "overview")}
+        >
           {["Broker", "Devices", "Buffer", "Machine"].map((label) => (
             <Card key={label}>
               <CardHeader>
@@ -179,9 +186,7 @@ export const StatusSkeleton = ({
                 <span className="justify-self-end rounded-md border border-transparent py-0.5 text-xs">
                   <Bar className="w-8" />
                 </span>
-                <span aria-hidden="true" className="hidden text-muted-foreground/40 sm:block">
-                  →
-                </span>
+                <Chevron className="hidden text-muted-foreground/40 sm:block" />
                 {/* The values: a name and a monospaced value each, on one baseline, as tall as the row's are. */}
                 <ul className="col-span-full flex min-w-0 gap-x-4 overflow-hidden text-sm">
                   {times(3).map((value) => (
@@ -288,7 +293,7 @@ export const SettingsSkeleton = ({
           // The four buttons, as tall as they are (h-8) and as wide, so they wrap where they do on a phone.
           <div className="flex flex-wrap gap-2 sm:-my-2">
             {["w-36", "w-36", "w-36", "w-36"].map((button, index) => (
-              <span className={cn("h-8 animate-pulse rounded-md border bg-muted/40", button)} key={index} />
+              <span className={cn("h-8 motion-safe:animate-pulse rounded-md border bg-muted/40", button)} key={index} />
             ))}
           </div>
         ) : null}

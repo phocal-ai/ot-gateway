@@ -14,6 +14,7 @@ import { useCatalog } from "@/components/catalog"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { statusOf, useValues } from "@/components/live"
 import { NoDevicesYet } from "@/components/no-devices"
+import { MiddleCut } from "@/components/middle-cut"
 import { PointSheet } from "@/components/point-sheet"
 import { PointRead, PointValue } from "@/components/point-value"
 import { Badge } from "@/components/ui/badge"
@@ -59,13 +60,14 @@ const PointsHead = () => (
   <>
     <colgroup>
       {/* The point's name takes what the others leave, so they stay as narrow as their content allows: a name next
-          to its writable badge is the first thing cut. The value fits "1,250.485 kWh" on a phone too. */}
+          to its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. Source and
+          Publishes wait for wider screens, so a tablet keeps room for the name. */}
       <col />
       <col className="hidden md:table-column md:w-32 lg:w-36" />
-      <col className="w-36" />
+      <col className="w-40 sm:w-44" />
       <col className="hidden sm:table-column sm:w-32" />
-      <col className="hidden md:table-column md:w-40 lg:w-52 xl:w-56" />
-      <col className="hidden lg:table-column lg:w-36" />
+      <col className="hidden lg:table-column lg:w-48 xl:w-56" />
+      <col className="hidden xl:table-column xl:w-36" />
     </colgroup>
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
@@ -73,8 +75,8 @@ const PointsHead = () => (
         <TableHead className="hidden md:table-cell">Device</TableHead>
         <TableHead className="text-right">Value</TableHead>
         <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
-        <TableHead className="hidden md:table-cell">Source</TableHead>
-        <TableHead className="hidden pr-4 lg:table-cell">Publishes</TableHead>
+        <TableHead className="hidden lg:table-cell">Source</TableHead>
+        <TableHead className="hidden pr-4 xl:table-cell">Publishes</TableHead>
       </TableRow>
     </TableHeader>
   </>
@@ -86,8 +88,8 @@ const skeletonCells = [
   "hidden md:table-cell",
   "text-right",
   "hidden text-right sm:table-cell",
-  "hidden md:table-cell",
-  "hidden pr-4 lg:table-cell"
+  "hidden lg:table-cell",
+  "hidden pr-4 xl:table-cell"
 ]
 
 /** Rows the skeleton draws: a screen's worth; the list below it is the page's end, so their count moves nothing. */
@@ -278,7 +280,7 @@ const PointsList = () => {
           <input
             aria-label="Search points"
             // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
-            className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+            className={`h-9 w-full rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-2 md:text-sm focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
             onChange={(event) => setFilter({ query: event.target.value })}
             placeholder="Search by id, name, topic, register, Brick class…"
             type="search"
@@ -330,7 +332,7 @@ const PointsList = () => {
               {catalog.points.length === 0 ? <NoDevicesYet /> : <p>No point matches.</p>}
               {filtered ? (
                 <button
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
                   onClick={() => setFilter({ query: "", device: "" })}
                   type="button"
                 >
@@ -360,7 +362,7 @@ const PointsList = () => {
                     <TableRow
                       aria-rowindex={index + 2}
                       aria-selected={key === open}
-                      className="h-14 cursor-pointer aria-selected:bg-muted"
+                      className="h-14 cursor-pointer focus-visible:-outline-offset-2 aria-selected:bg-muted"
                       data-row={index}
                       key={key}
                       tabIndex={0}
@@ -378,16 +380,21 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        <p className="truncate pl-4 text-xs text-muted-foreground" title={key}>
-                          <span className="font-mono">
-                            <span className="md:hidden">{point.device}/</span>
-                            {point.id}
-                          </span>
-                          {point.brick === undefined ? "" : ` · ${point.brick}`}
+                        {/* On a phone the device is cut first, so points of devices that share a start still differ. */}
+                        <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
+                          <MiddleCut className="font-mono md:hidden" keep={4} text={`${point.device}/`} />
+                          <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
+                          {point.brick === undefined ? null : (
+                            // whitespace-pre keeps the space before the dot, a plain one, in the row's accessible name too.
+                            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{` · ${point.brick}`}</span>
+                          )}
                         </p>
                       </TableCell>
-                      <TableCell className="hidden truncate font-mono text-muted-foreground md:table-cell">
-                        <span title={point.device}>{point.device}</span>
+                      <TableCell className="hidden font-mono text-muted-foreground md:table-cell">
+                        {/* Cut in the middle: devices that share a start ("vav-box-floor-…") differ at the end. */}
+                        <span className="flex min-w-0" title={point.device}>
+                          <MiddleCut text={point.device} />
+                        </span>
                       </TableCell>
                       <TableCell className="truncate text-right font-mono tabular-nums">
                         <PointValue
@@ -406,13 +413,13 @@ const PointsList = () => {
                         <PointRead now={now} short state={read} />
                       </TableCell>
                       <TableCell
-                        className="hidden truncate font-mono text-xs text-muted-foreground md:table-cell"
+                        className="hidden truncate font-mono text-xs text-muted-foreground lg:table-cell"
                         title={point.source}
                       >
                         {point.source}
                       </TableCell>
                       <TableCell
-                        className="hidden truncate pr-4 text-xs text-muted-foreground lg:table-cell"
+                        className="hidden truncate pr-4 text-xs text-muted-foreground xl:table-cell"
                         title={point.publish}
                       >
                         {point.publish}

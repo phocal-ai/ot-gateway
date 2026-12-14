@@ -7,7 +7,7 @@
 #
 # The agent may run:
 # - read-only git: `git diff`, `git status`, `git log`, `git show` with plain words
-#   (no --output, which writes a file)
+#   (no --output, --no-index, --ext-diff, --textconv or -O, checked after quote removal)
 # - code from the checkout only through .github/scripts/routine-run.sh, which runs it
 #   as the unprivileged sandbox user with an empty environment, and only these
 #   commands after it:
@@ -76,9 +76,26 @@ case $routine in
     ;;
 esac
 
-# git can write a file with --output; nothing else in the list writes outside the checkout.
-if [[ $command =~ ^git ]] && [[ $command =~ (^|[[:space:]])--output ]]; then
-  deny "git --output writes a file; read the diff instead."
+# git can write a file with --output, read outside the checkout with --no-index and run a
+# program with --ext-diff or --textconv; nothing else in the list writes outside the
+# checkout. The check runs on the words as git gets them, after quote removal (a word is
+# safe characters and single-quoted strings, so removing every ' is that), and on every
+# prefix git accepts as an abbreviation: '--output=x', --'out'put=x and --outp=x are all
+# --output.
+if [[ $command =~ ^git ]]; then
+  set -f
+  for arg in ${command//\'/}; do
+    case $arg in
+      --ou* | --no-i* | --ext* | --tex* | -O*)
+        deny "git $arg is not allowed: it writes a file, reads outside the checkout or runs a program. Read the diff instead."
+        ;;
+      # A path outside the checkout makes git diff fall back to --no-index and print that file.
+      /* | .. | ../* | */.. | */../* | *=/*)
+        deny "git $arg is not allowed: it names a path outside the checkout. Read files in the checkout with the Read tool."
+        ;;
+    esac
+  done
+  set +f
 fi
 
 for pattern in "${patterns[@]}"; do

@@ -138,6 +138,30 @@ const openOnce = (
     }
   })
 
+/** The 16 bytes every SQLite database starts with (https://sqlite.org/fileformat.html, 1.3 "The database header"). */
+const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0")
+
+/**
+ * Whether the file at `path` may be moved aside: it starts with SQLite's header or with zeros (a page a power cut
+ * left unwritten), it is empty, or SQLite's WAL file is beside it, so it was a database. Any other file is not one
+ * this gateway made (a config edit pointed the path at it), and it stays as it is.
+ */
+export const isDatabaseFile = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem
+  if (yield* fs.exists(`${path}-wal`).pipe(Effect.orElseSucceed(() => false))) return true
+  const head = yield* fs.open(path, { flag: "r" }).pipe(
+    Effect.flatMap((file) => file.readAlloc(SQLITE_HEADER.length)),
+    Effect.scoped,
+    Effect.orElseSucceed(() => Option.none<Uint8Array>())
+  )
+  return Option.match(head, {
+    onNone: () => true,
+    onSome: (bytes) =>
+      bytes.every((byte) => byte === 0) ||
+      (bytes.length === SQLITE_HEADER.length && bytes.every((byte, index) => byte === SQLITE_HEADER[index]))
+  })
+})
+
 /** Rename the database and its WAL files to `<path>.corrupt-<timestamp>`; returns the new name. */
 const moveAside = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem
@@ -170,6 +194,12 @@ export const openDatabase = (
     return yield* openOnce(path).pipe(
       Effect.catchTag("BufferUnusable", (unusable) =>
         Effect.gen(function* () {
+          if (!(yield* isDatabaseFile(path))) {
+            return yield* new BufferOpenFailed({
+              path,
+              message: `${path} is not a SQLite database, so the gateway leaves it as it is: give buffer.path a file of its own`
+            })
+          }
           const aside = yield* moveAside(path).pipe(
             Effect.catchTag("PlatformError", (error) =>
               Effect.fail(

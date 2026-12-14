@@ -9,6 +9,7 @@ import { publishOnce } from "../src/Broker.ts"
 import {
   forgetGateway,
   formatForgotten,
+  brokerPasswordHeld,
   brokerSettings,
   fleetBroker,
   formatGatewayList,
@@ -27,8 +28,8 @@ import {
 
 const now = Date.UTC(2026, 10, 27, 9, 0, 0)
 
-const online = (devices: Record<string, unknown>) =>
-  JSON.stringify({ status: "online", contract: "1.0", since: now - 3_600_000, ts: now - 20_000, devices })
+const online = (devices: Record<string, unknown>, prefix = "s/b") =>
+  JSON.stringify({ status: "online", contract: "2.0", prefix, since: now - 3_600_000, ts: now - 20_000, devices })
 
 const healthOf = (name: string, payload: string) => ({
   topic: name.replace(/\/([^/]+)$/, "/$gateway/$1/health"),
@@ -53,16 +54,25 @@ describe("gatewayOf", () => {
     expect(gateway?.devices.map((device) => device.id)).toEqual(["ahu", "meter"])
   })
 
-  it("reads a gateway under any prefix, and one of contract 1.x whose health names none", () => {
-    const v2 = JSON.stringify({ ...JSON.parse(online({})), contract: "2.0", prefix: "acme/ot/plant-3" })
+  it("reads a gateway under any prefix, and online health that names no prefix as unreadable", () => {
+    const v2 = online({}, "acme/ot/plant-3")
     expect(gatewayOf(healthOf("acme/ot/plant-3/main", v2))).toMatchObject({
       name: "acme/ot/plant-3/main",
       prefix: "acme/ot/plant-3",
       status: "online"
     })
-    expect(gatewayOf(healthOf("v1/s/b/main", online({})))).toMatchObject({ prefix: "v1/s/b", status: "online" })
+    expect(gatewayOf(healthOf("v1/s/b/main", online({}, "v1/s/b")))).toMatchObject({
+      prefix: "v1/s/b",
+      status: "online"
+    })
+    const noPrefix = JSON.stringify({ status: "online", contract: "1.0", since: now, ts: now, devices: {} })
+    expect(gatewayOf(healthOf("s/b/main", noPrefix))?.status).toBe("unreadable")
     expect(gatewayOf({ topic: "$gateway/main/health", payload: v2 })).toBeUndefined()
     expect(gatewayOf({ topic: "a/$x/$gateway/main/health", payload: v2 })).toBeUndefined()
+    // A prefix level the config takes (a joiner in a word) is still a gateway; printing cleans its name.
+    expect(gatewayOf({ topic: "v1/\u062e\u0627\u200c\u0646\u0647/b/$gateway/main/health", payload: v2 })?.prefix).toBe(
+      "v1/\u062e\u0627\u200c\u0646\u0647/b"
+    )
   })
 
   it("reads an offline gateway with its reason, and an unreadable one as such", () => {
@@ -97,7 +107,7 @@ describe("gateway names", () => {
   it("says when an id alone names two gateways", () =>
     Effect.gen(function* () {
       const gateways = [
-        gatewayOf(healthOf("s/a/main", online({}))),
+        gatewayOf(healthOf("s/a/main", online({}, "s/a"))),
         gatewayOf(healthOf("s/b/main", online({})))
       ].flatMap((gateway) => (gateway === undefined ? [] : [gateway]))
       const error = yield* Effect.flip(pickGateway(gateways, { id: "main" }, "main"))
@@ -152,6 +162,9 @@ describe("text", () => {
     expect(statusFailure(gateway)?.code).toBe("gateway-unhealthy")
     const offline = gatewayOf(healthOf("s/b/main", JSON.stringify({ status: "offline", reason: "shutdown" })))
     expect(offline === undefined ? undefined : statusFailure(offline)?.code).toBe("gateway-offline")
+    // A device id is a key the broker sent: printed with ? for an escape.
+    const odd = gatewayOf(healthOf("s/b/main", online({ "x\u001b[2Jy": { status: "failing", reason: "timeout" } })))
+    expect(odd === undefined ? undefined : statusFailure(odd)?.message).toBe("s/b/main: 1 device failing: x?[2Jy")
   })
 
   it("prints points with unit and writable", () => {
@@ -170,6 +183,50 @@ describe("text", () => {
       ]
     })
     expect(text).toContain("room/setpoint  Setpoint  [unit:DEG_C]  writable")
+  })
+})
+
+/** No variable came from an env file. */
+const none = () => undefined
+/** Only the URL came from an env file. */
+const urlFromFile = (name: string) => (name === "OT_GATEWAY_BROKER_URL" ? "/gw/ot-gateway.env" : undefined)
+
+describe("brokerPasswordHeld", () => {
+  it("lets the password go only to the broker OT_GATEWAY_BROKER_URL names: same scheme, host and port", () => {
+    const env = { OT_GATEWAY_BROKER_URL: "mqtts://Broker.example:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtts://broker.example", env, none)).toBeUndefined()
+    expect(brokerPasswordHeld("mqtts://broker.example:8883", env, none)).toBeUndefined()
+    for (const other of ["mqtts://evil.example:8883", "mqtts://broker.example:9883", "mqtt://broker.example:8883"]) {
+      expect(brokerPasswordHeld(other, env, none)).toMatchObject({
+        code: "broker-password-held",
+        message: expect.stringContaining("kept for mqtts://broker.example:8883")
+      })
+    }
+    expect(brokerPasswordHeld("mqtt://broker:1883", { OT_GATEWAY_BROKER_PASSWORD: "pw" }, none)).toMatchObject({
+      code: "broker-password-held",
+      message: expect.stringContaining("OT_GATEWAY_BROKER_URL is not set")
+    })
+  })
+
+  it("asks for the password first, and neither takes nor prints a URL with a login in it", () => {
+    expect(
+      brokerPasswordHeld("mqtt://broker:1883", { OT_GATEWAY_BROKER_URL: "mqtt://broker:1883" }, none)
+    ).toMatchObject({
+      code: "broker-password-held",
+      message: expect.stringContaining("OT_GATEWAY_BROKER_PASSWORD is not set")
+    })
+    const env = { OT_GATEWAY_BROKER_URL: "mqtts://viewer:hunter2@broker:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    const held = brokerPasswordHeld("mqtts://broker:8883", env, none)
+    expect(held?.code).toBe("broker-password-held")
+    expect(JSON.stringify(held)).not.toContain("hunter2")
+    const other = { OT_GATEWAY_BROKER_URL: "mqtts://broker:8883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtts://evil:8883", other, none)?.message).toContain("kept for mqtts://broker:8883")
+  })
+
+  it("takes a URL from an env file only when the password came from the same file", () => {
+    const env = { OT_GATEWAY_BROKER_URL: "mqtt://broker:1883", OT_GATEWAY_BROKER_PASSWORD: "pw" }
+    expect(brokerPasswordHeld("mqtt://broker:1883", env, urlFromFile)?.code).toBe("broker-password-held")
+    expect(brokerPasswordHeld("mqtt://broker:1883", env, () => "/gw/ot-gateway.env")).toBeUndefined()
   })
 })
 
@@ -303,6 +360,26 @@ describe("refusals", () => {
       const error = yield* Effect.flip(listGateways(settings, "200 millis"))
       expect(error._tag === "FleetError" ? error.code : error._tag).toBe("subscribe-refused")
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks the kept broker with --username before it dials, and not without a login", () =>
+    Effect.gen(function* () {
+      const saved = process.env["OT_GATEWAY_BROKER_URL"]
+      delete process.env["OT_GATEWAY_BROKER_URL"]
+      try {
+        const withLogin = yield* Effect.flip(
+          fleetBroker({ broker: "mqtt://other:1883", username: "viewer", config: "x.json" })
+        )
+        expect(withLogin._tag === "FleetError" ? withLogin.code : withLogin._tag).toBe("broker-password-held")
+        expect(
+          yield* fleetBroker({ broker: "mqtt://other:1883", username: undefined, config: "x.json" })
+        ).toMatchObject({
+          url: "mqtt://other:1883"
+        })
+      } finally {
+        if (saved !== undefined) process.env["OT_GATEWAY_BROKER_URL"] = saved
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
   )
 
   it.effect("refuses --username without --broker, and calls unreadable health unreadable, not offline", () =>

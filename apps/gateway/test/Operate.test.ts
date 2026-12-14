@@ -145,11 +145,11 @@ describe("the gateway to ask", () => {
       const named = yield* resolveTarget({ config: `${folder}/gw.json` })
       expect(named.url).toBe("http://127.0.0.1:18080")
       expect(named).toMatchObject({ expected: { site: "plant-1" } })
-      // The tests run in apps/gateway, which has no ot-gateway.json.
+      // The tests run in apps/gateway, which has no config: the default is config/ot-gateway.json.
       expect(yield* TestConsole.errorLines).toEqual([])
       expect(yield* resolveTarget({})).toEqual({ url: DEFAULT_STATUS_URL })
-      // The help says these commands ask the gateway of ./ot-gateway.json: asking elsewhere is said, on stderr.
-      expect(yield* TestConsole.errorLines).toEqual([`no ./ot-gateway.json: asking ${DEFAULT_STATUS_URL}`])
+      // The help says these commands ask the gateway of the folder's config: asking elsewhere is said, on stderr.
+      expect(yield* TestConsole.errorLines).toEqual([`no ./config/ot-gateway.json: asking ${DEFAULT_STATUS_URL}`])
       expect(yield* resolveTarget({ url: "http://pi:8080" })).toEqual({ url: "http://pi:8080" })
       expect(yield* TestConsole.errorLines).toHaveLength(1)
     }).pipe(Effect.scoped, Effect.provide([TestConsole.layer, NodeServices.layer]))
@@ -213,6 +213,15 @@ describe("status: what to check", () => {
     expect(sharedCause(failing.devices)).toBeUndefined()
     expect(sharedCause([failingDevice("a", at(12, 18, 20))])).toBeUndefined()
     expect(formatStatus(failing)).not.toContain("shared cause")
+  })
+
+  it("names a shared cause when the data stopped together, though one device was called failing 15 s later", () => {
+    // A refused connection fails at the next poll; a silent device after its timeouts.
+    const meter = { ...failingDevice("meter", at(12, 18, 21)), lastSuccess: at(12, 18, 12) }
+    const pump = { ...failingDevice("pump", at(12, 18, 36)), lastSuccess: at(12, 18, 18) }
+    expect(sharedCause([meter, pump])).toMatch(/^all 2 devices stopped answering within 15 s of each other/)
+    // pump still read after meter was called failing: its outage began later.
+    expect(sharedCause([meter, { ...pump, lastSuccess: at(12, 18, 30) }])).toBeUndefined()
   })
 })
 
@@ -332,6 +341,13 @@ describe("history", () => {
       { from: at(12, 11, 0), to: at(12, 13, 0) },
       { from: at(12, 14, 0), to: at(12, 15, 30) }
     ])
+  })
+
+  it("lists no gaps for a step it could never walk", () => {
+    expect(gapsOf({ ...series, stepMs: 0 })).toEqual([])
+    expect(gapsOf({ ...series, stepMs: -60_000 })).toEqual([])
+    expect(gapsOf({ ...series, stepMs: Number.NaN })).toEqual([])
+    expect(gapsOf({ ...series, stepMs: 0.001 })).toEqual([])
   })
 
   it("prints a line per bucket in local time with the unit, and gaps as gaps", () => {

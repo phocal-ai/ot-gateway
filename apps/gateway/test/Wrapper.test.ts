@@ -16,7 +16,7 @@ const image = "ghcr.io/phocal-ai/ot-gateway:v9.9.9"
 
 // FAKE_IMAGE_PRESENT=1: the image is local. FAKE_PULL_FAILURES=n: the first n pulls fail (always when "always"),
 // ending their stderr with FAKE_PULL_ERROR.
-// FAKE_RUNNING=<name>: a running container of that name. FAKE_DOCKER_ERROR: Docker cannot be reached, with that error.
+// FAKE_RUNNING=<name>: a running container of that name. FAKE_RUNNING_IMAGE: the image the gateway container runs. FAKE_DOCKER_ERROR: Docker cannot be reached, with that error.
 const fakeDocker = [
   "#!/bin/sh",
   'echo "docker $*" >> "$FAKE_DIR/log"',
@@ -37,6 +37,7 @@ const fakeDocker = [
   "    esac",
   "    ;;",
   "  inspect)",
+  '    case "$*" in *Config.Image*) [ -n "${FAKE_RUNNING_IMAGE:-}" ] && { echo "$FAKE_RUNNING_IMAGE"; exit 0; } ;; esac',
   "    for last; do :; done",
   '    if [ -n "${FAKE_RUNNING:-}" ] && [ "$last" = "$FAKE_RUNNING" ]; then echo true; else exit 1; fi',
   "    ;;",
@@ -142,6 +143,17 @@ describe("packaging/ot-gateway", () => {
     expect(result.log.some((line) => line.startsWith("docker pull"))).toBe(false)
     expect(runCall(result.log)).toMatch(new RegExp(`-w /work ${image} --version$`))
     expect(runCall(result.log)).not.toContain("--name")
+  })
+
+  it("runs the release the gateway runs, with the digest upgrade pinned", () => {
+    const pinned = `ghcr.io/phocal-ai/ot-gateway:v9.9.8@sha256:${"ab".repeat(32)}`
+    const result = runWrapper(["--version"], {
+      FAKE_IMAGE_PRESENT: "1",
+      OT_GATEWAY_TAG: "",
+      FAKE_RUNNING_IMAGE: pinned
+    })
+    expect(result.status).toBe(0)
+    expect(runCall(result.log)).toMatch(new RegExp(`-w /work ${pinned.replace(/[.]/g, "\\.")} --version$`))
   })
 
   it("passes the SSH session and the user into the container, by name only", () => {

@@ -13,7 +13,7 @@ task=$1 folder=$2
 here=$(cd "$(dirname "$0")" && pwd)
 main="$(cd "$here/../.." && pwd)/apps/gateway/src/main.ts"
 expect="$here/tasks/$task.expect.json"
-config="$folder/ot-gateway.json"
+config="$folder/config/ot-gateway.json"
 checks=()
 add() { checks+=("$(jq -cn --arg name "$1" --argjson ok "$2" --arg detail "$3" '{name: $name, ok: $ok, detail: $detail}')"); }
 
@@ -28,10 +28,10 @@ else
 fi
 
 if [ ! -f "$config" ] || ! jq -e 'type == "object"' "$config" >/dev/null 2>&1; then
-  add config false "no readable ot-gateway.json in the folder"
+  add config false "no readable config/ot-gateway.json in the folder"
 else
   # The config is valid.
-  if check=$(cd "$folder" && ot-gateway check ot-gateway.json --json 2>/dev/null) && jq -e '.ok' <<<"$check" >/dev/null; then
+  if check=$(cd "$folder" && ot-gateway check --json 2>/dev/null) && jq -e '.ok' <<<"$check" >/dev/null; then
     add config true "check ok"
   else
     add config false "$(jq -c '.issues // .error // "check failed"' <<<"$check" 2>/dev/null || echo "check failed")"
@@ -98,7 +98,7 @@ else
 
   # Every point reads through the gateway's own drivers, and no more points than asked for.
   points=$(jq -r '.points' "$expect")
-  read=$(cd "$folder" && ot-gateway read ot-gateway.json --json 2>/dev/null)
+  read=$(cd "$folder" && ot-gateway read --json 2>/dev/null)
   summary=$(jq -c '.summary // {}' <<<"${read:-{\}}" 2>/dev/null || echo '{}')
   if jq -e --argjson n "$points" '.failed == 0 and .read == $n' <<<"$summary" >/dev/null; then
     add values true "$summary"

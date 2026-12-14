@@ -40,7 +40,8 @@ const Page = async ({ params }: Props) => {
           Markdown
         </a>
       </div>
-      <DocsBody>
+      {/* Running text at about 70 characters a line; tables, code and figures keep the column's full width. */}
+      <DocsBody className="[&>blockquote]:max-w-[70ch] [&>ol]:max-w-[70ch] [&>p]:max-w-[70ch] [&>ul]:max-w-[70ch]">
         <ExplorePrompt prompts={prompts} />
         <Body components={{ ...defaultMdxComponents, ...headings, Diagram }} />
       </DocsBody>

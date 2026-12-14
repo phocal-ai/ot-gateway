@@ -2,6 +2,8 @@
 
 Guidance for AI coding assistants (and humans) working in this repo. Read [docs/VISION.md](docs/VISION.md) for the why; this file is the how.
 
+Before building or changing UI, read DESIGN.md.
+
 ## What OT Gateway is
 
 An Effect-native OT gateway for buildings and industrial sites: Modbus TCP and BACnet/IP in, standard MQTT out, safe commands back. It runs unattended in Docker on small hardware (a Raspberry Pi, an industrial PC), set up and debugged with an AI agent, so reliability and a clear experience for people and agents beat features. Public copy names no controller or router brands and no customer.
@@ -18,9 +20,9 @@ pnpm test
 pnpm rules            # the checks behind RULES.md (tools/rules); --write lowers the test-sleep baseline and writes the TLA+ hashes and docs tables, hash "<term>" adds a public term
 pnpm demo             # the gateway, a test broker and simulated devices in one process (status page on :8080)
 pnpm gateway          # build the status page (cached), then run apps/gateway with examples/gateway.json (with pnpm bench)
-pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), ot-gateway.json, ot-gateway.env and, on Linux, compose.yaml out (the CLI: apps/gateway/src/Cli.ts)
+pnpm ot-gateway init .                     # questions in (init <folder> makes a folder, as create-next-app does), config/ot-gateway.json, config/ot-gateway.env and, on Linux, compose.yaml out (Compose mounts config/ alone) (the CLI: apps/gateway/src/Cli.ts)
 pnpm ot-gateway init . --yes --site s --broker mqtt://host:1883 --points points.csv   # the same without questions
-pnpm ot-gateway check ot-gateway.json      # validate a config without connecting
+pnpm ot-gateway check config/ot-gateway.json   # validate a config without connecting
 pnpm ot-gateway doctor ot-gateway.json     # every check in order (config, broker, gateway, network (bacnet.broadcastAddress against this machine's networks), devices, BACnet port (another ot-gateway holding it is a warning), disk, clock), one line each and the next command (--json: findings with code, hint, next; exit 1 when one fails)
 pnpm ot-gateway doctor network             # this machine's networks (LAN, link-local = a direct cable, VPN = no broadcast), one Who-Is to each and the BACnet devices that answered; no config needed, with one its bacnet block too (apps/gateway/src/NetworkDoctor.ts)
 pnpm ot-gateway up                         # the folder's gateway under Docker Compose (compose.yaml written when missing), until every point has a value (down, restart; exit 1 with code, hint, next)
@@ -165,7 +167,7 @@ git subtree pull --prefix=repos/improve-skill https://github.com/shadcn/improve.
 
 Run `pnpm check`. Add or update tests for new behaviour. Update `README.md` or `docs/` when behaviour or config changes.
 
-The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The standard's recommended setup also enables `design@phocal-engineering` (`frontend-design`, `emil-design-eng` and `break-ui`, for the status page and the site), `vercel@phocal-engineering` (React, Next.js and Turborepo guidance) and `vercel@claude-plugins-official` (the Vercel CLI skills and MCP server, for the site), with `VERCEL_PLUGIN_TELEMETRY` off. The React, Next.js and Tailwind profiles' lint and formatting rules are overrides until their findings are fixed (`.claude/standard.json` has the counts and the review date). The `standard` hooks back this up:
+The tooling follows the phocal-ai engineering standard, the `standard` plugin of [phocal-ai/claude-plugins](https://github.com/phocal-ai/claude-plugins), which `.claude/settings.json` enables (install it once: `claude plugin install standard@phocal-engineering --scope project`, and the same for `verify@phocal-engineering`, which `/verify:create` and `/verify:maintain` come from). The standard's recommended setup also enables `design@phocal-engineering` (for the status page and the site: `frontend-design`, `emil-design-eng`, `break-ui`, `review-animations`, `fix-layout-shift`, `polish-pass`, `declutter`, `learn-taste`, `shadcn`, `ui-sdk` and `migrate-radix-to-base`; new UI starts on UI SDK, and the design rules are in `DESIGN.md`, with the latest review in `docs/design/`), `vercel@phocal-engineering` (React, Next.js and Turborepo guidance) and `vercel@claude-plugins-official` (the Vercel CLI skills and MCP server, for the site), with `VERCEL_PLUGIN_TELEMETRY` off, and the shadcn MCP server in `.mcp.json` (run from `apps/web`). The standard's security setup adds `security-guidance@claude-plugins-official` (pattern warnings on each edit, a diff review at the end of each turn, an agentic review and a live-key search on each commit; it needs Python 3.8+ and Claude credentials, and its model reviews count against the budget) and `security@phocal-engineering` (the diff review inside `/standard:review`, in observe mode: `review.security` in `.claude/standard.json`); `claude-security` is left out because the repository has no CodeQL, Semgrep or Snyk config. The React, Next.js and Tailwind profiles' lint and formatting rules are overrides until their findings are fixed (`.claude/standard.json` has the counts and the review date). The `standard` hooks back this up:
 
 - After every Write or Edit, oxfmt formats the file and oxlint's findings for it come back to you. Fix them while the file is still in view.
 - At the end of a turn with uncommitted changes, `pnpm check` runs and blocks the stop if it fails. When it passes, the hook asks once for proof in the running app with `/verify` (`proofOnStop`).

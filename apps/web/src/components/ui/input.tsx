@@ -7,7 +7,7 @@ export const Input = ({ className, type, ...props }: React.ComponentProps<"input
     type={type}
     data-slot="input"
     className={cn(
-      "h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive md:text-sm",
+      "h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive md:text-sm",
       className
     )}
     {...props}
@@ -19,7 +19,7 @@ export const NativeSelect = ({ className, ...props }: React.ComponentProps<"sele
   <select
     data-slot="native-select"
     className={cn(
-      "h-9 w-full min-w-0 rounded-md border bg-transparent px-2 py-1 text-base shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm",
+      "h-9 w-full min-w-0 rounded-md border bg-transparent px-2 py-1 text-base shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring md:text-sm",
       className
     )}
     {...props}

@@ -449,9 +449,13 @@ describe("init without a terminal", () => {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
       yield* runCli(["init", `${directory}/dry`, "--dry-run", "--json"])
-      expect(yield* fs.exists(`${directory}/dry/ot-gateway.json`)).toBe(false)
+      expect(yield* fs.exists(`${directory}/dry/config/ot-gateway.json`)).toBe(false)
       yield* runCli(["init", `${directory}/yes`, "--yes", "--json"])
-      expect(yield* fs.exists(`${directory}/yes/ot-gateway.json`)).toBe(true)
+      // The gateway's files in config/, the only folder Compose mounts; compose.yaml above it, out of the gateway's reach.
+      expect(yield* fs.exists(`${directory}/yes/config/ot-gateway.json`)).toBe(true)
+      expect(yield* fs.exists(`${directory}/yes/config/ot-gateway.env`)).toBe(true)
+      expect(yield* fs.exists(`${directory}/yes/ot-gateway.json`)).toBe(false)
+      if (process.platform === "linux") expect(yield* fs.exists(`${directory}/yes/compose.yaml`)).toBe(true)
     }).pipe(Effect.scoped, Effect.provide([TestConsole.layer, NodeServices.layer]))
   )
 })

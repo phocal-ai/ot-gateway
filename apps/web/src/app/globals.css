@@ -16,7 +16,8 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  /* Secondary text at about 5.7:1 on white, as on the project site (DESIGN.md, Color); 0.556 was 4.7:1. */
+  --muted-foreground: oklch(0.51 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -24,7 +25,8 @@
   --destructive-foreground: oklch(1 0 0);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* Focus rings and outlines: at least 3:1 against the page and the card (WCAG 1.4.11), here about 4.7:1. */
+  --ring: oklch(0.556 0 0);
   --success: oklch(0.627 0.17 149.2);
   --success-foreground: oklch(0.145 0 0);
   --warning: oklch(0.769 0.165 70.1);
@@ -48,7 +50,7 @@
     --destructive-foreground: oklch(0.145 0 0);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --ring: oklch(0.708 0 0);
     --success: oklch(0.723 0.19 149.6);
     --success-foreground: oklch(0.145 0 0);
     --warning: oklch(0.828 0.17 74.3);
@@ -85,7 +87,12 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+  }
+  /* One focus mark for everything a keyboard reaches that sets none of its own: 2 px in the ring colour. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   /* Room for the scrollbar on every page, so the column does not jump sideways between a long page and a short one. */
   html {
@@ -96,10 +103,33 @@
   }
 }
 
+/*
+ * Small controls on a touch screen (the Alarms badge, a summary that opens, an inline action): the box stays as drawn,
+ * and a larger, invisible hit area around it takes the tap, 16 px taller (36 px for a line of text). A Messages row needs none: the whole
+ * row opens it.
+ */
+@media (pointer: coarse) {
+  .touch-target,
+  summary {
+    position: relative;
+  }
+  .touch-target::after,
+  summary::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.25rem;
+  }
+  /* An open summary's hit area stops at its own box, so it never covers the content below it. */
+  details[open] > summary::after {
+    bottom: 0;
+  }
+}
+
 /* A value that just changed lights up and fades back (PointValue; motion-safe only). */
 @keyframes value-changed {
   from {
-    background-color: color-mix(in oklch, var(--success) 35%, transparent);
+    /* Neutral, not the success green: a change is news, not good news. */
+    background-color: color-mix(in oklch, var(--foreground) 12%, transparent);
   }
   to {
     background-color: transparent;
@@ -116,10 +146,10 @@
   animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 ::view-transition-old(root) {
-  animation: 200ms ease both vt-fade-out;
+  animation: 200ms cubic-bezier(0.2, 0, 0, 1) both vt-fade-out;
 }
 ::view-transition-new(root) {
-  animation: 200ms ease both vt-fade-in;
+  animation: 200ms cubic-bezier(0.2, 0, 0, 1) both vt-fade-in;
 }
 ::view-transition-new(point-sheet) {
   animation: 280ms cubic-bezier(0.2, 0, 0, 1) both sheet-in;

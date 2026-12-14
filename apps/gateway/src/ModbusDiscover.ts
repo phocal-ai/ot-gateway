@@ -35,7 +35,8 @@ import {
 import { Duration, Effect, FileSystem, Result, Schema, Semaphore } from "effect"
 import * as Socket from "effect/socket/Socket"
 import { toCsv } from "./Csv.ts"
-import { pointsListNext, type PointsListOptions, type PointsListWritten, writeAtomically } from "./Discover.ts"
+import { pointsListNext, type PointsListOptions, type PointsListWritten, printable } from "./Discover.ts"
+import { writeAtomically } from "./TempFile.ts"
 import { isEde } from "./Ede.ts"
 import { shellArgument } from "./Output.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"
@@ -341,6 +342,8 @@ const askUnit = (client: ModbusClient, target: ScanTarget, unitId: number, slot:
     }
   }) satisfies Effect.Effect<UnitAnswer>
 
+const printableId = (text: string | undefined) => (text === undefined ? undefined : printable(text.trim()))
+
 /**
  * What a unit that answered says it is: one Read Device Identification request. Any failure, an exception or a
  * timeout, and an answer without a vendor name and product code, mean it says nothing; the scan goes on as before.
@@ -350,11 +353,12 @@ const identify = (client: ModbusClient, slot: Effect.Effect<void>) =>
     yield* slot
     const answer = yield* Effect.result(client.readDeviceIdentification())
     if (Result.isFailure(answer)) return undefined
-    const vendorName = answer.success.objects.get(DeviceIdObject.VendorName)?.trim()
-    const productCode = answer.success.objects.get(DeviceIdObject.ProductCode)?.trim()
+    // Strings any device on the LAN may send: printable before they reach a terminal, a points list or the JSON.
+    const vendorName = printableId(answer.success.objects.get(DeviceIdObject.VendorName))
+    const productCode = printableId(answer.success.objects.get(DeviceIdObject.ProductCode))
     if (vendorName === undefined || productCode === undefined || vendorName === "" || productCode === "")
       return undefined
-    const revision = answer.success.objects.get(DeviceIdObject.MajorMinorRevision)?.trim()
+    const revision = printableId(answer.success.objects.get(DeviceIdObject.MajorMinorRevision))
     const identity: DeviceIdentity = { vendorName, productCode, ...(revision ? { revision } : {}) }
     return identity
   })

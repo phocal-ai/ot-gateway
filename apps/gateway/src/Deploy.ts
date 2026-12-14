@@ -46,11 +46,20 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
-import { folderConfigName, composeTemplatePath } from "./Folder.ts"
-import { gatewayVersionOf, parseRelease, versionName } from "./GatewayRelease.ts"
+import {
+  composeFolderOf,
+  composeTemplatePath,
+  configFolderName,
+  folderConfigName,
+  folderConfigPath,
+  isComposeConfig
+} from "./Folder.ts"
+import { compareReleases, gatewayVersionOf, parseRelease, type Release, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
+import { withoutControls } from "./Discover.ts"
+import { temporaryBeside, writeAtomically } from "./TempFile.ts"
 import { shellArgument } from "./Output.ts"
 import { fetchGatewayStatus, hintsFor, type GatewayAnswerUnreadable, type GatewayUnreachable } from "./StatusReport.ts"
 import { count, named, plural } from "./Words.ts"
@@ -168,7 +177,9 @@ export const dockerLayer = Layer.effect(
 
 /** What started the release about to start, for its `gateway-started` event (DeployRecord.ts). Best effort. */
 const recordDeploy = (paths: DeployPaths, record: Omit<DeployRecord, "at">) =>
-  Effect.flatMap(Clock.currentTimeMillis, (at) => writeDeployRecord(join(paths.folder, DEPLOY_FILE), { ...record, at }))
+  Effect.flatMap(Clock.currentTimeMillis, (at) =>
+    writeDeployRecord(join(paths.configFolder, DEPLOY_FILE), { ...record, at })
+  )
 
 /** A gateway log entry's first line: `[08:13:22.123] ERROR (#12): …`, as Effect's default logger writes it. */
 const LOG_ENTRY_START = /^\[[^\]]*\] (TRACE|DEBUG|INFO|WARN|ERROR|FATAL) \(#\d+\)/
@@ -192,7 +203,8 @@ export const lastLogEntry = (log: string): string | undefined => {
           .slice(start, starts.find((index) => index > start) ?? lines.length)
           .join(" ")
           .replace(LOG_ENTRY_START, "$1")
-  const text = entry?.replace(/\s+/g, " ").trim()
+  // Any other escape in the log (a device's name, a topic) is not printed as one.
+  const text = entry === undefined ? undefined : withoutControls(entry.replace(/\s+/g, " ")).trim()
   if (text === undefined || text === "") return undefined
   return text.length > 300 ? `${text.slice(0, 299)}…` : text
 }
@@ -244,20 +256,33 @@ export const dockerFailure = (result: DockerResult, code: DeployCode, what: stri
 // The folder
 
 export interface DeployPaths {
-  /** The config, as named (or the folder's ot-gateway.json). */
+  /** The config, as named (or the folder's config/ot-gateway.json). */
   readonly config: string
-  /** The folder, absolute: Compose sends absolute paths to the daemon. */
+  /** The folder that holds compose.yaml, absolute: Compose sends absolute paths to the daemon. */
   readonly folder: string
+  /** The config's own folder, absolute: the only one Compose mounts (`config/`). */
+  readonly configFolder: string
   readonly compose: string
 }
 
-/** The config and compose.yaml for `target`: a config file, or a folder holding ot-gateway.json. */
+/**
+ * The config and compose.yaml for `target`: a config file, or a folder holding `config/ot-gateway.json` (or, made
+ * before `config/`, `ot-gateway.json` at the top, which `up` then refuses with the move to make).
+ */
 export const deployPaths = Effect.fn("deployPaths")(function* (target: string) {
   const fs = yield* FileSystem.FileSystem
   const info = yield* fs.stat(target).pipe(Effect.option)
-  const config = Option.isSome(info) && info.value.type === "Directory" ? join(target, folderConfigName) : target
-  const folder = dirname(resolve(config))
-  return { config, folder, compose: join(folder, "compose.yaml") } satisfies DeployPaths
+  const isFolder = Option.isSome(info) && info.value.type === "Directory"
+  const older =
+    isFolder && !(yield* fs.exists(folderConfigPath(target))) && (yield* fs.exists(join(target, folderConfigName)))
+  const config = isFolder ? (older ? join(target, folderConfigName) : folderConfigPath(target)) : target
+  const folder = composeFolderOf(resolve(config))
+  return {
+    config,
+    folder,
+    configFolder: dirname(resolve(config)),
+    compose: join(folder, "compose.yaml")
+  } satisfies DeployPaths
 })
 
 /** The `docker compose` arguments for the folder's compose.yaml. */
@@ -276,8 +301,36 @@ export const composeCommand = (paths: DeployPaths, cwd: string, args: string) =>
 
 const tagPattern = /(\$\{OT_GATEWAY_TAG:-)([^}]*)(\})/
 
-/** The release compose.yaml runs: the default of `${OT_GATEWAY_TAG:-…}`. */
+/**
+ * The release compose.yaml runs: the default of `${OT_GATEWAY_TAG:-…}`, with its digest when upgrade pinned one
+ * (`v0.31.0@sha256:…`).
+ */
 export const composeTag = (text: string) => tagPattern.exec(text)?.[2]
+
+/** A compose tag without the digest upgrade pins it to: `v0.31.0@sha256:…` is `v0.31.0`. */
+export const releaseOf = (tag: string) => tag.split("@")[0] ?? tag
+
+/** An image name as Docker shortens it: `docker.io/library/node` is `node`, `docker.io/acme/x` is `acme/x`. */
+const shortImageName = (image: string) =>
+  image.replace(/^(?:docker\.io|index\.docker\.io)\//, "").replace(/^library\//, "")
+
+/** The image's digest from `docker image inspect`'s RepoDigests (`ghcr.io/…/ot-gateway@sha256:…`), for `image`. */
+export const digestOf = (repoDigests: ReadonlyArray<string>, image: string) =>
+  repoDigests
+    .map((reference) => /^(.+)@(sha256:[0-9a-f]{64})$/.exec(reference))
+    .find((match) => match !== null && shortImageName(match[1] ?? "") === shortImageName(image))?.[2]
+
+/** The first release whose CLI reads a tag pinned to a digest (`v0.31.0@sha256:…`) as its release. */
+export const PINNED_SINCE: Release = [0, 31, 0]
+
+/**
+ * Whether upgrade pins `tag` to its digest: a release (not `dev`, `latest` or another tag that is meant to move)
+ * from PINNED_SINCE on, so going back to an older release leaves a tag its own CLI reads.
+ */
+export const isPinnedRelease = (tag: string) => {
+  const release = parseRelease(tag)
+  return release !== undefined && compareReleases(release, PINNED_SINCE) >= 0
+}
 
 /** compose.yaml with its release set to `tag`. */
 export const withComposeTag = (text: string, tag: string) => text.replace(tagPattern, `$1${tag}$3`)
@@ -433,7 +486,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
     case "Other":
       return new DeployFailed({
         code: "wrong-gateway",
-        message: `${options.url} answers as ${last.found}, not ${gatewayName(options.expected)}`,
+        message: `${options.url} answers as ${withoutControls(last.found)}, not ${gatewayName(options.expected)}`,
         hint: "Another gateway uses this status port: stop it, or give this config's status block another port",
         next: "docker ps"
       })
@@ -449,7 +502,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
       if (first !== undefined) {
         return new DeployFailed({
           code: "device-failing",
-          message: `the gateway runs, but ${count(last.failing.length)} of ${plural(last.devices, "device")} failing, ${count(last.withValue)} of ${plural(last.total, "point")} with a value ${within}; ${first.id}: ${first.lastError ?? first.reason ?? "no reason given"}`,
+          message: `the gateway runs, but ${count(last.failing.length)} of ${plural(last.devices, "device")} failing, ${count(last.withValue)} of ${plural(last.total, "point")} with a value ${within}; ${withoutControls(first.id)}: ${withoutControls(first.lastError ?? first.reason ?? "no reason given")}`,
           hint: hintsFor(first).checks[0] ?? "Check the device's address and that it answers",
           next: `${options.cli} status`
         })
@@ -526,19 +579,26 @@ const refuseDockerDesktop = (options: DeployOptions, config: string) =>
     : Effect.void
 
 /**
- * The config, checked: compose.yaml runs `./ot-gateway.json`, so the config must be named so. A config that is not
+ * The config, checked: compose.yaml runs `./config/ot-gateway.json`, so the config must be there. A config that is not
  * there or not valid is said first, before Docker Desktop is refused: the next command that refusal names (`start`,
  * `run`) needs the same config.
  */
 const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, options: DeployOptions) {
   const config = yield* loadConfig(paths.config)
   yield* refuseDockerDesktop(options, paths.config)
-  if (basename(paths.config) !== folderConfigName) {
+  if (!isComposeConfig(resolve(paths.config))) {
+    // A folder from before config/: its files move down one folder, and compose.yaml comes again from this release.
+    const older = basename(paths.config) === folderConfigName
+    const top = dirname(paths.config)
     return yield* new DeployFailed({
       code: "compose-config-name",
-      message: `compose.yaml runs ./${folderConfigName}; this config is ${basename(paths.config)}`,
-      hint: `Rename it to ${folderConfigName}, in a folder of its own`,
-      next: `mv ${shellArgument(paths.config)} ${shellArgument(join(dirname(paths.config), folderConfigName))}`
+      message: `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${paths.config}`,
+      hint: older
+        ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config and its env file there, then in compose.yaml mount ./${configFolderName} instead of . and read ./${configFolderName}/ot-gateway.env (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`
+        : `Put it in a folder named ${configFolderName}, as ${folderConfigName}, with compose.yaml in the folder above`,
+      next: older
+        ? `cd ${shellArgument(top)} && mkdir -p ${configFolderName} && mv ot-gateway.json* ot-gateway.env ${configFolderName}/`
+        : `mkdir -p ${shellArgument(join(top, configFolderName))} && mv ${shellArgument(paths.config)} ${shellArgument(join(top, configFolderName, folderConfigName))}`
     })
   }
   const points = config.devices.reduce((sum, device) => sum + device.points.length, 0)
@@ -852,7 +912,8 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       next: `${options.cli} status`
     })
   let sequence = 0
-  const temporaryName = () => `${path}.${process.pid}-${sequence++}`
+  // Random and opened with wx (temporaryBeside): a name guessed ahead and planted as a link is never written through.
+  const temporaryName = () => temporaryBeside(path)
 
   // The record whole under a name of its own, then linked to the lock's name: false when a lock is there.
   const tryCreate = Effect.gen(function* () {
@@ -860,7 +921,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
     const temporary = temporaryName()
     const create = Effect.gen(function* () {
       yield* fs
-        .writeFileString(temporary, text, { mode: 0o644 })
+        .writeFileString(temporary, text, { mode: 0o644, flag: "wx" })
         .pipe(Effect.mapError((error) => failed("written", error)))
       return yield* fs.link(temporary, path).pipe(
         Effect.as(true),
@@ -1031,7 +1092,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
           return
         }
         const temporary = temporaryName()
-        const written = fs.writeFileString(temporary, encodeLock(record), { mode: 0o644 }).pipe(
+        const written = fs.writeFileString(temporary, encodeLock(record), { mode: 0o644, flag: "wx" }).pipe(
           Effect.andThen(fs.rename(temporary, path)),
           Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)),
           Effect.mapError((error) => failed("rewritten", error))
@@ -1106,26 +1167,33 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
   }
   const text = yield* readCompose(paths, options)
   const tag = composeTag(text)
-  if (tag !== from && tag !== to) {
+  // By release: upgrade pins compose.yaml's tag to a digest after it recorded where it went.
+  const composed = tag === undefined ? undefined : releaseOf(tag)
+  if (composed !== releaseOf(from) && (to === undefined || composed !== releaseOf(to))) {
     yield* Console.log(
       `! ${options.cli} ${command} to ${versionName(to ?? "a new release")} was stopped halfway, but compose.yaml names ${versionName(tag ?? "no release")} since, so it is left as it is`
     )
     return null
   }
   yield* Console.log(
-    `! ${options.cli} ${command}${to === undefined ? "" : ` to ${versionName(to)}`} was stopped halfway; putting ${versionName(from)} back`
+    `! ${options.cli} ${command}${to === undefined ? "" : ` to ${versionName(to)}`} was stopped halfway; putting ${versionName(releaseOf(from))} back`
   )
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      if (tag !== from) {
+      if (composed !== releaseOf(from)) {
         yield* replaceFile(paths.compose, withComposeTag(text, from))
-        yield* recordDeploy(paths, { by: "recovery", from: to ?? tag ?? from, to: from })
+        // The record names releases, as the gateway reports its own: the digest stays in compose.yaml.
+        yield* recordDeploy(paths, {
+          by: "recovery",
+          from: releaseOf(to ?? tag ?? from),
+          to: releaseOf(from)
+        })
       }
       yield* composeUp(paths, options, false)
     })
   )
-  yield* Console.log(`✓ ${versionName(from)} is back in compose.yaml and started`)
-  return from
+  yield* Console.log(`✓ ${versionName(releaseOf(from))} is back in compose.yaml and started`)
+  return releaseOf(from)
 })
 // tla:upgrade end
 
@@ -1204,7 +1272,9 @@ export interface UpgradeReport {
   readonly next: string | null
 }
 
-const compareTags = (left: string, right: string) => {
+const compareTags = (pinnedLeft: string, pinnedRight: string) => {
+  const left = releaseOf(pinnedLeft)
+  const right = releaseOf(pinnedRight)
   const a = parseRelease(left)
   const b = parseRelease(right)
   if (a === undefined || b === undefined) return left === right ? 0 : undefined
@@ -1224,10 +1294,7 @@ const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: stri
   // A symlinked compose.yaml stays a link: the file it names changes. Its mode stays as it was.
   const target = yield* fs.realPath(path)
   const mode = (yield* fs.stat(target)).mode & 0o777
-  const temporary = `${target}.upgrade`
-  yield* fs.writeFileString(temporary, text, { mode })
-  yield* fs.chmod(temporary, mode)
-  yield* fs.rename(temporary, target).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
+  yield* writeAtomically(target, text, mode)
 })
 // tla:upgrade end
 
@@ -1310,9 +1377,9 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
 ) {
   // tla:upgrade begin (Read, Pull, Check, Write, Up, Values, RbLogs, RbWrite, RbUp, RbValues, CtrlC, IntWrite, IntUp)
   const text = yield* readCompose(paths, options)
-  const current = composeTag(text)
+  const pinnedCurrent = composeTag(text)
   const image = composeImage(text)
-  if (current === undefined || image === undefined) {
+  if (pinnedCurrent === undefined || image === undefined) {
     return yield* new DeployFailed({
       code: "compose-no-tag",
       message: `${paths.compose} names no image:\${OT_GATEWAY_TAG:-<tag>}, so upgrade does not know where the release is set`,
@@ -1333,6 +1400,8 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
           )
         )
       : { tag: tagName(options.to), url: `https://github.com/phocal-ai/ot-gateway/releases/tag/${tagName(options.to)}` }
+  // The release, without the digest a former upgrade pinned it to: what the person reads and what is compared.
+  const current = releaseOf(pinnedCurrent)
   const order = compareTags(release.tag, current)
   const newer = order === undefined ? release.tag !== current : order > 0
   const next = options.to === undefined ? newer : release.tag !== current
@@ -1406,20 +1475,45 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
       : undefined
 
   // What to put back if this CLI is stopped from here on (killed, a power cut): the next upgrade or up reads it.
-  if (Option.isSome(lock)) yield* lock.value.record({ from: current, to: release.tag })
-  const newImage = `${image}:${release.tag}`
-  yield* Console.log(`… pulling ${newImage}`)
-  const pulled = yield* docker.run(["pull", "-q", newImage], { timeout: COMPOSE_TIMEOUT })
-  if (pulled.exitCode === 0) {
-    yield* Console.log(`✓ pulled ${newImage}`)
-  } else {
+  if (Option.isSome(lock)) yield* lock.value.record({ from: pinnedCurrent, to: release.tag })
+  const taggedImage = `${image}:${release.tag}`
+  yield* Console.log(`… pulling ${taggedImage}`)
+  const pulled = yield* docker.run(["pull", "-q", taggedImage], { timeout: COMPOSE_TIMEOUT })
+  // The digest the registry gave for the tag: compose.yaml names it beside the tag, so a tag moved on the registry
+  // later (or a registry that answers with another image) never changes what this folder runs, and the release's
+  // check below runs the very image that will start. A copy loaded by hand (docker load) has none, and keeps the
+  // tag alone; so do a moving tag (dev, latest), which is meant to move, and a release older than PINNED_SINCE,
+  // whose CLI would read the digest as part of its release.
+  if (pulled.exitCode !== 0) {
     // A site without internet may have loaded the image by hand (docker load): the copy here does.
-    const local = yield* docker.run(["image", "inspect", "--format", "{{.Id}}", newImage], { timeout: "1 minute" })
+    const local = yield* docker.run(["image", "inspect", "--format", "{{.Id}}", taggedImage], { timeout: "1 minute" })
     if (local.exitCode !== 0) {
-      return yield* dockerFailure(pulled, "pull-failed", `could not pull ${newImage}`, `docker pull ${newImage}`)
+      return yield* dockerFailure(pulled, "pull-failed", `could not pull ${taggedImage}`, `docker pull ${taggedImage}`)
     }
-    yield* Console.log(`! could not pull ${newImage} (${lastLine(pulled)}); using the copy on this machine`)
+    yield* Console.log(`! could not pull ${taggedImage} (${lastLine(pulled)}); using the copy on this machine`)
   }
+  const pinnable = isPinnedRelease(release.tag)
+  const inspected = pinnable
+    ? yield* docker.run(["image", "inspect", "--format", "{{json .RepoDigests}}", taggedImage], {
+        timeout: "1 minute"
+      })
+    : undefined
+  const digests =
+    inspected !== undefined && inspected.exitCode === 0
+      ? Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(inspected.stdout.trim())
+      : Option.none()
+  const digest = Option.isSome(digests) ? digestOf(digests.value, image) : undefined
+  const pinned = digest === undefined ? release.tag : `${release.tag}@${digest}`
+  yield* Console.log(
+    digest !== undefined
+      ? `✓ ${pulled.exitCode === 0 ? "pulled" : "found"} ${taggedImage}, pinned to ${digest}`
+      : pulled.exitCode !== 0
+        ? `! the copy on this machine names no digest from ${image}, so compose.yaml keeps the tag alone`
+        : pinnable
+          ? `✓ pulled ${taggedImage} (Docker named no digest for ${image}, so compose.yaml keeps the tag alone)`
+          : `✓ pulled ${taggedImage}`
+  )
+  const newImage = `${image}:${pinned}`
 
   // The new release's own check, on this folder, read-only and without a network: a key it no longer takes, or one
   // it needs, shows here, before anything changes.
@@ -1430,7 +1524,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
       "--network",
       "none",
       "-v",
-      `${paths.folder}:/etc/ot-gateway:ro`,
+      `${paths.configFolder}:/etc/ot-gateway:ro`,
       newImage,
       "check",
       `/etc/ot-gateway/${folderConfigName}`
@@ -1440,9 +1534,9 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
   if (checked.exitCode !== 0) {
     return yield* new DeployFailed({
       code: "config-rejected",
-      message: `${versionName(release.tag)} does not take ${paths.config}: ${lastLine(checked).replace(/^error:\s*/, "")}`,
+      message: `${versionName(release.tag)} does not take ${paths.config}: ${withoutControls(lastLine(checked).replace(/^error:\s*/, ""))}`,
       hint: `Nothing changed; ${versionName(current)} still runs. The release notes say what changed in the config: ${release.url}`,
-      next: `docker run --rm -v ${shellArgument(`${paths.folder}:/etc/ot-gateway:ro`)} ${newImage} check /etc/ot-gateway/${folderConfigName}`
+      next: `docker run --rm -v ${shellArgument(`${paths.configFolder}:/etc/ot-gateway:ro`)} ${newImage} check /etc/ot-gateway/${folderConfigName}`
     })
   }
   yield* Console.log(`✓ ${versionName(release.tag)} takes ${paths.config}`)
@@ -1469,8 +1563,8 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
             new DeployFailed({
               code: "rollback-failed",
               message: `${versionName(release.tag)} failed (${why.message}), and compose.yaml could not be written back: ${error.message}`,
-              hint: `Write ${current} back into compose.yaml's image line by hand, then start it`,
-              next: `sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-${current}/' ${shellArgument(paths.compose)} && ${composeCommand(paths, options.cwd, "up -d")}`
+              hint: `Write ${pinnedCurrent} back into compose.yaml's image line by hand, then start it`,
+              next: `sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-${pinnedCurrent}/' ${shellArgument(paths.compose)} && ${composeCommand(paths, options.cwd, "up -d")}`
             })
         )
       )
@@ -1500,7 +1594,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
 
   const values = yield* Effect.gen(function* () {
     // Inside onInterrupt's scope and uninterruptible: a Ctrl-C during the write lands after it, and puts it back.
-    yield* Effect.uninterruptible(replaceFile(paths.compose, withComposeTag(text, release.tag)))
+    yield* Effect.uninterruptible(replaceFile(paths.compose, withComposeTag(text, pinned)))
     yield* recordDeploy(paths, { by: "upgrade", from: current, to: release.tag })
     yield* composeUp(paths, options, false)
     yield* Console.log(`✓ started ${newImage}`)

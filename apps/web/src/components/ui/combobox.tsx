@@ -167,7 +167,7 @@ export const Combobox = ({
         </svg>
       </button>
       {open ? (
-        <div className="absolute top-[calc(100%+4px)] right-0 z-50 flex w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-lg motion-safe:animate-[popover-in_120ms_ease-out]">
+        <div className="absolute top-[calc(100%+4px)] right-0 z-50 flex w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-lg origin-top-right motion-safe:animate-[popover-in_120ms_ease-out]">
           <div className="flex items-center gap-2 border-b px-3">
             <svg aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" {...icon}>
               <circle cx="11" cy="11" r="7" />
@@ -179,7 +179,7 @@ export const Combobox = ({
               aria-controls={listId}
               aria-expanded="true"
               aria-label={searchPlaceholder}
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="h-10 min-w-0 flex-1 bg-transparent text-base outline-none md:text-sm placeholder:text-muted-foreground"
               onChange={(event) => {
                 setQuery(event.target.value)
                 setActive(0)

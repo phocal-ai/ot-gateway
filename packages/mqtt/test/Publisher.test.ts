@@ -2,8 +2,8 @@
  * The publisher layer's start-up checks, on the in-memory network under the test clock.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { makeMemoryNetwork, type MqttSettings } from "@ot-gateway/core"
-import { ConfigProvider, Effect, Exit, Layer, Logger, References, Scope } from "effect"
+import { makeMemoryNetwork, type MqttSettings, Publisher } from "@ot-gateway/core"
+import { ConfigProvider, Context, Effect, Exit, Layer, Logger, References, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { type ConnectionInfo, makeBrokerControl, MqttPublisher, serveMqtt } from "../src/index.ts"
 
@@ -136,6 +136,31 @@ describe("MqttPublisher onConnected", () => {
         yield* serveMqtt(yield* memory.listen("10.0.0.2", 1883)).pipe(Effect.forkScoped)
         yield* TestClock.adjust("20 seconds")
         expect(seen).toHaveLength(2)
+      }).pipe(Effect.scoped)
+    })
+  )
+
+  it.effect("replays retained values after a reconnect, but not one that was cleared", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      const settings: MqttSettings = { version: "auto", url: "mqtt://10.0.0.2:1883", clientId: "gw" }
+      yield* Effect.gen(function* () {
+        const context = yield* Layer.build(MqttPublisher(settings, { network: memory.host("10.0.0.1") }))
+        const publisher = Context.get(context, Publisher)
+        const firstBroker = yield* Scope.make()
+        yield* Effect.gen(function* () {
+          yield* serveMqtt(yield* memory.listen("10.0.0.2", 1883)).pipe(Effect.forkScoped)
+        }).pipe(Scope.provide(firstBroker))
+        yield* TestClock.adjust("20 seconds")
+        yield* publisher.publish("v1/s/b/meter/power/$meta", "{}", { retain: true })
+        yield* publisher.publish("v1/s/b/gone/$meta", "{}", { retain: true })
+        yield* publisher.publish("v1/s/b/gone/$meta", "", { retain: true })
+        yield* Scope.close(firstBroker, Exit.void)
+        // A broker that lost its retained messages: the gateway puts back what is still its own.
+        const control = makeBrokerControl()
+        yield* serveMqtt(yield* memory.listen("10.0.0.2", 1883), control).pipe(Effect.forkScoped)
+        yield* TestClock.adjust("20 seconds")
+        expect(control.messages.map((message) => message.topic)).toEqual(["v1/s/b/meter/power/$meta"])
       }).pipe(Effect.scoped)
     })
   )

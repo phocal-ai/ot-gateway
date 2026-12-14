@@ -92,7 +92,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "no-config",
     area: "config",
     reportedBy: configCommands,
-    meaning: "No config file at the path given (ot-gateway.json in this folder when none is named).",
+    meaning:
+      "No config file at the path given (config/ot-gateway.json in this folder when none is named, or ./ot-gateway.json where the folder has it at the top).",
     fix: "Run the command in the gateway's folder, or name its config. To write one, run ot-gateway init; to see the gateway work first, ot-gateway demo.",
     next: "ot-gateway init"
   },
@@ -122,6 +123,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "The change would make a point writable, set the limits of what a command may write, or move a point that takes commands (another id, register, object, scaling or device address), which config set never does.",
     fix: "Allow commands on one named point with points allow-commands, on purpose; to rename or move a device or point that takes commands, make it read-only first, change it, and allow commands again.",
     next: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25"
+  },
+  {
+    code: "path-not-here",
+    area: "config",
+    reportedBy: ["config set", "config unset"],
+    meaning:
+      "The change would move the folder the status page is served from (status.webRoot), or put the buffer or history database outside the gateway's data folder, which config set and the status page never do: the page would serve every file in that folder, and the gateway would create or replace a file elsewhere.",
+    fix: "Give the database a file name in the data folder, such as ./ot-gateway-buffer.sqlite; for another place, or another web root, edit ot-gateway.json by hand and restart the gateway.",
+    next: "ot-gateway config set buffer.path ./ot-gateway-buffer.sqlite"
   },
   {
     code: "no-backup",
@@ -165,6 +175,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "The config names no variable for the broker password (mqtt.passwordEnv), so the gateway would not read one.",
     fix: "Name the login first: config set mqtt.username, then config set mqtt.passwordEnv MQTT_PASSWORD, then set the secret.",
     next: "ot-gateway config set mqtt.passwordEnv MQTT_PASSWORD"
+  },
+  {
+    code: "edit-token-too-short",
+    area: "gateway",
+    reportedBy: ["secret set"],
+    meaning:
+      "The status page's edit token must be 16 characters or more; with a shorter one the gateway keeps editing off. Nothing was written.",
+    fix: "Let the CLI make a long random one.",
+    next: "ot-gateway secret set edit-token --generate"
   },
   {
     code: "page-password-too-short",
@@ -294,7 +313,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: gatewayCommands,
     meaning:
       "The status page listens on the network and answers another machine only after a sign-in: this command ran elsewhere than on the gateway, without the page's password.",
-    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command (in its folder's ot-gateway.env, or the environment), or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
+    fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command and OT_GATEWAY_PAGE_URL to the page's address (in its folder's ot-gateway.env, or the environment): the password goes to that address and no other. Or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
     next: "ot-gateway secret list"
   },
   {
@@ -319,8 +338,17 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "broker",
     reportedBy: fleetCommands,
     meaning: "A gateways command had no broker to ask: no --broker, and no config in this folder (or at --config).",
-    fix: "Pass --broker mqtt://host:1883 (with --username and OT_GATEWAY_BROKER_PASSWORD when the broker needs a login), or run it in a gateway's folder. A URL with credentials in it is refused.",
+    fix: "Pass --broker mqtt://host:1883 (with --username, OT_GATEWAY_BROKER_PASSWORD and OT_GATEWAY_BROKER_URL when the broker needs a login), or run it in a gateway's folder. A URL with credentials in it is refused.",
     next: "ot-gateway gateways list --broker mqtt://127.0.0.1:1883"
+  },
+  {
+    code: "broker-password-held",
+    area: "broker",
+    reportedBy: fleetCommands,
+    meaning:
+      "A gateways command with --broker and --username did not send OT_GATEWAY_BROKER_PASSWORD: it goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set.",
+    fix: "If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
+    next: "ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer"
   },
   {
     code: "subscribe-refused",
@@ -345,8 +373,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: fleetCommands,
     meaning:
-      "A gateway's retained health is not a message this CLI reads: the gateway runs a newer release, or something else publishes on its health topic. It may well be online.",
-    fix: "Update the CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), then look at what the topic holds.",
+      "A gateway's retained health is not a message this CLI reads: the gateway runs a newer release, or one from before MQTT contract 2.0, or something else publishes on its health topic. It may well be online.",
+    fix: "Bring the CLI and the gateway to the same release (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints; ot-gateway upgrade in the gateway's folder), then look at what the topic holds.",
     next: "ot-gateway watch --topic 'v1/+/+/$gateway/#' --seconds 5"
   },
   {
@@ -479,8 +507,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "compose-config-name",
     area: "deploy",
     reportedBy: ["up", "restart", "upgrade"],
-    meaning: "compose.yaml runs ./ot-gateway.json, and the config named has another name.",
-    fix: "Rename the config to ot-gateway.json, in a folder of its own."
+    meaning:
+      "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it.",
+    fix: "Move the config and its env file into config/ (mkdir -p config && mv ot-gateway.json* ot-gateway.env config/), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
   },
   {
     code: "no-compose",
@@ -1054,6 +1083,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning: "An unknown command or flag, or a missing or malformed argument. Exit code 2.",
     fix: "The command's --help lists its arguments and flags, with examples.",
     next: "ot-gateway --help"
+  },
+  {
+    code: "output-not-a-list",
+    area: "cli",
+    reportedBy: ["points export", "devices export", "topics export", "gateways export", "simulate modbus"],
+    meaning:
+      "The --output path is not a .csv or .json file, or it is hidden or in a hidden folder (such as ~/.ssh), so nothing was written.",
+    fix: "Name a .csv or .json file in a folder such as ~/Downloads.",
+    next: "ot-gateway points export --output ~/Downloads/points.csv"
   },
   {
     code: "output-exists",

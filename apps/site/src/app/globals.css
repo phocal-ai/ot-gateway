@@ -125,21 +125,51 @@
     transform: none;
   }
 }
-@keyframes value-flash {
-  0% {
-    background-color: color-mix(in oklab, var(--series-1) 35%, transparent);
+.reveal {
+  animation: reveal 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* Press feedback on the site's buttons and tabs: a small give under the finger, out of the way under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .press {
+    transition-property: transform;
+    transition-duration: 100ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
-  100% {
+  .press:active {
+    transform: scale(0.97);
+  }
+}
+
+/* A value on the status page picture that just changed, as on the real page: neutral, 600 ms (DESIGN.md, Motion). */
+@keyframes value-changed {
+  from {
+    background-color: color-mix(in oklch, var(--color-fd-foreground) 12%, transparent);
+  }
+  to {
     background-color: transparent;
   }
 }
-.reveal {
-  animation: reveal 450ms ease-out 450ms both;
+.value-tick {
+  animation: value-changed 600ms ease-out both;
 }
 
-/* A value on the status page picture that just changed, as on the real page. */
-.value-tick {
-  animation: value-flash 1.2s ease-out both;
+/*
+ * The picture of the status page uses the status page's own state colours (apps/web/src/app/globals.css: --success,
+ * --destructive), not the diagrams' palette, so the picture shows what the product shows.
+ */
+.product-picture {
+  --status-good: oklch(0.627 0.17 149.2);
+  --status-critical: oklch(0.577 0.245 27.325);
+  --status-critical-on: oklch(1 0 0);
+  /* Text, not a fill: the fill's red is 4.2:1 on the card, so small text keeps the diagrams' darker red (4.5:1). */
+  --status-critical-text: #c53030;
+}
+.dark .product-picture {
+  --status-good: oklch(0.723 0.19 149.6);
+  --status-critical: oklch(0.704 0.191 22.216);
+  --status-critical-on: oklch(0.145 0 0);
+  --status-critical-text: oklch(0.704 0.191 22.216);
 }
 @media (prefers-reduced-motion: reduce) {
   .reveal,
@@ -154,6 +184,31 @@
  */
 [data-toc-popover-trigger] code {
   line-height: 1;
+}
+
+/*
+ * Fumadocs' header and sidebar buttons are 34 px; on a touch screen they get the 44 px a finger needs, by their labels
+ * (Fumadocs' own), since the layout gives no class to hook.
+ */
+@media (pointer: coarse) {
+  button:is(
+    [aria-label="Open Search"],
+    [aria-label="Toggle Menu"],
+    [aria-label="Open Sidebar"],
+    [aria-label="Close Sidebar"]
+  ) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
+/*
+ * A code block without a title keeps its copy button floating over the code's top right corner. A line wider than
+ * the block ran under it (on a phone, `--check` read "--chec", the button, "pt"), so the code scrolls in a box that
+ * stops short of the button's column instead.
+ */
+.prose figure.shiki > div.absolute:not(:empty) + [role="region"] {
+  margin-right: 2.25rem;
 }
 
 /*

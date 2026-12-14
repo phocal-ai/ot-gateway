@@ -15,6 +15,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
 import { runBench } from "./TestBench.ts"
+import { defaultConfigIn } from "./Folder.ts"
 
 const program = Effect.gen(function* () {
   const args = process.argv.slice(2)
@@ -28,7 +29,7 @@ const program = Effect.gen(function* () {
   if (!Number.isFinite(speed) || speed < 1) {
     return yield* Effect.die(new Error("--speed takes a number of at least 1"))
   }
-  const path = args[0] ?? "ot-gateway.json"
+  const path = args[0] ?? defaultConfigIn(process.cwd())
   const fs = yield* FileSystem.FileSystem
   const config = yield* parseConfig(yield* fs.readFileString(path))
   yield* runBench(config, { only, speed })

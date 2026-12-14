@@ -52,7 +52,7 @@ import {
   Option,
   Path,
   Queue,
-  type Redacted,
+  Redacted,
   Result,
   Schedule,
   Schema,
@@ -60,7 +60,7 @@ import {
 } from "effect"
 import { describeConfigChange, withPasswordChange } from "./ConfigChange.ts"
 import { type ConfigFileSource, makeConfigEditor } from "./ConfigEditor.ts"
-import { editToken } from "./EditGuard.ts"
+import { EDIT_TOKEN_VARIABLE, editToken, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 import {
   isUsablePassword,
   MIN_PAGE_PASSWORD_LENGTH,
@@ -112,7 +112,7 @@ export interface GatewayOptions {
   readonly configFile?: ConfigFileSource
   /** What the start put right before the config was read (`ConfigStore.recoverPending`): an event and a warning. */
   readonly recovered?: string
-  /** `.ot-gateway-deploy.json` next to compose.yaml: what started this release, told in the started event. */
+  /** `.ot-gateway-deploy.json` next to the config: what started this release, told in the started event. */
   readonly deployFile?: string
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
@@ -627,11 +627,8 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     drivers,
     routing: writable ? yield* makeCommandRouting(config, guard.handle) : undefined
   }
-  // What a former prefix left retained goes: the 1.x layout's `site/building`, and the config before this one's.
-  const formerPrefixes = [
-    `${config.site}/${config.building}`,
-    ...(shared.lastPrefix === undefined ? [] : [shared.lastPrefix])
-  ]
+  // What the config before this one left retained under its prefix goes, when this one moved it.
+  const formerPrefixes = shared.lastPrefix === undefined ? [] : [shared.lastPrefix]
   shared.lastPrefix = topicPrefixOf(config)
   const staleMeta = yield* makeStaleMetaCleaner({ ...config, formerPrefixes })
   const otherGateways = makeOtherGatewaysCheck(config, startedAt, (overlap) =>
@@ -911,6 +908,12 @@ export const runGateway = Effect.fn("Gateway")(
         yield* Effect.logWarning("the status page is closed to other machines until it has a password").pipe(
           Effect.annotateLogs({ bindAddress: config.status.bindAddress, fix: page.message })
         )
+      }
+      const token = yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
+      if (Option.isSome(token) && Redacted.value(token.value).length < MIN_EDIT_TOKEN_LENGTH) {
+        yield* Effect.logWarning(
+          `${EDIT_TOKEN_VARIABLE} is shorter than ${MIN_EDIT_TOKEN_LENGTH} characters: the status page does not edit or sign in with it`
+        ).pipe(Effect.annotateLogs({ fix: "ot-gateway secret set edit-token --generate, then restart the gateway" }))
       }
       if (page._tag !== "open") {
         const set = yield* Effect.orElseSucceed(pagePasswordAsSet, () => Option.none<Redacted.Redacted>())

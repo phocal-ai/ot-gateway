@@ -11,7 +11,8 @@
  *
  * A gateway is `{prefix}/id` (`v1/demo-site/building-a/main` with the default prefix), or only its id when no other
  * gateway on the broker has it. The broker is
- * `--broker <url>` (with `--username` and the password in `OT_GATEWAY_BROKER_PASSWORD`), or else the config's.
+ * `--broker <url>` (with `--username` and the password in `OT_GATEWAY_BROKER_PASSWORD`, sent only to the broker
+ * `OT_GATEWAY_BROKER_URL` names), or else the config's.
  *
  * Retained messages come right after the subscription, so a command connects, waits `--wait` seconds (2 by default)
  * and answers from what arrived; `status` answers as soon as the one health message is in.
@@ -28,7 +29,8 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { BrokerCommandError, brokerClient, firstDialOf } from "./Broker.ts"
+import { BrokerCommandError, brokerClient, brokerEndpoint, firstDialOf, sameBroker } from "./Broker.ts"
+import { envSource } from "./EnvFile.ts"
 import { withoutControls } from "./Discover.ts"
 import { type ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { localTime, UsageMistake } from "./Output.ts"
@@ -37,6 +39,9 @@ import { count, firstOf, LISTED, named, plural } from "./Words.ts"
 
 /** Where `--broker` takes the password from, as the config's `mqtt.passwordEnv` would name it. */
 export const BROKER_PASSWORD_ENV = "OT_GATEWAY_BROKER_PASSWORD"
+
+/** The broker `OT_GATEWAY_BROKER_PASSWORD` is kept for: `--broker` sends it to that broker and no other. */
+export const BROKER_URL_ENV = "OT_GATEWAY_BROKER_URL"
 
 /** How long a command waits for retained messages after the broker accepted its subscription, by default. */
 export const DEFAULT_WAIT_SECONDS = 2
@@ -47,6 +52,7 @@ const SUBSCRIBE_TIMEOUT = "10 seconds"
 /** Why a `gateways` command gave no answer: which gateway, or that there was none to name. */
 export const FleetCode = Schema.Literals([
   "no-broker",
+  "broker-password-held",
   "gateway-not-found",
   "gateway-ambiguous",
   "gateway-offline",
@@ -83,6 +89,48 @@ export const brokerSettings = (url: string, username: string | undefined) =>
   )
 
 /**
+ * Why `OT_GATEWAY_BROKER_PASSWORD` may not go to `broker`, or undefined when it may: it goes only to the broker
+ * `OT_GATEWAY_BROKER_URL` names (same scheme, host and port), so an agent that names another broker does not get it
+ * sent there. A URL from an env file counts only when the password came from the same file, as the gateway's own
+ * container can write that file. `sources` says which file set a variable (`envSource`).
+ */
+export const brokerPasswordHeld = (
+  broker: string,
+  env: Readonly<Record<string, string | undefined>>,
+  sources: (name: string) => string | undefined
+): FleetError | undefined => {
+  const shown = withoutControls(broker)
+  // Asked first: with no password there is nothing to keep, and the second error after setting the URL is spared.
+  if ((env[BROKER_PASSWORD_ENV] ?? "") === "") {
+    return new FleetError({
+      code: "broker-password-held",
+      message: `--broker ${shown} --username: ${BROKER_PASSWORD_ENV} is not set, so there is no password to send`,
+      hint: `set ${BROKER_PASSWORD_ENV} and ${BROKER_URL_ENV}=${shown} (in the environment, or both in this folder's ot-gateway.env) and run this again; a broker without a login takes no --username`
+    })
+  }
+  const bound = URL.parse(env[BROKER_URL_ENV] ?? "")
+  const urlSource = sources(BROKER_URL_ENV)
+  // A URL with a login in it is not taken (as --broker refuses one), and its login is never printed.
+  const kept =
+    bound !== null &&
+    bound.username === "" &&
+    bound.password === "" &&
+    (urlSource === undefined || urlSource === sources(BROKER_PASSWORD_ENV))
+      ? bound
+      : undefined
+  if (kept !== undefined && sameBroker(kept.href, broker)) return undefined
+  return new FleetError({
+    code: "broker-password-held",
+    message: `--broker ${shown}: ${BROKER_PASSWORD_ENV} is not sent there; it is kept for ${
+      kept === undefined
+        ? `no broker (${BROKER_URL_ENV} is not set beside it, or holds a login)`
+        : withoutControls(`${kept.protocol}//${brokerEndpoint(kept)}`)
+    }`,
+    hint: `if ${shown} is your broker, set ${BROKER_URL_ENV}=${shown} beside ${BROKER_PASSWORD_ENV} (in the environment, or in this folder's ot-gateway.env with the password) and run this again; a broker without a login takes no --username`
+  })
+}
+
+/**
  * The broker a `gateways` command asks: `--broker`, or else the broker of the config (./ot-gateway.json unless one is
  * named), so the commands work in a gateway's folder as they are and anywhere else with `--broker`.
  */
@@ -91,7 +139,12 @@ export const fleetBroker = Effect.fn("fleetBroker")(function* (options: {
   readonly username: string | undefined
   readonly config: string
 }) {
-  if (options.broker !== undefined) return yield* brokerSettings(options.broker, options.username)
+  if (options.broker !== undefined) {
+    const settings = yield* brokerSettings(options.broker, options.username)
+    const held = options.username === undefined ? undefined : brokerPasswordHeld(options.broker, process.env, envSource)
+    if (held !== undefined) return yield* held
+    return settings
+  }
   if (options.username !== undefined) {
     return yield* new UsageMistake({
       code: "usage",
@@ -107,7 +160,7 @@ export const fleetBroker = Effect.fn("fleetBroker")(function* (options: {
             new FleetError({
               code: "no-broker",
               message: `no broker to ask: no --broker, and no config at ${options.config}`,
-              hint: "pass --broker mqtt://host:1883 (with --username and OT_GATEWAY_BROKER_PASSWORD when it needs a login), or run it in a gateway's folder"
+              hint: "pass --broker mqtt://host:1883 (with --username, OT_GATEWAY_BROKER_PASSWORD and OT_GATEWAY_BROKER_URL when it needs a login), or run it in a gateway's folder"
             })
           )
         : Effect.fail(error)
@@ -147,28 +200,14 @@ export const healthTopicParts = (topic: string) => {
   return { prefix: prefix.join("/"), id }
 }
 
-const decodeHealthJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
-const decodeHealthValue = Schema.decodeUnknownOption(HealthPayload)
-
-/**
- * A health message, also from a gateway on contract 1.x: its online message names no prefix, which its topic gives.
- * A broker mid-upgrade has both, and the older ones must not read as unreadable.
- */
-const decodeHealth = (payload: string, prefix: string) =>
-  Option.flatMap(decodeHealthJson(payload), (value) =>
-    decodeHealthValue(
-      typeof value === "object" && value !== null && !Array.isArray(value) && !("prefix" in value)
-        ? { ...value, prefix }
-        : value
-    )
-  )
+const decodeHealth = Schema.decodeUnknownOption(Schema.fromJsonString(HealthPayload))
 
 /** A gateway from its health message; undefined for a topic that is not a health topic or an empty (cleared) one. */
 export const gatewayOf = (message: Pick<InboundMessage, "topic" | "payload">): FleetGateway | undefined => {
   const where = healthTopicParts(message.topic)
   if (where === undefined || message.payload === "") return undefined
   const base = { ...where, name: `${where.prefix}/${where.id}` }
-  const health = Option.getOrUndefined(decodeHealth(message.payload, where.prefix))
+  const health = Option.getOrUndefined(decodeHealth(message.payload))
   if (health === undefined) return { ...base, status: "unreadable", devices: [] }
   if (health.status === "offline") return { ...base, status: "offline", reason: health.reason, devices: [] }
   return {
@@ -248,7 +287,7 @@ export const pickGateway = (
     return Effect.fail(
       new FleetError({
         code: "gateway-ambiguous",
-        message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => gateway.name).join(", ")}`,
+        message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => withoutControls(gateway.name)).join(", ")}`,
         hint: `name one by its prefix and id, such as ot-gateway gateways status ${matching[0]?.name ?? ""}`
       })
     )
@@ -391,15 +430,15 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
   if (gateway.status === "online") {
     return yield* new FleetError({
       code: "gateway-online",
-      message: `${gateway.name} is online, so it stays on the broker's list`,
+      message: `${withoutControls(gateway.name)} is online, so it stays on the broker's list`,
       hint: "stop it first on its machine (ot-gateway stop or down in its folder); a gateway that runs publishes its health again"
     })
   }
-  // Health this CLI cannot read is most likely a newer release's, of a gateway that runs: only offline is gone.
+  // Health this CLI cannot read is most likely another release's, of a gateway that may run: only offline is gone.
   if (gateway.status !== "offline") {
     return yield* new FleetError({
       code: "health-unreadable",
-      message: `${gateway.name} keeps health this CLI does not read, so whether it runs is unknown and it stays on the broker's list`,
+      message: `${withoutControls(gateway.name)} keeps health this CLI does not read, so whether it runs is unknown and it stays on the broker's list`,
       hint: "use the release of ot-gateway that the gateway runs (ot-gateway upgrade --check), or clear its health topic by hand once you know it is gone"
     })
   }
@@ -505,7 +544,7 @@ export const formatGatewayList = (
       "  A gateway publishes it retained on {prefix}/$gateway/<id>/health once it connects: check the broker it is configured with."
     ].join("\n")
   }
-  const width = Math.max(...report.gateways.map((gateway) => gateway.name.length))
+  const width = Math.max(...report.gateways.map((gateway) => withoutControls(gateway.name).length))
   return [
     `${plural(report.gateways.length, "gateway")} on ${report.broker}`,
     ...report.gateways.map((gateway) => gatewayLine(gateway, now, width))
@@ -543,14 +582,16 @@ export const formatGatewayStatus = (gateway: FleetGateway, now: number, options:
             `event-loop lag ${Math.round(host.eventLoopLagMs)} ms`,
             host.diskFreeBytes === undefined ? undefined : `disk free ${diskSize(host.diskFreeBytes)}`,
             host.temperatureC === undefined ? undefined : `${Math.round(host.temperatureC)} °C`,
-            host.throttled === undefined || host.throttled.length === 0 ? undefined : host.throttled.join(", ")
+            host.throttled === undefined || host.throttled.length === 0
+              ? undefined
+              : host.throttled.map(withoutControls).join(", ")
           ]
             .filter((part) => part !== undefined)
             .join(", ")}`
         ]
   return [
     gatewayLine(gateway, now, gateway.name.length).trimStart(),
-    ...(gateway.contract === undefined ? [] : [`  MQTT contract ${gateway.contract}`]),
+    ...(gateway.contract === undefined ? [] : [`  MQTT contract ${withoutControls(gateway.contract)}`]),
     ...hostLine,
     ...shown.map((device) => {
       const id = withoutControls(device.id).padEnd(width)
@@ -576,8 +617,8 @@ export const formatGatewayPoints = (
 ) => {
   if (report.points.length === 0) {
     return report.status === "online"
-      ? `${report.gateway}: the broker keeps no $meta of its points`
-      : `${report.gateway}: no $meta names it. It is ${report.status}, so its devices are not known, and the $meta of a release before $meta named its gateway cannot be told apart.`
+      ? `${withoutControls(report.gateway)}: the broker keeps no $meta of its points`
+      : `${withoutControls(report.gateway)}: no $meta names it. It is ${report.status}, so its devices are not known, and the $meta of a release before $meta named its gateway cannot be told apart.`
   }
   const devices = new Set(report.points.map((point) => point.device)).size
   const writable = report.points.filter((point) => point.writable)
@@ -586,7 +627,7 @@ export const formatGatewayPoints = (
   const { shown, more } = brief ? firstOf(writable, LISTED) : { shown: report.points, more: 0 }
   const width = Math.max(0, ...shown.map((point) => `${point.device}/${point.point}`.length))
   return [
-    `${report.gateway}: ${plural(report.points.length, "point")} on ${plural(devices, "device")}${brief ? `, ${count(writable.length)} writable${writable.length > 0 ? ":" : ""}` : ""}`,
+    `${withoutControls(report.gateway)}: ${plural(report.points.length, "point")} on ${plural(devices, "device")}${brief ? `, ${count(writable.length)} writable${writable.length > 0 ? ":" : ""}` : ""}`,
     ...shown.map((point) =>
       [
         `  ${withoutControls(`${point.device}/${point.point}`).padEnd(width)}`,
@@ -607,14 +648,14 @@ export const statusFailure = (gateway: FleetGateway) => {
   if (gateway.status === "unreadable") {
     return new FleetError({
       code: "health-unreadable",
-      message: `${gateway.name}: its health is not a message this CLI reads, so it may well be online`,
-      hint: "the gateway likely runs a newer release than this CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
+      message: `${withoutControls(gateway.name)}: its health is not a message this CLI reads, so it may well be online`,
+      hint: "the gateway likely runs another release than this CLI, a newer one or one from before MQTT contract 2.0 (bring both to the same release: npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints; ot-gateway upgrade in the gateway's folder), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
     })
   }
   if (gateway.status !== "online") {
     return new FleetError({
       code: "gateway-offline",
-      message: `${gateway.name} is ${gateway.status}${gateway.reason === undefined ? "" : ` (${gateway.reason})`}`,
+      message: `${withoutControls(gateway.name)} is ${gateway.status}${gateway.reason === undefined ? "" : ` (${gateway.reason})`}`,
       hint: "connection-lost is its last will: the gateway, its machine or its network to the broker went away. shutdown is a clean stop."
     })
   }
@@ -622,7 +663,7 @@ export const statusFailure = (gateway: FleetGateway) => {
   if (failing.length === 0) return undefined
   return new FleetError({
     code: "gateway-unhealthy",
-    message: `${gateway.name}: ${plural(failing.length, "device")} failing: ${named(failing)}`,
+    message: `${withoutControls(gateway.name)}: ${plural(failing.length, "device")} failing: ${named(failing.map(withoutControls))}`,
     hint: "on the gateway's machine, ot-gateway status says what to check for each, and ot-gateway events since when"
   })
 }

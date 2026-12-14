@@ -26,7 +26,11 @@ const Command = ({ children }: { readonly children: string }) => (
 )
 
 const action =
-  "inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium text-foreground shadow-xs hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+  "inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium text-foreground shadow-xs hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
+
+/** The usual way, finding devices on the network: filled, as the Settings tab's Find buttons are. */
+const primaryAction =
+  "inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary/90 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
 
 /** One step: its number (a check once done), its title, and what to do while it is the next one. */
 const Step = ({
@@ -227,14 +231,17 @@ export const FirstRun = ({ status, onClose }: { readonly status: GatewayStatus; 
             <div className="grid gap-2 text-sm text-muted-foreground">
               <p>Add the devices to read, test them, and save.</p>
               <div className="flex flex-wrap gap-2">
-                <Link className={action} href="/settings/?add=modbus-tcp">
-                  Add Modbus device
+                <Link className={primaryAction} href="/settings/?find=1">
+                  Find BACnet devices
                 </Link>
-                <Link className={action} href="/settings/?find=modbus">
+                <Link className={primaryAction} href="/settings/?find=modbus">
                   Find Modbus devices
                 </Link>
-                <Link className={action} href="/settings/?find=1">
-                  Find BACnet devices
+                <Link className={action} href="/settings/?add=bacnet-ip">
+                  Add BACnet device
+                </Link>
+                <Link className={action} href="/settings/?add=modbus-tcp">
+                  Add Modbus device
                 </Link>
                 <Link className={action} href="/settings/?upload=1">
                   Upload a points list or EDE file

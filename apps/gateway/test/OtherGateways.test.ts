@@ -54,6 +54,23 @@ describe("overlapOf", () => {
     expect(overlapOf(config, startedAt, health("main", online(["meter"]), true))).toBeUndefined()
   })
 
+  it("takes no gateway whose id is not a slug, so no escape sequence reaches the log or a terminal", () => {
+    expect(overlapOf(config, startedAt, health("roof\u001b[2J", online(["meter"])))).toBeUndefined()
+    expect(overlapOf(config, startedAt, health("Roof", online(["meter"])))).toBeUndefined()
+  })
+
+  it.effect("reports at most 32 other gateways, then says once that there are more", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = []
+      const check = makeOtherGatewaysCheck(config, startedAt, (overlap) => seen.push(overlap.gateway))
+      for (let i = 0; i < 40; i++) yield* check.onMessage({ ...health(`roof-${i}`, online(["meter"])) })
+      expect(seen).toHaveLength(32)
+      // A copy with this gateway's own id is reported past the cap.
+      yield* check.onMessage({ ...health("main", online(["meter"]), false) })
+      expect(seen.at(-1)).toBe("main")
+    })
+  )
+
   it("subscribes to the building's gateways' health without its own messages", () => {
     expect(healthSubscription(config)).toEqual({ filter: "v1/s/b/$gateway/+/health", qos: 0, noLocal: true })
   })

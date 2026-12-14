@@ -57,7 +57,7 @@ export const CopyPrompt = ({ prompt }: { readonly prompt: string }) => {
   const { copied, copy } = useCopy(prompt)
   const [expanded, setExpanded] = useState(false)
   const iconButton =
-    "text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium"
+    "press text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium"
   return (
     <div
       className={`bg-fd-card flex min-w-0 shrink grow basis-full gap-2 rounded-md border py-1.5 pr-1.5 pl-3 sm:max-w-lg sm:basis-0 ${expanded ? "items-start" : "items-center"}`}

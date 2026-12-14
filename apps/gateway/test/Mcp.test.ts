@@ -264,7 +264,7 @@ describe("mcp tools", () => {
     expect(names.filter((name) => name.startsWith("secret"))).toEqual([])
   })
 
-  it("mark write, making a point writable, removing a device, and stopping, restarting or upgrading the gateway, as the tools that may break something", () => {
+  it("mark write, making a point writable, changing or removing config, and stopping, restarting or upgrading the gateway, as the tools that may break something", () => {
     const changing = mcpTools.filter((tool) => tool.annotations.destructiveHint).map((tool) => tool.name)
     expect(changing).toEqual([
       // The exports write over the file they name with force.
@@ -276,6 +276,9 @@ describe("mcp tools", () => {
       "devices_export",
       "topics_export",
       "points_allow_commands",
+      "points_read_only",
+      // It can move the broker the kept password goes to.
+      "config_set",
       "config_remove",
       "config_undo",
       "report_send",
@@ -344,7 +347,11 @@ describe("mcp tools", () => {
       argvOf("points_allow_commands", { point: "plant/enable", config: "site/ot-gateway.json", dryRun: false })
     ).toEqual(Exit.succeed(["points", "allow-commands", "plant/enable", "site/ot-gateway.json"]))
     expect(Exit.isFailure(argvOf("points_allow_commands", { point: "--config=/etc/passwd" }))).toBe(true)
+    // A dry run unless asked otherwise, as points_allow_commands is.
     expect(argvOf("points_read_only", { point: "heat-pump/setpoint" })).toEqual(
+      Exit.succeed(["points", "read-only", "heat-pump/setpoint", "--dry-run"])
+    )
+    expect(argvOf("points_read_only", { point: "heat-pump/setpoint", dryRun: false })).toEqual(
       Exit.succeed(["points", "read-only", "heat-pump/setpoint"])
     )
   })

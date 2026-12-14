@@ -11,6 +11,7 @@
 import { GatewayConfig, type Limits, parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Option, Predicate, Result, Schema } from "effect"
 import { describeConfigChange } from "./ConfigChange.ts"
+import { pathIssues } from "./ConfigPaths.ts"
 import { configIssues, describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { afterSave, ConfigEditFailed, type ConfigEdited, editConfigFile, type RawConfig } from "./ConfigFileEdit.ts"
 import { defaultConfigPath } from "./Import.ts"
@@ -196,6 +197,22 @@ const writesStayAsTheyAre = (cli: string) => (before: GatewayConfig, after: Gate
       })
 }
 
+/** No change here moves the web root, or a database file outside the data folder: that is a hand edit (ConfigPaths.ts). */
+const pathsStayAsTheyAre = (path: string) => (before: GatewayConfig, after: GatewayConfig) => {
+  const issues = pathIssues(after, after, before)
+  return issues.length === 0
+    ? undefined
+    : new ConfigEditFailed({
+        message: describeIssues(issues).join("; "),
+        code: "path-not-here",
+        hint: `edit ${path} by hand to change where the page is served from, or to keep a database outside the gateway's data folder`
+      })
+}
+
+/** Both guards of `config set`: commands stay as they are, and so do the file paths an edit may not move. */
+const editAllowed = (cli: string, path: string) => (before: GatewayConfig, after: GatewayConfig) =>
+  writesStayAsTheyAre(cli)(before, after) ?? pathsStayAsTheyAre(path)(before, after)
+
 export interface ConfigChangeReport {
   readonly ok: true
   readonly path: string
@@ -317,7 +334,7 @@ export const setConfigValue = Effect.fn("setConfigValue")(function* (
           })
         }
       },
-      allowed: writesStayAsTheyAre(cli)
+      allowed: editAllowed(cli, path)
     },
     options
   ).pipe(

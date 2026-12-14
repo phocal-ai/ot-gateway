@@ -13,7 +13,9 @@
 //
 // The recommended setup (standard/recommended.json) maps what a repository is (its files, profiles and dependencies)
 // to the Claude Code plugins, settings env and MCP servers it should turn on; check reports what a matching
-// repository lacks, render includes it, and `recommended` lists which entries apply and why.
+// repository lacks, render includes it, and `recommended` lists which entries apply and why. Its advisories are
+// information for a repository's owners (a library the standard moves away from): check lists them as INFO and
+// never fails on them.
 //
 // lock writes .claude/standard.lock.json from --standard, copies this file to .claude/standard.mjs and sets the
 // `standard` version in .claude/standard.json. The copy in a repository is generated: change the plugin's.
@@ -286,34 +288,54 @@ const workspaceManifests = (repo) => {
 }
 
 /**
- * The recommended setups that apply to the repository, each with the signals that matched: a file at the root or
- * in a workspace package, a declared profile, a dependency any manifest declares, or the setup's name listed under
- * `recommended` in the declaration. `optedOut` is set when an override covers `recommended.<name>`.
+ * A function from a `when` block to the signals in the repository that match it: `always`, the declaration listing
+ * `name` under `recommended`, a file at the root or in a workspace package, a declared profile, or a package any
+ * manifest depends on. A dependency ending in `*` matches by prefix (`@radix-ui/*`), and the signal names each
+ * package that matched.
  */
-export const recommendedFor = (repo, standard, declaration) => {
-  const setups = standard.recommended?.setups ?? {}
+const signalsIn = (repo, standard, declaration) => {
   const profiles = declaration.profiles ?? standard.profiles ?? []
   const dirs = [".", ...workspaceDirs(repo).map((dir) => relative(repo, dir))]
   const manifests = [join(repo, files(declaration).packageJson), ...workspaceManifests(repo)]
     .map(readJsonIfExists)
     .filter(Boolean)
-  const depends = (name) =>
-    manifests.some((m) =>
-      [m.dependencies, m.devDependencies, m.optionalDependencies, m.peerDependencies].some((d) => d?.[name])
+  const declared = new Set(
+    manifests.flatMap((m) =>
+      [m.dependencies, m.devDependencies, m.optionalDependencies, m.peerDependencies].flatMap((d) =>
+        Object.keys(d ?? {})
+      )
     )
+  )
+  const matching = (pattern) =>
+    pattern.endsWith("*")
+      ? [...declared].filter((d) => d.startsWith(pattern.slice(0, -1))).toSorted()
+      : declared.has(pattern)
+        ? [pattern]
+        : []
   const chosen = Array.isArray(declaration.recommended) ? declaration.recommended : []
+  return (when = {}, name) => [
+    ...(when.always === true ? ["every repository"] : []),
+    ...(name !== undefined && chosen.includes(name) ? [`listed in ${DECLARATION}`] : []),
+    ...(when.files ?? []).flatMap((file) =>
+      dirs.filter((dir) => existsSync(join(repo, dir, file))).map((dir) => `file ${join(dir, file)}`)
+    ),
+    ...(when.profiles ?? []).filter((p) => profiles.includes(p)).map((p) => `profile ${p}`),
+    ...(when.dependencies ?? []).flatMap(matching).map((d) => `dependency ${d}`)
+  ]
+}
+
+/**
+ * The recommended setups that apply to the repository, each with the signals that matched (see signalsIn), or the
+ * setup's name listed under `recommended` in the declaration. `optedOut` is set when an override covers
+ * `recommended.<name>`.
+ */
+export const recommendedFor = (repo, standard, declaration) => {
+  const setups = standard.recommended?.setups ?? {}
+  const signalsOf = signalsIn(repo, standard, declaration)
   const out = []
   for (const [name, setup] of Object.entries(setups)) {
     if (name.startsWith("$")) continue
-    const when = setup.when ?? {}
-    const signals = [
-      ...(chosen.includes(name) ? [`listed in ${DECLARATION}`] : []),
-      ...(when.files ?? []).flatMap((file) =>
-        dirs.filter((dir) => existsSync(join(repo, dir, file))).map((dir) => `file ${join(dir, file)}`)
-      ),
-      ...(when.profiles ?? []).filter((p) => profiles.includes(p)).map((p) => `profile ${p}`),
-      ...(when.dependencies ?? []).filter(depends).map((d) => `dependency ${d}`)
-    ]
+    const signals = signalsOf(setup.when, name)
     // An override on the setup opts the repository out: render leaves it out, and the check still reports what is
     // missing so the override counts as used.
     const optedOut = (declaration.overrides ?? []).some(
@@ -322,6 +344,20 @@ export const recommendedFor = (repo, standard, declaration) => {
     if (signals.length) out.push({ name, setup, signals, optedOut })
   }
   return out
+}
+
+/**
+ * The advisories that apply to the repository (`advisories` in recommended.json), each with the signals that
+ * matched. An advisory is information for the people who own the repository, such as a library the standard
+ * would move away from: the check lists it and never fails on it.
+ */
+export const advisoriesFor = (repo, standard, declaration) => {
+  const advisories = standard.recommended?.advisories ?? {}
+  const signalsOf = signalsIn(repo, standard, declaration)
+  return Object.entries(advisories)
+    .filter(([name]) => !name.startsWith("$"))
+    .map(([name, advisory]) => ({ name, advisory, signals: signalsOf(advisory.when) }))
+    .filter(({ signals }) => signals.length > 0)
 }
 
 const files = (declaration) => ({
@@ -587,6 +623,17 @@ export const compare = (repo, standard, declaration) => {
     }
   }
 
+  // Advisories: information, never drift
+  for (const { name, advisory, signals } of advisoriesFor(repo, standard, declaration)) {
+    findings.push({
+      path: `advisory.${name}`,
+      expected: advisory.message,
+      actual: signals.join(", "),
+      file: paths.packageJson,
+      info: true
+    })
+  }
+
   return sortFindings(findings, declaration)
 }
 
@@ -595,14 +642,19 @@ const repoOf = (entry) => entry?.source?.repo
 
 const covers = (override, path) => path === override.path || path.startsWith(`${override.path}.`)
 
-/** Splits findings into drift and overridden, and lists the overrides that no longer match a difference. */
+/**
+ * Splits findings into drift, information and overridden, and lists the overrides that no longer match a
+ * difference. An override on an advisory silences it.
+ */
 const sortFindings = (findings, declaration) => {
   const overrides = declaration.overrides ?? []
   const drift = []
+  const info = []
   const overridden = []
   for (const finding of findings) {
     const override = overrides.find((o) => covers(o, finding.path))
     if (override) overridden.push({ ...finding, reason: override.reason, review: override.review })
+    else if (finding.info) info.push(finding)
     else drift.push(finding)
   }
   const unused = overrides.filter((o) => !findings.some((f) => covers(o, f.path)))
@@ -611,7 +663,7 @@ const sortFindings = (findings, declaration) => {
   )
   const today = new Date().toISOString().slice(0, 10)
   const due = overrides.filter((o) => typeof o.review === "string" && o.review <= today)
-  return { drift, overridden, unused, invalid, due }
+  return { drift, info, overridden, unused, invalid, due }
 }
 
 // ------------------------------------------------------------------------------------------- rendering
@@ -747,6 +799,7 @@ const report = (result, standard, declaration, opts) => {
   if (result.drift.length === 0) write("No drift.")
   for (const f of result.drift)
     write(`DRIFT     ${f.path}: expected ${show(f.expected)}, found ${show(f.actual)} (${f.file})`)
+  for (const f of result.info) write(`INFO      ${f.path}: ${f.expected} (${f.actual})`)
   for (const f of result.overridden)
     write(`override  ${f.path}: ${show(f.actual)}, ${f.reason}${f.review ? ` (review ${f.review})` : ""}`)
   for (const o of result.unused) write(`UNUSED    override ${o.path} matches no difference any more: remove it`)

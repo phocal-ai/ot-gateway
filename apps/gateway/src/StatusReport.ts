@@ -31,7 +31,7 @@ import {
   preciseDuration,
   type Protocol,
   roughDuration,
-  SHARED_CAUSE_WINDOW_MS,
+  stoppedTogether,
   firstNames,
   sharedCauseLine,
   sharedCauses,
@@ -56,7 +56,8 @@ import {
 import { checkIdentity, gatewayName, type GatewayTarget } from "./GatewayTarget.ts"
 import { jsonLineWithLocalTimes, printJsonWithLocalTimes } from "./JsonTimes.ts"
 import { localTime, printResult } from "./Output.ts"
-import { PAGE_PASSWORD_VARIABLE, pagePassword } from "./PageLogin.ts"
+import { envSource } from "./EnvFile.ts"
+import { isLoopbackPeer, PAGE_PASSWORD_VARIABLE, PAGE_URL_VARIABLE, pagePassword } from "./PageLogin.ts"
 import { readVersion } from "./Version.ts"
 import { count, firstOf, LISTED, named, plural } from "./Words.ts"
 
@@ -124,20 +125,23 @@ export const sharedHostOf = (devices: ReadonlyArray<DeviceStatus>) => {
 
 /**
  * `all 3 devices stopped answering within 6 s of each other: …` when every device of two or more fails and their
- * failures began within `SHARED_CAUSE_WINDOW_MS`; undefined otherwise. Devices on one host say so: the host itself is
+ * failures began within `SHARED_CAUSE_WINDOW_MS`, or their data stopped before the first was called failing
+ * (`stoppedTogether`); undefined otherwise. Devices on one host say so: the host itself is
  * then the likelier cause than a switch on the way. With `broker`, a broker on that host (loopback in any spelling is
  * this machine) that is away since then is named too: `all 2 devices and the broker stopped answering …`.
  */
 export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewayStatus["broker"]) => {
   const devices = deviceSide(all)
   if (devices.length < 2) return undefined
-  const starts: Array<number> = []
+  const failures: Array<{ readonly at: number; readonly lastReadAt: number | undefined }> = []
   for (const device of devices) {
     if (device.status !== "failing" || device.failingSince === undefined) return undefined
-    starts.push(device.failingSince)
+    failures.push({ at: device.failingSince, lastReadAt: device.lastSuccess })
   }
+  const [earliest] = failures.toSorted((left, right) => left.at - right.at)
+  if (earliest === undefined || !failures.every((failure) => stoppedTogether(earliest, failure))) return undefined
+  const starts = failures.map((failure) => failure.at)
   const spread = Math.max(...starts) - Math.min(...starts)
-  if (spread > SHARED_CAUSE_WINDOW_MS) return undefined
   const host = sharedHostOf(devices)
   const who =
     devices.length === all.length
@@ -146,7 +150,10 @@ export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewaySt
   const away =
     broker === undefined || broker.connected || broker.disconnectedSince === undefined
       ? undefined
-      : brokerWith(Math.min(...starts), host, brokerHostOf(broker.url), [{ at: broker.disconnectedSince }])
+      : (brokerWith(earliest.at, host, brokerHostOf(broker.url), [{ at: broker.disconnectedSince }]) ??
+        (earliest.lastReadAt === undefined
+          ? undefined
+          : brokerWith(earliest.lastReadAt, host, brokerHostOf(broker.url), [{ at: broker.disconnectedSince }])))
   if (away === undefined) return sharedCauseLine(who, spread, host, devices.length)
   const times = [...starts, away.at]
   return sharedCauseLine(`${who} and the broker`, Math.max(...times) - Math.min(...times), host, devices.length + 1)
@@ -155,7 +162,7 @@ export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewaySt
 /** What `events` adds to an event: what to check for a device that failed, and whether others failed with it. */
 export interface EventAdvice {
   readonly hint?: Hint
-  /** The shared-cause line, on every device failure of a group that began within `SHARED_CAUSE_WINDOW_MS`. */
+  /** The shared-cause line, on every device failure of a group that stopped together (`stoppedTogether`). */
   readonly sharedCause?: string
   /**
    * The failure is the first of its shared-cause group, or failed alone: `events` lists more of what to check under
@@ -182,7 +189,7 @@ export interface DeviceInfo {
 /**
  * Advice per event id: for each `device-failing`, the hint table's advice (by the device's protocol from
  * `deviceOf`, any protocol's rules when the device is no longer in the config), and when two or more devices
- * started failing within `SHARED_CAUSE_WINDOW_MS` of the first of them, the shared-cause line on each of them
+ * stopped together (`stoppedTogether`) with the first of them, the shared-cause line on each of them
  * (naming their host when they all sit on one, and the broker when it sits on that host too, `brokerHost`, and went
  * away with them). A flapping alarm gets what a fixed rhythm usually means.
  */
@@ -619,6 +626,55 @@ export const transportReason = (error: HttpClientError.HttpClientError) => {
  */
 const pageSecret = Effect.orElseSucceed(pagePassword, () => Option.none<Redacted.Redacted>())
 
+/**
+ * Whether the page password may go to `url`: only to the origin `OT_GATEWAY_PAGE_URL` names, so a `--url` an agent
+ * or a mistyped address names never receives it. A URL from an env file counts only when the password came from the
+ * same file, as the gateway's own container can write that file. `sources` says which file set a variable.
+ */
+export const pagePasswordBound = (
+  url: string,
+  env: Readonly<Record<string, string | undefined>>,
+  sources: (name: string) => string | undefined
+) => {
+  const bound = URL.parse(env[PAGE_URL_VARIABLE] ?? "")
+  const target = URL.parse(url)
+  const urlSource = sources(PAGE_URL_VARIABLE)
+  return (
+    bound !== null &&
+    target !== null &&
+    bound.origin === target.origin &&
+    (urlSource === undefined || urlSource === sources(PAGE_PASSWORD_VARIABLE))
+  )
+}
+
+/** Whether this run said already that the page password crosses the network unencrypted: once is enough. */
+let warnedPlainHttp = false
+
+/** The page password for `url` when it may go there (`pagePasswordBound`); `held` when one is set but may not. */
+const pageSecretFor = Effect.fnUntraced(function* (url: string, warn = true) {
+  const secret = yield* pageSecret
+  if (Option.isNone(secret)) return { secret, held: false }
+  if (!pagePasswordBound(url, process.env, envSource)) return { secret: Option.none<Redacted.Redacted>(), held: true }
+  const target = URL.parse(url)
+  if (
+    warn &&
+    !warnedPlainHttp &&
+    target !== null &&
+    target.protocol === "http:" &&
+    !isLoopbackPeer(target.hostname.replace(/^\[|\]$/g, ""))
+  ) {
+    warnedPlainHttp = true
+    yield* Console.error(
+      "ot-gateway: the page password crosses the network unencrypted: set status.tls on the gateway and use https://"
+    )
+  }
+  return { secret, held: false }
+})
+
+/** Sent with a password: a redirect is answered as it is, never followed with the password to where it points. */
+const noRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, FetchHttpClient.RequestInit, { redirect: "manual" })
+
 /** The page's typed client, with `secret` as a bearer when given. */
 const gatewayClient = (url: string, secret: Option.Option<Redacted.Redacted> = Option.none()) =>
   HttpApiClient.make(OtGatewayApi, {
@@ -641,6 +697,7 @@ const answerStatus = (error: HttpClientError.HttpClientError) =>
  * page on loopback, and one that is not this folder's gateway and asks for nothing, never see it.
  */
 const withSignIn = <A, R>(
+  url: string,
   ask: (
     secret: Option.Option<Redacted.Redacted>
   ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError | ValuesQueryInvalid, R>
@@ -648,8 +705,9 @@ const withSignIn = <A, R>(
   ask(Option.none()).pipe(
     Effect.catchTag("HttpClientError", (error) =>
       Effect.gen(function* () {
-        const secret = answerStatus(error) === 401 ? yield* pageSecret : Option.none<Redacted.Redacted>()
-        return yield* Option.isNone(secret) ? Effect.fail(error) : ask(secret)
+        const secret =
+          answerStatus(error) === 401 ? (yield* pageSecretFor(url)).secret : Option.none<Redacted.Redacted>()
+        return yield* Option.isNone(secret) ? Effect.fail(error) : noRedirect(ask(secret))
       })
     )
   )
@@ -658,10 +716,10 @@ const withSignIn = <A, R>(
 const getFromGateway = Effect.fnUntraced(function* (url: string) {
   const response = yield* HttpClient.get(url)
   if (response.status !== 401) return response
-  const secret = yield* pageSecret
+  const { secret } = yield* pageSecretFor(url)
   if (Option.isNone(secret)) return response
-  return yield* HttpClient.execute(
-    HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(Redacted.value(secret.value)))
+  return yield* noRedirect(
+    HttpClient.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(Redacted.value(secret.value))))
   )
 })
 
@@ -669,7 +727,7 @@ const getFromGateway = Effect.fnUntraced(function* (url: string) {
  * A status page bound to the network that this machine has not signed in to: 401, 403 without a password set, or
  * 429 while its sign-in waits after wrong passwords.
  */
-const loginRequired = (url: string, status: number) =>
+const loginRequired = (url: string, status: number, held = false) =>
   new GatewayUnreachable({
     url,
     code: "page-login-required",
@@ -684,7 +742,9 @@ const loginRequired = (url: string, status: number) =>
         ? "On the gateway, run ot-gateway secret set page-password and restart it. Commands run on the gateway itself need no password."
         : status === 429
           ? `Wait a minute and run this again; if ${PAGE_PASSWORD_VARIABLE} here is not the page's password, correct it first.`
-          : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
+          : held
+            ? `${PAGE_PASSWORD_VARIABLE} was not sent: it goes only to the page ${PAGE_URL_VARIABLE} names. If ${withoutControls(URL.parse(url)?.origin ?? url)} is your gateway, set ${PAGE_URL_VARIABLE}=${withoutControls(URL.parse(url)?.origin ?? url)} beside the password (ot-gateway secret set OT_GATEWAY_PAGE_URL in this folder, or the environment) and run this again; on the gateway itself no password is needed.`
+            : `This command sent no password, or not the page's. Set ${PAGE_PASSWORD_VARIABLE} to it for this command, and ${PAGE_URL_VARIABLE} to this page's address (in this folder's ot-gateway.env, or the environment), or run the command on the gateway itself.`
   })
 
 /** A call to the gateway at `url` through the page's typed client, within three seconds. */
@@ -694,7 +754,7 @@ export const askGateway = <A>(
     client: Effect.Success<ReturnType<typeof gatewayClient>>
   ) => Effect.Effect<A, HttpClientError.HttpClientError | Schema.SchemaError | ValuesQueryInvalid>
 ): Effect.Effect<A, GatewayUnreachable | GatewayAnswerUnreadable, FileSystem.FileSystem> =>
-  withSignIn((secret) => Effect.flatMap(gatewayClient(url, secret), ask)).pipe(
+  withSignIn(url, (secret) => Effect.flatMap(gatewayClient(url, secret), ask)).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.catchTags({
       // Nothing answered, or not over HTTP: the gateway is not there.
@@ -714,7 +774,9 @@ export const askGateway = <A>(
             error.reason.response.status === 401 ||
               error.reason.response.status === 403 ||
               error.reason.response.status === 429
-            ? Effect.fail(loginRequired(url, error.reason.response.status))
+            ? Effect.flatMap(pageSecretFor(url, false), ({ held }) =>
+                Effect.fail(loginRequired(url, answerStatus(error) ?? 401, held))
+              )
             : unreadableAnswer(url, error.message),
       // It answered, in a form this CLI does not read: another release, most likely.
       SchemaError: (error) => unreadableAnswer(url, error.message),
@@ -919,7 +981,8 @@ const subjectOf = (event: AnyEvent) => {
     case "config-apply-failed":
       return "config"
     case "gateway-conflict":
-      return event.gateway
+      // An older gateway may have recorded any topic level here.
+      return withoutControls(event.gateway)
     case "alarm-raised":
     case "alarm-cleared":
     case "alarm-flapping":

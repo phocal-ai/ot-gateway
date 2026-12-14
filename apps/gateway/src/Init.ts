@@ -16,7 +16,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import { Console, Effect, FileSystem, Option, Result, Schema, type Terminal } from "effect"
 import { Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 import {
   broadcastToSave,
   type DiscoverOptions,
@@ -26,10 +26,11 @@ import {
   printable
 } from "./Discover.ts"
 import { parseDeviceAddress } from "@ot-gateway/bacnet"
-import { folderConfigName, type FolderFiles } from "./Folder.ts"
+import { composeFolderOf, folderConfigName, folderConfigPath, type FolderFiles, isComposeConfig } from "./Folder.ts"
 import { type LanInterface, lanInterfaces } from "./Networks.ts"
 import { devicesFromFile } from "./Import.ts"
 import { shellArgument } from "./Output.ts"
+import { writeAtomically } from "./TempFile.ts"
 import { textInput } from "./TextInput.ts"
 import { CurrentUi, plainUi, spinning, type Ui } from "./Ui.ts"
 import { picker } from "./Picker.ts"
@@ -620,6 +621,14 @@ export const runInit = Effect.fn("runInit")(function* (
   if (flags.points !== undefined && flags.devices !== undefined && flags.devices !== "list") {
     return yield* new InitError({ message: `--points reads devices from a list; leave out --devices ${flags.devices}` })
   }
+  // A folder made before config/ keeps its config at the top: a second one in config/ would be the one up runs, and
+  // every command in the folder would still read the first. It moves first.
+  const older = join(composeFolderOf(resolve(path)), folderConfigName)
+  if (isComposeConfig(resolve(path)) && (yield* fs.exists(older))) {
+    return yield* new InitError({
+      message: `${older} is this folder's config from before config/: move it there instead of writing another (mkdir -p config && mv ot-gateway.json* ot-gateway.env config/)`
+    })
+  }
   if ((yield* fs.exists(path)) && flags.force !== true) {
     if (yes) return yield* new InitError({ message: `${path} exists; --force replaces it` })
     const replace = yield* Prompt.Confirm({ message: `${path} exists. Replace it?`, initial: false })
@@ -664,7 +673,8 @@ export const runInit = Effect.fn("runInit")(function* (
   if (flags.dryRun === true) return config
   // Made only now, so a cancelled init leaves no empty folder behind.
   yield* fs.makeDirectory(dirname(path), { recursive: true })
-  yield* fs.writeFileString(path, text)
+  // Renamed over the name, so a link planted there (config/ is the container's too) is replaced, not followed.
+  yield* writeAtomically(path, text)
   return config
 })
 
@@ -691,7 +701,7 @@ export const initTarget = Effect.fn("initTarget")(function* (argument: string | 
     (yes
       ? defaultFolder
       : yield* textInput({ message: "Where should the gateway's files go?", placeholder: ".", validate: validFolder }))
-  return join(folder.trim(), folderConfigName)
+  return folderConfigPath(folder.trim())
 })
 
 const validFolder = (value: string) =>
@@ -855,13 +865,14 @@ export const initNext = (
       : envFile === undefined
         ? [`set ${passwordEnv} to the broker password before you start the gateway`]
         : [`put the broker password after ${passwordEnv}= in ${envFile}`]
-  const folderPath = dirname(path)
+  // The gateway's folder: the one above config/, where compose.yaml and points.csv are.
+  const folderPath = isComposeConfig(path) ? dirname(dirname(path)) : dirname(path)
   const here = resolve(folderPath) === resolve(context.cwd ?? ".")
-  // In the gateway's folder, the config's default name needs no argument; anywhere else every command names it.
+  // In the gateway's folder, the config's default place needs no argument; anywhere else every command names it.
   const argument = here
     ? basename(path) === folderConfigName
       ? ""
-      : ` ${shellArgument(basename(path))}`
+      : ` ${shellArgument(relative(folderPath, path))}`
     : ` ${shellArgument(path)}`
   const inFolder = (file: string) => (here ? file : shellArgument(join(folderPath, file)))
   const pointsList = inFolder("points.csv")

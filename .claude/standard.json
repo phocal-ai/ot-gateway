@@ -8,6 +8,9 @@
     "proofOnStop": true,
     "stampCommits": "observe"
   },
+  "review": {
+    "security": "observe"
+  },
   "overrides": [
     {
       "path": "oxlint.plugins.react",
@@ -52,5 +55,5 @@
       "reason": "The @effect/platform-node barrel costs the gateway about 30 MB of memory"
     }
   ],
-  "standard": "2.5.0"
+  "standard": "2.9.0"
 }

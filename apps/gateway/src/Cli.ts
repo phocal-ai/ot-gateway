@@ -124,7 +124,7 @@ import {
   visibleFolder,
   writeExport
 } from "./PointsExport.ts"
-import { type ExportList, exportDevices, exportGateways, exportTopics, spreadsheetSafe } from "./Exports.ts"
+import { type ExportList, exportDevices, exportGateways, exportTopics } from "./Exports.ts"
 import {
   formatConfigChange,
   formatConfigGet,
@@ -135,10 +135,10 @@ import {
   undoConfig
 } from "./ConfigEdit.ts"
 import { formatPointCommands, setPointCommands } from "./PointCommands.ts"
-import { loadEnvFile } from "./EnvFile.ts"
+import { envFileName, loadEnvFile } from "./EnvFile.ts"
 import { formatSecretList, formatSecretSet, listSecrets, SecretFailed, secretTarget, setSecret } from "./Secret.ts"
 import { defaultConfigPath, describeUnits, importPointsList, pointsListSource } from "./Import.ts"
-import { writeFolderFiles } from "./Folder.ts"
+import { composeFolderOf, configFolderName, writeFolderFiles } from "./Folder.ts"
 import {
   discoverInteractively,
   initNext,
@@ -162,6 +162,7 @@ import {
 } from "./PointsSchema.ts"
 import { eventsReport, fetchStatusFor, intervalText, parseSince, statusOutcome } from "./StatusReport.ts"
 import { chooseConfig, DEFAULT_STATUS_URL, resolveTarget, statusUrlOf } from "./GatewayTarget.ts"
+import { isLoopbackAddress } from "./EditGuard.ts"
 import { historyReport, parseSelection } from "./HistoryReport.ts"
 import { MESSAGE_WINDOW_MS, messagesReport } from "./MessagesReport.ts"
 import { logsReport } from "./LogsReport.ts"
@@ -360,13 +361,19 @@ const checkRows = (config: GatewayConfig, brief: boolean, cwd: string): Readonly
         },
     status === undefined
       ? { mark: "–", label: "status", text: "no status page: status, events and doctor cannot ask the gateway" }
-      : status.bindAddress === "0.0.0.0"
+      : status.tls !== undefined && !isLoopbackAddress(status.bindAddress)
         ? {
             mark: "✓",
             label: "status",
-            text: `port ${status.port} on every address of this machine (http://localhost:${status.port} here)`
+            text: `https on port ${status.tls.port} of ${status.bindAddress === "0.0.0.0" ? "every address of this machine" : status.bindAddress}, http://127.0.0.1:${status.port} here`
           }
-        : { mark: "✓", label: "status", text: `http://${status.bindAddress}:${status.port}` },
+        : status.bindAddress === "0.0.0.0"
+          ? {
+              mark: "✓",
+              label: "status",
+              text: `port ${status.port} on every address of this machine (http://localhost:${status.port} here)`
+            }
+          : { mark: "✓", label: "status", text: `http://${status.bindAddress}:${status.port}` },
     devicesRow(config.devices, brief)
   ]
 }
@@ -543,7 +550,7 @@ const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfi
   return yield* human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
 })
 
-const DEFAULT_CONFIG = "ot-gateway.json"
+const DEFAULT_CONFIG = defaultConfigPath
 
 const configPath = Argument.String("config").pipe(
   Argument.withDescription("Path of the gateway's JSON config"),
@@ -597,9 +604,13 @@ const run = Command.make(
 const checkNext = Effect.fn("checkNext")(function* (path: string, config: GatewayConfig) {
   const fs = yield* FileSystem.FileSystem
   const folder = dirname(path)
+  const top = composeFolderOf(path)
   const present = yield* Effect.forEach(["compose.yaml", "ot-gateway.env", "points.csv"], (file) =>
-    fs.exists(join(folder, file)).pipe(
-      Effect.map((exists) => (exists ? [join(folder, file)] : [])),
+    Effect.gen(function* () {
+      // compose.yaml and points.csv are in the folder above config/, the env file next to the config.
+      const at = join(file === "ot-gateway.env" ? folder : top, file)
+      return (yield* fs.exists(at)) ? [at] : []
+    }).pipe(
       // Not knowing leaves the file out of the advice (run rather than Compose), which still works.
       Effect.catchTag("PlatformError", (error) =>
         Effect.as(Effect.logDebug(`check: could not look for ${file}`, error.message), [])
@@ -1868,12 +1879,9 @@ const deliverExport = Effect.fnUntraced(function* (
     readonly summary: string
     /** Fields of `--json` before the list: the config or broker it came from. */
     readonly source: Record<string, unknown>
-    /** The list's text came from the broker, not from the user's config: no field of the CSV may be a formula. */
-    readonly untrusted?: boolean
   }
 ) {
-  const text =
-    options.format === "json" ? exportJson(list) : exportCsv(options.untrusted ? spreadsheetSafe(list) : list)
+  const text = options.format === "json" ? exportJson(list) : exportCsv(list)
   const written =
     options.output === undefined
       ? undefined
@@ -2606,7 +2614,9 @@ const fleetFlags = {
     Flag.map(Option.getOrUndefined)
   ),
   username: Flag.String("username").pipe(
-    Flag.withDescription("The login for --broker; the password is read from OT_GATEWAY_BROKER_PASSWORD"),
+    Flag.withDescription(
+      "The login for --broker; the password is read from OT_GATEWAY_BROKER_PASSWORD and sent only to the broker OT_GATEWAY_BROKER_URL names"
+    ),
     Flag.optional,
     Flag.map(Option.getOrUndefined)
   ),
@@ -2728,8 +2738,7 @@ const gatewaysExport = Command.make(
         force,
         json,
         summary: `${plural(report.gateways.length, "gateway")} on ${report.broker}`,
-        source: { broker: report.broker },
-        untrusted: true
+        source: { broker: report.broker }
       })
     }).pipe(jsonFailure(json))
 ).pipe(
@@ -2832,7 +2841,7 @@ const publishCommand = Command.make(
     ),
     config: Flag.String("config").pipe(
       Flag.withDescription("Path of the gateway's JSON config"),
-      Flag.withDefault("ot-gateway.json")
+      Flag.withDefault(DEFAULT_CONFIG)
     ),
     retain: Flag.Boolean("retain").pipe(
       Flag.withDescription(
@@ -2869,7 +2878,7 @@ const publishCommand = Command.make(
 
 const urlFlag = Flag.String("url").pipe(
   Flag.withDescription(
-    `Ask the status page at this address instead of the one the config's status block gives (without a config: ${DEFAULT_STATUS_URL})`
+    `Ask the status page at this address instead of the one the config's status block gives (without a config: ${DEFAULT_STATUS_URL}); the page password goes only to the address OT_GATEWAY_PAGE_URL names`
   ),
   Flag.optional,
   Flag.map(Option.getOrUndefined)
@@ -4089,7 +4098,10 @@ const mcpCommand = Command.make("mcp", {}, (): Effect.Effect<void, never, NodeSe
       // The server outlives a `secret set` the user runs beside it: each call reads the folder's env file again.
       run: (argv): Effect.Effect<unknown, unknown, NodeServices> =>
         Effect.andThen(
-          Effect.sync(() => loadEnvFile()),
+          Effect.sync(() => {
+            loadEnvFile()
+            loadEnvFile(join(configFolderName, envFileName))
+          }),
           runCli(argv)
         ),
       log

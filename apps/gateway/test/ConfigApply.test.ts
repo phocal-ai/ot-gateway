@@ -299,6 +299,15 @@ describe("applying a config saved from the status page", () => {
       expect(edit.body).toMatchObject({ enabled: true, auth: "none", path })
       const before = yield* read(port)
       expect(before.status).toBe(200)
+      expect(control.retainedMessages.has("v1/s/b/meter/power/$meta")).toBe(true)
+      // Another gateway's point under the prefix this one leaves: not this gateway's to clear.
+      control.retainedMessages.set("v1/s/b/meter/roof-point/$meta", {
+        clientId: "roof",
+        topic: "v1/s/b/meter/roof-point/$meta",
+        payload: JSON.stringify({ name: "x", writable: false, publish: { mode: "sample" }, gateway: "roof" }),
+        qos: 0,
+        retain: true
+      })
       const saved = yield* save(port, configText(port, { site: "t", clientId: "gw-2" }), before.body["etag"])
       expect(saved.status).toBe(200)
       expect(saved.body).toMatchObject({ applied: { changes: ["gateway: site", "broker: clientId"] } })
@@ -309,6 +318,10 @@ describe("applying a config saved from the status page", () => {
       expect(yield* fs.exists(`${path}.lock`)).toBe(false)
       yield* settle(10)
       expect(topicsUnder(control, "v1/t/b/meter/").length).toBeGreaterThan(0)
+      // The site moved the prefix: what this gateway left retained under the one before is cleared, another's stays.
+      expect([...control.retainedMessages.keys()].filter((topic) => topic.startsWith("v1/s/b/"))).toEqual([
+        "v1/s/b/meter/roof-point/$meta"
+      ])
       expect(control.connects.map((connect) => connect.clientId)).toContain("gw-2")
       expect(yield* eventTypes(port)).toContain("config-applied")
       const view = yield* call(port, "GET", "/api/status?points=none", {})

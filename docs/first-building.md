@@ -30,7 +30,7 @@ In a checkout (`pnpm ot-gateway …`) or anywhere the gateway is installed (`ot-
 pnpm ot-gateway init
 ```
 
-With no `ot-gateway.json` in the folder, a bare `ot-gateway` in a terminal starts `init` too. It sets up the project and nothing else:
+With no config in the folder, a bare `ot-gateway` in a terminal starts `init` too. It sets up the project and nothing else:
 
 1. **The folder.** `.` (this one) is the default, as create-next-app and create-turbo ask it; a name makes a new folder. `init .` and `init my-building` answer it up front.
 2. **The broker.** `mqtt://localhost:1883` is suggested, and init says whether something answers there. Then whether the broker needs a username and password (no by default), and if so the username and the variable that holds the password.

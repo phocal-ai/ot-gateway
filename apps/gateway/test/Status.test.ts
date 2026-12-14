@@ -741,9 +741,16 @@ describe("status", () => {
         client.status.history({ query: { device: "meter", point: "power", buckets: 1, changes: "true" } }),
         (answer) => answer.buckets.reduce((sum, bucket) => sum + bucket.count, 0) === 2
       )
-      // The last hour in one bucket: a range of an hour, so from every read, with the changes asked for.
+      // The last hour in one bucket: a range of an hour, so from every read, with the changes asked for. Buckets
+      // start on the clock's hour, so two reads a second apart around a full hour land in two (CI hit 18:59:59.8).
       expect(series.resolution).toBe("read")
-      expect(series.buckets).toEqual([expect.objectContaining({ min: 3, max: 5, avg: 4, count: 2 })])
+      const buckets = series.buckets.filter((bucket) => bucket.count > 0)
+      expect(buckets.length).toBeLessThanOrEqual(2)
+      expect({
+        min: Math.min(...buckets.map((bucket) => bucket.min)),
+        max: Math.max(...buckets.map((bucket) => bucket.max)),
+        count: buckets.reduce((sum, bucket) => sum + bucket.count, 0)
+      }).toEqual({ min: 3, max: 5, count: 2 })
       expect(series.changes).toEqual({
         list: [
           { t: now - 2_000, value: 3 },

@@ -69,11 +69,15 @@ check_control() {
           "Run install.sh with sudo from that account, or move the checkout under a directory root or you own"
       fi
       fail "$path belongs to uid $uid, not $who; nothing was installed." \
-        "Run install.sh with sudo from the account that owns the checkout, or fix it with: sudo chown -R ${SUDO_USER:-root} $repo"
+        "Run install.sh with sudo from the account that owns the checkout, or fix it with: sudo chown -R ${SUDO_USER:-root} '$repo'"
     fi
     others_write=$((8#$mode & 8#022)) sticky=$((8#$mode & 8#1000))
     if ((others_write)) && ! [[ $kind == parent && $sticky != 0 ]]; then
-      fail "$path is writable by group or others; nothing was installed. Fix it with: chmod go-w $path"
+      if [[ $kind == checkout ]]; then
+        # A checkout cloned with umask 002 has every file so: one command for all of them, not one run per file.
+        fail "$path is writable by group or others; nothing was installed. Fix it with: chmod -R go-w '$repo'"
+      fi
+      fail "$path is writable by group or others; nothing was installed. Fix it with: chmod go-w '$path'"
     fi
   done
 }
@@ -91,7 +95,9 @@ checkout_paths=("$repo" "$repo/package.json" "$repo/pnpm-lock.yaml" "$repo/pnpm-
 [[ -e $repo/.git ]] && checkout_paths+=("$repo/.git")
 checkout_modes=$(
   stat -c '%u %a %n' -- "${checkout_paths[@]}" &&
-    find "$repo/packaging" "$repo/examples" -exec stat -c '%u %a %n' -- {} +
+    # Every file root runs or serves, not only the installer's own: a source file another user can write would run
+    # as the service. node_modules is pnpm's, and is not copied.
+    find "${link_roots[@]/#/"$repo"/}" -name node_modules -prune -o -exec stat -c '%u %a %n' -- {} +
 ) || fail "cannot read the owners of the files in $repo; is it a full checkout?"
 check_control checkout <<<"$checkout_modes"
 

@@ -4,6 +4,42 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.31.0 (2026-12-14)
+
+A hardened gateway: the status page over HTTPS, a Compose folder the gateway cannot change, signed release images pinned by digest, and the fixes from a security audit and a design review.
+
+What an existing setup notices:
+
+- **A Compose folder keeps the config in `config/`.** `compose.yaml` now mounts `config/` alone at `/etc/ot-gateway`, so the gateway can no longer change `compose.yaml` or put a `compose.override.yaml` or `.env` beside it. This release's `up`, `restart` and `upgrade` refuse a folder made before, with `ot-gateway.json` next to `compose.yaml` (`compose-config-name`). To move a folder: `mkdir -p config && mv ot-gateway.json* config/`, then `mv ot-gateway.env config/` if there is one, and move the files `mqtt.tls` or `status.tls` name (a `certs/` folder, for example) into `config/` as well, since their paths are read from the config's folder. In `compose.yaml`, mount `./config` instead of `.` and read `./config/ot-gateway.env`, keeping its tag (or fetch this release's `compose.yaml`). See [Docker Compose](docs/operations.md#docker-compose-recommended).
+- **Upgrade in this order.** With the Docker wrapper, `ot-gateway upgrade` runs the CLI of the release that is running, so upgrade first with the folder as it is (v0.30.0's CLI knows nothing of `config/`), then reinstall the wrapper from this release (`packaging/ot-gateway`: the old one cannot read a digest-pinned reference), move the folder as above and run `ot-gateway up`. With the CLI from npm at this release, move the folder first, then `ot-gateway upgrade`.
+- **The container runs locked down.** This release's `compose.yaml` adds a read-only root file system, a tmpfs `/tmp`, no Linux capabilities, `no-new-privileges` and a limit of 256 processes, and pins `NODE_OPTIONS`, `NODE_PATH` and the loader's `LD_*` variables empty. An older `compose.yaml` keeps its own settings until these lines are copied in.
+- **`upgrade` pins the image by digest.** From this release's CLI on, after the pull it writes `v0.31.0@sha256:…` into `compose.yaml` and starts that exact image, so the tag cannot be moved under the site; an upgrade done by an older CLI is pinned at the next one. Release images carry an SBOM and a signed provenance attestation: `gh attestation verify oci://ghcr.io/phocal-ai/ot-gateway:v0.31.0 --owner phocal-ai` checks one.
+- **Browsers sign in again after a gateway restart.** Page sessions are signed with a key drawn at each start, so a cookie can no longer be forged or cracked offline. Sign-out ends the session on the gateway too.
+- **The kept broker password goes only to its own broker.** A status page save, an Undo or a test that moves the broker to another host or port, from `mqtts://` to `mqtt://`, or changes its TLS files or server name needs the password typed again. On the CLI, `gateways --broker` with `--username` sends `OT_GATEWAY_BROKER_PASSWORD` only to the broker `OT_GATEWAY_BROKER_URL` names (`broker-password-held`), and `--url` sends `OT_GATEWAY_PAGE_PASSWORD` only to `OT_GATEWAY_PAGE_URL`. Set the URL variable beside the password.
+- **The edit token needs 16 characters.** A shorter `OT_GATEWAY_EDIT_TOKEN` keeps editing off and no longer signs in to the page, so a page on the network with no page password is closed until the token is longer or `secret set page-password` is set (`secret set edit-token --generate` makes one, `edit-token-too-short`), and wrong tokens slow down like wrong page passwords.
+- **The env file cannot steer the CLI.** `ot-gateway.env` no longer sets `DOCKER_*`, `COMPOSE_*`, `LD_*`, `NODE_OPTIONS`, `PATH`, `OT_GATEWAY_TAG`, the TLS and proxy variables and the like for the CLI; set them in the shell.
+- **A config edit stays in the data folder.** A status page save, its Undo and `config set` refuse a new `status.webRoot`, and a buffer or history path that is not a database file in the data folder (`path-not-here`). A hand edit still can.
+- **Exports write only lists.** `--output` writes only a `.csv` or `.json` file, never a hidden one (`output-not-a-list`). A CSV field a spreadsheet would read as a formula starts with `'`; `import` takes it off again.
+- **Only `v1/` topics.** The gateway no longer asks for the 1.x topics on connect, so a broker rule for `{prefix}/#` alone connects without errors. `gateways` commands read a 1.x gateway's health as unreadable.
+- **MCP: `points_read_only` writes only with `dryRun: false`**; without it, it shows what it would change.
+- **Text from the network is printed safely.** Control characters from devices, other gateways, the broker and logs show as `?` in the terminal.
+
+New:
+
+- `status.tls` (`certFile`, `keyFile`, `port`, 8443 by default): the status page over HTTPS (TLS 1.2 or later) on the network, with plain HTTP kept on loopback for the CLI and an SSH tunnel. A certificate that cannot be read keeps the page on loopback. A page on the network without it logs a warning at start. See [status.tls](docs/configuration.md#statustls).
+- Security headers on every answer of the status page (no framing, `nosniff`, no referrer).
+- `events` and the status page name a shared cause when devices' data stopped together, even when one took longer to be called failing.
+- Commands rejected on a writable point are logged as one run per point.
+
+Fixed:
+
+- Status page: visible keyboard focus, Messages topics that read apart on a phone, a clear state while the page is not reaching the gateway, Points values that keep their unit, cards in two columns on a phone, search fields that do not zoom an iPhone, no jump when the Messages prefix arrives, larger touch targets.
+- Buffer and history: a file without SQLite's header is never moved aside or replaced.
+- An empty retained publish (a clear) is no longer replayed after a reconnect.
+- The pid file, `init`'s config and every temporary file are written without following a link planted at their name.
+
+Docs site: wide tables stack on a phone, and code no longer runs under the copy button.
+
 ## v0.30.0 (2026-12-14)
 
 MQTT contract 2.0 with versioned topics, a calmer status page, and the status page fixed for phones and contrast.
@@ -12,11 +48,10 @@ What an existing setup notices:
 
 - **Breaking: every topic moves under a topic prefix, `v1/{site}/{building}` by default (MQTT contract 2.0).** A gateway that published `site/building/device/point` publishes `v1/site/building/device/point` after this upgrade, and so do its `$meta`, `$set`, `$set/result` and `$gateway/{id}/health` topics. The online health message says `"contract": "2.0"` and names its `"prefix"`. See [the MQTT contract](docs/mqtt-contract.md) and [Topic prefix](docs/configuration.md#topic-prefix).
 - **Upgrade in this order.**
-  1. On the broker, add an ACL rule for `v1/site/building/#` beside the old `site/building/#` one. Do not remove the old rule yet: the running gateway still publishes there, and the new one clears its old retained `$meta` and health there when it connects.
+  1. On the broker, add an ACL rule for `v1/site/building/#` beside the old `site/building/#` one. Do not remove the old rule yet: the running gateway still publishes there.
   2. Subscribe your consumers (dashboards, historians, anything that sends commands) to `v1/site/building/#` as well.
   3. Upgrade when the buffer has nothing waiting (the Buffer card, or `ot-gateway status`). Values buffered before the upgrade are delivered under the old topics.
-  4. Once the new gateway has connected and its values arrive under `v1/`, drop the old subscriptions. Keep the old ACL rule: a 2.0 gateway asks for its old retained messages each time it connects, and logs an error when the broker refuses.
-- **To keep the old topics for a while**, upgrade first, then `ot-gateway config set topicPrefix "{site}/{building}"` and restart. That gives the 1.x topics with 2.0 payloads. Setting the key before the upgrade does not work: the older release rejects it and its gateway does not start.
+  4. Once the new gateway has connected and its values arrive under `v1/`, drop the old subscriptions and the old ACL rule. v0.30.0 itself still asks for its old retained messages each time it connects and logs an error when the broker refuses them; the release after it no longer does, and needs only the `v1/` rule. What the old gateway left retained under the old topics goes with `ot-gateway gateways forget site/building/<id>`.
 - **A CLI or plugin at this release cannot `watch` or `write` to a gateway still on an older one**, since it uses the new topics. Upgrade the gateway along with them, or run the older CLI (`npx ot-gateway@0.29.0`).
 - **`gateways` commands name a gateway by its prefix**: `v1/site/building/main` where it was `site/building/main`. `gateways list --json` and `gateways export` give `prefix` instead of `site` and `building`. A machine that watches the fleet needs the `v1/` health and `$meta` topics in its ACL.
 - **Rolling back to a release before this one** rejects a config with `topicPrefix`, as it does any key it does not know. Before going back, stop the gateway, run `ot-gateway gateways forget v1/site/building/<id>` with this release so no ghost gateway stays on the broker, and take the key out (`config unset topicPrefix`).
@@ -26,7 +61,7 @@ What an existing setup notices:
 New:
 
 - `topicPrefix`: a template with `{site}` and `{building}` (`acme/ot/{site}/{building}`) to fit a broker's own topic plan, checked with the config (no wildcards, no `$` level, at most 8 levels). Everything under it keeps its shape, so a gateway's topics are all under `{prefix}/#`. Settings shows the prefix and edits it.
-- `gateways list`, `status`, `points` and `forget` find gateways under any prefix, and still read 1.x health that names none.
+- `gateways list`, `status`, `points` and `forget` find gateways under any prefix.
 - Status page: the Alarms badge and dialog (active, last known active, raised in the last 15 minutes); an Events dialog with search, a filter by kind and long lists drawn as they scroll; overview cards that keep their height and device rows that stay in config order, so the page no longer moves while devices fail and recover.
 - `GET /api/status?alarms=recent`: only the alarm points that are active, flapping or raised in the last 15 minutes. The status page asks for it every 2 s.
 

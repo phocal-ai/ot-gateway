@@ -219,13 +219,29 @@ describe("openHistory", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* tempPath
-      yield* fs.writeFileString(path, "this is not a database, but it is long enough to have a header ".repeat(20))
+      // A database's header, then garbage: a file the gateway made, damaged.
+      yield* fs.writeFileString(path, "SQLite format 3\0" + "this is not a database any more ".repeat(40))
       const history = yield* openHistory({ path, retentionDays: 7 }, { flushEveryMs: 5_000 })
       history.sink.record("d", "p", 1, 0)
       yield* TestClock.adjust("5 seconds")
       expect((yield* history.series({ device: "d", point: "p", from: 0, to: 1_000 })).buckets).toHaveLength(1)
       const dir = path.slice(0, path.lastIndexOf("/"))
       expect((yield* fs.readDirectory(dir)).some((name) => name.startsWith("history.sqlite.corrupt-"))).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves a file that is no database as it is, and runs without history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* tempPath
+      // history.path pointed at another file, such as the env file next to the config.
+      yield* fs.writeFileString(path, "MQTT_PASSWORD=secret\n".repeat(20))
+      const history = yield* openHistory({ path, retentionDays: 7 })
+      const error = yield* Effect.flip(history.series({ device: "d", point: "p", from: 0, to: 1_000 }))
+      expect(error.message).toContain("is not a SQLite database")
+      expect(yield* fs.readFileString(path)).toBe("MQTT_PASSWORD=secret\n".repeat(20))
+      const dir = path.slice(0, path.lastIndexOf("/"))
+      expect((yield* fs.readDirectory(dir)).some((name) => name.includes(".corrupt-"))).toBe(false)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

@@ -2,7 +2,7 @@
  * `ot-gateway contract`: the MQTT contract (`@ot-gateway/core/Contract`), printed. Without a message it is the topic
  * table and each message in short; with one (`contract value`), that message's fields. `--json` prints everything
  * for agents (`{ok, version, url, topics, schemas}`), or with a message that message's JSON Schema alone, the same
- * document as `docs/mqtt-contract/v1/<message>.schema.json`, so it can be saved and handed to a validator.
+ * document as `docs/mqtt-contract/v2/<message>.schema.json`, so it can be saved and handed to a validator.
  *
  * Everything here is read from the contract's schemas: the descriptions are their annotations and the fields come
  * from the generated JSON Schemas, so the CLI cannot say something the contract does not. It needs no config and no
@@ -136,7 +136,7 @@ export const describeContractMessage = (message: ContractMessage) => {
     "",
     message === "command"
       ? "Fields (nothing else is accepted):"
-      : "Fields (a consumer ignores fields it does not know: a later 1.x may add some):",
+      : `Fields (a consumer ignores fields it does not know: a later ${contractVersion.split(".")[0]}.x may add some):`,
     ...(lines.at(-1) === "" ? lines.slice(0, -1) : lines),
     "",
     `JSON Schema: ot-gateway contract ${message} --json, or ${contractSchemaFolder}${message}.schema.json`

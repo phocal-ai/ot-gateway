@@ -76,7 +76,7 @@ const Section = ({
   </section>
 )
 
-const primaryButton = "bg-fd-primary text-fd-primary-foreground rounded-md px-4 py-2 text-sm font-medium"
+const primaryButton = "press bg-fd-primary text-fd-primary-foreground rounded-md px-4 py-2 text-sm font-medium"
 
 const HomePage = () => (
   // Clipped sideways: the rules' corner squares stick out past the side rails, and past the screen's edge when the
@@ -101,7 +101,7 @@ const HomePage = () => (
           </Link>
           <CopyPrompt prompt={setupPrompt} />
         </div>
-        <p className="text-fd-muted-foreground mt-8 text-sm">
+        <p className="text-fd-muted-foreground mt-8 max-w-2xl text-sm">
           Modbus TCP · BACnet/IP · MQTT 3.1.1 and 5 · one command from npm or pnpm · runs in Docker, from a Raspberry Pi
           to a server
         </p>

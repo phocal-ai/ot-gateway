@@ -46,7 +46,7 @@ import { parseConfig } from "@ot-gateway/core"
 import type { BacnetDevice, GatewayConfig, Network } from "@ot-gateway/core"
 import { Console, Context, Effect, FileSystem, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
-import { basename, dirname, join } from "node:path"
+import { writeAtomically } from "./TempFile.ts"
 import { toCsv } from "./Csv.ts"
 import { isEde } from "./Ede.ts"
 import { printJson, shellArgument } from "./Output.ts"
@@ -64,6 +64,7 @@ import { appendToPointsList } from "./PointsListAppend.ts"
 import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS, draftPublishFor } from "./PublishDefaults.ts"
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
+import { defaultConfigPath } from "./Import.ts"
 
 export { slugify }
 
@@ -194,7 +195,7 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
         const fallback = `${object.objectType}-${object.instance}`
         return {
           id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
-          name: object.name === "" ? fallback : withoutDeviceName(object.name, described.name || id),
+          name: object.name === "" ? fallback : printable(withoutDeviceName(object.name, described.name || id)),
           ...(object.unit === undefined ? {} : { unit: object.unit }),
           ...(drafted ? { publish: draftPublishFor(object.objectType, object.unit) } : {}),
           objectType: object.objectType,
@@ -660,7 +661,7 @@ export const movedDevices = (
     const to = whereOf(device).address
     if (known?.address === undefined || to === undefined || endpointText(known.address) === endpointText(to)) return []
     const config =
-      configPath === undefined || configPath === "ot-gateway.json" ? "" : ` --config=${shellArgument(configPath)}`
+      configPath === undefined || configPath === defaultConfigPath ? "" : ` --config=${shellArgument(configPath)}`
     return [
       {
         id: known.id,
@@ -1028,7 +1029,7 @@ export const discoveredJson = (
   const cli = options.command ?? "ot-gateway"
   // The folder's config needs no naming; one device asked by address is asked the same way again.
   const config =
-    (options.configPath === undefined || options.configPath === "ot-gateway.json"
+    (options.configPath === undefined || options.configPath === defaultConfigPath
       ? ""
       : ` ${shellArgument(options.configPath)}`) +
     (options.address === undefined ? "" : ` --address ${shellArgument(options.address)}`) +
@@ -1178,19 +1179,6 @@ export const pointsListNext = (path: string, options: PointsListOptions) =>
   options.noConfig === true
     ? `${options.command ?? "ot-gateway"} init . --points ${shellArgument(path)}`
     : importCommand(path, options.configPath, options.command)
-
-/**
- * `text` at `path` in one step: written next to it under a temporary name, then renamed over it, so an
- * interrupted run leaves the old file or the new one, never half of one. The temporary file goes on failure.
- */
-export const writeAtomically = Effect.fn("writeAtomically")(function* (path: string, text: string) {
-  const fs = yield* FileSystem.FileSystem
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
-  yield* fs.writeFileString(temporary, text).pipe(
-    Effect.andThen(fs.rename(temporary, path)),
-    Effect.onError(() => fs.remove(temporary).pipe(Effect.ignore))
-  )
-})
 
 export interface PointsListOptions extends DiscoverOptions {
   /** How the CLI was run (`cliCommand`), for the import command it prints; `ot-gateway` when undefined. */

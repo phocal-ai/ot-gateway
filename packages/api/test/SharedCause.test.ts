@@ -6,6 +6,7 @@ import {
   preciseDuration,
   roughDuration,
   sameHost,
+  SHARED_CAUSE_DETECTION_MS,
   SHARED_CAUSE_WINDOW_MS,
   sharedCauses
 } from "../src/SharedCause.ts"
@@ -27,6 +28,54 @@ describe("sharedCauses", () => {
         line: "2 devices (meter, boiler) stopped answering within 6 s of each other: likely a shared cause (power, a switch, the gateway's own network)"
       }
     ])
+  })
+
+  it("groups devices whose data stopped together, though one is called failing later than the window", () => {
+    // A refused Modbus connection fails at its first poll; a silent BACnet device after its timeouts, 15 s later.
+    const found = sharedCauses([
+      { id: 1, device: "energy-meter", at: 21_000, lastReadAt: 12_000 },
+      { id: 2, device: "heat-pump", at: 36_000, lastReadAt: 18_000 }
+    ])
+    expect(found.map((shared) => shared.devices)).toEqual([["energy-meter", "heat-pump"]])
+    expect(found[0]?.line).toMatch(/^2 devices \(energy-meter, heat-pump\) stopped answering within 15 s/)
+  })
+
+  it("keeps apart devices whose data stopped at different times, or that never read", () => {
+    // heat-pump still read after energy-meter was called failing: its outage began later.
+    expect(
+      sharedCauses([
+        { id: 1, device: "energy-meter", at: 21_000, lastReadAt: 12_000 },
+        { id: 2, device: "heat-pump", at: 50_000, lastReadAt: 30_000 }
+      ])
+    ).toEqual([])
+    expect(
+      sharedCauses([
+        { id: 1, device: "energy-meter", at: 21_000 },
+        { id: 2, device: "heat-pump", at: 36_000, lastReadAt: 18_000 }
+      ])
+    ).toEqual([])
+    // A device read once a minute or less: its last read says little about when its data stopped.
+    expect(
+      sharedCauses([
+        { id: 1, device: "sensor", at: 0, lastReadAt: -5_000 },
+        { id: 2, device: "slow-meter", at: 65_000, lastReadAt: 0 }
+      ])
+    ).toEqual([])
+    expect(
+      sharedCauses([
+        { id: 1, device: "energy-meter", at: 0, lastReadAt: -1_000 },
+        { id: 2, device: "hourly", at: SHARED_CAUSE_DETECTION_MS + 1, lastReadAt: -3_000_000 }
+      ])
+    ).toEqual([])
+  })
+
+  it("lets a device without a last read in by time, without keeping a later one out", () => {
+    const found = sharedCauses([
+      { id: 1, device: "a", at: 0, lastReadAt: -5_000 },
+      { id: 2, device: "b", at: 5_000 },
+      { id: 3, device: "c", at: 15_000, lastReadAt: -2_000 }
+    ])
+    expect(found.map((shared) => shared.devices)).toEqual([["a", "b", "c"]])
   })
 
   it("leaves out a device that failed on the gateway's own port: that is not a cause the others share", () => {

@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { schedulePoll } from "@/lib/poll"
 import { useGateway, useListCount } from "@/components/gateway-shell"
 import { POLL_MS, statusOf } from "@/components/live"
+import { MiddleCut } from "@/components/middle-cut"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
@@ -38,6 +39,7 @@ import {
   messageRanges,
   pageFor,
   pageTotals,
+  rowTopic,
   totalsNote,
   wholePage,
   windowSince
@@ -72,7 +74,10 @@ const MessagesHead = ({ range }: { readonly range: MessageRange }) => (
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
         <TableHead className="pl-4">Topic</TableHead>
-        <TableHead className="truncate">Latest payload</TableHead>
+        <TableHead className="truncate">
+          <span className="lg:hidden">Payload</span>
+          <span className="hidden lg:inline">Latest payload</span>
+        </TableHead>
         <TableHead className="hidden truncate text-right sm:table-cell">
           Messages{range.minutes === undefined ? "" : ` (${range.label})`}
         </TableHead>
@@ -250,7 +255,7 @@ const MessagesPage = () => {
         <div className="relative min-w-0 flex-1 basis-64">
           <input
             aria-label="Search messages"
-            className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
+            className={`h-9 w-full rounded-md border bg-background px-3 text-base outline-none md:text-sm focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
             maxLength={MAX_MESSAGES_QUERY}
             onChange={(event) => setFilter({ ...filter, query: event.target.value })}
             placeholder="Search topics and payloads…"
@@ -301,6 +306,20 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
+  // Until the status names the prefix, the note's line is kept with a typical prefix, invisible, so the list below
+  // does not jump down when it comes (a slow load showed a 64 px shift on a phone).
+  const prefixNote =
+    prefix === "" ? (
+      <p aria-hidden="true" className="invisible text-sm">
+        Every topic starts with <code className="font-mono text-xs break-all">v1/site/building/</code>; the rows leave
+        that part out.
+      </p>
+    ) : (
+      <p className="text-sm text-muted-foreground">
+        Every topic starts with <code className="font-mono text-xs break-all text-foreground">{prefix}</code>; the rows
+        leave that part out.
+      </p>
+    )
   // Not before the status either: it names the topic prefix every topic starts with, set apart in each row.
   if (list === undefined || status === undefined)
     return (
@@ -311,18 +330,22 @@ const MessagesPage = () => {
             The gateway does not answer{failed === undefined ? "." : `: ${failed}`}
           </p>
         ) : (
-          <TableSkeleton
-            cells={skeletonCells}
-            head={<MessagesHead range={countRange} />}
-            rowHeight={ROW_HEIGHT}
-            rows={SKELETON_ROWS}
-          />
+          <>
+            {prefixNote}
+            <TableSkeleton
+              cells={skeletonCells}
+              head={<MessagesHead range={countRange} />}
+              rowHeight={ROW_HEIGHT}
+              rows={SKELETON_ROWS}
+            />
+          </>
         )}
       </>
     )
   return (
     <>
       {controls}
+      {prefixNote}
       <Card className="py-0">
         <CardContent className="px-0">
           {matching === 0 ? (
@@ -336,7 +359,7 @@ const MessagesPage = () => {
               </p>
               {filtered ? (
                 <button
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
                   onClick={() => setFilter({ query: "", kind: "all" })}
                   type="button"
                 >
@@ -370,7 +393,7 @@ const MessagesPage = () => {
                       </TableRow>
                     )
                   const kind = topicKind(message.topic)
-                  const relative = message.topic.startsWith(prefix) ? message.topic.slice(prefix.length) : message.topic
+                  const parts = rowTopic(message.topic, prefix)
                   return (
                     <TableRow
                       aria-rowindex={index + 2}
@@ -384,20 +407,38 @@ const MessagesPage = () => {
                       }}
                     >
                       <TableCell className="pl-4">
-                        <button
-                          aria-haspopup="dialog"
-                          aria-label={`Earlier messages on ${message.topic}`}
-                          className="block max-w-full truncate rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            openRow(message.topic, event.currentTarget)
-                          }}
-                          title={`${message.topic}: show earlier messages`}
-                          type="button"
-                        >
-                          <span className="text-muted-foreground">{prefix}</span>
-                          {relative}
-                        </button>
+                        {/* The cell's width, for the narrow-cell form of the topic below (a block, so it fills the cell). */}
+                        <div className="@container">
+                          <button
+                            aria-haspopup="dialog"
+                            aria-label={`Earlier messages on ${message.topic}`}
+                            className="block max-w-full rounded-sm text-left font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              openRow(message.topic, event.currentTarget)
+                            }}
+                            title={`${message.topic}: show earlier messages`}
+                            type="button"
+                          >
+                            {/* The device gives way first, in its middle; the point (and its $meta) stays readable. In a
+                              narrow cell (a phone) the device goes whole, as "…/": a letter each side of an ellipsis
+                              ("e…ter/") told no rows apart. The full topic is in the dialog and the title. */}
+                            <span className="flex min-w-0">
+                              <span className="sr-only">{prefix}</span>
+                              {parts.head === "" ? null : (
+                                <>
+                                  <span aria-hidden="true" className="shrink-0 text-muted-foreground @[14rem]:hidden">
+                                    …/
+                                  </span>
+                                  <span className="hidden min-w-0 @[14rem]:flex">
+                                    <MiddleCut className="text-muted-foreground" keep={6} text={parts.head} />
+                                  </span>
+                                </>
+                              )}
+                              <span className="max-w-full shrink-0 truncate">{parts.tail}</span>
+                            </span>
+                          </button>
+                        </div>
                         <div className="mt-1 flex gap-1">
                           <Badge variant={kindBadge[kind]}>{kind}</Badge>
                           {message.retained ? (

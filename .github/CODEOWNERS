@@ -2,3 +2,7 @@
 /RULES.md @wimluk
 /tools/rules/ @wimluk
 /.claude/standard.json @wimluk
+# What builds, signs and ships the gateway, and what runs it on a site: a change here asks for the maintainer too.
+/.github/ @wimluk
+/Dockerfile @wimluk
+/packaging/ @wimluk

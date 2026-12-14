@@ -19,25 +19,37 @@ import {
   Scope
 } from "effect"
 import { TestClock } from "effect/testing"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
 import {
+  acquireUpgradeLock,
   composeImage,
   composeTag,
   DeployFailed,
+  digestOf,
   Docker,
   dockerFailure,
   type DockerResult,
   down,
   type FetchSnapshot,
   type GatewaySnapshot,
-  acquireUpgradeLock,
   lockAge,
-  lockSignOfLife,
   type LockRecord,
+  lockSignOfLife,
   observe,
+  releaseOf,
   up,
   upgrade,
   upgradeLockName,
@@ -74,11 +86,12 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-/** A folder with ot-gateway.json, and compose.yaml at `tag` unless `compose` is false. */
+/** A folder with config/ot-gateway.json, and compose.yaml at `tag` unless `compose` is false. */
 const folder = (options: { readonly compose?: false | string; readonly name?: string } = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "ot-gateway-deploy-"))
   directories.push(directory)
-  writeFileSync(join(directory, options.name ?? "ot-gateway.json"), JSON.stringify(config))
+  mkdirSync(join(directory, "config"))
+  writeFileSync(join(directory, "config", options.name ?? "ot-gateway.json"), JSON.stringify(config))
   if (options.compose !== false) {
     writeFileSync(join(directory, "compose.yaml"), withComposeTag(composeText, options.compose ?? pinned))
   }
@@ -208,7 +221,7 @@ const context = { cli: "ot-gateway", platform: "linux", timeout: "30 seconds" } 
 
 /** What the last upgrade, rollback or recovery wrote for the release it started, or undefined. */
 const deployRecord = (directory: string) => {
-  const file = join(directory, DEPLOY_FILE)
+  const file = join(directory, "config", DEPLOY_FILE)
   return existsSync(file)
     ? Schema.decodeUnknownSync(Schema.fromJsonString(DeployRecord))(readFileSync(file, "utf8"))
     : undefined
@@ -398,6 +411,21 @@ describe("up", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("puts back a pinned release by its release, and records releases", () =>
+    Effect.gen(function* () {
+      const old = `v0.31.0@sha256:${"ef".repeat(32)}`
+      const directory = folder({ compose: `v0.32.0@sha256:${"ab".repeat(32)}` })
+      writeLock(directory, { boot: "another-boot", beatAt: -10_000_000, from: old, to: "v0.32.0" })
+      const docker = scriptedDocker()
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: "v0.31.0" })
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe(old)
+      expect(deployRecord(directory)).toMatchObject({ by: "recovery", from: "v0.32.0", to: "v0.31.0" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("only removes a lock a stopped command left when it had changed nothing", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
@@ -454,7 +482,7 @@ describe("up", () => {
       }
       // A config that is there but not valid is said first too.
       const broken = folder()
-      writeFileSync(join(broken, "ot-gateway.json"), "{ not json")
+      writeFileSync(join(broken, "config", "ot-gateway.json"), "{ not json")
       const invalid = yield* up(broken, { ...context, cwd: broken, recreate: false, platform: "darwin" }).pipe(
         Effect.provide(docker.layer),
         Effect.flip
@@ -472,18 +500,35 @@ describe("up", () => {
         Effect.provide(docker.layer),
         Effect.flip
       )
-      expect(desktop).toMatchObject({ code: "docker-desktop", next: `ot-gateway start ${directory}/ot-gateway.json` })
+      expect(desktop).toMatchObject({
+        code: "docker-desktop",
+        next: `ot-gateway start ${directory}/config/ot-gateway.json`
+      })
       const windows = yield* up(directory, { ...context, cwd: directory, recreate: false, platform: "win32" }).pipe(
         Effect.provide(docker.layer),
         Effect.flip
       )
-      expect(windows).toMatchObject({ code: "docker-desktop", next: `ot-gateway run ${directory}/ot-gateway.json` })
+      expect(windows).toMatchObject({
+        code: "docker-desktop",
+        next: `ot-gateway run ${directory}/config/ot-gateway.json`
+      })
       const named = folder({ name: "site.json" })
-      const misnamed = yield* up(join(named, "site.json"), { ...context, cwd: named, recreate: false }).pipe(
+      const misnamed = yield* up(join(named, "config", "site.json"), { ...context, cwd: named, recreate: false }).pipe(
         Effect.provide(docker.layer),
         Effect.flip
       )
       expect(misnamed).toMatchObject({ code: "compose-config-name" })
+      // A folder from before config/: told to move its files down, since Compose mounts only config/.
+      const older = folder({ compose: false })
+      renameSync(join(older, "config", "ot-gateway.json"), join(older, "ot-gateway.json"))
+      const moved = yield* up(older, { ...context, cwd: older, recreate: false }).pipe(
+        Effect.provide(docker.layer),
+        Effect.flip
+      )
+      expect(moved).toMatchObject({
+        code: "compose-config-name",
+        next: expect.stringContaining("mv ot-gateway.json* ot-gateway.env config/")
+      })
       expect(docker.calls).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))
   )
@@ -583,25 +628,76 @@ describe("upgrade", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
-  it.effect("pulls, checks the config with the new release, switches the tag and waits for its values", () =>
-    Effect.gen(function* () {
-      const directory = folder({ compose: "v0.15.0" })
-      const docker = scriptedDocker()
-      const report = yield* upgrade(directory, {
-        ...upgradeOptions(directory),
-        fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
-      }).pipe(Effect.provide(docker.layer))
-      expect(report).toMatchObject({ action: "upgrade", from: "v0.15.0", to: "v0.16.0", upgraded: true })
-      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
-      expect(docker.calls).toEqual([
-        "pull -q ghcr.io/phocal-ai/ot-gateway:v0.16.0",
-        `run --rm --network none -v ${directory}:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.16.0 check /etc/ot-gateway/ot-gateway.json`,
-        `compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`
-      ])
-      // The new release tells it in its started event.
-      expect(deployRecord(directory)).toMatchObject({ by: "upgrade", from: "v0.15.0", to: "v0.16.0" })
-    }).pipe(Effect.provide(NodeServices.layer))
+  it.effect(
+    "pulls, pins the digest, checks the config with that image, switches the tag and waits for its values",
+    () =>
+      Effect.gen(function* () {
+        const directory = folder({ compose: "v0.30.0" })
+        const digest = `sha256:${"ab".repeat(32)}`
+        const docker = scriptedDocker((args) =>
+          args.includes("{{json .RepoDigests}}")
+            ? ok(
+                JSON.stringify([
+                  `other.example/ot-gateway@sha256:${"cd".repeat(32)}`,
+                  `ghcr.io/phocal-ai/ot-gateway@${digest}`
+                ])
+              )
+            : ok()
+        )
+        const report = yield* upgrade(directory, {
+          ...upgradeOptions(directory),
+          to: "v0.31.0",
+          fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.31.0" })])
+        }).pipe(Effect.provide(docker.layer))
+        expect(report).toMatchObject({ action: "upgrade", from: "v0.30.0", to: "v0.31.0", upgraded: true })
+        // The tag a registry could move later, and the image it named now.
+        expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe(`v0.31.0@${digest}`)
+        expect(docker.calls).toEqual([
+          "pull -q ghcr.io/phocal-ai/ot-gateway:v0.31.0",
+          "image inspect --format {{json .RepoDigests}} ghcr.io/phocal-ai/ot-gateway:v0.31.0",
+          `run --rm --network none -v ${directory}/config:/etc/ot-gateway:ro ghcr.io/phocal-ai/ot-gateway:v0.31.0@${digest} check /etc/ot-gateway/ot-gateway.json`,
+          `compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`
+        ])
+        // The new release tells it in its started event.
+        expect(deployRecord(directory)).toMatchObject({ by: "upgrade", from: "v0.30.0", to: "v0.31.0" })
+      }).pipe(Effect.provide(NodeServices.layer))
   )
+
+  it.effect(
+    "pins neither a moving tag nor a release whose CLI cannot read a pin, and reads a pinned tag by its release",
+    () =>
+      Effect.gen(function* () {
+        const directory = folder({ compose: `v0.31.0@sha256:${"ef".repeat(32)}` })
+        const docker = scriptedDocker((args) =>
+          args.includes("{{json .RepoDigests}}")
+            ? ok(JSON.stringify([`ghcr.io/phocal-ai/ot-gateway@sha256:${"ab".repeat(32)}`]))
+            : ok()
+        )
+        const back = yield* upgrade(directory, {
+          ...upgradeOptions(directory),
+          to: "v0.30.0",
+          fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.30.0" })])
+        }).pipe(Effect.provide(docker.layer))
+        expect(back).toMatchObject({ from: "v0.31.0", to: "v0.30.0", upgraded: true })
+        expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.30.0")
+        const dev = yield* upgrade(directory, {
+          ...upgradeOptions(directory),
+          to: "dev",
+          fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "dev" })])
+        }).pipe(Effect.provide(docker.layer))
+        expect(dev).toMatchObject({ to: "dev", upgraded: true })
+        expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("dev")
+        expect(docker.calls.some((call) => call.includes("RepoDigests"))).toBe(false)
+      }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it("finds the digest of the image compose.yaml names, by Docker's short name too", () => {
+    const digest = `sha256:${"12".repeat(32)}`
+    expect(digestOf([`acme/gateway@${digest}`], "docker.io/acme/gateway")).toBe(digest)
+    expect(digestOf([`node@${digest}`], "docker.io/library/node")).toBe(digest)
+    expect(digestOf([`other/gateway@${digest}`], "acme/gateway")).toBeUndefined()
+    expect(releaseOf(`v0.31.0@${digest}`)).toBe("v0.31.0")
+  })
 
   it.effect("changes nothing when the new release does not take the config", () =>
     Effect.gen(function* () {

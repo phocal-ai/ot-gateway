@@ -6,6 +6,7 @@
  * Values are never logged.
  */
 import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { parseEnv } from "node:util"
 
 export const envFileName = "ot-gateway.env"
@@ -17,8 +18,52 @@ export const envFileName = "ot-gateway.env"
 export const missingFromEnv = (text: string, env: Readonly<Record<string, string | undefined>>) =>
   Object.entries(parseEnv(text)).filter(([name, value]) => value !== "" && env[name] === undefined)
 
+/**
+ * Variables an env file may not set for the CLI. The file is in config/, which the gateway's container may write,
+ * and the CLI starts `docker` and `docker compose` with its own environment: a variable that points Docker at
+ * another daemon, plugin folder or compose file, loads a library into a program, runs code in Node or picks the
+ * image's tag would let a compromised gateway run what it likes as the person at the next `up` or `upgrade`.
+ * Compose still passes the whole file into the container, where the gateway reads it; packaging/compose.yaml pins
+ * NODE_OPTIONS, NODE_PATH, NODE_COMPILE_CACHE and the loader's LD_ variables there, as `environment` wins over `env_file`.
+ */
+export const isRefusedFromFile = (name: string) =>
+  /^(DOCKER_|COMPOSE_|BUILDKIT_|BUILDX_|LD_|DYLD_)/.test(name) ||
+  // What decides whom the CLI trusts and through which proxy it talks: never the gateway's own file's to say.
+  /^(https?|all|no)_proxy$/i.test(name) ||
+  [
+    "PATH",
+    "HOME",
+    "SHELL",
+    "ENV",
+    "BASH_ENV",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "NODE_COMPILE_CACHE",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_ENV_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    // report send runs gh with the CLI's environment: which host and account it files as is the person's.
+    "GH_HOST",
+    "GH_TOKEN",
+    "GH_CONFIG_DIR",
+    "OT_GATEWAY_TAG",
+    "OT_GATEWAY_IMAGE"
+  ].includes(name)
+
 /** What each env file put into an environment: the variable and the value it had there. */
 const fromFiles = new WeakMap<object, Map<string, { readonly file: string; readonly value: string }>>()
+
+/**
+ * The env file `name` came from in `env`, when a file set it and it still has that file's value; undefined when the
+ * shell (or whoever started the process) set it, or it is not set. A secret kept in a file goes only where the same
+ * file says, since the gateway's own container can write that file.
+ */
+export const envSource = (name: string, env: Readonly<Record<string, string | undefined>> = process.env) => {
+  const from = fromFiles.get(env)?.get(name)
+  return from !== undefined && env[name] === from.value ? from.file : undefined
+}
 
 /**
  * Adds the variables of `./ot-gateway.env` that are not set already to `process.env`. Read again (the MCP server
@@ -40,12 +85,17 @@ export const loadEnvFile = (file = envFileName, env: Record<string, string | und
   const own = Object.fromEntries(
     Object.entries(env).filter(([name, value]) => {
       const before = set.get(name)
-      return !(before !== undefined && before.file === file && before.value === value)
+      return !(before !== undefined && before.file === resolve(file) && before.value === value)
     })
   )
   for (const [name, value] of missingFromEnv(text, own)) {
     if (value === undefined) continue
+    if (isRefusedFromFile(name)) {
+      // Said without the value: the file is the gateway's, and the variable stays as the shell has it.
+      process.stderr.write(`ot-gateway: ${file} sets ${name}, which the CLI does not take from an env file\n`)
+      continue
+    }
     env[name] = value
-    set.set(name, { file, value })
+    set.set(name, { file: resolve(file), value })
   }
 }
