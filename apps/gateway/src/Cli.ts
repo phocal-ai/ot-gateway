@@ -162,6 +162,7 @@ import {
 } from "./PointsSchema.ts"
 import { eventsReport, fetchStatusFor, intervalText, parseSince, statusOutcome } from "./StatusReport.ts"
 import { chooseConfig, DEFAULT_STATUS_URL, resolveTarget, statusUrlOf } from "./GatewayTarget.ts"
+import { isLoopbackAddress } from "./EditGuard.ts"
 import { historyReport, parseSelection } from "./HistoryReport.ts"
 import { MESSAGE_WINDOW_MS, messagesReport } from "./MessagesReport.ts"
 import { logsReport } from "./LogsReport.ts"
@@ -360,13 +361,19 @@ const checkRows = (config: GatewayConfig, brief: boolean, cwd: string): Readonly
         },
     status === undefined
       ? { mark: "–", label: "status", text: "no status page: status, events and doctor cannot ask the gateway" }
-      : status.bindAddress === "0.0.0.0"
+      : status.tls !== undefined && !isLoopbackAddress(status.bindAddress)
         ? {
             mark: "✓",
             label: "status",
-            text: `port ${status.port} on every address of this machine (http://localhost:${status.port} here)`
+            text: `https on port ${status.tls.port} of ${status.bindAddress === "0.0.0.0" ? "every address of this machine" : status.bindAddress}, http://127.0.0.1:${status.port} here`
           }
-        : { mark: "✓", label: "status", text: `http://${status.bindAddress}:${status.port}` },
+        : status.bindAddress === "0.0.0.0"
+          ? {
+              mark: "✓",
+              label: "status",
+              text: `port ${status.port} on every address of this machine (http://localhost:${status.port} here)`
+            }
+          : { mark: "✓", label: "status", text: `http://${status.bindAddress}:${status.port}` },
     devicesRow(config.devices, brief)
   ]
 }

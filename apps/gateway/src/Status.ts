@@ -46,6 +46,7 @@ import type { ConfigEditor } from "./ConfigEditor.ts"
 import type { SetupTools } from "./SetupTools.ts"
 import { configView } from "./ConfigView.ts"
 import { webAssets } from "./WebAssets.ts"
+import { plainHostOf } from "./GatewayTarget.ts"
 import { isLoopbackAddress, isReadOnlyMethod, isSameOrigin, writeRefusal } from "./EditGuard.ts"
 import {
   bearerOf,
@@ -96,6 +97,7 @@ import { HttpIncomingMessage, HttpMiddleware, HttpRouter, HttpServerRequest, Htt
 import { HttpApiBuilder } from "effect/http-api"
 import { createServer, ServerResponse } from "node:http"
 import { createServer as createHttpsServer } from "node:https"
+import { createSecureContext } from "node:tls"
 import { fileURLToPath } from "node:url"
 
 /** Commands kept for the page, newest first. */
@@ -728,26 +730,29 @@ export const serveStatus = (
     const tls = settings.tls === undefined ? undefined : yield* readStatusTls(fs, settings.tls)
     // With TLS, the network gets HTTPS and plain HTTP stays on this machine (the CLI, an SSH tunnel).
     // A certificate that cannot be read keeps it there too: the network never gets the page without the TLS it was given.
-    const plainHost =
-      settings.tls !== undefined && !isLoopbackAddress(settings.bindAddress) ? "127.0.0.1" : settings.bindAddress
+    const plainHost = plainHostOf(settings)
     const listeners: ReadonlyArray<Listener> = [
       { host: plainHost, port: settings.port },
       ...(tls === undefined ? [] : [{ host: settings.bindAddress, port: tls.port, tls }])
     ]
-    if (settings.tls === undefined && !isLoopbackAddress(settings.bindAddress)) {
+    // Only where there is a password to give away: not the demo's open page, not a page closed to the network.
+    if (settings.tls === undefined && !isLoopbackAddress(settings.bindAddress) && page._tag === "login") {
       yield* Effect.logWarning(
         "the status page listens on the network over plain HTTP: its password, the session cookie and the edit token cross it unencrypted"
       ).pipe(
         Effect.annotateLogs({
           bindAddress: settings.bindAddress,
-          fix: "set status.tls (certFile, keyFile) to serve it over HTTPS (docs/operations.md, HTTPS for the status page)"
+          fix: "set status.tls (certFile, keyFile) to serve it over HTTPS (docs/configuration.md, status.tls)"
         })
       )
     }
     const serveOn = (listener: Listener) => {
       const login: PageLogin = { page, throttle, bindAddress: listener.host, secure: listener.tls !== undefined }
       const guards = Layer.mergeAll(
-        hostCheck({ ...settings, bindAddress: listener.host, port: listener.port }),
+        hostCheck(
+          { ...settings, bindAddress: listener.host, port: listener.port },
+          listener.tls === undefined ? "http" : "https"
+        ),
         pageGate(login),
         writeGuard(editor)
       )
@@ -772,7 +777,9 @@ export const serveStatus = (
                       ...options,
                       cert: listener.tls.cert,
                       key: listener.tls.key,
-                      minVersion: "TLSv1.2"
+                      minVersion: "TLSv1.2",
+                      // A client that connects and never starts TLS holds a slot no longer than a slow header would.
+                      handshakeTimeout: 10_000
                     })
               node.maxConnections = MAX_CONNECTIONS
               return node
@@ -797,18 +804,21 @@ export const serveStatus = (
         "the status page's build is older than its sources (a checkout only; the gateway and its API are unaffected): pnpm demo and pnpm gateway rebuild it, or pnpm --filter @ot-gateway/web build"
       ).pipe(Effect.annotateLogs({ web: webRoot }))
     }
-    // Each listener is a server of its own, built apart, so their routers and guards are not shared.
-    return yield* Effect.forEach(listeners, (listener) => Layer.launch(serveOn(listener)), {
-      concurrency: "unbounded",
-      discard: true
-    })
-  }).pipe(
-    Effect.catchTag("ServeError", (error) =>
-      Effect.logError("status page not served; the gateway runs on without it").pipe(
-        Effect.annotateLogs({ port: settings.port, error: String(error.cause) })
-      )
+    // Each listener is a server of its own, built apart, so their routers and guards are not shared, and one that
+    // cannot listen (its port taken) leaves the other serving: the CLI still reaches loopback when HTTPS cannot start.
+    return yield* Effect.forEach(
+      listeners,
+      (listener) =>
+        Layer.launch(serveOn(listener)).pipe(
+          Effect.catchTag("ServeError", (error) =>
+            Effect.logError("status page not served on this port; the gateway runs on without it").pipe(
+              Effect.annotateLogs({ host: listener.host, port: listener.port, error: String(error.cause) })
+            )
+          )
+        ),
+      { concurrency: "unbounded", discard: true }
     )
-  )
+  })
 
 /**
  * Headers on every answer of the page, set where Node makes the response, so a refusal, a 404 or the router's own
@@ -905,17 +915,31 @@ interface Listener {
  * HTTP on this machine only, with an error that says why: never on the network without the TLS it was given.
  */
 const readStatusTls = (fs: FileSystem.FileSystem, tls: StatusTls) =>
-  Effect.all({ cert: fs.readFileString(tls.certFile), key: fs.readFileString(tls.keyFile) }).pipe(
-    Effect.map(({ cert, key }) => ({ cert, key, port: tls.port })),
+  Effect.gen(function* () {
+    const cert = yield* fs.readFileString(tls.certFile)
+    const key = yield* fs.readFileString(tls.keyFile)
+    // Checked here, not when the server is made: a key that is not PEM, has a passphrase or does not match the
+    // certificate would otherwise throw inside the server's construction and take the loopback page down with it.
+    yield* Effect.try({
+      try: () => createSecureContext({ cert, key }),
+      catch: (cause) => new StatusTlsUnusable({ message: cause instanceof Error ? cause.message : String(cause) })
+    })
+    return { cert, key, port: tls.port }
+  }).pipe(
     Effect.catch((error) =>
       Effect.as(
         Effect.logError(
-          "status page: its TLS certificate or key cannot be read, so it is served on this machine only"
+          "status page: its TLS certificate or key cannot be read or used, so it is served on this machine only"
         ).pipe(Effect.annotateLogs({ certFile: tls.certFile, keyFile: tls.keyFile, error: error.message })),
         undefined
       )
     )
   )
+
+/** A certificate or key that was read but that TLS cannot use: not PEM, with a passphrase, or not a pair. */
+class StatusTlsUnusable extends Schema.TaggedError<StatusTlsUnusable>()("StatusTlsUnusable", {
+  message: Schema.String
+}) {}
 
 /** What the page gate and the session routes judge a request by. */
 const readRequestOf = (request: HttpServerRequest.HttpServerRequest, bindAddress: string): ReadRequest => ({
@@ -1142,12 +1166,16 @@ export const isServedHost = (
 }
 
 /** Refuses a request whose Host header the page does not answer to (`isServedHost`), before any handler. */
-const hostCheck = (settings: StatusSettings, machineNames: ReadonlyArray<string> = machineHostNames()) => {
+const hostCheck = (
+  settings: StatusSettings,
+  scheme: "http" | "https" = "http",
+  machineNames: ReadonlyArray<string> = machineHostNames()
+) => {
   // A fixed message: the Host header is not echoed back.
   const misdirected = isLoopbackAddress(settings.bindAddress)
-    ? `Misdirected request: open the status page as http://127.0.0.1:${settings.port} or ` +
-      `http://localhost:${settings.port} (an SSH tunnel to it works on any local port)`
-    : `Misdirected request: open the status page by this machine's IP address (http://<ip>:${settings.port}) or ` +
+    ? `Misdirected request: open the status page as ${scheme}://127.0.0.1:${settings.port} or ` +
+      `${scheme}://localhost:${settings.port} (an SSH tunnel to it works on any local port)`
+    : `Misdirected request: open the status page by this machine's IP address (${scheme}://<ip>:${settings.port}) or ` +
       `its host name. To open it by another name, add that name to status.hostNames in the config.`
   return HttpRouter.middleware(
     (httpEffect) =>

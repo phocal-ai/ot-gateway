@@ -5,16 +5,18 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { makeHealthRegistry, parseConfig, type StatusSettings } from "@ot-gateway/core"
-import { Effect, Fiber, Option, Redacted, Schedule } from "effect"
+import { makeHealthRegistry, parseConfig, type StatusSettings, StatusSettings as StatusSchema } from "@ot-gateway/core"
+import { Effect, Fiber, Option, Redacted, Result, Schedule, Schema } from "effect"
 import { readFileSync } from "node:fs"
 import { type IncomingMessage, request as httpRequest } from "node:http"
 import { request as httpsRequest } from "node:https"
-import { createServer } from "node:net"
+import { createServer, type Server } from "node:net"
 import { networkInterfaces } from "node:os"
 import { fileURLToPath } from "node:url"
 import { gatewayEventsLayer } from "../src/Events.ts"
 import { pageAccess } from "../src/PageLogin.ts"
+import { statusUrlOf } from "../src/GatewayTarget.ts"
+import { resolveConfigPaths } from "../src/LoadConfig.ts"
 import { makeStatusState, SECURITY_HEADERS, serveStatus } from "../src/Status.ts"
 
 const cert = (name: string) => fileURLToPath(new URL(`../../../packages/mqtt/test/certs/${name}`, import.meta.url))
@@ -172,5 +174,75 @@ describe("a status page with status.tls", () => {
         )
       }
     }).pipe(Effect.scoped)
+  )
+
+  it.live("keeps the loopback page when the key does not fit the certificate, and serves no HTTPS", () =>
+    Effect.gen(function* () {
+      const { port, tlsPort } = yield* served((https) => ({
+        certFile: cert("broker.pem"),
+        keyFile: cert("client.key"),
+        port: https
+      }))
+      expect((yield* ask(false, "127.0.0.1", port, { path: "/api/status" })).status).toBe(200)
+      expect(failure(yield* ask(true, "127.0.0.1", tlsPort, { path: "/api/session" }).pipe(Effect.flip))).toMatch(
+        /ECONNREFUSED/
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("keeps the loopback page when the HTTPS port is taken", () =>
+    Effect.gen(function* () {
+      const taken = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<Server>((resolve) => {
+              const holder = createServer()
+              holder.listen(0, "0.0.0.0", () => resolve(holder))
+            })
+        ),
+        (holder) => Effect.promise(() => new Promise<void>((resolve) => holder.close(() => resolve())))
+      )
+      const address = taken.address()
+      const takenPort = typeof address === "object" && address !== null ? address.port : 0
+      const { port } = yield* served(() => ({ ...readable(takenPort) }))
+      expect((yield* ask(false, "127.0.0.1", port, { path: "/api/status" })).status).toBe(200)
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("status.tls in the config", () => {
+  it("refuses an HTTPS port equal to the page's own", () => {
+    const decoded = Schema.decodeUnknownResult(StatusSchema)({
+      port: 8080,
+      tls: { certFile: "a.pem", keyFile: "a.key", port: 8080 }
+    })
+    expect(Result.isFailure(decoded)).toBe(true)
+    expect(String(Result.isFailure(decoded) ? decoded.failure : "")).toContain("must differ from status.port")
+  })
+
+  it("is asked on loopback by the CLI", () => {
+    const settings = Schema.decodeUnknownSync(StatusSchema)({
+      bindAddress: "0.0.0.0",
+      tls: { certFile: "certs/s.pem", keyFile: "certs/s.key" }
+    })
+    expect(statusUrlOf(settings)).toBe("http://127.0.0.1:8080")
+    expect(statusUrlOf({ ...settings, bindAddress: "127.0.0.2" })).toBe("http://127.0.0.2:8080")
+    expect(statusUrlOf({ ...settings, bindAddress: "192.168.1.20" })).toBe("http://127.0.0.1:8080")
+  })
+
+  it.effect("resolves its files against the config's folder", () =>
+    Effect.gen(function* () {
+      const parsed = yield* parseConfig(
+        JSON.stringify({
+          site: "s",
+          building: "b",
+          mqtt: { url: "mqtt://broker" },
+          status: { tls: { certFile: "certs/s.pem", keyFile: "/abs/s.key" } },
+          devices: []
+        })
+      )
+      const resolved = resolveConfigPaths(parsed, "/data", "/site/config")
+      expect(resolved.status?.tls).toEqual({ certFile: "/site/config/certs/s.pem", keyFile: "/abs/s.key", port: 8443 })
+    })
   )
 })
