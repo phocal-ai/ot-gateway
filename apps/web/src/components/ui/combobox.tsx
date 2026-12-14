@@ -179,7 +179,7 @@ export const Combobox = ({
               aria-controls={listId}
               aria-expanded="true"
               aria-label={searchPlaceholder}
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="h-10 min-w-0 flex-1 bg-transparent text-base outline-none md:text-sm placeholder:text-muted-foreground"
               onChange={(event) => {
                 setQuery(event.target.value)
                 setActive(0)

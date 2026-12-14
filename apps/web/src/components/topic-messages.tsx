@@ -91,7 +91,7 @@ export const TopicMessagesDialog = ({
           <div className="relative min-w-0 flex-1">
             <input
               aria-label="Search payloads"
-              className={`h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${query === "" ? "" : "pr-20"}`}
+              className={`h-9 w-full rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-2 md:text-sm focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${query === "" ? "" : "pr-20"}`}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 // Esc clears a search first; the next one closes the dialog.

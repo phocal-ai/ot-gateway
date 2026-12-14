@@ -2,7 +2,7 @@
 
 How this product looks, moves and reads, written for an agent that was not in the room. Read it before building or changing UI. It was seeded from the phocal-ai standard, and the repository owns it: add, change and delete rules here.
 
-Rules here come from a person's correction or choice, not from an agent's defaults. The exception is the first set, seeded on 2026-12-14 at the owner's request from conventions the status page (`apps/web`), the home page and the docs (`apps/site`) already share; each carries a comment that says so. They describe what the code does today and wait for a person to confirm or correct them; a later correction wins over them. Where the surfaces disagree, the question is under "Open questions" until someone decides it. The review they came from is [docs/design/review-2026-12-14.md](docs/design/review-2026-12-14.md). The design plugin's `/design:learn-taste` proposes rules from a session's corrections and writes the ones the person approves. Rules for code review go in `REVIEW.md` instead.
+Rules here come from a person's correction or choice, not from an agent's defaults. The exception is the first set, seeded on 2026-12-14 at the owner's request from conventions the status page (`apps/web`), the home page and the docs (`apps/site`) already share; each carries a comment that says so. They describe what the code does today and wait for a person to confirm or correct them; a later correction wins over them. The review they came from is [docs/design/review-2026-12-14.md](docs/design/review-2026-12-14.md). The design plugin's `/design:learn-taste` proposes rules from a session's corrections and writes the ones the person approves. Rules for code review go in `REVIEW.md` instead.
 
 Write each rule so a fresh agent building a different component would get it right:
 
@@ -38,6 +38,16 @@ An entry looks like this:
 - **Dark mode is tuned per mode, not inverted:** badge text, backdrops and chart colors each have a dark value.
   <!-- 2026-12-14: seeded from the code. -->
 
+- **The product's state colors are the status page's tokens (`--success`, `--destructive`, `--warning`, `--series-1` in `apps/web/src/app/globals.css`), and a picture of the status page anywhere (the home page's `status-mock.tsx`) uses them through `.product-picture`.** The site's own diagrams keep the validated dataviz palette in `.viz`.
+  Why: a picture of the product should look like the product; the diagrams are not the product.
+  <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
+- **Secondary text is `--muted-foreground` at about 5.7:1 on the light background in both apps: oklch(0.51 0 0) on the status page, 40 % grey on the site.** Never lighter.
+  Why: 4.7:1 sat too close to the line for a site laptop in daylight, and the two apps differed.
+  <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
+- **The status page follows the system's light or dark setting and has no switch; the site keeps Fumadocs' switch.**
+  Why: the status page is an appliance page with nothing to store a choice in; the site is read for long stretches.
+  <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
+
 ## Typography
 
 - **The system sans for text; monospace for ids, topics, registers, commands and values.** Device and point ids, MQTT topics and CLI commands are always `font-mono`.
@@ -56,7 +66,7 @@ An entry looks like this:
 - **Nothing moves unless the person moved it.** Reserve the space for anything that arrives later (a skeleton the size of the last load, a line kept for text that comes with the status), keep `scrollbar-gutter: stable`, and never reorder a list as states change.
   Why: someone on a slow site connection taps the wrong row when it jumps (L1 in the 2026-12-14 review).
   <!-- 2026-12-14: seeded from skeleton.tsx, globals.css and the device list. -->
-- **No horizontal page scroll at 320 px.** A wide table or code block scrolls inside its own box, and on phones a long table becomes one block per row.
+- **No horizontal page scroll at 320 px.** A wide table or code block scrolls inside its own box, and never under a control floating over it. On phones, a docs table of four to eight columns, or a three-column one of 20 rows or more, becomes one block per row (`apps/site/src/content/tables.ts`).
   <!-- 2026-12-14: seeded from the site's tables.ts layout and the status page's phone layouts. -->
 
 ## Motion
@@ -70,12 +80,19 @@ An entry looks like this:
 - **Hover effects only on devices that hover** (Tailwind 4's `hover:` does this). Anything that only shows on hover must also show on focus.
   <!-- 2026-12-14: seeded from both apps. -->
 
+- **A value that changed gets the same highlight everywhere it is shown, including pictures of the status page: neutral (`foreground` at 12 %), 600 ms, ease-out, motion-safe.**
+  <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
+
 ## Interaction
 
 - **Use the native element for the job:** `<button>` for actions, `<a>` for navigation, `<dialog>` for dialogs and sheets. Never use a `div` with a click handler.
   <!-- 2026-12-14: seeded from the status page. -->
 - **Every control reached by keyboard shows a visible focus mark** (on the status page, `outline: 2px solid var(--ring)` with a 2 px offset, or the card's ring), and Esc returns focus to whatever opened the dialog.
   <!-- 2026-12-14: seeded from apps/web/src/app/globals.css and the FD1/FD2 fixes. -->
+
+- **No arrow typed into link text ("→").** On the status page, a link that goes to another page is its words alone, and a row or card that opens a panel ends in the `Chevron` (`apps/web/src/components/chevron.tsx`). On the site, a standalone call-to-action link may end in lucide's `ArrowRight` icon, `aria-hidden`. `apps/web/test/arrows.test.ts` checks the status page.
+  Why: an arrow glyph in text is read aloud and adds template chrome; one mark per meaning keeps "opens a panel" and "goes elsewhere" apart.
+  <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
 
 ## Copy
 
@@ -84,12 +101,5 @@ An entry looks like this:
 - **Public copy names no controller or router brands and no customer** (R8.1).
   <!-- 2026-12-14: from CLAUDE.md and RULES.md. -->
 
-## Open questions
-
-Where the three surfaces disagree today (the review's X1 to X5). Decide each, then turn the answer into a rule above:
-
-- One green and one blue for both apps, or the site's own? (X1, X2)
-- Muted text at the status page's oklch(0.556 0 0) or the site's 40 % grey? (X3)
-- A light/dark switch on the status page, as the site has? (X4)
-- Link arrows as text ("→") or as an icon? (X5, FD7)
-- " · " joining facts in meta lines, used on both: keep it, or use labelled fragments? (FD7)
+- **" · " joins short facts on one meta line** ("Modbus TCP · read every 10 s", "Open source · MIT"), on both surfaces. Never use it to join sentences or more than four facts.
+  <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->

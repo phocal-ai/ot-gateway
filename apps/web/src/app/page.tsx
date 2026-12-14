@@ -89,6 +89,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { useScrollRows } from "@/lib/virtual"
+import { Chevron } from "@/components/chevron"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   byAttention,
@@ -271,7 +272,7 @@ const Devices = ({
           className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           href="/points/"
         >
-          All points →
+          All points
         </Link>
       </div>
       <ul className="divide-y">
@@ -300,9 +301,7 @@ const Devices = ({
                   {formatNumber(device.pointCount)} {device.pointCount === 1 ? "point" : "points"}
                 </span>
                 <span className="justify-self-end">{deviceBadge(state, stale)}</span>
-                <span aria-hidden="true" className="hidden text-muted-foreground sm:block">
-                  →
-                </span>
+                <Chevron className="hidden text-muted-foreground sm:block" />
                 {glance === undefined ? null : <DeviceValues device={device} glance={glance} now={status.now} />}
               </button>
             </li>
@@ -410,9 +409,10 @@ const OverviewCard = ({
         </CardDescription>
         <span
           aria-hidden="true"
-          className="text-sm text-muted-foreground opacity-0 transition-opacity group-has-[button:hover]:opacity-100 group-has-[button:focus-visible]:opacity-100"
+          className="inline-flex items-center text-sm text-muted-foreground opacity-0 transition-opacity group-has-[button:hover]:opacity-100 group-has-[button:focus-visible]:opacity-100"
         >
-          Details →
+          Details
+          <Chevron />
         </span>
       </div>
       <CardTitle
@@ -484,7 +484,7 @@ const BrokerDetails = ({ status }: { readonly status: GatewayStatus }) => {
       />
       <p className="text-xs text-muted-foreground">Counts since the gateway started.</p>
       <Link className="text-sm underline-offset-4 hover:underline" href="/messages/">
-        What it publishes →
+        What it publishes
       </Link>
     </>
   )
@@ -567,7 +567,7 @@ const DevicesDetails = ({
         </div>
       )}
       <Link className="text-sm underline-offset-4 hover:underline" href="/points/">
-        All points →
+        All points
       </Link>
     </>
   )
@@ -587,7 +587,7 @@ const BufferDetails = ({ status, view }: { readonly status: GatewayStatus; reado
           gateway.
         </p>
         <Link className="text-sm underline-offset-4 hover:underline" href="/settings/">
-          Settings →
+          Settings
         </Link>
       </>
     )

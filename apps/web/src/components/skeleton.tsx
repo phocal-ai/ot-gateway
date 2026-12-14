@@ -5,6 +5,7 @@
  * (lib/skeleton.ts), kept in this browser.
  */
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import { Chevron } from "@/components/chevron"
 import { factsGrid, factValue } from "@/components/detail-dialog"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -182,9 +183,7 @@ export const StatusSkeleton = ({
                 <span className="justify-self-end rounded-md border border-transparent py-0.5 text-xs">
                   <Bar className="w-8" />
                 </span>
-                <span aria-hidden="true" className="hidden text-muted-foreground/40 sm:block">
-                  →
-                </span>
+                <Chevron className="hidden text-muted-foreground/40 sm:block" />
                 {/* The values: a name and a monospaced value each, on one baseline, as tall as the row's are. */}
                 <ul className="col-span-full flex min-w-0 gap-x-4 overflow-hidden text-sm">
                   {times(3).map((value) => (

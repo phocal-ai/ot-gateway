@@ -90,11 +90,11 @@ export const BrokerHelp = ({ url, error }: { readonly url: string; readonly erro
     <BrokerChecklist context={context} error={error}>
       {canEdit ? (
         <Link className={link} href="/settings/?broker=1">
-          {settingsActionLabel(hint.kind)} →
+          {settingsActionLabel(hint.kind)}
         </Link>
       ) : null}
       <Link className={link} href="/logs/">
-        See the log →
+        See the log
       </Link>
     </BrokerChecklist>
   )

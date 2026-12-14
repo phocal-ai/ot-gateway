@@ -103,7 +103,7 @@ const Badge = ({ failing }: { readonly failing: string | undefined }) =>
       ok
     </span>
   ) : (
-    <span className="rounded-md bg-[var(--status-critical)] px-1.5 py-0.5 text-[0.65rem] leading-none font-medium text-white">
+    <span className="rounded-md bg-[var(--status-critical)] px-1.5 py-0.5 text-[0.65rem] leading-none font-medium text-[var(--status-critical-on)]">
       {failing}
     </span>
   )
@@ -134,7 +134,7 @@ export const StatusMock = () => {
   const { tick, values, changed } = useLiveValues()
 
   return (
-    <div className="viz bg-fd-background overflow-hidden rounded-xl border shadow-2xl shadow-black/20">
+    <div className="viz product-picture bg-fd-background overflow-hidden rounded-xl border shadow-2xl shadow-black/20">
       <div className="bg-fd-card flex items-center gap-3 border-b px-3 py-2">
         <span aria-hidden="true" className="flex gap-1.5">
           <span className="bg-fd-border size-2.5 rounded-full" />
@@ -154,7 +154,7 @@ export const StatusMock = () => {
             <p className="text-fd-muted-foreground text-[0.7rem]">site-1 / building-a · gateway main · up 12 days</p>
           </div>
           <span className="flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[0.7rem] font-medium">
-            <span className="size-1.5 animate-pulse rounded-full bg-[var(--status-good)]" /> Live
+            <span className="size-1.5 rounded-full motion-safe:animate-pulse bg-[var(--status-good)]" /> Live
           </span>
         </div>
 

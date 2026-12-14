@@ -1,6 +1,12 @@
 import type { replaceSource } from "fumadocs-core/mdx-plugins/stringifier"
 import { describe, expect, it } from "vitest"
-import { remarkStackTables, STACK_COLUMNS, STACK_ROWS } from "../src/content/tables.ts"
+import {
+  remarkStackTables,
+  STACK_COLUMNS,
+  STACK_MAX_COLUMNS,
+  STACK_ROWS,
+  STACK_WIDE_COLUMNS
+} from "../src/content/tables.ts"
 
 type Node = Parameters<typeof replaceSource>[1]
 type Table = Extract<Node, { type: "table" }>
@@ -33,8 +39,16 @@ describe("remarkStackTables", () => {
     ])
   })
 
-  it("leaves short or narrow tables as tables", () => {
+  it("leaves short three-column tables and narrow tables as tables", () => {
     expect(run(table(STACK_COLUMNS, STACK_ROWS - 1)).data).toBeUndefined()
     expect(run(table(STACK_COLUMNS - 1, STACK_ROWS)).data).toBeUndefined()
+  })
+
+  it("stacks a table of four columns or more however short it is", () => {
+    expect(run(table(STACK_WIDE_COLUMNS, 2)).data?.hProperties).toEqual({ className: "stacked" })
+  })
+
+  it("leaves a sample of a file with many columns as a table", () => {
+    expect(run(table(STACK_MAX_COLUMNS + 1, 3)).data).toBeUndefined()
   })
 })
