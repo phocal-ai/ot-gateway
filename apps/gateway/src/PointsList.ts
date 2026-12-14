@@ -14,6 +14,7 @@
 import { Device } from "@ot-gateway/core"
 import { Effect, Predicate, Result, Schema } from "effect"
 import { configIssues } from "./ConfigStore.ts"
+import { withoutFormulaGuard } from "./Csv.ts"
 import { slugify } from "./Slug.ts"
 import type { Profile, ProfilePoint } from "./Profile.ts"
 import { DRAFT_PUBLISH_INTERVAL_MS } from "./PublishDefaults.ts"
@@ -119,11 +120,11 @@ export const readDelimited = (
       quoted = true
       quoteLine = line
     } else if (char === delimiter) {
-      row.push(field)
+      row.push(withoutFormulaGuard(field))
       field = ""
     } else if (char === "\n" || char === "\r") {
       if (char === "\r" && body[index + 1] === "\n") index++
-      row.push(field)
+      row.push(withoutFormulaGuard(field))
       records.push({ line: rowLine, fields: row })
       row = []
       field = ""
@@ -132,7 +133,7 @@ export const readDelimited = (
     } else field += char
   }
   if (field !== "" || row.length > 0 || quoted) {
-    row.push(field)
+    row.push(withoutFormulaGuard(field))
     records.push({ line: rowLine, fields: row })
   }
   const filled = records.filter((record) => record.fields.some((value) => value.trim() !== ""))

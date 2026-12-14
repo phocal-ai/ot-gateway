@@ -245,20 +245,3 @@ export const exportGateways = (gateways: ReadonlyArray<FleetGateway>): ExportLis
     }),
     ["gateway", "status"]
   )
-
-/**
- * A list for a spreadsheet whose text came from the broker, where any client can publish: a field that starts with
- * `=`, `+`, `-`, `@`, a tab or a carriage return would be read as a formula, so it gets a leading `'` (OWASP, CSV
- * injection). Numbers stay numbers. For the CSV only; the JSON keeps the text as it came.
- */
-export const spreadsheetSafe = (list: ExportList): ExportList => ({
-  columns: list.columns,
-  rows: list.rows.map((row): ExportRow =>
-    Object.fromEntries(
-      Object.entries(row).map(([column, value]) => [
-        column,
-        typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
-      ])
-    )
-  )
-})
