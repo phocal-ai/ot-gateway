@@ -5,6 +5,7 @@
  * (lib/skeleton.ts), kept in this browser.
  */
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import { factsGrid, factValue } from "@/components/detail-dialog"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { type BlockHeights, heightAt, parseHeights, type SettingsShape, type StatusShape } from "@/lib/skeleton"
@@ -259,13 +260,13 @@ export const SettingsSkeleton = ({
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+            <dl className={`${factsGrid} text-sm`}>
               {times(card.rows).map((row) => (
                 <div className="contents" key={row}>
                   <dt>
                     <Bar className={width(row)} />
                   </dt>
-                  <dd className="text-right">
+                  <dd className={factValue}>
                     <Bar className={width(row + 3)} />
                   </dd>
                 </div>

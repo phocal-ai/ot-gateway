@@ -32,6 +32,7 @@ import {
 import { formatNumber } from "@/lib/format"
 import {
   countsNote,
+  droppedTopicsNote,
   type MessageFilter,
   type MessageRange,
   messageRanges,
@@ -440,7 +441,7 @@ const MessagesPage = () => {
           {totalsNote(pageTotals(about.totals), matching, status?.buffer)}
         </p>
       )}
-      <p className="text-sm text-muted-foreground">{countsNote(list, status?.since)}</p>
+      <p className="text-sm text-muted-foreground">{countsNote(list, status?.since, now)}</p>
       {openTopic === undefined ? null : (
         <TopicMessagesDialog
           count={openCount}
@@ -453,10 +454,7 @@ const MessagesPage = () => {
         />
       )}
       {list.droppedTopics > 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {formatNumber(list.droppedTopics)} more topics are not shown, and search does not find them: the gateway keeps
-          as many topics as it can hold.
-        </p>
+        <p className="text-sm text-muted-foreground">{droppedTopicsNote(list.droppedTopics)}</p>
       ) : null}
     </>
   )

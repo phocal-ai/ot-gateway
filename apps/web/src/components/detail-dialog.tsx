@@ -116,14 +116,21 @@ export const morphFrom = (card: HTMLElement | null) => ({
     })
 })
 
-/** Label and value rows. */
+/**
+ * Label and value rows: side by side from 640 px, the label above its value on a phone, where a label as wide as its
+ * text leaves a value so little room that "12,345,678" or "06:32:50" broke in the middle.
+ */
+export const factsGrid = "grid grid-cols-1 gap-x-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-y-2"
+export const factLabel = "text-muted-foreground"
+export const factValue = "min-w-0 pb-2 break-words sm:pb-0 sm:text-right"
+
 export const Facts = ({ rows }: { readonly rows: ReadonlyArray<readonly [string, ReactNode] | false> }) => (
-  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+  <dl className={`${factsGrid} text-sm`}>
     {rows.map((row) =>
       row === false ? null : (
         <div className="contents" key={row[0]}>
-          <dt className="text-muted-foreground">{row[0]}</dt>
-          <dd className="min-w-0 text-right tabular-nums break-words">{row[1]}</dd>
+          <dt className={factLabel}>{row[0]}</dt>
+          <dd className={`${factValue} tabular-nums`}>{row[1]}</dd>
         </div>
       )
     )}

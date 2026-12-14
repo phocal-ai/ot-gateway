@@ -183,9 +183,9 @@ export const eventSentence = (event: PageEvent, names?: PointNames, now: number 
           : `Alarm cleared after ${duration(event.activeMs)}`
       }: ${alarmSubject(event.device, event.point, names)}`
     case "alarm-flapping":
-      return `Alarm raised ${event.raised} times in 15 min: ${alarmSubject(event.device, event.point, names)}; changes are counted until it keeps still`
+      return `Alarm raised ${formatNumber(event.raised)} ${event.raised === 1 ? "time" : "times"} in 15 min: ${alarmSubject(event.device, event.point, names)}; changes are counted until it keeps still`
     case "alarm-settled":
-      return `Alarm keeps still, ${event.active ? "active" : "not active"}, after ${event.unlisted} unlisted changes: ${alarmSubject(event.device, event.point, names)}`
+      return `Alarm keeps still, ${event.active ? "active" : "not active"}, after ${formatNumber(event.unlisted)} unlisted ${event.unlisted === 1 ? "change" : "changes"}: ${alarmSubject(event.device, event.point, names)}`
   }
 }
 

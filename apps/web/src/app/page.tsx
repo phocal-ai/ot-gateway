@@ -70,6 +70,7 @@ import {
   bufferRate,
   bufferView,
   deviceCounts,
+  devicesCard,
   dropReasons,
   protocolCounts,
   reconnects
@@ -125,6 +126,10 @@ const deviceLine = (device: DeviceStatus, state: Freshness, now: number) => {
         : `${read} · no answer for ${since(state.lastSuccess, now)}`
   }
 }
+
+/** A device's state in a word, as its badge says it: "ok", "late", "cannot connect". */
+const stateWord = (state: Freshness) =>
+  state._tag === "live" ? "ok" : state._tag === "failing" ? failureLabel(state.reason) : state._tag
 
 /** Devices listed before "Show more". */
 const DEVICE_ROWS = 10
@@ -253,9 +258,11 @@ const Devices = ({
           return (
             <li key={device.id}>
               <button
+                aria-expanded={device.id === opened}
                 aria-haspopup="dialog"
-                aria-pressed={device.id === opened}
-                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none aria-pressed:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
+                // The row as it reads, less its values: read out whole, its name ran to some 500 characters.
+                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stateWord(state)}`}
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
                 data-device={device.id}
                 onClick={() => onOpen(device.id)}
                 type="button"
@@ -653,8 +660,7 @@ const Overview = ({
   const [open, setOpen] = useState<Panel | undefined>(undefined)
   const [morph, setMorph] = useState(false)
   const cards = useRef<Partial<Record<Panel, HTMLDivElement | null>>>({})
-  const failing = status.devices.filter((device) => device.status === "failing").length
-  const ok = status.devices.filter((device) => device.status === "ok").length
+  const devices = devicesCard(status.devices, status.now)
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
   const machine = machineCard(status.host, status.now - status.since)
   const note = (text: string) => (stale ? "page is not reaching the gateway" : text)
@@ -694,18 +700,10 @@ const Overview = ({
       />
       <OverviewCard
         {...cardProps("devices")}
-        bad={failing > 0}
+        bad={devices.bad}
         label="Devices"
-        note={note(
-          status.devices.length === 0
-            ? "no devices on this gateway yet"
-            : failing > 0
-              ? `devices answering, ${failing} failing`
-              : ok === status.devices.length
-                ? "devices answering"
-                : `devices answering, ${status.devices.length - ok} starting`
-        )}
-        title={status.devices.length === 0 ? "none" : `${ok}/${status.devices.length}`}
+        note={note(devices.note)}
+        title={devices.title}
       />
       <OverviewCard
         {...cardProps("buffer")}

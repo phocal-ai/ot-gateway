@@ -50,7 +50,8 @@ export const CopyLabel = ({ copied, idle }: { readonly copied: boolean; readonly
 
 /**
  * A prompt to paste into an AI agent, in one row: its start, cut off, so a reader sees what it is, with buttons
- * to show all of it and to copy it.
+ * to show all of it and to copy it. On a phone it takes a row of its own: beside a button it had no room for its text
+ * and pushed "Copy prompt" out of its box.
  */
 export const CopyPrompt = ({ prompt }: { readonly prompt: string }) => {
   const { copied, copy } = useCopy(prompt)
@@ -59,7 +60,7 @@ export const CopyPrompt = ({ prompt }: { readonly prompt: string }) => {
     "text-fd-muted-foreground hover:text-fd-foreground hover:bg-fd-accent inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium"
   return (
     <div
-      className={`bg-fd-card flex min-w-0 flex-1 gap-2 rounded-md border py-1.5 pr-1.5 pl-3 sm:max-w-lg ${expanded ? "items-start" : "items-center"}`}
+      className={`bg-fd-card flex min-w-0 shrink grow basis-full gap-2 rounded-md border py-1.5 pr-1.5 pl-3 sm:max-w-lg sm:basis-0 ${expanded ? "items-start" : "items-center"}`}
     >
       <p
         className={`min-w-0 flex-1 text-xs ${expanded ? "py-1 leading-relaxed whitespace-pre-wrap" : "truncate"}`}

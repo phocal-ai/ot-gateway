@@ -30,6 +30,25 @@ export const deviceCounts = (devices: ReadonlyArray<DeviceStatus>, now: number) 
   return counts
 }
 
+/**
+ * The Devices card at a glance, counted as its dialog and the Devices list count (`deviceCounts`): "48/60" devices
+ * answering, then what the rest are doing, failing first. A late device is not counted as answering.
+ */
+export const devicesCard = (devices: ReadonlyArray<DeviceStatus>, now: number) => {
+  if (devices.length === 0) return { title: "none", note: "no devices on this gateway yet", bad: false }
+  const counts = deviceCounts(devices, now)
+  const rest = [
+    counts.failing > 0 ? `${formatNumber(counts.failing)} failing` : undefined,
+    counts.late > 0 ? `${formatNumber(counts.late)} late` : undefined,
+    counts.starting > 0 ? `${formatNumber(counts.starting)} starting` : undefined
+  ].filter((part) => part !== undefined)
+  return {
+    title: `${formatNumber(counts.live)}/${formatNumber(devices.length)}`,
+    note: ["devices answering", ...rest].join(", "),
+    bad: counts.failing > 0
+  }
+}
+
 /** Devices and points per protocol, the most devices first. */
 export const protocolCounts = (devices: ReadonlyArray<DeviceStatus>) => {
   const byProtocol = new Map<string, { devices: number; points: number }>()

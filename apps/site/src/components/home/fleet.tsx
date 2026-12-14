@@ -32,7 +32,7 @@ const width = Math.max(...lines.map(([name]) => name.length))
 const tone = {
   good: "text-[var(--status-good)]",
   warn: "text-[var(--series-2)]",
-  bad: "text-[var(--status-critical)]"
+  bad: "text-[var(--status-critical-text)]"
 } as const
 
 export const Fleet = () => (

@@ -53,17 +53,9 @@ export const PageHeader = ({
   return (
     <header className="flex flex-col gap-3">
       <div>
-        {/* The badge sits beside the title, never wrapped under it, so the row is as tall with it as without. Below
-            400 px a list page's count sits here too: the tabs and the count do not fit in one row there, and a line
-            of its own on the list pages only would move the tabs down and up on every switch to and from them. */}
+        {/* The badges sit beside the title, never wrapped under it, so the row is as tall with them as without. */}
         <div className="flex items-center gap-2">
           <h1 className="mr-auto shrink-0 text-2xl font-semibold tracking-tight">OT Gateway</h1>
-          <span
-            aria-live="polite"
-            className="min-w-0 truncate text-sm text-muted-foreground tabular-nums min-[400px]:hidden"
-          >
-            {counted}
-          </span>
           <AlarmsBadge load={load} />
           <LiveBadge load={load} />
         </div>
@@ -75,19 +67,32 @@ export const PageHeader = ({
           {where === undefined ? null : (
             <>
               <span className="block truncate sm:inline">{where}</span>
+              {/* Below 640 px a list page's count leads the second line: the tabs and "1,204 of 10,000 topics" do not
+                  fit in one row there, and the title's row has no room left beside the badges. A line of its own on the list pages
+                  only would move the tabs down and up on every switch to and from them. */}
               <span className="block truncate sm:inline">
                 <span className="hidden sm:inline"> · </span>
+                {counted === undefined ? null : (
+                  <span aria-live="polite" className="tabular-nums sm:hidden">
+                    {counted} ·{" "}
+                  </span>
+                )}
                 {running}
               </span>
             </>
           )}
         </p>
       </div>
-      <nav aria-label="Pages" className="flex gap-1 border-b">
+      {/* The line under the tabs is a shadow, not a border: the bar scrolls sideways on the narrowest phones rather
+          than widening the page, and a scrolling box would clip the current tab's underline laid over a border. */}
+      <nav
+        aria-label="Pages"
+        className="flex gap-0 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-border)] [scrollbar-width:none] min-[400px]:gap-1"
+      >
         {pages.map((page) => (
           <Link
             aria-current={page.label === current ? "page" : undefined}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm ${
+            className={`shrink-0 border-b-2 px-2 py-2 text-sm whitespace-nowrap min-[400px]:px-3 ${
               page.label === current
                 ? "border-foreground font-medium"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -101,7 +106,7 @@ export const PageHeader = ({
         {counted === undefined ? null : (
           <span
             aria-live="polite"
-            className="ml-auto hidden self-center text-sm whitespace-nowrap text-muted-foreground tabular-nums min-[400px]:inline"
+            className="ml-auto hidden self-center pl-3 text-sm whitespace-nowrap text-muted-foreground tabular-nums sm:inline"
           >
             {counted}
           </span>
