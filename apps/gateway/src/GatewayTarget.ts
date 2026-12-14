@@ -4,6 +4,7 @@
  * there, so a second gateway on the same machine or a stale port forward is named instead of reported on.
  * `--url` asks elsewhere; the config, when one was named, still says which gateway is expected.
  */
+import { isLoopbackAddress } from "./EditGuard.ts"
 import type { GatewayConfig, StatusSettings } from "@ot-gateway/core"
 import { Console, Effect, FileSystem, Schema } from "effect"
 import { defaultConfigPath } from "./Import.ts"
@@ -61,8 +62,17 @@ export class GatewayMismatch extends Schema.TaggedError<GatewayMismatch>()("Gate
  * The status page's address from a config's status block, as seen from the same machine: a page bound to every
  * interface (`0.0.0.0`) is asked on loopback.
  */
-export const statusUrlOf = (settings: StatusSettings) =>
-  `http://${settings.bindAddress === "0.0.0.0" ? "127.0.0.1" : settings.bindAddress}:${settings.port}`
+export const statusUrlOf = (settings: StatusSettings) => {
+  const host = plainHostOf(settings)
+  return `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${settings.port}`
+}
+
+/**
+ * Where the page's plain HTTP listens: `bindAddress`, or `127.0.0.1` when `status.tls` gives the network HTTPS
+ * and `bindAddress` is not loopback (plain HTTP then stays on this machine, for the CLI and an SSH tunnel).
+ */
+export const plainHostOf = (settings: StatusSettings) =>
+  settings.tls !== undefined && !isLoopbackAddress(settings.bindAddress) ? "127.0.0.1" : settings.bindAddress
 
 /** The target for a config already read from `path`, with `url` instead of its status block when given. */
 export const targetOf = (path: string, config: GatewayConfig, url: string | undefined) =>

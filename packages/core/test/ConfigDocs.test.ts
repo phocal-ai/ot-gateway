@@ -23,7 +23,8 @@ import {
   Semantics,
   SimulatedPoint,
   SimulatorDevice,
-  StatusSettings
+  StatusSettings,
+  StatusTls
 } from "../src/index.ts"
 
 const reference = readFileSync(new URL("../../../docs/configuration.md", import.meta.url), "utf8")
@@ -54,6 +55,7 @@ const sections: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["buffer", Object.keys(BufferSettings.fields)],
   ["history", Object.keys(HistorySettings.fields)],
   ["status", Object.keys(StatusSettings.fields)],
+  ["status.tls", Object.keys(StatusTls.fields)],
   ["bacnet", Object.keys(BacnetSettings.fields)],
   ["Modbus TCP devices", Object.keys(ModbusDevice.fields)],
   ["BACnet/IP devices", Object.keys(BacnetDevice.fields)],

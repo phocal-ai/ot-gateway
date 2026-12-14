@@ -445,16 +445,24 @@ ot-gateway secret set page-password          # asked without showing it; 8 chara
 ot-gateway restart
 ```
 
-Then open `http://<the gateway's IP address>:8080` on the phone. The page asks for the password once and the browser stays signed in for 30 days ("Sign out" is at the bottom of the page).
+Then open `http://<the gateway's IP address>:8080` on the phone (`https://…:8443` with `status.tls`, below). The page asks for the password once and the browser stays signed in for 30 days ("Sign out" is at the bottom of the page).
 
 - **No password, no page.** A page on the network without `OT_GATEWAY_PAGE_PASSWORD` (or an edit token) answers another machine nothing but how to set one, and the gateway's log says so when it starts. Values, topics and device addresses are never open to every machine on a building's network. A password shorter than 8 characters is not used.
 - **The gateway's own machine needs no sign-in.** `ot-gateway status`, `curl` and an SSH tunnel reach the page on loopback as before (or at the page's own address, when `bindAddress` is one LAN address).
 - **A reverse proxy on the gateway must send `X-Forwarded-For`.** With that header (or `Forwarded`, `X-Real-IP`, `X-Forwarded-Host`) what it forwards is another machine's and must sign in. A proxy that adds none of them makes every visitor look like the gateway's own machine, and the page would answer them without a password: set the header in the proxy before pointing it at the page.
-- **From another machine, the CLI and scripts send the password.** `ot-gateway status --url http://gateway:8080` sends `OT_GATEWAY_PAGE_PASSWORD` from its environment or the folder's `ot-gateway.env`, only once the page asks for it and never the edit token; without it the command fails with `page-login-required`. A script sends `Authorization: Bearer <password>` with each request to `/api/*`.
+- **From another machine, the CLI and scripts send the password.** `ot-gateway status --url http://gateway:8080` (with `status.tls`: `--url https://gateway:8443`, and for a self-signed certificate `NODE_EXTRA_CA_CERTS=status.pem` in the command's environment so it trusts it) sends `OT_GATEWAY_PAGE_PASSWORD` from its environment or the folder's `ot-gateway.env`, only once the page asks for it and never the edit token; without it the command fails with `page-login-required`. A script sends `Authorization: Bearer <password>` with each request to `/api/*`.
 - **Wrong passwords slow the sign-in down.** After five in a row, typed into the page or sent by a script, the next try waits, 1 s doubling to 60 s, for everyone; the gateway logs a warning when that starts and counts sign-ins in `ot_gateway_page_logins_total` by outcome. A browser that is signed in reads on; a script's password waits with the rest.
 - **A restart or a new password signs everyone out.** The session is a cookie signed with the password and a random key the gateway draws when it starts and never writes down, so nobody can make one by guessing the password, and a copied cookie cannot be cracked offline. A restart of the gateway, or a new password (`secret set page-password` again, then `restart`), ends every session and the page asks again.
 - **Saving still needs the edit token.** The password lets a browser read. The Settings tab saves from the network only with `OT_GATEWAY_EDIT_TOKEN` ([Editing in the status page](#editing-in-the-status-page)); the token signs in too.
-- **Plain HTTP.** The password, the cookie and the page's data cross the network unencrypted, readable to whoever can capture its traffic. On a network you do not trust, keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front (and its name into `status.hostNames`).
+- **HTTPS with `status.tls`.** Without it the password, the cookie and the page's data cross the network unencrypted, and the gateway warns about that when it starts. Give the page a certificate (a self-signed one is enough; [status.tls](configuration.md#statustls) has the command) and it serves the network over HTTPS on port 8443, the cookie only over HTTPS, while plain HTTP on 8080 stays on `127.0.0.1` for the CLI and an SSH tunnel:
+
+  ```bash
+  ot-gateway config set status.tls '{"certFile": "certs/status.pem", "keyFile": "certs/status.key"}'
+  ot-gateway restart
+  ```
+
+  Then open `https://<the gateway's IP address>:8443`. The browser asks once whether to trust a self-signed certificate. A TLS reverse proxy in front works too (its name into `status.hostNames`).
+
 - **The demo stays open.** `ot-gateway demo --listen 0.0.0.0` shows simulated values only and asks for no password.
 
 The page asks the gateway every two seconds while it is shown, and nothing while its tab is in the background or the screen is off. Its scripts (about 0.37 MB compressed) are kept by the browser until the next release, so after the first visit a load over the tunnel fetches only the page and its data.

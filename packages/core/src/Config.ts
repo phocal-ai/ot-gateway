@@ -480,6 +480,25 @@ export const BacnetSettings = Schema.Struct({
 export type BacnetSettings = typeof BacnetSettings.Type
 
 /**
+ * TLS for the status page on the network: the page is served over HTTPS on `bindAddress:port` of this block
+ * (8443 by default), and plain HTTP stays on `127.0.0.1` at the page's own port, for this machine (the CLI, an
+ * SSH tunnel). Files, never inline PEM; relative paths are resolved against the config's folder. A self-signed
+ * certificate works: the browser asks once whether to trust it.
+ */
+export const StatusTls = Schema.Struct({
+  /** PEM file with the page's certificate (and its chain). */
+  certFile: FilePath,
+  /** PEM file with the certificate's private key, not encrypted. */
+  keyFile: FilePath,
+  /** The HTTPS port. */
+  port: Schema.Int.pipe(
+    Schema.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+    Schema.withDecodingDefaultKey(Effect.succeed(8443))
+  )
+})
+export type StatusTls = typeof StatusTls.Type
+
+/**
  * The local status page and its read-only API (`GET /api/status`). Off unless
  * the block is present. It listens on this machine only by default; set
  * `bindAddress` to `0.0.0.0` to open it to the LAN, where another machine must
@@ -506,8 +525,19 @@ export const StatusSettings = Schema.Struct({
         )
       )
     ).pipe(Schema.check(Schema.isMaxLength(32)))
+  ),
+  /** HTTPS for the page on the network (StatusTls); plain HTTP then stays on 127.0.0.1 only. */
+  tls: Schema.optionalKey(StatusTls)
+}).check(
+  Schema.makeFilter(
+    (status) =>
+      status.tls === undefined ||
+      status.tls.port !== status.port || {
+        path: ["tls", "port"],
+        issue: "must differ from status.port: plain HTTP stays there, on 127.0.0.1"
+      }
   )
-})
+)
 export type StatusSettings = typeof StatusSettings.Type
 
 /**

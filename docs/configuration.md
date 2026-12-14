@@ -123,6 +123,35 @@ Reads are written in batches every 30 s (sooner on a busy gateway); a chart is n
 | `port`        | 1–65535   | 8080           | The page and `GET /api/status`.                                                                                                                                                                                                                                                                                                                                                               |
 | `webRoot`     | path      | `apps/web/out` | The built page. Without one, only the API is served.                                                                                                                                                                                                                                                                                                                                          |
 | `hostNames`   | DNS names | none           | Bound to the network, the page answers to IP addresses, `localhost` and this machine's host name (and `<name>.local`); list any other name it is opened by, such as `gateway.site.lan` (32 at most). Other names are refused with 421, so a web page cannot point a name of its own at the gateway and read its API (DNS rebinding).                                                          |
+| `tls`         | object    | none           | HTTPS for the page on the network; see [status.tls](#statustls). With it, plain HTTP stays on `127.0.0.1` at `port`.                                                                                                                                                                                                                                                                          |
+
+## status.tls
+
+HTTPS for a status page opened to the network (`bindAddress` `0.0.0.0` or a LAN address). Without it, the page password, the session cookie and the edit token cross the network in clear text, and the gateway warns about that at start. With it, the network gets the page over HTTPS on `tls.port`, and plain HTTP stays on `127.0.0.1` at `status.port`, for this machine: the CLI, `ot-gateway status` and an SSH tunnel. The session cookie is then `Secure`, sent back over HTTPS only.
+
+| Key        | Type    | Default | Meaning                                                                                         |
+| ---------- | ------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `certFile` | string  | none    | PEM file with the page's certificate. Any intermediate certificates follow it in the same file. |
+| `keyFile`  | string  | none    | PEM file with the certificate's private key, without a passphrase.                              |
+| `port`     | 1–65535 | 8443    | The HTTPS port. Must differ from `status.port`.                                                 |
+
+```json
+"status": {
+  "bindAddress": "0.0.0.0",
+  "port": 8080,
+  "tls": { "certFile": "certs/status.pem", "keyFile": "certs/status.key" }
+}
+```
+
+A self-signed certificate is enough on a site network: the browser asks once whether to trust it. Make one for ten years, valid for the gateway's address and name:
+
+```bash
+mkdir -p config/certs && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  -subj "/CN=ot-gateway" -addext "subjectAltName=IP:192.168.1.20,DNS:gateway.local" \
+  -keyout config/certs/status.key -out config/certs/status.pem && chmod 600 config/certs/status.key
+```
+
+The files follow the rules of [`mqtt.tls`](#tls): a relative path starts at the config's folder, the key is `chmod 600` and owned by the user the gateway runs as, and they are read when the gateway starts (after replacing them, `ot-gateway restart`). When the files cannot be read, the gateway logs an error and serves the page on `127.0.0.1` only, never on the network without TLS.
 
 ## bacnet
 
