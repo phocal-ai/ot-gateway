@@ -54,7 +54,7 @@ import {
   folderConfigPath,
   isComposeConfig
 } from "./Folder.ts"
-import { gatewayVersionOf, parseRelease, versionName } from "./GatewayRelease.ts"
+import { compareReleases, gatewayVersionOf, parseRelease, type Release, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
@@ -298,8 +298,36 @@ export const composeCommand = (paths: DeployPaths, cwd: string, args: string) =>
 
 const tagPattern = /(\$\{OT_GATEWAY_TAG:-)([^}]*)(\})/
 
-/** The release compose.yaml runs: the default of `${OT_GATEWAY_TAG:-…}`. */
+/**
+ * The release compose.yaml runs: the default of `${OT_GATEWAY_TAG:-…}`, with its digest when upgrade pinned one
+ * (`v0.31.0@sha256:…`).
+ */
 export const composeTag = (text: string) => tagPattern.exec(text)?.[2]
+
+/** A compose tag without the digest upgrade pins it to: `v0.31.0@sha256:…` is `v0.31.0`. */
+export const releaseOf = (tag: string) => tag.split("@")[0] ?? tag
+
+/** An image name as Docker shortens it: `docker.io/library/node` is `node`, `docker.io/acme/x` is `acme/x`. */
+const shortImageName = (image: string) =>
+  image.replace(/^(?:docker\.io|index\.docker\.io)\//, "").replace(/^library\//, "")
+
+/** The image's digest from `docker image inspect`'s RepoDigests (`ghcr.io/…/ot-gateway@sha256:…`), for `image`. */
+export const digestOf = (repoDigests: ReadonlyArray<string>, image: string) =>
+  repoDigests
+    .map((reference) => /^(.+)@(sha256:[0-9a-f]{64})$/.exec(reference))
+    .find((match) => match !== null && shortImageName(match[1] ?? "") === shortImageName(image))?.[2]
+
+/** The first release whose CLI reads a tag pinned to a digest (`v0.31.0@sha256:…`) as its release. */
+export const PINNED_SINCE: Release = [0, 31, 0]
+
+/**
+ * Whether upgrade pins `tag` to its digest: a release (not `dev`, `latest` or another tag that is meant to move)
+ * from PINNED_SINCE on, so going back to an older release leaves a tag its own CLI reads.
+ */
+export const isPinnedRelease = (tag: string) => {
+  const release = parseRelease(tag)
+  return release !== undefined && compareReleases(release, PINNED_SINCE) >= 0
+}
 
 /** compose.yaml with its release set to `tag`. */
 export const withComposeTag = (text: string, tag: string) => text.replace(tagPattern, `$1${tag}$3`)
@@ -1135,26 +1163,33 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
   }
   const text = yield* readCompose(paths, options)
   const tag = composeTag(text)
-  if (tag !== from && tag !== to) {
+  // By release: upgrade pins compose.yaml's tag to a digest after it recorded where it went.
+  const composed = tag === undefined ? undefined : releaseOf(tag)
+  if (composed !== releaseOf(from) && (to === undefined || composed !== releaseOf(to))) {
     yield* Console.log(
       `! ${options.cli} ${command} to ${versionName(to ?? "a new release")} was stopped halfway, but compose.yaml names ${versionName(tag ?? "no release")} since, so it is left as it is`
     )
     return null
   }
   yield* Console.log(
-    `! ${options.cli} ${command}${to === undefined ? "" : ` to ${versionName(to)}`} was stopped halfway; putting ${versionName(from)} back`
+    `! ${options.cli} ${command}${to === undefined ? "" : ` to ${versionName(to)}`} was stopped halfway; putting ${versionName(releaseOf(from))} back`
   )
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      if (tag !== from) {
+      if (composed !== releaseOf(from)) {
         yield* replaceFile(paths.compose, withComposeTag(text, from))
-        yield* recordDeploy(paths, { by: "recovery", from: to ?? tag ?? from, to: from })
+        // The record names releases, as the gateway reports its own: the digest stays in compose.yaml.
+        yield* recordDeploy(paths, {
+          by: "recovery",
+          from: releaseOf(to ?? tag ?? from),
+          to: releaseOf(from)
+        })
       }
       yield* composeUp(paths, options, false)
     })
   )
-  yield* Console.log(`✓ ${versionName(from)} is back in compose.yaml and started`)
-  return from
+  yield* Console.log(`✓ ${versionName(releaseOf(from))} is back in compose.yaml and started`)
+  return releaseOf(from)
 })
 // tla:upgrade end
 
@@ -1233,7 +1268,9 @@ export interface UpgradeReport {
   readonly next: string | null
 }
 
-const compareTags = (left: string, right: string) => {
+const compareTags = (pinnedLeft: string, pinnedRight: string) => {
+  const left = releaseOf(pinnedLeft)
+  const right = releaseOf(pinnedRight)
   const a = parseRelease(left)
   const b = parseRelease(right)
   if (a === undefined || b === undefined) return left === right ? 0 : undefined
@@ -1339,9 +1376,9 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
 ) {
   // tla:upgrade begin (Read, Pull, Check, Write, Up, Values, RbLogs, RbWrite, RbUp, RbValues, CtrlC, IntWrite, IntUp)
   const text = yield* readCompose(paths, options)
-  const current = composeTag(text)
+  const pinnedCurrent = composeTag(text)
   const image = composeImage(text)
-  if (current === undefined || image === undefined) {
+  if (pinnedCurrent === undefined || image === undefined) {
     return yield* new DeployFailed({
       code: "compose-no-tag",
       message: `${paths.compose} names no image:\${OT_GATEWAY_TAG:-<tag>}, so upgrade does not know where the release is set`,
@@ -1362,6 +1399,8 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
           )
         )
       : { tag: tagName(options.to), url: `https://github.com/phocal-ai/ot-gateway/releases/tag/${tagName(options.to)}` }
+  // The release, without the digest a former upgrade pinned it to: what the person reads and what is compared.
+  const current = releaseOf(pinnedCurrent)
   const order = compareTags(release.tag, current)
   const newer = order === undefined ? release.tag !== current : order > 0
   const next = options.to === undefined ? newer : release.tag !== current
@@ -1435,20 +1474,45 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
       : undefined
 
   // What to put back if this CLI is stopped from here on (killed, a power cut): the next upgrade or up reads it.
-  if (Option.isSome(lock)) yield* lock.value.record({ from: current, to: release.tag })
-  const newImage = `${image}:${release.tag}`
-  yield* Console.log(`… pulling ${newImage}`)
-  const pulled = yield* docker.run(["pull", "-q", newImage], { timeout: COMPOSE_TIMEOUT })
-  if (pulled.exitCode === 0) {
-    yield* Console.log(`✓ pulled ${newImage}`)
-  } else {
+  if (Option.isSome(lock)) yield* lock.value.record({ from: pinnedCurrent, to: release.tag })
+  const taggedImage = `${image}:${release.tag}`
+  yield* Console.log(`… pulling ${taggedImage}`)
+  const pulled = yield* docker.run(["pull", "-q", taggedImage], { timeout: COMPOSE_TIMEOUT })
+  // The digest the registry gave for the tag: compose.yaml names it beside the tag, so a tag moved on the registry
+  // later (or a registry that answers with another image) never changes what this folder runs, and the release's
+  // check below runs the very image that will start. A copy loaded by hand (docker load) has none, and keeps the
+  // tag alone; so do a moving tag (dev, latest), which is meant to move, and a release older than PINNED_SINCE,
+  // whose CLI would read the digest as part of its release.
+  if (pulled.exitCode !== 0) {
     // A site without internet may have loaded the image by hand (docker load): the copy here does.
-    const local = yield* docker.run(["image", "inspect", "--format", "{{.Id}}", newImage], { timeout: "1 minute" })
+    const local = yield* docker.run(["image", "inspect", "--format", "{{.Id}}", taggedImage], { timeout: "1 minute" })
     if (local.exitCode !== 0) {
-      return yield* dockerFailure(pulled, "pull-failed", `could not pull ${newImage}`, `docker pull ${newImage}`)
+      return yield* dockerFailure(pulled, "pull-failed", `could not pull ${taggedImage}`, `docker pull ${taggedImage}`)
     }
-    yield* Console.log(`! could not pull ${newImage} (${lastLine(pulled)}); using the copy on this machine`)
+    yield* Console.log(`! could not pull ${taggedImage} (${lastLine(pulled)}); using the copy on this machine`)
   }
+  const pinnable = isPinnedRelease(release.tag)
+  const inspected = pinnable
+    ? yield* docker.run(["image", "inspect", "--format", "{{json .RepoDigests}}", taggedImage], {
+        timeout: "1 minute"
+      })
+    : undefined
+  const digests =
+    inspected !== undefined && inspected.exitCode === 0
+      ? Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(inspected.stdout.trim())
+      : Option.none()
+  const digest = Option.isSome(digests) ? digestOf(digests.value, image) : undefined
+  const pinned = digest === undefined ? release.tag : `${release.tag}@${digest}`
+  yield* Console.log(
+    digest !== undefined
+      ? `✓ ${pulled.exitCode === 0 ? "pulled" : "found"} ${taggedImage}, pinned to ${digest}`
+      : pulled.exitCode !== 0
+        ? `! the copy on this machine names no digest from ${image}, so compose.yaml keeps the tag alone`
+        : pinnable
+          ? `✓ pulled ${taggedImage} (Docker named no digest for ${image}, so compose.yaml keeps the tag alone)`
+          : `✓ pulled ${taggedImage}`
+  )
+  const newImage = `${image}:${pinned}`
 
   // The new release's own check, on this folder, read-only and without a network: a key it no longer takes, or one
   // it needs, shows here, before anything changes.
@@ -1498,8 +1562,8 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
             new DeployFailed({
               code: "rollback-failed",
               message: `${versionName(release.tag)} failed (${why.message}), and compose.yaml could not be written back: ${error.message}`,
-              hint: `Write ${current} back into compose.yaml's image line by hand, then start it`,
-              next: `sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-${current}/' ${shellArgument(paths.compose)} && ${composeCommand(paths, options.cwd, "up -d")}`
+              hint: `Write ${pinnedCurrent} back into compose.yaml's image line by hand, then start it`,
+              next: `sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-${pinnedCurrent}/' ${shellArgument(paths.compose)} && ${composeCommand(paths, options.cwd, "up -d")}`
             })
         )
       )
@@ -1529,7 +1593,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
 
   const values = yield* Effect.gen(function* () {
     // Inside onInterrupt's scope and uninterruptible: a Ctrl-C during the write lands after it, and puts it back.
-    yield* Effect.uninterruptible(replaceFile(paths.compose, withComposeTag(text, release.tag)))
+    yield* Effect.uninterruptible(replaceFile(paths.compose, withComposeTag(text, pinned)))
     yield* recordDeploy(paths, { by: "upgrade", from: current, to: release.tag })
     yield* composeUp(paths, options, false)
     yield* Console.log(`✓ started ${newImage}`)

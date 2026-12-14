@@ -168,7 +168,7 @@ runs:
         echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
         echo "test=$test" >> "$GITHUB_OUTPUT"
 
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: routine-${{ inputs.routine }}
         path: ${{ runner.temp }}/routine-out/
@@ -194,7 +194,7 @@ runs:
         cp "$file" "$RUNNER_TEMP/routine-problems/problems.md"
         { echo "## Problems the agent reported"; echo; cat "$file"; } >> "$GITHUB_STEP_SUMMARY"
 
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: always()
       with:
         name: routine-${{ inputs.routine }}-problems

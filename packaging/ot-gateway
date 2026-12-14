@@ -33,7 +33,8 @@ command -v docker >/dev/null 2>&1 || {
 tag=${OT_GATEWAY_TAG:-}
 if [ -z "$tag" ]; then
   running=$(docker inspect --format '{{.Config.Image}}' ot-gateway 2>/dev/null) || running=
-  case $running in "$image":*) tag=${running##*:} ;; esac
+  # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.31.0@sha256:…).
+  case $running in "$image":*) tag=${running#"$image":} ;; esac
 fi
 [ -n "$tag" ] || tag=$(tag_of ./compose.yaml) || true
 [ -n "$tag" ] || tag=$(tag_of "${OT_GATEWAY_HOME:-$HOME/ot-gateway}/compose.yaml") || true
