@@ -89,6 +89,10 @@ if [[ $command =~ ^git ]]; then
       --ou* | --no-i* | --ext* | --tex* | -O*)
         deny "git $arg is not allowed: it writes a file, reads outside the checkout or runs a program. Read the diff instead."
         ;;
+      # A path outside the checkout makes git diff fall back to --no-index and print that file.
+      /* | .. | ../* | */.. | */../* | *=/*)
+        deny "git $arg is not allowed: it names a path outside the checkout. Read files in the checkout with the Read tool."
+        ;;
     esac
   done
   set +f

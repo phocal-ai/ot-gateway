@@ -18,6 +18,9 @@ describe("pathIssues", () => {
     const moved = config({ status: { webRoot: "/etc/ot-gateway" } })
     expect(pathIssues(moved, moved, running).map((issue) => issue.path)).toEqual([["status", "webRoot"]])
     expect(pathIssues(running, running, running)).toEqual([])
+    // Taken out: the shipped page again.
+    const set = config({ status: { webRoot: "/opt/web" } })
+    expect(pathIssues(running, running, set)).toEqual([])
   })
 
   it("takes a database file in the data folder, and keeps a hand-set path the edit leaves alone", () => {

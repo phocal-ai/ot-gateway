@@ -335,6 +335,18 @@ describe("chaos: buffer", () => {
     }).pipe(withMetricAttributes({ test: "corrupt" }), Effect.provide(NodeServices.layer))
   )
 
+  it.live("moves a file a power cut left zero-filled aside, as a corrupt one", () =>
+    Effect.gen(function* () {
+      const directory = yield* tempDirectory
+      const path = `${directory}/buffer.sqlite`
+      writeFileSync(path, new Uint8Array(8192))
+      const inner = makeInner()
+      yield* openBuffer(path, inner.publisher, yield* Effect.scope)
+      expect(readdirSync(directory).some((name) => name.startsWith("buffer.sqlite.corrupt-"))).toBe(true)
+      expect(yield* gauge(bufferDisabled, { test: "zeros" })).toBe(0)
+    }).pipe(withMetricAttributes({ test: "zeros" }), Effect.provide(NodeServices.layer))
+  )
+
   it.live("leaves a file that is no database as it is, and runs unbuffered", () =>
     Effect.gen(function* () {
       const directory = yield* tempDirectory

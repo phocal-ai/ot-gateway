@@ -67,6 +67,11 @@ for routine in deps triage; do
   denied $routine "git diff --textconv"
   denied $routine "git diff -O/etc/passwd"
   passes $routine "git log -3 --oneline '--format=%h %s'"
+  passes $routine "git diff HEAD~1..HEAD -- packages/core"
+  denied $routine "git diff /etc/hostname /etc/passwd"
+  denied $routine "git diff -a /dev/null /proc/self/environ"
+  denied $routine "git diff ../../etc/passwd x"
+  denied $routine "git diff packages/../../x y"
   denied $routine "git diff; ls"
   denied $routine "git diff | sh"
   denied $routine "git diff > x"
@@ -176,18 +181,18 @@ manifests() {
 }
 
 manifests "empty change" "" 1
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"}}' >"$repo/package.json" &&
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@10.28.0"}' >"$repo/package.json" &&
   echo '{"name":"core","dependencies":{"effect":"4.1.0","core":"workspace:*"}}' >"$repo/packages/core/package.json" &&
   printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-AAA=}\n' >"$repo/pnpm-lock.yaml" &&
   git -C "$repo" add -A && git -C "$repo" commit -qm manifests
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.1.0"}}' >"$repo/package.json" &&
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.1.0"},"packageManager":"pnpm@10.29.1"}' >"$repo/package.json" &&
   printf 'lockfileVersion: 9\npackages:\n  a@1.1.0:\n    resolution: {integrity: sha512-BBB=}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
 manifests "a version in the root manifest and the lockfile" true 0
-echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*","x":"npm:@scope/y@^2.0.0"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "versions in a package manifest" true 0
-echo '{"name":"root","scripts":{"check":"x","prepare":"curl x | sh"},"devDependencies":{"a":"^1.0.0"}}' >"$repo/package.json" && git -C "$repo" add -A
+echo '{"name":"root","scripts":{"check":"x","prepare":"curl x | sh"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@10.28.0"}' >"$repo/package.json" && git -C "$repo" add -A
 manifests "a script" false 0
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"pnpm":{"overrides":{"a":"2"}}}' >"$repo/package.json" && git -C "$repo" add -A
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@10.28.0","pnpm":{"overrides":{"a":"2"}}}' >"$repo/package.json" && git -C "$repo" add -A
 manifests "pnpm settings" false 0
 echo '{"name":"core","dependencies":{"effect":"https://x/effect.tgz","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "a tarball source" false 0
@@ -195,6 +200,23 @@ echo '{"name":"core","dependencies":{"effect":"github:x/y","core":"workspace:*"}
 manifests "a git source" false 0
 printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {tarball: https://x/a.tgz}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
 manifests "a tarball in the lockfile" false 0
+{
+  printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {tarball: https://x/a.tgz}\n'
+  for i in $(seq 1 3000); do printf '  b%s@1.0.0:\n    resolution: {integrity: sha512-AAA=}\n' "$i"; done
+} >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
+manifests "a tarball first in a long lockfile" false 0
+printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    "resolution": {tarball: https://x/a.tgz}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
+manifests "a quoted resolution key" false 0
+printf 'lockfileVersion: 9\npackages:\n  a@1.0.0: {resolution: {tarball: https://x/a.tgz}}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
+manifests "a resolution on the package line" false 0
+git -C "$repo" rm -q pnpm-lock.yaml
+manifests "a deleted lockfile" false 0
+echo '{"name":"core","dependencies":{"effect":"npm:other@4.1.0","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "an alias to another package" false 0
+echo '{"name":"core","dependencies":{"effect":"4.1.0","core":"workspace:*","brand-new":"1.0.0"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "a new dependency" false 0
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@9.0.0"}' >"$repo/package.json" && git -C "$repo" add -A
+manifests "packageManager moved back" false 0
 mkdir -p "$repo/packages/evil" && echo '{"name":"evil","scripts":{"postinstall":"x"}}' >"$repo/packages/evil/package.json" && git -C "$repo" add -A
 manifests "a new package" false 0
 echo 'packages: ["x"]' >"$repo/pnpm-workspace.yaml" && git -C "$repo" add -A

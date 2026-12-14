@@ -28,11 +28,13 @@ export const pathIssues = (
   current: GatewayConfig
 ): ReadonlyArray<ConfigIssue> => {
   const issues: Array<ConfigIssue> = []
-  if (candidate.status?.webRoot !== current.status?.webRoot) {
+  // Taken out, the page is served from the shipped web app again: nothing else comes into reach.
+  const webRoot = candidate.status?.webRoot
+  if (webRoot !== undefined && webRoot !== current.status?.webRoot) {
     issues.push({
       path: ["status", "webRoot"],
       message:
-        "the folder the page is served from is not changed by an edit here: it would serve every file in it to whoever opens the page. Edit ot-gateway.json by hand and restart the gateway"
+        "the folder the page is served from is not changed by an edit here: it would serve every file in it to whoever opens the page. Edit the config file by hand and restart the gateway"
     })
   }
   for (const block of ["buffer", "history"] as const) {
@@ -40,7 +42,7 @@ export const pathIssues = (
     if (path === undefined || resolved[block]?.path === current[block]?.path || isEditableDatabasePath(path)) continue
     issues.push({
       path: [block, "path"],
-      message: `${JSON.stringify(path)} is not a database file in the gateway's data folder: give a name such as ./ot-gateway-${block}.sqlite, or edit ot-gateway.json by hand for another place`
+      message: `${JSON.stringify(path)} is not a database file in the gateway's data folder: give a name such as ./ot-gateway-${block}.sqlite, or edit the config file by hand for another place`
     })
   }
   return issues

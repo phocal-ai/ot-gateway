@@ -399,7 +399,7 @@ sudo packaging/install.sh /etc/ot-gateway/gateway.json
 
 - **Backup** is not needed for normal operation: an empty or missing file is fine, and the gateway recreates it.
 - **Disk full:** the gateway keeps publishing directly while the broker takes values, and buffers again once space is back. Delivered rows it could not delete meanwhile are deleted when it stops; if the disk is still full then, they are sent again after the restart (at least once, never lost), and the log says so.
-- **A corrupt file** is moved aside (`buffer.sqlite.corrupt-<time>`) and a new one started. Its rows were values the broker never got; delete it once you no longer need them.
+- **A corrupt file** is moved aside (`buffer.sqlite.corrupt-<time>`) and a new one started. Its rows were values the broker never got; delete it once you no longer need them. A file that never was a database (no SQLite header, no WAL beside it) is left as it is and the gateway runs unbuffered, saying why: `buffer.path` then names some other file.
 - **Deleted while running:** the gateway restores it from its open connection, rows included.
 - **Rows waiting** is on the status page and in `ot_gateway_buffer_rows`.
 
@@ -410,7 +410,7 @@ sudo packaging/install.sh /etc/ot-gateway/gateway.json
 - **Writes** come every 30 s, sooner on a busy gateway, to spare the SD card. A crash or power cut loses at most the last 30 s of the charts. A chart or `ot-gateway history` is not behind: the reads waiting for the next write are merged into the answer in memory, so asking writes nothing. The current values on the status page do not wait for this.
 - **Size** stays bounded by retention: about 170 MB for a day of 200 points read every 5 s, plus 140 MB per week of rollups ([configuration.md](configuration.md#history)). Old rows are deleted every hour and the file returns the space.
 - **Disk full:** up to 20,000 reads wait in memory; beyond that the oldest are dropped and counted in `ot_gateway_history_dropped`. Reading and publishing go on regardless.
-- **A corrupt file** is moved aside (`history.sqlite.corrupt-<time>`) and a new one started, whether it is found at start or goes corrupt while the gateway runs; delete the old one. Reads waiting in memory go to the new file. While running this happens at most once an hour, so a failing card does not fill up with copies; until then the reads wait in memory as on a full disk. If no new file can be started, the history stays off until the gateway restarts, and `ot_gateway_history_disabled` is 1.
+- **A corrupt file** (one that starts as a database does, or has its WAL file beside it; any other file is left as it is, and the gateway runs without history) is moved aside (`history.sqlite.corrupt-<time>`) and a new one started, whether it is found at start or goes corrupt while the gateway runs; delete the old one. Reads waiting in memory go to the new file. While running this happens at most once an hour, so a failing card does not fill up with copies; until then the reads wait in memory as on a full disk. If no new file can be started, the history stays off until the gateway restarts, and `ot_gateway_history_disabled` is 1.
 - **Cannot be opened at all** (a read-only directory, say): the gateway runs without history, logs why once and sets `ot_gateway_history_disabled` to 1.
 
 To move a gateway to new hardware with values still waiting, stop the service and copy the file (and any `-wal` file next to it) to the same path on the new one.

@@ -142,11 +142,13 @@ const openOnce = (
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0")
 
 /**
- * Whether the file at `path` may be moved aside: it starts with SQLite's header, so it was a database, or it is
- * empty. Any other file is not one this gateway made (a config edit pointed the path at it), and it stays as it is.
+ * Whether the file at `path` may be moved aside: it starts with SQLite's header or with zeros (a page a power cut
+ * left unwritten), it is empty, or SQLite's WAL file is beside it, so it was a database. Any other file is not one
+ * this gateway made (a config edit pointed the path at it), and it stays as it is.
  */
 export const isDatabaseFile = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem
+  if (yield* fs.exists(`${path}-wal`).pipe(Effect.orElseSucceed(() => false))) return true
   const head = yield* fs.open(path, { flag: "r" }).pipe(
     Effect.flatMap((file) => file.readAlloc(SQLITE_HEADER.length)),
     Effect.scoped,
@@ -155,7 +157,7 @@ export const isDatabaseFile = Effect.fnUntraced(function* (path: string) {
   return Option.match(head, {
     onNone: () => true,
     onSome: (bytes) =>
-      bytes.length === 0 ||
+      bytes.every((byte) => byte === 0) ||
       (bytes.length === SQLITE_HEADER.length && bytes.every((byte, index) => byte === SQLITE_HEADER[index]))
   })
 })

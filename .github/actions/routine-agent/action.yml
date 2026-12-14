@@ -71,6 +71,11 @@ runs:
           dir=$(dirname "$dir")
         done
         "$GITHUB_WORKSPACE/.github/scripts/routine-sandbox-perms.sh" "$GITHUB_WORKSPACE"
+        # The root is sticky (routine-sandbox-perms.sh): pnpm replaces package.json and pnpm-lock.yaml by renaming
+        # a new file over them, which there only the file's owner may do. The sandbox user owns the files at the
+        # root (their content was already its to write); the folders, .git, .github and .claude among them, stay
+        # the runner user's.
+        sudo find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -type f -exec chown ot-routine {} +
         # The workflow's inputs to the agent stay out of the change.
         mkdir -p .routine
         echo "/.routine/" >> .git/info/exclude

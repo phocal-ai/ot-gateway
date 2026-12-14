@@ -48,16 +48,32 @@ while IFS= read -r path; do
       before=$(git show "HEAD:$path" | jq -cS "$rest") || { no "$path is not JSON"; continue; }
       after=$(git show ":$path" | jq -cS "$rest") || { no "$path is not JSON"; continue; }
       [ "$before" = "$after" ] || no "$path changes more than dependency versions"
+      # The same dependencies, each the same package (an npm: alias keeps its target): only versions move.
+      names="[.[$deps[]] | objects | to_entries[] | \"\\(.key)=\\(.value | if startswith(\"npm:\") then sub(\"@[^@]*$\"; \"\") else \"\" end)\"] | sort"
+      [ "$(git show "HEAD:$path" | jq -c "$names")" = "$(git show ":$path" | jq -c "$names")" ] ||
+        no "$path adds, removes or renames a dependency"
+      was=$(git show "HEAD:$path" | jq -r '.packageManager // "pnpm@0.0.0"')
       manager=$(git show ":$path" | jq -r '.packageManager // "pnpm@0.0.0"')
-      [[ $manager =~ ^pnpm@[0-9]+\.[0-9]+\.[0-9]+(\+sha[0-9]+\.[0-9a-f]+)?$ ]] || no "$path names packageManager $manager"
+      if ! [[ $manager =~ ^pnpm@[0-9]+\.[0-9]+\.[0-9]+(\+sha[0-9]+\.[0-9a-f]+)?$ ]]; then
+        no "$path names packageManager $manager"
+      elif [ "$(printf '%s\n%s\n' "${was#pnpm@}" "${manager#pnpm@}" | sort -V | tail -n 1)" != "${manager#pnpm@}" ]; then
+        no "$path moves packageManager back from $was to $manager"
+      fi
       bad=$(git show ":$path" | jq -r --arg spec "$spec" \
         "[.[$deps[]] | objects | to_entries[] | select(.value | type != \"string\" or (test(\$spec) | not)) | .key] | join(\", \")")
       [ -z "$bad" ] || no "$path takes $bad from a source other than the registry"
       ;;
     pnpm-lock.yaml)
-      if git show ":$path" 2>/dev/null | grep -E '^ +resolution:' | grep -qvE '^ +resolution: \{integrity: [A-Za-z0-9+/=-]+\}$'; then
-        no "$path resolves a package from a source other than the registry"
+      if ! git cat-file -e "HEAD:$path" 2>/dev/null || ! git cat-file -e ":$path" 2>/dev/null; then
+        no "$path is added or removed"
+        continue
       fi
+      # Every line that names a resolution or a source must be pnpm's registry form: captured first, so that
+      # pipefail and an early exit of grep cannot turn a match into a pass.
+      lock=$(git show ":$path") || { no "$path cannot be read"; continue; }
+      bad=$(grep -E 'resolution|tarball|codeload|git\+|git:|type: *(git|directory)' <<<"$lock" |
+        grep -vE '^ +resolution: \{integrity: [A-Za-z0-9+/=-]+\}$' || true)
+      [ -z "$bad" ] || no "$path resolves a package from a source other than the registry"
       ;;
     *) no "$path is not a manifest" ;;
   esac
