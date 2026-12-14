@@ -68,6 +68,9 @@ describe("gatewayOf", () => {
     expect(gatewayOf(healthOf("s/b/main", noPrefix))?.status).toBe("unreadable")
     expect(gatewayOf({ topic: "$gateway/main/health", payload: v2 })).toBeUndefined()
     expect(gatewayOf({ topic: "a/$x/$gateway/main/health", payload: v2 })).toBeUndefined()
+    // A level with an escape sequence would print it in the gateway's name.
+    expect(gatewayOf({ topic: "s/b\u001b[2J/$gateway/main/health", payload: v2 })).toBeUndefined()
+    expect(gatewayOf({ topic: "s/b/$gateway/ma\u202ein/health", payload: v2 })).toBeUndefined()
   })
 
   it("reads an offline gateway with its reason, and an unreadable one as such", () => {

@@ -27,6 +27,7 @@ import type { BacnetDevice, GatewayConfig, ModbusDevice } from "@ot-gateway/core
 import { endpointOf, makeRegisterBank, type RegisterBank, serveModbus, setPointValue } from "@ot-gateway/modbus"
 import { makeBrokerControl, parseBrokerUrl, serveMqtt } from "@ot-gateway/mqtt"
 import { Clock, Console, Deferred, Effect, Result, Schedule } from "effect"
+import { withoutControls } from "./Discover.ts"
 
 const localHosts = new Set(["localhost", "127.0.0.1", "::1"])
 
@@ -393,9 +394,11 @@ export interface BrokerMessage {
   readonly retain: boolean
 }
 
-/** One line per message: `[retained] topic payload`. */
+/** One line per message: `[retained] topic payload`, control characters shown as `?`, the payload cut at 1,000. */
 export const printMessage = (message: BrokerMessage) =>
-  console.log(`${message.retain ? "[retained] " : ""}${message.topic} ${message.payload}`)
+  console.log(
+    `${message.retain ? "[retained] " : ""}${withoutControls(message.topic)} ${withoutControls(message.payload.slice(0, 1000))}`
+  )
 
 export interface BenchOptions {
   /** Start only the broker or only the device simulators, so a soak can stop one without the other. */

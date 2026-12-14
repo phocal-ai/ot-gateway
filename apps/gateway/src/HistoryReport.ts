@@ -303,7 +303,7 @@ const isFilling = (bucket: HistoryBucket, series: HistorySeries) => bucket.t + s
 
 /** The lines of one point's series: a heading, then a bucket or a gap per line, oldest first. */
 export const formatSeries = (point: PointInfo, series: HistorySeries, now: number, context: SeriesContext = {}) => {
-  const unit = unitLabel(point.unit)
+  const unit = withoutControls(unitLabel(point.unit))
   const withUnit = (value: number) => (unit === "" ? number(value) : `${number(value)} ${unit}`)
   const source = series.resolution === "read" ? "from every read" : "from the per-minute rollups"
   const rows: Array<{ readonly t: number; readonly line: string }> = series.buckets.map((bucket) => {
@@ -317,7 +317,7 @@ export const formatSeries = (point: PointInfo, series: HistorySeries, now: numbe
     // Labelled with its start, as the heading's width says; the gateway's start, when inside one, has its own line.
     return { t: bucket.t, line: `${localTime(bucket.t, now)}  ${values}${soFar}` }
   })
-  const heading = `${point.device}/${point.id} (${point.name}${unit === "" ? "" : `, ${unit}`}): ${width(series.stepMs)} buckets ${source}`
+  const heading = `${point.device}/${point.id} (${withoutControls(point.name)}${unit === "" ? "" : `, ${unit}`}): ${width(series.stepMs)} buckets ${source}`
   const live = series.live === true
   const failing = (cause: GapCause | undefined) =>
     cause?.kind === "device-failing"

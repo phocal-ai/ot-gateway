@@ -141,6 +141,8 @@ export const healthTopicParts = (topic: string) => {
   const prefix = parts.slice(0, -3)
   const [marker, id = "", last] = parts.slice(-3)
   if (marker !== "$gateway" || last !== "health" || id === "" || prefix.length === 0) return undefined
+  // A level with a control or format character would reach the terminal in the gateway's name: not a gateway's topic.
+  if ([...prefix, id].some((level) => /[\p{Cc}\p{Cf}]/u.test(level))) return undefined
   if (prefix.length > maxTopicPrefixLevels || prefix.some((level) => level === "" || level.startsWith("$"))) {
     return undefined
   }
@@ -529,14 +531,16 @@ export const formatGatewayStatus = (gateway: FleetGateway, now: number, options:
             `event-loop lag ${Math.round(host.eventLoopLagMs)} ms`,
             host.diskFreeBytes === undefined ? undefined : `disk free ${diskSize(host.diskFreeBytes)}`,
             host.temperatureC === undefined ? undefined : `${Math.round(host.temperatureC)} °C`,
-            host.throttled === undefined || host.throttled.length === 0 ? undefined : host.throttled.join(", ")
+            host.throttled === undefined || host.throttled.length === 0
+              ? undefined
+              : host.throttled.map(withoutControls).join(", ")
           ]
             .filter((part) => part !== undefined)
             .join(", ")}`
         ]
   return [
     gatewayLine(gateway, now, gateway.name.length).trimStart(),
-    ...(gateway.contract === undefined ? [] : [`  MQTT contract ${gateway.contract}`]),
+    ...(gateway.contract === undefined ? [] : [`  MQTT contract ${withoutControls(gateway.contract)}`]),
     ...hostLine,
     ...shown.map((device) => {
       const id = withoutControls(device.id).padEnd(width)

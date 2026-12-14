@@ -14,7 +14,7 @@
  * from this gateway's own of a previous run, so only live ones count: one whose `since` is not this run's start came
  * from another process.
  */
-import { levelsUnder, topicPrefixOf } from "@ot-gateway/core"
+import { levelsUnder, Slug, topicPrefixOf } from "@ot-gateway/core"
 import type { InboundMessage, Subscription } from "@ot-gateway/mqtt"
 import { Effect, Option, Schema } from "effect"
 
@@ -67,6 +67,8 @@ export const overlapOf = (
 ): GatewayOverlap | undefined => {
   const [marker, gateway, last, ...rest] = levelsUnder(topicPrefixOf(config), message.topic) ?? []
   if (marker !== "$gateway" || last !== "health" || rest.length > 0 || gateway === undefined) return undefined
+  // A gateway's id is a slug: any other level (escape sequences, a flood of made-up names) is no gateway of ours.
+  if (!isSlug(gateway)) return undefined
   const health = Option.getOrUndefined(decodeHealth(message.payload))
   if (health?.status !== "online") return undefined
   if (gateway === config.id) {
@@ -90,6 +92,11 @@ export interface OtherGatewaysCheck {
   readonly onMessage: (message: InboundMessage) => Effect.Effect<void>
 }
 
+const isSlug = Schema.is(Slug)
+
+/** The most other gateways one run reports: past it, the rest are one log line, so a flood cannot grow memory. */
+export const MAX_REPORTED_GATEWAYS = 32
+
 /** The check, telling `onOverlap` the first time each other gateway is seen publishing a device of this one's. */
 export const makeOtherGatewaysCheck = (
   config: GatewayIdentity,
@@ -97,11 +104,18 @@ export const makeOtherGatewaysCheck = (
   onOverlap: (overlap: GatewayOverlap) => void
 ): OtherGatewaysCheck => {
   const reported = new Set<string>()
+  let full = false
   return {
     subscription: healthSubscription(config),
     onMessage: (message) => {
       const overlap = overlapOf(config, startedAt, message)
-      if (overlap === undefined || reported.has(overlap.gateway)) return Effect.void
+      if (overlap === undefined || reported.has(overlap.gateway) || full) return Effect.void
+      if (reported.size >= MAX_REPORTED_GATEWAYS) {
+        full = true
+        return Effect.logWarning(
+          `more than ${MAX_REPORTED_GATEWAYS} other gateways share this one's devices: the rest are not reported`
+        )
+      }
       reported.add(overlap.gateway)
       onOverlap(overlap)
       return Effect.logWarning(overlapMessage(config, overlap)).pipe(
