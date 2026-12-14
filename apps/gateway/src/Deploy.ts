@@ -59,7 +59,7 @@ import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { withoutControls } from "./Discover.ts"
-import { temporaryBeside } from "./TempFile.ts"
+import { temporaryBeside, writeAtomically } from "./TempFile.ts"
 import { shellArgument } from "./Output.ts"
 import { fetchGatewayStatus, hintsFor, type GatewayAnswerUnreadable, type GatewayUnreachable } from "./StatusReport.ts"
 import { count, named, plural } from "./Words.ts"
@@ -1294,10 +1294,7 @@ const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: stri
   // A symlinked compose.yaml stays a link: the file it names changes. Its mode stays as it was.
   const target = yield* fs.realPath(path)
   const mode = (yield* fs.stat(target)).mode & 0o777
-  const temporary = temporaryBeside(target)
-  yield* fs.writeFileString(temporary, text, { mode, flag: "wx" })
-  yield* fs.chmod(temporary, mode).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
-  yield* fs.rename(temporary, target).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
+  yield* writeAtomically(target, text, mode)
 })
 // tla:upgrade end
 
