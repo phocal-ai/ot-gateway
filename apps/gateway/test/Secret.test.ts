@@ -176,6 +176,19 @@ describe("secret set", () => {
     )
   )
 
+  it.effect("writes no edit token shorter than 16 characters", () =>
+    run(
+      Effect.gen(function* () {
+        const { fs, path, envFile } = yield* folder()
+        expect(yield* Effect.flip(setSecret(path, "edit-token", { value: "short-token" }))).toMatchObject({
+          _tag: "SecretFailed",
+          code: "edit-token-too-short"
+        })
+        expect(yield* fs.exists(envFile)).toBe(false)
+      })
+    )
+  )
+
   it.effect("takes a page password of eight characters or more, and writes no shorter one", () =>
     run(
       Effect.gen(function* () {

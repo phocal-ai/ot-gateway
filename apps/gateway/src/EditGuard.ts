@@ -36,7 +36,16 @@ export type EditAccess =
   | { readonly allowed: true; readonly auth: "none" | "token" }
   | { readonly allowed: false; readonly reason: string; readonly fix: string }
 
+/** The shortest edit token the gateway takes: a shorter one is guessed too soon, throttle or not. */
+export const MIN_EDIT_TOKEN_LENGTH = 16
+
 export const editAccess = (bindAddress: string, token: Option.Option<Redacted.Redacted>): EditAccess => {
+  if (Option.isSome(token) && Redacted.value(token.value).length < MIN_EDIT_TOKEN_LENGTH)
+    return {
+      allowed: false,
+      reason: `${EDIT_TOKEN_VARIABLE} is shorter than ${MIN_EDIT_TOKEN_LENGTH} characters, too short to keep guesses out, so editing is off.`,
+      fix: `Set a long random one with ot-gateway secret set edit-token --generate (or openssl rand -hex 32 in ot-gateway.env) and restart the gateway.`
+    }
   if (Option.isSome(token)) return { allowed: true, auth: "token" }
   if (isLoopbackAddress(bindAddress)) return { allowed: true, auth: "none" }
   return {
@@ -69,6 +78,9 @@ export const isSameOrigin = (origin: string | undefined, host: string | undefine
   return asked !== null && parsed.host === asked.host
 }
 
+/** The refusal of a write whose token is missing or wrong: the one the edit throttle counts. */
+export const TOKEN_REFUSAL = `Refused: editing on this gateway needs the token set in ${EDIT_TOKEN_VARIABLE}, as Authorization: Bearer <token>.`
+
 /**
  * Why a write must be refused, or undefined when it may go on. The messages say what to do, and never echo a
  * header back.
@@ -88,8 +100,7 @@ export const writeRefusal = (
   if (Option.isSome(token)) {
     const authorization = headers.authorization ?? ""
     const given = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined
-    if (given === undefined || !sameToken(given, token.value))
-      return `Refused: editing on this gateway needs the token set in ${EDIT_TOKEN_VARIABLE}, as Authorization: Bearer <token>.`
+    if (given === undefined || !sameToken(given, token.value)) return TOKEN_REFUSAL
   }
   return undefined
 }

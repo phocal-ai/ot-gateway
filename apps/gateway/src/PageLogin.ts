@@ -258,5 +258,28 @@ export const makeLoginThrottle = (): LoginThrottle => {
   }
 }
 
+/**
+ * Wrong edit tokens in a row, for everyone at once (an address is free to choose on a LAN), waited out as the
+ * sign-in does (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are monotonic milliseconds.
+ */
+export interface EditThrottle {
+  /** How long a write must still wait before its token is looked at; 0 when it may be. */
+  readonly waitMs: (nowMs: number) => number
+  /** The write's token was judged: wrong counts, right starts the count over. */
+  readonly judged: (right: boolean, nowMs: number) => void
+}
+
+export const makeEditThrottle = (): EditThrottle => {
+  let failures = 0
+  let lockedUntil = 0
+  return {
+    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
+    judged: (right, nowMs) => {
+      failures = right ? 0 : failures + 1
+      lockedUntil = right ? 0 : nowMs + lockMsAfter(failures)
+    }
+  }
+}
+
 /** The variables whose values sign in, for the messages that name them. */
 export const LOGIN_VARIABLES = [PAGE_PASSWORD_VARIABLE, EDIT_TOKEN_VARIABLE] as const

@@ -177,6 +177,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway config set mqtt.passwordEnv MQTT_PASSWORD"
   },
   {
+    code: "edit-token-too-short",
+    area: "gateway",
+    reportedBy: ["secret set"],
+    meaning:
+      "The status page's edit token must be 16 characters or more; with a shorter one the gateway keeps editing off. Nothing was written.",
+    fix: "Let the CLI make a long random one.",
+    next: "ot-gateway secret set edit-token --generate"
+  },
+  {
     code: "page-password-too-short",
     area: "gateway",
     reportedBy: ["secret set"],
