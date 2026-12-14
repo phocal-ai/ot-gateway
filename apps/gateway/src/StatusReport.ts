@@ -31,7 +31,7 @@ import {
   preciseDuration,
   type Protocol,
   roughDuration,
-  SHARED_CAUSE_WINDOW_MS,
+  stoppedTogether,
   firstNames,
   sharedCauseLine,
   sharedCauses,
@@ -124,20 +124,23 @@ export const sharedHostOf = (devices: ReadonlyArray<DeviceStatus>) => {
 
 /**
  * `all 3 devices stopped answering within 6 s of each other: …` when every device of two or more fails and their
- * failures began within `SHARED_CAUSE_WINDOW_MS`; undefined otherwise. Devices on one host say so: the host itself is
+ * failures began within `SHARED_CAUSE_WINDOW_MS`, or their data stopped before the first was called failing
+ * (`stoppedTogether`); undefined otherwise. Devices on one host say so: the host itself is
  * then the likelier cause than a switch on the way. With `broker`, a broker on that host (loopback in any spelling is
  * this machine) that is away since then is named too: `all 2 devices and the broker stopped answering …`.
  */
 export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewayStatus["broker"]) => {
   const devices = deviceSide(all)
   if (devices.length < 2) return undefined
-  const starts: Array<number> = []
+  const failures: Array<{ readonly at: number; readonly lastReadAt: number | undefined }> = []
   for (const device of devices) {
     if (device.status !== "failing" || device.failingSince === undefined) return undefined
-    starts.push(device.failingSince)
+    failures.push({ at: device.failingSince, lastReadAt: device.lastSuccess })
   }
+  const [earliest] = failures.toSorted((left, right) => left.at - right.at)
+  if (earliest === undefined || !failures.every((failure) => stoppedTogether(earliest, failure))) return undefined
+  const starts = failures.map((failure) => failure.at)
   const spread = Math.max(...starts) - Math.min(...starts)
-  if (spread > SHARED_CAUSE_WINDOW_MS) return undefined
   const host = sharedHostOf(devices)
   const who =
     devices.length === all.length
@@ -146,7 +149,10 @@ export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewaySt
   const away =
     broker === undefined || broker.connected || broker.disconnectedSince === undefined
       ? undefined
-      : brokerWith(Math.min(...starts), host, brokerHostOf(broker.url), [{ at: broker.disconnectedSince }])
+      : (brokerWith(earliest.at, host, brokerHostOf(broker.url), [{ at: broker.disconnectedSince }]) ??
+        (earliest.lastReadAt === undefined
+          ? undefined
+          : brokerWith(earliest.lastReadAt, host, brokerHostOf(broker.url), [{ at: broker.disconnectedSince }])))
   if (away === undefined) return sharedCauseLine(who, spread, host, devices.length)
   const times = [...starts, away.at]
   return sharedCauseLine(`${who} and the broker`, Math.max(...times) - Math.min(...times), host, devices.length + 1)
@@ -155,7 +161,7 @@ export const sharedCause = (all: ReadonlyArray<DeviceStatus>, broker?: GatewaySt
 /** What `events` adds to an event: what to check for a device that failed, and whether others failed with it. */
 export interface EventAdvice {
   readonly hint?: Hint
-  /** The shared-cause line, on every device failure of a group that began within `SHARED_CAUSE_WINDOW_MS`. */
+  /** The shared-cause line, on every device failure of a group that stopped together (`stoppedTogether`). */
   readonly sharedCause?: string
   /**
    * The failure is the first of its shared-cause group, or failed alone: `events` lists more of what to check under
@@ -182,7 +188,7 @@ export interface DeviceInfo {
 /**
  * Advice per event id: for each `device-failing`, the hint table's advice (by the device's protocol from
  * `deviceOf`, any protocol's rules when the device is no longer in the config), and when two or more devices
- * started failing within `SHARED_CAUSE_WINDOW_MS` of the first of them, the shared-cause line on each of them
+ * stopped together (`stoppedTogether`) with the first of them, the shared-cause line on each of them
  * (naming their host when they all sit on one, and the broker when it sits on that host too, `brokerHost`, and went
  * away with them). A flapping alarm gets what a fixed rhythm usually means.
  */

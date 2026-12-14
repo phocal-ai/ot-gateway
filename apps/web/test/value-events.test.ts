@@ -161,7 +161,14 @@ describe("one duration per outage", () => {
 
 describe("shared cause on one host", () => {
   const second: GatewayEvent = { ...failing, id: 7, at: failing.at + 2_000, device: "heat-meter" }
-  const third: GatewayEvent = { ...failing, id: 8, at: failing.at + 30_000, device: "boiler" }
+  // Still read after the others were called failing: its outage began later.
+  const third: GatewayEvent = {
+    ...failing,
+    id: 8,
+    at: failing.at + 30_000,
+    device: "boiler",
+    lastReadAt: failing.at + 20_000
+  }
   const hostOf = hostsOf([
     { id: "energy-meter", host: "10.0.1.20" },
     { id: "heat-meter", host: "10.0.1.20" },
