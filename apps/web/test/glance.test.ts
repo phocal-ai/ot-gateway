@@ -186,4 +186,12 @@ describe("nameInDevice", () => {
     expect(nameInDevice("Room setpoint", "heat-pump")).toBe("Room setpoint")
     expect(nameInDevice("Heat pump", "heat-pump")).toBe("Heat pump")
   })
+
+  it("keeps a name whole on a one-word id or before a number, and the case of units", () => {
+    expect(nameInDevice("Main breaker tripped", "main")).toBe("Main breaker tripped")
+    expect(nameInDevice("Heat pump 2 flow", "heat-pump")).toBe("Heat pump 2 flow")
+    expect(nameInDevice("Energy meter kWh import", "energy-meter")).toBe("kWh import")
+    expect(nameInDevice("Pool water pH", "pool-water")).toBe("pH")
+    expect(nameInDevice("Laser cutter mW output", "laser-cutter")).toBe("mW output")
+  })
 })

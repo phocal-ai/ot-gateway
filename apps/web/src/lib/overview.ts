@@ -161,17 +161,21 @@ export const bufferView = (
 /** How long the Buffer card stays amber after values were last dropped. */
 export const DROP_WARNING_MS = 60 * 60 * 1000
 
+/** What the page saw of the buffer's drops: the count, the gateway's start it belongs to, and when it last grew. */
+export interface DropsSeen {
+  readonly dropped: number
+  readonly since: number
+  readonly at: number | undefined
+}
+
 /**
- * When the page last saw the buffer drop values: `previous` again while the count holds, `now` when it grew or when
- * the first poll already finds drops (their time is unknown, so they count as recent), undefined with none. A gateway
- * that restarted counts from zero again, and a lower count is a restart.
+ * When the page last saw the buffer drop values: `now` when the count grew while the page watched, or when a gateway
+ * that restarted since the page last looked has dropped again; `previous.at` while the count holds. Drops the page
+ * finds on its first look have no known time and are not called recent (they are still counted, in the note), so a
+ * month-old drop does not turn the card amber on every visit.
  */
-export const lastDropAt = (
-  previous: { readonly dropped: number; readonly at: number | undefined } | undefined,
-  dropped: number,
-  now: number
-): number | undefined => {
-  if (dropped === 0) return undefined
-  if (previous === undefined || dropped > previous.dropped) return now
-  return dropped < previous.dropped ? now : previous.at
+export const lastDropAt = (previous: DropsSeen | undefined, dropped: number, since: number, now: number) => {
+  if (dropped === 0 || previous === undefined) return undefined
+  if (previous.since !== since || dropped > previous.dropped) return now
+  return previous.at
 }

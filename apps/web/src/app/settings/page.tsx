@@ -573,7 +573,7 @@ const SettingsPage = () => {
             Devices
           </h2>
           {canEdit ? (
-            // One order here and in the first-run guide: find first (the usual way), then add by hand, then a list.
+            // One order here, in the first-run guide and in the no-devices guide: find first (the usual way), then add by hand, then a list.
             <div className="flex flex-wrap gap-2 sm:-my-2">
               <Button size="sm" onClick={() => openPanel({ _tag: "discover" })}>
                 Find BACnet devices

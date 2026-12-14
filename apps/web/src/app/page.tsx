@@ -79,6 +79,7 @@ import {
   bufferView,
   DROP_WARNING_MS,
   lastDropAt,
+  type DropsSeen,
   deviceCounts,
   devicesCard,
   dropReasons,
@@ -341,16 +342,18 @@ const useBufferRate = (status: GatewayStatus) => {
   return rate
 }
 
+/** What the page saw of the buffer's drops, kept across tab switches (not reloads) so a return is no first look. */
+let dropsSeen: DropsSeen | undefined = undefined
+
 /** When the page last saw the buffer drop values (`lastDropAt`), so its card stays amber for an hour after. */
 const useLastDrop = (status: GatewayStatus) => {
-  const seen = useRef<{ readonly dropped: number; readonly at: number | undefined } | undefined>(undefined)
-  const [at, setAt] = useState<number | undefined>(undefined)
+  const [at, setAt] = useState<number | undefined>(dropsSeen?.at)
   const dropped = status.buffer?.dropped ?? 0
   useEffect(() => {
-    const next = lastDropAt(seen.current, dropped, status.now)
-    seen.current = { dropped, at: next }
+    const next = lastDropAt(dropsSeen, dropped, status.since, status.now)
+    dropsSeen = { dropped, since: status.since, at: next }
     setAt(next)
-  }, [dropped, status.now])
+  }, [dropped, status.since, status.now])
   return at
 }
 
@@ -710,6 +713,7 @@ const Overview = ({
   const devices = devicesCard(status.devices, status.now)
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
   const droppedAt = useLastDrop(status)
+  const recentDrop = !stale && droppedAt !== undefined && status.now - droppedAt < DROP_WARNING_MS
   const machine = machineCard(status.host, status.now - status.since)
 
   const openPanel = (panel: Panel) => {
@@ -765,10 +769,12 @@ const Overview = ({
       <OverviewCard
         {...cardProps("buffer")}
         bad={buffer.bad}
-        warn={!stale && droppedAt !== undefined && status.now - droppedAt < DROP_WARNING_MS}
+        warn={recentDrop}
         label="Buffer"
         note={
-          buffer.dropped === 0 ? buffer.note : `${formatNumber(buffer.dropped)} dropped since start, ${buffer.note}`
+          buffer.dropped === 0
+            ? buffer.note
+            : `${formatNumber(buffer.dropped)} dropped since start${recentDrop ? ", some in the last hour" : ""}, ${buffer.note}`
         }
         title={buffer.title}
       />
@@ -1271,9 +1277,10 @@ const StatusView = () => {
           than the one it serves.
         </p>
         <p>
-          On the gateway&apos;s machine, <code className="font-mono text-foreground">ot-gateway status</code> says
-          whether it runs, and <code className="font-mono text-foreground">ot-gateway logs --level warn</code> why it
-          stopped.
+          On the gateway&apos;s machine, in its folder,{" "}
+          <code className="font-mono text-foreground">ot-gateway status</code> says whether it runs, and{" "}
+          <code className="font-mono text-foreground">docker compose logs --since 10m</code> why it stopped (
+          <code className="font-mono text-foreground">journalctl -u ot-gateway --since -10m</code> under systemd).
         </p>
       </div>
     )
