@@ -312,15 +312,19 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
    */
   const tryLock = (mine: string) =>
     Effect.gen(function* () {
-      const opened = yield* Effect.result(fs.open(lockPath, { flag: "wx" }).pipe(Effect.scoped))
+      // Written through the file wx created, never by its name again: a link put there meanwhile is not followed.
+      const opened = yield* Effect.result(
+        Effect.scoped(
+          Effect.flatMap(fs.open(lockPath, { flag: "wx" }), (file) =>
+            file.writeAll(new TextEncoder().encode(mine)).pipe(Effect.as(file))
+          )
+        )
+      )
       if (Result.isFailure(opened)) {
         if (opened.failure.reason._tag === "AlreadyExists") return false
+        yield* removeQuietly(lockPath)
         return yield* writeFailed(lockPath)(opened.failure)
       }
-      yield* fs.writeFileString(lockPath, mine).pipe(
-        Effect.tapError(() => removeQuietly(lockPath)),
-        Effect.mapError(writeFailed(lockPath))
-      )
       return true
     })
 

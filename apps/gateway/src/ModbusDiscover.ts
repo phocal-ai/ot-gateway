@@ -35,13 +35,8 @@ import {
 import { Duration, Effect, FileSystem, Result, Schema, Semaphore } from "effect"
 import * as Socket from "effect/socket/Socket"
 import { toCsv } from "./Csv.ts"
-import {
-  pointsListNext,
-  type PointsListOptions,
-  type PointsListWritten,
-  printable,
-  writeAtomically
-} from "./Discover.ts"
+import { pointsListNext, type PointsListOptions, type PointsListWritten, printable } from "./Discover.ts"
+import { writeAtomically } from "./TempFile.ts"
 import { isEde } from "./Ede.ts"
 import { shellArgument } from "./Output.ts"
 import { appendToPointsList } from "./PointsListAppend.ts"

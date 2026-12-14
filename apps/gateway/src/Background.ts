@@ -28,6 +28,7 @@ import { defaultConfigIn, folderConfigName } from "./Folder.ts"
 import { gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
+import { writeAtomically } from "./TempFile.ts"
 
 /** The file next to the folder's ot-gateway.json that names its background gateway's process. */
 export const PID_FILE = ".ot-gateway.pid"
@@ -259,7 +260,9 @@ export const startBackground = Effect.fn("startBackground")(function* (target: s
     Effect.gen(function* () {
       const launched = yield* processes.launch(absolute, paths.folder)
       const record: PidRecord = { pid: launched.pid, config: absolute, started: Date.now() }
-      yield* fs.writeFileString(pidFileOf(paths.config), `${JSON.stringify(record)}\n`)
+      // Through a new file renamed over it: a link planted at the pid file's name (config/ is the container's too)
+      // is replaced, never written through.
+      yield* writeAtomically(pidFileOf(paths.config), `${JSON.stringify(record)}\n`, 0o600)
       yield* Console.log(`✓ started ${gatewayName(config)} in the background (pid ${launched.pid})`)
       const url = config.status === undefined ? null : statusUrlOf(config.status)
       const warnings = [

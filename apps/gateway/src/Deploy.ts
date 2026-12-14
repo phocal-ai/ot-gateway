@@ -59,6 +59,7 @@ import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { withoutControls } from "./Discover.ts"
+import { temporaryBeside } from "./TempFile.ts"
 import { shellArgument } from "./Output.ts"
 import { fetchGatewayStatus, hintsFor, type GatewayAnswerUnreadable, type GatewayUnreachable } from "./StatusReport.ts"
 import { count, named, plural } from "./Words.ts"
@@ -911,7 +912,8 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       next: `${options.cli} status`
     })
   let sequence = 0
-  const temporaryName = () => `${path}.${process.pid}-${sequence++}`
+  // Random and opened with wx (temporaryBeside): a name guessed ahead and planted as a link is never written through.
+  const temporaryName = () => temporaryBeside(path)
 
   // The record whole under a name of its own, then linked to the lock's name: false when a lock is there.
   const tryCreate = Effect.gen(function* () {
@@ -919,7 +921,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
     const temporary = temporaryName()
     const create = Effect.gen(function* () {
       yield* fs
-        .writeFileString(temporary, text, { mode: 0o644 })
+        .writeFileString(temporary, text, { mode: 0o644, flag: "wx" })
         .pipe(Effect.mapError((error) => failed("written", error)))
       return yield* fs.link(temporary, path).pipe(
         Effect.as(true),
@@ -1090,7 +1092,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
           return
         }
         const temporary = temporaryName()
-        const written = fs.writeFileString(temporary, encodeLock(record), { mode: 0o644 }).pipe(
+        const written = fs.writeFileString(temporary, encodeLock(record), { mode: 0o644, flag: "wx" }).pipe(
           Effect.andThen(fs.rename(temporary, path)),
           Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)),
           Effect.mapError((error) => failed("rewritten", error))
@@ -1292,9 +1294,9 @@ const replaceFile = Effect.fn("replaceFile")(function* (path: string, text: stri
   // A symlinked compose.yaml stays a link: the file it names changes. Its mode stays as it was.
   const target = yield* fs.realPath(path)
   const mode = (yield* fs.stat(target)).mode & 0o777
-  const temporary = `${target}.upgrade`
-  yield* fs.writeFileString(temporary, text, { mode })
-  yield* fs.chmod(temporary, mode)
+  const temporary = temporaryBeside(target)
+  yield* fs.writeFileString(temporary, text, { mode, flag: "wx" })
+  yield* fs.chmod(temporary, mode).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
   yield* fs.rename(temporary, target).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)))
 })
 // tla:upgrade end
