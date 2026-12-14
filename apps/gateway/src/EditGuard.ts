@@ -8,7 +8,8 @@
  *   server never grants, so even a browser that left `Origin` out could not get a write through.
  * - **Loopback, or a token.** Bound to 127.0.0.1 (the default), the page is reached through SSH or on the machine
  *   itself, and the rules above are enough. Bound to the LAN, editing is off unless `OT_GATEWAY_EDIT_TOKEN` is set,
- *   and then every write must carry it as `Authorization: Bearer <token>`.
+ *   and then every write must carry it as `Authorization: Bearer <token>`. A token shorter than 16 characters
+ *   keeps editing off, and wrong tokens from another machine make the next ones wait (`makeEditThrottle`).
  *
  * Reading a page bound to the LAN has its own rule, the sign-in (PageLogin.ts); a write passes both.
  *
@@ -51,7 +52,7 @@ export const editAccess = (bindAddress: string, token: Option.Option<Redacted.Re
   return {
     allowed: false,
     reason: `The status page listens on ${bindAddress}, where other machines reach it, and editing is off without a token.`,
-    fix: `Set ${EDIT_TOKEN_VARIABLE} in ot-gateway.env to a long random secret (openssl rand -hex 32) and restart the gateway; the page asks for it once. Or set status.bindAddress to 127.0.0.1 and open the page through an SSH tunnel.`
+    fix: `Set ${EDIT_TOKEN_VARIABLE} to a long random secret (ot-gateway secret set edit-token --generate) and restart the gateway; the page asks for it once. Or set status.bindAddress to 127.0.0.1 and open the page through an SSH tunnel.`
   }
 }
 

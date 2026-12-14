@@ -309,7 +309,10 @@ export const secretStatuses = (
   env: Readonly<Record<string, string | undefined>>
 ): ReadonlyArray<SecretStatus> => {
   const file = parseEnv(fileText)
-  const isSet = (variable: string) => (file[variable] ?? "") !== "" || (env[variable] ?? "") !== ""
+  const valueOf = (variable: string) => file[variable] || env[variable] || ""
+  // An edit token too short for the gateway to take counts as not set, so secret list names it as missing.
+  const isSet = (variable: string) =>
+    variable === EDIT_TOKEN_VARIABLE ? valueOf(variable).length >= MIN_EDIT_TOKEN_LENGTH : valueOf(variable) !== ""
   const passwordEnv = config.mqtt.passwordEnv
   const lan = config.status !== undefined && !isLoopbackAddress(config.status.bindAddress)
   const known = [

@@ -121,11 +121,18 @@ describe("secret names", () => {
         ["edit-token", true, false]
       ])
       // The edit token signs in too, so a page with one opens without a password of its own.
-      const withToken = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=t\n", {})
+      const withToken = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=an-edit-token-long-enough\n", {})
       expect(withToken.map((each) => [each.secret, each.needed, each.set])).toEqual([
         ["broker-password", true, false],
         ["page-password", false, false],
         ["edit-token", true, true]
+      ])
+      // One too short to edit or sign in with counts as missing, and the page needs its password again.
+      const short = secretStatuses(lan, "OT_GATEWAY_EDIT_TOKEN=t\n", {})
+      expect(short.map((each) => [each.secret, each.needed, each.set])).toEqual([
+        ["broker-password", true, false],
+        ["page-password", true, false],
+        ["edit-token", true, false]
       ])
     })
   )

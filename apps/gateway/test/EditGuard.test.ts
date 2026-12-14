@@ -6,7 +6,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Option, Redacted, Schema } from "effect"
 import { describeConfigChange } from "../src/ConfigChange.ts"
 import { editAccess, isReadOnlyMethod, isSameOrigin, writeRefusal } from "../src/EditGuard.ts"
-import { makeEditThrottle } from "../src/PageLogin.ts"
+import { makeEditThrottle, pageAccess } from "../src/PageLogin.ts"
 import { GatewayConfig } from "@ot-gateway/core"
 
 const parseConfigSync = Schema.decodeUnknownSync(GatewayConfig)
@@ -182,5 +182,12 @@ describe("makeEditThrottle", () => {
     expect(throttle.waitMs(3000)).toBe(0)
     throttle.judged(false, 3000)
     expect(throttle.waitMs(3000)).toBe(0)
+  })
+})
+
+describe("pageAccess with a short edit token", () => {
+  it("does not sign in with it: the page stays closed without a password", () => {
+    expect(pageAccess("0.0.0.0", noToken, Option.some(Redacted.make("short")))).toMatchObject({ _tag: "closed" })
+    expect(pageAccess("0.0.0.0", noToken, token)).toMatchObject({ _tag: "login" })
   })
 })

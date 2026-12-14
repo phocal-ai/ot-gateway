@@ -758,7 +758,7 @@ export const serveStatus = (
           listener.tls === undefined ? "http" : "https"
         ),
         pageGate(login),
-        writeGuard(editor, editThrottle)
+        writeGuard(editor, editThrottle, listener.host)
       )
       const options = {
         headersTimeout: 10_000,
@@ -860,16 +860,24 @@ const noEditorStatus: EditStatus = { enabled: false, auth: "none", path: "", ...
  * Every request that is not a GET or HEAD goes through the edit guard (EditGuard.ts): same origin, the
  * `X-OT-Gateway` header, a loopback bind or the token. Refused with 403 and the reason, as `EditingDisabled`, so
  * the page's typed client reads it like any other answer. CORS preflights (OPTIONS) are refused too: never granted.
- * A wrong edit token counts in `throttle`: while it waits, a write with a token is refused unread (403, with Retry-After).
+ * A wrong edit token sent to the API from another machine counts in `throttle`: while it waits, such a write is
+ * refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
+ * tunnel) is never made to wait, so a stranger on the LAN cannot lock the owner out of the config.
  */
-const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle) =>
+const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bindAddress: string) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         // Signing in and out change nothing on the gateway: their own handlers check where they come from.
         if (isReadOnlyMethod(request.method) || isSessionPath(pathOf(request.url))) return yield* httpEffect
-        const judgesToken = editor !== undefined && editor.access.allowed && Option.isSome(editor.token)
+        const judgesToken =
+          editor !== undefined &&
+          editor.access.allowed &&
+          Option.isSome(editor.token) &&
+          bearerOf(request.headers["authorization"]) !== undefined &&
+          isApiPath(pathOf(request.url)) &&
+          !isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress)
         const nowMs = yield* monotonicMillis
         const waitMs = judgesToken ? throttle.waitMs(nowMs) : 0
         if (waitMs > 0) {
@@ -894,8 +902,13 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle) =>
                 editor.token
               )
         // Only the token's own verdict counts: a request from another site or without the header never got that far.
-        if (judgesToken && (refusal === undefined || refusal === TOKEN_REFUSAL))
-          throttle.judged(refusal === undefined, nowMs)
+        if (judgesToken && (refusal === undefined || refusal === TOKEN_REFUSAL)) {
+          const lockMs = throttle.judged(refusal === undefined, nowMs)
+          if (lockMs > 0)
+            yield* Effect.logWarning("wrong edit tokens in a row: writes with a token wait before the next try").pipe(
+              Effect.annotateLogs({ waitSeconds: lockMs / 1000 })
+            )
+        }
         // Bodies are bounded: a points list of MAX_IMPORT_BYTES, as JSON, with room for its escaping.
         if (refusal === undefined)
           return yield* httpEffect.pipe(Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_BODY))

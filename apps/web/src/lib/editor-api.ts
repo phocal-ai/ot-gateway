@@ -117,7 +117,12 @@ export const saveConfig = (text: string, etag: string, password?: string): Effec
     ),
     Effect.map((saved): SaveOutcome => ({ _tag: "saved", saved })),
     Effect.catchTags({
-      EditingDisabled: (error) => Effect.succeed<SaveOutcome>({ _tag: "refused", message: error.message }),
+      EditingDisabled: (error) =>
+        Effect.sync((): SaveOutcome => {
+          // A kept token the gateway turned down is forgotten, so the checks as you type stop sending a wrong one.
+          if (error.message.includes("needs the token")) storeToken(undefined)
+          return { _tag: "refused", message: error.message }
+        }),
       ConfigConflict: (error) => Effect.succeed<SaveOutcome>({ _tag: "conflict", message: error.message }),
       ConfigInvalid: (error) => Effect.succeed<SaveOutcome>({ _tag: "invalid", issues: error.issues }),
       ConfigUnreadable: (error) => Effect.succeed<SaveOutcome>({ _tag: "failed", message: error.message }),
