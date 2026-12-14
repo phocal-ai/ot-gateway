@@ -91,7 +91,9 @@ checkout_paths=("$repo" "$repo/package.json" "$repo/pnpm-lock.yaml" "$repo/pnpm-
 [[ -e $repo/.git ]] && checkout_paths+=("$repo/.git")
 checkout_modes=$(
   stat -c '%u %a %n' -- "${checkout_paths[@]}" &&
-    find "$repo/packaging" "$repo/examples" -exec stat -c '%u %a %n' -- {} +
+    # Every file root runs or serves, not only the installer's own: a source file another user can write would run
+    # as the service. node_modules is pnpm's, and is not copied.
+    find "${link_roots[@]/#/$repo/}" -name node_modules -prune -o -exec stat -c '%u %a %n' -- {} +
 ) || fail "cannot read the owners of the files in $repo; is it a full checkout?"
 check_control checkout <<<"$checkout_modes"
 

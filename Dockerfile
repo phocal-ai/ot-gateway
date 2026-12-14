@@ -108,6 +108,11 @@ USER node
 # so it serves the image's user (1000), and the `ot-gateway` command run as the first user of a Pi (also 1000).
 ENV NODE_COMPILE_CACHE=/opt/ot-gateway/compile-cache
 RUN node --max-semi-space-size=4 /opt/ot-gateway/apps/gateway/src/main.mjs --check examples/gateway.json >/dev/null
+# Made, the cache is root's and read-only: code the gateway's own user could write there would run in every command
+# and in the gateway itself. Node reads it as before and skips writing (a user it was not made for goes without).
+USER root
+RUN chown -R root:root /opt/ot-gateway/compile-cache && chmod -R a-w,a+rX /opt/ot-gateway/compile-cache
+USER node
 ENV NODE_ENV=production
 # The image is upgraded with `ot-gateway upgrade`, not npm: the CLI's daily "Update available" line stays off here.
 ENV OT_GATEWAY_NO_UPDATE_CHECK=1
