@@ -208,7 +208,7 @@ export interface StatusState {
     outcome: CommandOutcome
   ) => void
   /** The whole status; `"none"` leaves out every point (each device keeps its `pointCount`). */
-  readonly snapshot: (points?: "all" | "none", alarms?: "all" | "none") => Effect.Effect<GatewayStatus>
+  readonly snapshot: (points?: "all" | "none", alarms?: "all" | "recent" | "none") => Effect.Effect<GatewayStatus>
   /** The last reads of the points named by comma-separated `device/point` keys, configured ones only. */
   readonly values: (keys: string) => Effect.Effect<PointReadings, ValuesQueryInvalid>
   /** The latest message per topic since start: every topic, or the page `page` asks for (MessagesPage.ts). */
@@ -221,6 +221,20 @@ export interface StatusState {
   readonly points: Effect.Effect<PointCatalog>
   /** The running config without its points, for the Settings tab: built once. */
   readonly config: Effect.Effect<ConfigView>
+}
+
+/**
+ * The status's `alarms`: every alarm point (`all`), or only those that are active, flapping or were raised in the
+ * last 15 minutes (`recent`, the status page's badge); none for `none`, or without alarm points (or recent ones).
+ */
+const alarmsField = (
+  asked: "all" | "recent" | "none",
+  points: ReadonlyArray<AlarmStatus> | undefined
+): { readonly alarms?: ReadonlyArray<AlarmStatus> } => {
+  if (asked === "none" || points === undefined) return {}
+  const listed =
+    asked === "all" ? points : points.filter((alarm) => alarm.active === true || alarm.flapping || alarm.raised > 0)
+  return listed.length === 0 ? {} : { alarms: listed }
 }
 
 /** Where the page's host section comes from: the host monitor's last sample, when there is a monitor. */
@@ -368,7 +382,7 @@ export const makeStatusState = (
           bufferDropReasons.map((reason) => [reason, total(bufferDropped.id, { reason })])
         )
         const dropped = Object.values(droppedBy).reduce((sum, count) => sum + count, 0)
-        const alarmPoints = points === "all" || withAlarms === "all" ? alarms?.snapshot() : undefined
+        const alarmPoints = points === "all" || withAlarms !== "none" ? alarms?.snapshot() : undefined
         // Only for the points asked for: a lookup per point, by device then point, without a key string each.
         const alarmOf = new Map<string, Map<string, AlarmStatus>>()
         if (points === "all") {
@@ -450,9 +464,7 @@ export const makeStatusState = (
             ? {}
             : { host: { version: host.version, node: process.versions.node, ...sample } }),
           devices,
-          ...(withAlarms !== "all" || alarmPoints === undefined || alarmPoints.length === 0
-            ? {}
-            : { alarms: alarmPoints }),
+          ...alarmsField(withAlarms, alarmPoints),
           commands: [...commands]
         }
       }),

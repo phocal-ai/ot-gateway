@@ -293,7 +293,10 @@ const gatewayStatusFields = {
    */
   host: Schema.optionalKey(HostStatus),
   devices: Schema.Array(DeviceStatus),
-  /** Every alarm point of the config (`effectiveAlarmWhen`), in config order, also with `points=none`, unless `alarms=none` is asked. */
+  /**
+   * Every alarm point of the config (`effectiveAlarmWhen`), in config order, also with `points=none`, unless
+   * `alarms=none` is asked; with `alarms=recent`, only those active, flapping or raised in the last 15 minutes.
+   */
   alarms: Schema.optionalKey(Schema.Array(AlarmStatus)),
   /** The most recent commands, newest first. */
   commands: Schema.Array(CommandStatus)
@@ -1087,8 +1090,11 @@ export class StatusGroup extends HttpApiGroup.make("status")
       query: {
         /** `none` leaves each device's `points` empty: health without every value, for a page that pages them. */
         points: Schema.optional(Schema.Literals(["all", "none"])),
-        /** `none` leaves out `alarms`: for the status page, which reads alarm values from `/api/values`. */
-        alarms: Schema.optional(Schema.Literals(["all", "none"]))
+        /**
+         * `none` leaves out `alarms`; `recent` lists only the alarm points that are active, flapping or raised in the
+         * last 15 minutes: the status page's header badge, on every poll, without every alarm point of the building.
+         */
+        alarms: Schema.optional(Schema.Literals(["all", "recent", "none"]))
       },
       success: GatewayStatus
     })

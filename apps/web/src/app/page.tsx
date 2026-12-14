@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * The status page, an overview: alarms that are on, the broker, devices, buffer and machine (each card opens its
+ * The status page, an overview: the broker, devices, buffer and machine (each card opens its
  * details), every device with its health and its first few values (a row each, opening the device in a side panel:
  * where it is, since when it fails, why and what to check, its points and its events), and the gateway's recent
  * events; the messages it publishes, command results among them, are on the Messages tab. A gateway without
@@ -14,14 +14,7 @@
  * only once it is late or failing. The page renders when data arrives and
  * at no other time.
  */
-import {
-  brokerHostOf,
-  type DeviceStatus,
-  type GatewayStatus,
-  type HostStatus,
-  type PointInfo,
-  type PointReading
-} from "@ot-gateway/api"
+import { brokerHostOf, type DeviceStatus, type GatewayStatus, type PointInfo, type PointReading } from "@ot-gateway/api"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
@@ -45,20 +38,7 @@ import { guideStarted, showsGuide } from "@/lib/first-run"
 import { ON_CHANGE_HINT, PointValue } from "@/components/point-value"
 import { formatNumber } from "@/lib/format"
 import { statusOf, useValuesLoad } from "@/components/live"
-import {
-  alarmCount,
-  alarmNote,
-  alarmTrips,
-  tripsNote,
-  glanceKeys,
-  glancePoints,
-  alarmWhen,
-  pointFreshness,
-  pointsByDevice,
-  readsOnChange,
-  type ShownAlarm,
-  shownAlarms
-} from "@/lib/glance"
+import { glanceKeys, glancePoints, alarmWhen, pointFreshness, pointsByDevice, readsOnChange } from "@/lib/glance"
 import { machineCard, machineFine, machineProblems, NOT_MEASURED, powerLabel } from "@/lib/host"
 import { deviceAddress } from "@/lib/device"
 import {
@@ -82,7 +62,7 @@ import {
   sharedCauseNotes,
   sharedFailure
 } from "@/lib/events"
-import { devicesById, filterToSearch, pointKey } from "@/lib/points"
+import { pointKey } from "@/lib/points"
 import {
   addSample,
   type BufferSample,
@@ -91,7 +71,6 @@ import {
   bufferView,
   deviceCounts,
   dropReasons,
-  failingDevices,
   protocolCounts,
   reconnects
 } from "@/lib/overview"
@@ -147,7 +126,7 @@ const deviceLine = (device: DeviceStatus, state: Freshness, now: number) => {
   }
 }
 
-/** Devices listed before "Show more": every one with a problem is listed anyway, up to `DEVICE_PAGE`. */
+/** Devices listed before "Show more". */
 const DEVICE_ROWS = 10
 /**
  * Devices each "Show more" adds. Not all at once: a row is some 30 elements and its values are asked for every two
@@ -156,14 +135,14 @@ const DEVICE_ROWS = 10
 const DEVICE_PAGE = 50
 
 /**
- * The devices the Status tab lists, problems first: the first `limit`, and every one with a problem up to
- * `DEVICE_PAGE` (a site whose network is down has every device failing, and the page must stay quick then too).
+ * The devices the Status tab lists: the first `limit`, in config order. Never reordered or added to as devices fail
+ * and recover, so no row moves under the reader's eye: the Devices card counts the failing ones and its dialog lists
+ * them first, wherever they are in the config.
  */
-const listedDevices = (status: GatewayStatus, limit: number) => {
-  const ordered = byAttention(status.devices, status.now)
-  const problems = ordered.filter((device) => freshness(device, status.now)._tag !== "live").length
-  return { ordered, listed: ordered.slice(0, Math.max(limit, Math.min(problems, DEVICE_PAGE))) }
-}
+const listedDevices = (status: GatewayStatus, limit: number) => ({
+  ordered: status.devices,
+  listed: status.devices.slice(0, limit)
+})
 
 /** The values the Status tab shows (lib/glance.ts): a few per listed device, and every alarm point. */
 interface Glance {
@@ -675,7 +654,6 @@ const Overview = ({
   const [morph, setMorph] = useState(false)
   const cards = useRef<Partial<Record<Panel, HTMLDivElement | null>>>({})
   const failing = status.devices.filter((device) => device.status === "failing").length
-  const named = failingDevices(status.devices)
   const ok = status.devices.filter((device) => device.status === "ok").length
   const buffer = bufferView(status.buffer, status.broker.connected, useBufferRate(status))
   const machine = machineCard(status.host, status.now - status.since)
@@ -702,50 +680,19 @@ const Overview = ({
       <OverviewCard
         {...cardProps("broker")}
         bad={!status.broker.connected}
-        extra={
-          status.broker.connected ? null : (
-            <CardDescription className={status.buffer === undefined ? "text-destructive" : ""}>
-              {status.buffer === undefined ? "values are lost until it is back" : "values wait in the buffer"}
-            </CardDescription>
-          )
-        }
         label="Broker"
         note={note(
           status.broker.connected
             ? `to ${status.broker.url}`
             : status.broker.disconnectedSince === undefined
               ? status.broker.url
-              : `since ${sinceClock(status.broker.disconnectedSince, status.now)}`
+              : `since ${sinceClock(status.broker.disconnectedSince, status.now)}${status.buffer === undefined ? ", values are lost" : ", values wait in the buffer"}`
         )}
         title={status.broker.connected ? "connected" : "disconnected"}
       />
       <OverviewCard
         {...cardProps("devices")}
         bad={failing > 0}
-        extra={
-          named.shown.length === 0 || stale ? null : (
-            // Above the card's stretched button, so each opens its device rather than the card's details.
-            <ul className="relative z-10 flex flex-col gap-0.5 text-sm">
-              {named.shown.map((device) => (
-                <li className="min-w-0 truncate" key={device.id}>
-                  <a
-                    aria-label={`${device.id}: ${device.why}, open the device`}
-                    className="text-destructive underline-offset-4 hover:underline"
-                    href={`?${new URLSearchParams({ device: device.id }).toString()}`}
-                    onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
-                      event.preventDefault()
-                      onOpenDevice(device.id)
-                    }}
-                  >
-                    <span className="font-mono">{device.id}</span>: {device.why}
-                  </a>
-                </li>
-              ))}
-              {named.more === 0 ? null : <li className="text-muted-foreground">+{formatNumber(named.more)} more</li>}
-            </ul>
-          )
-        }
         label="Devices"
         note={note(
           status.devices.length === 0
@@ -761,15 +708,10 @@ const Overview = ({
       <OverviewCard
         {...cardProps("buffer")}
         bad={buffer.bad && !stale}
-        extra={
-          buffer.dropped === 0 ? null : (
-            <CardDescription className="text-destructive">
-              {formatNumber(buffer.dropped)} dropped since start
-            </CardDescription>
-          )
-        }
         label="Buffer"
-        note={note(buffer.note)}
+        note={note(
+          buffer.dropped === 0 ? buffer.note : `${formatNumber(buffer.dropped)} dropped since start, ${buffer.note}`
+        )}
         title={buffer.title}
       />
       <OverviewCard
@@ -804,88 +746,6 @@ const Overview = ({
 }
 
 /**
- * The machine, only when it needs someone on site (lib/host.ts): a notice at the top of the page, since a weak
- * power supply or a hot Pi is often why the devices below fail. Nothing while all is fine.
- */
-const MachineNotice = ({ host, upMs }: { readonly host: HostStatus; readonly upMs: number }) => {
-  const problems = machineProblems(host, upMs)
-  if (problems.length === 0) return null
-  return (
-    <div
-      className="flex flex-col gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300"
-      role="status"
-    >
-      {problems.map((problem) => (
-        <p key={problem}>{problem}</p>
-      ))}
-    </div>
-  )
-}
-
-/** An alarm point in the banner: its name, a link to it on the Points tab, and its device. */
-const AlarmPoint = ({ point }: { readonly point: PointInfo }) => (
-  <>
-    <Link
-      className="underline-offset-4 hover:underline"
-      href={`/points/${filterToSearch({ query: "", device: point.device }, pointKey(point))}`}
-      title={pointKey(point)}
-    >
-      {point.name}
-    </Link>{" "}
-    <span className="font-mono text-xs opacity-80">on {point.device}</span>
-  </>
-)
-
-/**
- * The alarm points that are on (lib/glance.ts), above everything else: how many, and each by name with its device,
- * a link to the point on the Points tab. An alarm whose value is stale (its device does not answer) is listed muted,
- * as its value is, and counted apart: it is only last known to be active. Without one known to be on now, the banner
- * is muted too. Nothing once every alarm is off: Recent events lists when each cleared.
- */
-const AlarmNotice = ({
-  alarms,
-  events,
-  now
-}: {
-  readonly alarms: ReadonlyArray<ShownAlarm>
-  readonly events: ReadonlyArray<PageEvent>
-  readonly now: number
-}) => {
-  if (alarms.length === 0) return null
-  const lastKnown = alarms.filter((alarm) => alarm.lastKnown !== undefined).length
-  const active = alarms.length - lastKnown
-  return (
-    <div
-      data-skeleton="alarms"
-      className={`flex flex-col gap-1 rounded-xl border px-4 py-3 text-sm ${
-        active > 0 ? "border-destructive/40 bg-destructive/10 text-destructive" : "bg-muted/40 text-muted-foreground"
-      }`}
-      role={active > 0 ? "alert" : "status"}
-    >
-      <p className="font-semibold">{alarmCount(active, lastKnown)}</p>
-      <ul className="flex flex-col gap-0.5">
-        {alarms.map((alarm) => {
-          const { point } = alarm
-          const why = alarmNote(alarm, active)
-          const trips = tripsNote(alarmTrips(events, point.device, point.id, now))
-          const note = [why, trips].filter((part) => part !== undefined).join("; ")
-          return (
-            <li
-              className={`min-w-0 truncate ${why === undefined ? "" : "text-muted-foreground"}`}
-              data-stale={why === undefined ? undefined : ""}
-              key={pointKey(point)}
-            >
-              <AlarmPoint point={point} />
-              {note === "" ? null : <span>: {note}</span>}
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
-}
-
-/**
  * The catalog and the values the page shows: a few per listed device and every alarm point, asked for like the
  * Points tab's rows. Nothing until the catalog came; the rows show without values meanwhile.
  */
@@ -915,9 +775,7 @@ const useGlance = (
   return {
     answered,
     glance: { byDevice, readings, unreachable },
-    points: catalog.points,
-    alarms:
-      status === undefined ? [] : shownAlarms(catalog.points, readings, devicesById(status), status.now, unreachable)
+    points: catalog.points
   }
 }
 
@@ -1320,8 +1178,7 @@ const StatusView = () => {
     return {
       // The rows a load lists: the first few, not those added with "Show more".
       devices: status.devices.length === 0 ? 0 : listedDevices(status, DEVICE_ROWS).listed.length,
-      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0,
-      alarms: glance?.alarms.length ?? 0
+      events: thisRun.some(isIncident) ? latestEvents(thisRun, CARD_EVENTS).length : 0
     }
   })()
   const shapeText = laidOutShape === undefined ? undefined : JSON.stringify(laidOutShape)
@@ -1362,12 +1219,9 @@ const StatusView = () => {
     if (next !== undefined) setOpened(next.id)
   }
   const configDevice = config?.devices.find((candidate) => candidate.id === opened)
-  const thisRun = known?.since === status.since ? known.events : []
 
   return (
     <>
-      {status.host === undefined ? null : <MachineNotice host={status.host} upMs={status.now - status.since} />}
-      <AlarmNotice alarms={glance?.alarms ?? []} events={thisRun} now={status.now} />
       {showsGuide(status.devices.length, guide) ? <FirstRun onClose={() => setGuide(false)} status={status} /> : null}
       {status.devices.length === 0 ? null : (
         <>
