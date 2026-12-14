@@ -26,7 +26,14 @@ import {
   printable
 } from "./Discover.ts"
 import { parseDeviceAddress } from "@ot-gateway/bacnet"
-import { composeFolderOf, folderConfigName, folderConfigPath, type FolderFiles, isComposeConfig } from "./Folder.ts"
+import {
+  composeFolderOf,
+  folderConfigName,
+  folderConfigPath,
+  type FolderFiles,
+  isComposeConfig,
+  moveIntoConfigFolder
+} from "./Folder.ts"
 import { type LanInterface, lanInterfaces } from "./Networks.ts"
 import { devicesFromFile } from "./Import.ts"
 import { shellArgument } from "./Output.ts"
@@ -626,7 +633,7 @@ export const runInit = Effect.fn("runInit")(function* (
   const older = join(composeFolderOf(resolve(path)), folderConfigName)
   if (isComposeConfig(resolve(path)) && (yield* fs.exists(older))) {
     return yield* new InitError({
-      message: `${older} is this folder's config from before config/: move it there instead of writing another (mkdir -p config && mv ot-gateway.json* ot-gateway.env config/)`
+      message: `${older} is this folder's config from before config/: move it there instead of writing another (${moveIntoConfigFolder})`
     })
   }
   if ((yield* fs.exists(path)) && flags.force !== true) {

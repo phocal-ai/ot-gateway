@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { GatewayConfig } from "@ot-gateway/core"
 import { Schema } from "effect"
-import { isEditableDatabasePath, pathIssues } from "../src/ConfigPaths.ts"
+import { isEditableDatabasePath, pathIssues, rememberPaths } from "../src/ConfigPaths.ts"
 
 const config = (extra: object) =>
   Schema.decodeUnknownSync(GatewayConfig)({
@@ -33,6 +33,18 @@ describe("pathIssues", () => {
       ["buffer", "path"],
       ["history", "path"]
     ])
+  })
+
+  it("lets a path the gateway already ran with come back, as Undo after the history was turned off does", () => {
+    const off = config({})
+    const back = config({ history: { path: "/srv/data/history.sqlite" } })
+    expect(pathIssues(back, back, off).map((issue) => issue.path)).toEqual([["history", "path"]])
+    const ranWith = { buffer: new Set<string>(), history: new Set<string>() }
+    rememberPaths(ranWith, back)
+    expect(pathIssues(back, back, off, ranWith)).toEqual([])
+    // Only that path: another one outside the data folder is still refused.
+    const other = config({ history: { path: "/etc/passwd" } })
+    expect(pathIssues(other, other, off, ranWith).map((issue) => issue.path)).toEqual([["history", "path"]])
   })
 
   it("names the files an edit may give a database", () => {

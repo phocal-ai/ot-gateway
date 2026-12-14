@@ -25,7 +25,7 @@ import type { GatewayConfig, MqttSettings } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
 import { brokerEndpoint } from "./Broker.ts"
 import { describeConfigChange } from "./ConfigChange.ts"
-import { pathIssues } from "./ConfigPaths.ts"
+import { pathIssues, rememberPaths } from "./ConfigPaths.ts"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { type EditAccess, editAccess, editToken } from "./EditGuard.ts"
 import { type HeldSecret, MAX_PASSWORD_LENGTH, type PageSecretsShape } from "./PageSecrets.ts"
@@ -189,6 +189,15 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   readonly secrets: PageSecretsShape
 }) {
   const store = yield* makeConfigStore(deps.file.path)
+  // The database paths the gateway has run with: what it started with, then every config it ran since (each check
+  // reads the running config, so one applied from the CLI counts too). Undo may bring one of them back.
+  const ranWith = { buffer: new Set<string>(), history: new Set<string>() }
+  const movedPaths = (candidate: GatewayConfig) => {
+    const running = deps.running()
+    rememberPaths(ranWith, running)
+    return pathIssues(candidate, deps.file.resolve(candidate), running, ranWith)
+  }
+  rememberPaths(ranWith, deps.running())
   const token = yield* editToken
   const access = editAccess(deps.bindAddress, token)
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the editor's permit, saving)
@@ -227,10 +236,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     store.check(text).pipe(
       Effect.map((result): ConfigCheck => {
         if (Result.isFailure(result)) return { valid: false, issues: result.failure }
-        const issues = [
-          ...pageIssues(result.success, deps.running(), withPassword),
-          ...pathIssues(result.success, deps.file.resolve(result.success), deps.running())
-        ]
+        const issues = [...pageIssues(result.success, deps.running(), withPassword), ...movedPaths(result.success)]
         return issues.length === 0 ? { valid: true, issues: [] } : { valid: false, issues }
       })
     )
@@ -253,7 +259,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
         `${backup} is not a config this release reads, so the page does not go back to it: ${describeIssues(restored.failure).slice(0, 3).join("; ")}`
       )
     }
-    const moved = pathIssues(restored.success, deps.file.resolve(restored.success), deps.running())
+    const moved = movedPaths(restored.success)
     if (moved.length > 0) {
       return none(
         `Undo cannot go back to the config from before from this page, as it moves a file path (${describeIssues(moved).join("; ")}). Edit ot-gateway.json by hand to go back.`
@@ -289,7 +295,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       const typed = newPassword === undefined ? undefined : passwordIssue(newPassword)
       const issues = [
         ...pageIssues(candidate.success, deps.running(), newPassword !== undefined),
-        ...pathIssues(candidate.success, deps.file.resolve(candidate.success), deps.running()),
+        ...movedPaths(candidate.success),
         ...(typed === undefined ? [] : [typed])
       ]
       if (issues.length > 0) {

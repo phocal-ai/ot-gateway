@@ -509,7 +509,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["up", "restart", "upgrade"],
     meaning:
       "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it.",
-    fix: "Move the config and its env file into config/ (mkdir -p config && mv ot-gateway.json* ot-gateway.env config/), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
+    fix: "Move the config, its env file and any file mqtt.tls or status.tls names into config/ (mkdir -p config && mv ot-gateway.json* config/, and mv ot-gateway.env config/ when there is one), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
   },
   {
     code: "no-compose",
