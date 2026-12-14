@@ -217,6 +217,31 @@ describe("alarm events", () => {
   const known = new Map([["energy-meter/main-breaker-tripped", "Main breaker tripped"]])
   const names = (device: string, point: string) => known.get(`${device}/${point}`)
 
+  it("count a flapping alarm's switches in the singular too", () => {
+    const flapping: GatewayEvent = {
+      id: 9,
+      at: now,
+      type: "alarm-flapping",
+      device: "energy-meter",
+      point: "main-breaker-tripped",
+      raised: 1
+    }
+    expect(eventSentence(flapping)).toContain("Alarm raised 1 time in 15 min")
+    expect(eventSentence({ ...flapping, raised: 1200 })).toContain("Alarm raised 1,200 times in 15 min")
+    const settled: GatewayEvent = {
+      id: 10,
+      at: now,
+      type: "alarm-settled",
+      device: "energy-meter",
+      point: "main-breaker-tripped",
+      active: false,
+      since: now,
+      unlisted: 1
+    }
+    expect(eventSentence(settled)).toContain("after 1 unlisted change:")
+    expect(eventSentence({ ...settled, unlisted: 3 })).toContain("after 3 unlisted changes:")
+  })
+
   it("name the point where the page knows its name", () => {
     expect(eventSentence(raised, names)).toBe("Alarm raised: Main breaker tripped on energy-meter")
     expect(eventSentence({ ...raised, first: true }, names)).toBe(

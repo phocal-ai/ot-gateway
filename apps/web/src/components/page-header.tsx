@@ -67,13 +67,13 @@ export const PageHeader = ({
           {where === undefined ? null : (
             <>
               <span className="block truncate sm:inline">{where}</span>
-              {/* Below 400 px a list page's count leads the second line: the tabs and the count do not fit in one row
-                  there, and the title's row has no room left beside the badges. A line of its own on the list pages
+              {/* Below 640 px a list page's count leads the second line: the tabs and "1,204 of 10,000 topics" do not
+                  fit in one row there, and the title's row has no room left beside the badges. A line of its own on the list pages
                   only would move the tabs down and up on every switch to and from them. */}
               <span className="block truncate sm:inline">
                 <span className="hidden sm:inline"> · </span>
                 {counted === undefined ? null : (
-                  <span aria-live="polite" className="tabular-nums min-[400px]:hidden">
+                  <span aria-live="polite" className="tabular-nums sm:hidden">
                     {counted} ·{" "}
                   </span>
                 )}
@@ -106,7 +106,7 @@ export const PageHeader = ({
         {counted === undefined ? null : (
           <span
             aria-live="polite"
-            className="ml-auto hidden self-center text-sm whitespace-nowrap text-muted-foreground tabular-nums min-[400px]:inline"
+            className="ml-auto hidden self-center pl-3 text-sm whitespace-nowrap text-muted-foreground tabular-nums sm:inline"
           >
             {counted}
           </span>

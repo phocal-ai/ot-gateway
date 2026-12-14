@@ -69,6 +69,8 @@ export const PublishChart = () => {
   const radioId = useId()
   /** The WAI-ARIA radio group: one Tab stop, the arrow keys (up and down too) choose the next or previous mode. */
   const onRadioKey = (event: React.KeyboardEvent) => {
+    // Cmd or Alt with an arrow is the browser's (back, forward), not the radios'.
+    if (event.metaKey || event.altKey || event.ctrlKey) return
     const key = event.key === "ArrowDown" ? "ArrowRight" : event.key === "ArrowUp" ? "ArrowLeft" : event.key
     const next = tabAfterKey(key, modeOrder.indexOf(mode), modeOrder.length)
     const option = next === undefined ? undefined : modeOrder[next]

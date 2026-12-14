@@ -21,6 +21,7 @@ export const ExplorePrompt = ({ prompts }: { readonly prompts: ReadonlyArray<Pro
 
   /** The arrow keys, Home and End move between the tabs, as in the WAI-ARIA tabs pattern. */
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.metaKey || event.altKey || event.ctrlKey) return
     const next = tabAfterKey(event.key, selected, prompts.length)
     if (next === undefined) return
     event.preventDefault()

@@ -21,7 +21,7 @@
   --status-good: #0ca30c;
   --status-critical: #d03b3b;
   /* Status words in text, at least 4.5:1 on the background; on a dark one the critical step is too dark (3.7:1). */
-  --status-critical-text: #d03b3b;
+  --status-critical-text: #c53030;
 }
 .dark .viz {
   --series-1: #3987e5;
@@ -172,7 +172,10 @@
   }
   .prose table.stacked tr {
     border-bottom: 1px solid var(--color-fd-border);
-    padding: 0.75rem 0;
+    padding: 0.75rem 1rem;
+  }
+  .prose table.stacked tr:last-child {
+    border-bottom: 0;
   }
   .prose table.stacked td {
     border: 0;

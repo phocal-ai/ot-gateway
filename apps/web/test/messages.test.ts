@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import type { MessageStatus } from "@ot-gateway/api"
 import {
   countsNote,
+  droppedTopicsNote,
   matchesWords,
   messageRanges,
   pageFor,
@@ -51,6 +52,13 @@ describe("message totals", () => {
       "1 message on 1 topic: 0 values, 0 metadata, 0 health, 1 other; 1 reached the broker."
     )
     expect(noteFor([])).toBeUndefined()
+  })
+})
+
+describe("droppedTopicsNote", () => {
+  it("says one topic in the singular", () => {
+    expect(droppedTopicsNote(1)).toMatch(/^1 more topic is not shown, and search does not find it:/)
+    expect(droppedTopicsNote(1204)).toMatch(/^1,204 more topics are not shown, and search does not find them:/)
   })
 })
 

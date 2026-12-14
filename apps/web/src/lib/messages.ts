@@ -55,6 +55,10 @@ export const countsNote = (answer: Messages, startedAt: number | undefined, now:
   return `Messages counts from ${from} to ${minuteClock(answer.window.to)}, in whole minutes, and lists only topics with a message in that time: the gateway keeps counts per minute for the last ${MESSAGE_WINDOW_MINUTES} minutes.`
 }
 
+/** Under the table when the gateway holds more topics than it keeps counts for: "3 more topics are not shown, …". */
+export const droppedTopicsNote = (dropped: number) =>
+  `${formatNumber(dropped)} more ${dropped === 1 ? "topic is" : "topics are"} not shown, and search does not find ${dropped === 1 ? "it" : "them"}: the gateway keeps as many topics as it can hold.`
+
 /** The gateway's start to the minute, with the date when it was not today: "08:02", "Dec 11 08:02". */
 const startMinute = (at: number, now: number) => clockTime(at, now).slice(0, -3)
 

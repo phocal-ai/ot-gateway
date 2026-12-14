@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Page not found" }
 
 const NotFound = () => (
   <HomeLayout {...baseOptions()}>
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-6 py-24" id="main">
+    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-6 py-24">
       <p className="text-fd-muted-foreground text-sm font-medium">404</p>
       <h1 className="mt-2 text-3xl font-semibold tracking-tight">This page does not exist</h1>
       <p className="text-fd-muted-foreground mt-4">
@@ -28,7 +28,7 @@ const NotFound = () => (
           Home page
         </Link>
       </div>
-    </main>
+    </div>
   </HomeLayout>
 )
 
