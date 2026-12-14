@@ -109,8 +109,10 @@ export const makeOtherGatewaysCheck = (
     subscription: healthSubscription(config),
     onMessage: (message) => {
       const overlap = overlapOf(config, startedAt, message)
-      if (overlap === undefined || reported.has(overlap.gateway) || full) return Effect.void
-      if (reported.size >= MAX_REPORTED_GATEWAYS) {
+      if (overlap === undefined || reported.has(overlap.gateway)) return Effect.void
+      // A copy with this gateway's own id is always reported: a flood of made-up ids does not hide it.
+      if (!overlap.sameId && full) return Effect.void
+      if (!overlap.sameId && reported.size >= MAX_REPORTED_GATEWAYS) {
         full = true
         return Effect.logWarning(
           `more than ${MAX_REPORTED_GATEWAYS} other gateways share this one's devices: the rest are not reported`

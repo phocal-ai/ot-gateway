@@ -394,10 +394,10 @@ export interface BrokerMessage {
   readonly retain: boolean
 }
 
-/** One line per message: `[retained] topic payload`, control characters shown as `?`, the payload cut at 1,000. */
+/** One line per message: `[retained] topic payload`, control characters shown as `?` (scripts parse the payload). */
 export const printMessage = (message: BrokerMessage) =>
   console.log(
-    `${message.retain ? "[retained] " : ""}${withoutControls(message.topic)} ${withoutControls(message.payload.slice(0, 1000))}`
+    `${message.retain ? "[retained] " : ""}${withoutControls(message.topic)} ${withoutControls(message.payload)}`
   )
 
 export interface BenchOptions {

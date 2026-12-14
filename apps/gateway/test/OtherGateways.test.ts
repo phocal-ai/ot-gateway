@@ -65,6 +65,9 @@ describe("overlapOf", () => {
       const check = makeOtherGatewaysCheck(config, startedAt, (overlap) => seen.push(overlap.gateway))
       for (let i = 0; i < 40; i++) yield* check.onMessage({ ...health(`roof-${i}`, online(["meter"])) })
       expect(seen).toHaveLength(32)
+      // A copy with this gateway's own id is reported past the cap.
+      yield* check.onMessage({ ...health("main", online(["meter"]), false) })
+      expect(seen.at(-1)).toBe("main")
     })
   )
 
