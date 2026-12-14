@@ -101,7 +101,7 @@ describe("point catalog", () => {
         name: "Power",
         unit: "unit:KiloW",
         writable: false,
-        topic: "s/b/meter/power",
+        topic: "v1/s/b/meter/power",
         source: "holding 40 · float32 CDAB",
         read: "polled every 5 s",
         cov: false,

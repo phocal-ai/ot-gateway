@@ -286,7 +286,8 @@ check() {
     if (backlog === undefined || backlog > Number(maxBacklog)) failures.push(`the buffer did not drain (${backlog ?? "unknown"} rows)`)
 
     const config = JSON.parse(fs.readFileSync(`${dir}/gateway.json`, "utf8"))
-    const healthTopic = `${config.site}/${config.building}/$gateway/${config.id ?? "main"}/health `
+    const prefix = (config.topicPrefix ?? "v1/{site}/{building}").replaceAll("{site}", config.site).replaceAll("{building}", config.building)
+    const healthTopic = `${prefix}/$gateway/${config.id ?? "main"}/health `
     // The last message before the gateway was stopped; stopping it publishes offline.
     const last = fs.readFileSync(`${dir}/broker.log`, "utf8").split("\n")
       .findLast((line) => line.includes(healthTopic) && line.includes(`"status":"online"`))

@@ -2,13 +2,15 @@
  * `ot-gateway gateways`: the gateways a broker knows, read from what they already keep there, with no config of
  * their own, no status page and no database. The MQTT topics are the source of truth:
  *
- * - `gateways` (list): every retained `+/+/$gateway/+/health`, one line per gateway: online or offline, since when,
+ * - `gateways` (list): every retained `{prefix}/$gateway/+/health`, one filter per depth a prefix can have
+ *   (`healthFilters`), one line per gateway: online or offline, since when,
  *   and its devices by status.
  * - `gateways status <gateway>`: one gateway's health in full, each device with why it fails; exits with 1 when the
  *   gateway is offline or a device fails.
  * - `gateways points <gateway>`: the gateway's points from their retained `$meta` (name, unit, writable).
  *
- * A gateway is `site/building/id`, or only its id when no other gateway on the broker has it. The broker is
+ * A gateway is `{prefix}/id` (`v1/demo-site/building-a/main` with the default prefix), or only its id when no other
+ * gateway on the broker has it. The broker is
  * `--broker <url>` (with `--username` and the password in `OT_GATEWAY_BROKER_PASSWORD`), or else the config's.
  *
  * Retained messages come right after the subscription, so a command connects, waits `--wait` seconds (2 by default)
@@ -18,6 +20,9 @@ import {
   type DeviceHealthPayload,
   HealthPayload,
   type HostHealthPayload,
+  healthTopic,
+  levelsUnder,
+  maxTopicPrefixLevels,
   MetaPayload,
   MqttSettings
 } from "@ot-gateway/core"
@@ -113,10 +118,10 @@ export const fleetBroker = Effect.fn("fleetBroker")(function* (options: {
 
 /** A gateway as the broker shows it: where, and what its retained health says. */
 export interface FleetGateway {
-  readonly site: string
-  readonly building: string
+  /** The topic prefix its health topic is under, such as `v1/demo-site/building-a`. */
+  readonly prefix: string
   readonly id: string
-  /** `site/building/id`, the name the commands take. */
+  /** `{prefix}/id`, the name the commands take. */
   readonly name: string
   readonly status: "online" | "offline" | "unreadable"
   /** Why it is offline: a clean stop (`shutdown`) or its last will (`connection-lost`). */
@@ -130,22 +135,40 @@ export interface FleetGateway {
   readonly host?: HostHealthPayload
 }
 
-/** `site/building/$gateway/<id>/health` as its three names, or undefined for any other topic. */
+/** `{prefix}/$gateway/<id>/health` as its prefix and id, or undefined for any other topic. */
 export const healthTopicParts = (topic: string) => {
   const parts = topic.split("/")
-  if (parts.length !== 5 || parts[2] !== "$gateway" || parts[4] !== "health") return undefined
-  const [site = "", building = "", , id = ""] = parts
-  return { site, building, id }
+  const prefix = parts.slice(0, -3)
+  const [marker, id = "", last] = parts.slice(-3)
+  if (marker !== "$gateway" || last !== "health" || id === "" || prefix.length === 0) return undefined
+  if (prefix.length > maxTopicPrefixLevels || prefix.some((level) => level === "" || level.startsWith("$"))) {
+    return undefined
+  }
+  return { prefix: prefix.join("/"), id }
 }
 
-const decodeHealth = Schema.decodeUnknownOption(Schema.fromJsonString(HealthPayload))
+const decodeHealthJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+const decodeHealthValue = Schema.decodeUnknownOption(HealthPayload)
+
+/**
+ * A health message, also from a gateway on contract 1.x: its online message names no prefix, which its topic gives.
+ * A broker mid-upgrade has both, and the older ones must not read as unreadable.
+ */
+const decodeHealth = (payload: string, prefix: string) =>
+  Option.flatMap(decodeHealthJson(payload), (value) =>
+    decodeHealthValue(
+      typeof value === "object" && value !== null && !Array.isArray(value) && !("prefix" in value)
+        ? { ...value, prefix }
+        : value
+    )
+  )
 
 /** A gateway from its health message; undefined for a topic that is not a health topic or an empty (cleared) one. */
 export const gatewayOf = (message: Pick<InboundMessage, "topic" | "payload">): FleetGateway | undefined => {
   const where = healthTopicParts(message.topic)
   if (where === undefined || message.payload === "") return undefined
-  const base = { ...where, name: `${where.site}/${where.building}/${where.id}` }
-  const health = Option.getOrUndefined(decodeHealth(message.payload))
+  const base = { ...where, name: `${where.prefix}/${where.id}` }
+  const health = Option.getOrUndefined(decodeHealth(message.payload, where.prefix))
   if (health === undefined) return { ...base, status: "unreadable", devices: [] }
   if (health.status === "offline") return { ...base, status: "offline", reason: health.reason, devices: [] }
   return {
@@ -170,32 +193,45 @@ export const gatewaysOf = (messages: ReadonlyArray<Pick<InboundMessage, "topic" 
     })
     .toSorted((left, right) => left.name.localeCompare(right.name))
 
-/** A gateway as typed: `site/building/id`, or an id alone. */
+/** A gateway as typed: `{prefix}/id`, or an id alone. */
 export interface GatewayRef {
-  readonly site?: string
-  readonly building?: string
+  readonly prefix?: string
   readonly id: string
 }
 
 export const parseGatewayRef = (text: string): Effect.Effect<GatewayRef, FleetError> => {
   const parts = text.split("/")
-  const valid = parts.every((part) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(part))
-  if (valid && parts.length === 1) return Effect.succeed({ id: parts[0] ?? "" })
-  if (valid && parts.length === 3) {
-    const [site = "", building = "", id = ""] = parts
-    return Effect.succeed({ site, building, id })
-  }
+  const id = parts.at(-1) ?? ""
+  const prefix = parts.slice(0, -1)
+  const valid =
+    /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) &&
+    prefix.length <= maxTopicPrefixLevels &&
+    prefix.every((level) => level !== "" && !level.startsWith("$") && !/[+#]/.test(level))
+  if (valid && prefix.length === 0) return Effect.succeed({ id })
+  if (valid) return Effect.succeed({ prefix: prefix.join("/"), id })
   return Effect.fail(
     new FleetError({
       code: "gateway-not-found",
-      message: `${withoutControls(text)} names no gateway: write site/building/id, or the id alone`,
-      hint: "ot-gateway gateways lists the gateways the broker knows, by site/building/id"
+      message: `${withoutControls(text)} names no gateway: write its topic prefix and id (v1/site/building/id), or the id alone`,
+      hint: "ot-gateway gateways lists the gateways the broker knows, by prefix and id"
     })
   )
 }
 
-/** The health topic filter for a gateway as typed; `+` for what it leaves out. */
-export const healthFilter = (ref: GatewayRef) => `${ref.site ?? "+"}/${ref.building ?? "+"}/$gateway/${ref.id}/health`
+/** `+/…/+` with `levels` levels: a prefix of that depth. */
+const anyPrefix = (levels: number) => Array.from({ length: levels }, () => "+").join("/")
+
+/**
+ * The topic filters under which a gateway's `suffix` is, for a gateway as typed: its own prefix, or with an id alone
+ * one filter per depth a prefix can have (1 to `maxTopicPrefixLevels`), since `#` may only end a filter.
+ */
+export const prefixFilters = (ref: Pick<GatewayRef, "prefix">, suffix: string): ReadonlyArray<string> =>
+  ref.prefix === undefined
+    ? Array.from({ length: maxTopicPrefixLevels }, (_, index) => `${anyPrefix(index + 1)}/${suffix}`)
+    : [`${ref.prefix}/${suffix}`]
+
+/** The health topic filters for a gateway as typed; every gateway's with `+` as its id. */
+export const healthFilters = (ref: GatewayRef) => prefixFilters(ref, `$gateway/${ref.id}/health`)
 
 /** The one gateway of `gateways` that `ref` names, or why there is none. */
 export const pickGateway = (
@@ -204,10 +240,7 @@ export const pickGateway = (
   text: string
 ): Effect.Effect<FleetGateway, FleetError> => {
   const matching = gateways.filter(
-    (gateway) =>
-      gateway.id === ref.id &&
-      (ref.site === undefined || gateway.site === ref.site) &&
-      (ref.building === undefined || gateway.building === ref.building)
+    (gateway) => gateway.id === ref.id && (ref.prefix === undefined || gateway.prefix === ref.prefix)
   )
   const [only] = matching
   if (only !== undefined && matching.length === 1) return Effect.succeed(only)
@@ -216,7 +249,7 @@ export const pickGateway = (
       new FleetError({
         code: "gateway-ambiguous",
         message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => gateway.name).join(", ")}`,
-        hint: `name one as site/building/id, such as ot-gateway gateways status ${matching[0]?.name ?? ""}`
+        hint: `name one by its prefix and id, such as ot-gateway gateways status ${matching[0]?.name ?? ""}`
       })
     )
   }
@@ -254,13 +287,15 @@ export const collectMessages = Effect.fn("collectMessages")(function* (
   })
   yield* firstDialOf(client, settings)
   // The wait counts from the broker's answer to the SUBSCRIBE, which the retained messages follow. A broker that
-  // does not answer in time gets the wait from now; one that refuses a filter (its ACL) is a failure, not "none".
+  // does not answer in time gets the wait from now; one that refuses every filter (its ACL) is a failure, not
+  // "none". Some refused is fine: an id alone asks under every depth a prefix can have, and an ACL that allows
+  // only `v1/+/+/…` refuses the other depths.
   const refused = yield* Deferred.await(subscribed).pipe(Effect.timeoutOption(SUBSCRIBE_TIMEOUT))
-  if (Option.isSome(refused) && refused.value.length > 0) {
+  if (Option.isSome(refused) && refused.value.length > 0 && refused.value.length >= filters.length) {
     return yield* new FleetError({
       code: "subscribe-refused",
       message: `${settings.url} refused the subscription to ${refused.value.join(", ")}`,
-      hint: `the broker's access rules do not let ${settings.username ?? "this login"} read those topics: allow it to read +/+/$gateway/+/health and +/+/+/+/$meta`
+      hint: `the broker's access rules do not let ${settings.username ?? "this login"} read those topics: allow it to read {prefix}/$gateway/+/health and {prefix}/+/+/$meta under every gateway's prefix`
     })
   }
   yield* Effect.raceFirst(Deferred.await(done), Effect.sleep(wait))
@@ -269,7 +304,7 @@ export const collectMessages = Effect.fn("collectMessages")(function* (
 
 /** Every gateway whose health the broker keeps. */
 export const listGateways = Effect.fn("listGateways")(function* (settings: MqttSettings, wait: Duration.Input) {
-  const messages = yield* collectMessages(settings, ["+/+/$gateway/+/health"], wait)
+  const messages = yield* collectMessages(settings, healthFilters({ id: "+" }), wait)
   return { ok: true as const, broker: settings.url, gateways: gatewaysOf(messages) }
 })
 
@@ -280,9 +315,9 @@ export const gatewayStatus = Effect.fn("gatewayStatus")(function* (
   wait: Duration.Input
 ) {
   const ref = yield* parseGatewayRef(text)
-  // With site and building there is one topic: its message is the answer. An id alone waits for every match.
-  const exact = ref.site !== undefined
-  const messages = yield* collectMessages(settings, [healthFilter(ref)], wait, (latest) => exact && latest.size > 0)
+  // With a prefix there is one topic: its message is the answer. An id alone waits for every match.
+  const exact = ref.prefix !== undefined
+  const messages = yield* collectMessages(settings, healthFilters(ref), wait, (latest) => exact && latest.size > 0)
   const gateway = yield* pickGateway(gatewaysOf(messages), ref, text)
   return { ok: gateway.status === "online" && gateway.devices.every((device) => device.status !== "failing"), gateway }
 })
@@ -300,15 +335,14 @@ export interface FleetPoint {
 const decodeMeta = Schema.decodeUnknownOption(Schema.fromJsonString(MetaPayload))
 
 /**
- * The points of `gateway` among retained `$meta` messages: the ones that name it, and under its site and building
- * the ones of its devices that name no gateway (from a release before `$meta` named one).
+ * The points of `gateway` among retained `$meta` messages under its prefix: the ones that name it, and the ones of its devices that name no gateway (from a release before `$meta` named one).
  */
 export const pointsOf = (gateway: FleetGateway, messages: ReadonlyArray<Pick<InboundMessage, "topic" | "payload">>) => {
   const devices = new Set(gateway.devices.map((device) => device.id))
   return messages
     .flatMap((message): ReadonlyArray<FleetPoint> => {
-      const [site, building, device = "", point = "", suffix, ...rest] = message.topic.split("/")
-      if (site !== gateway.site || building !== gateway.building || suffix !== "$meta" || rest.length > 0) return []
+      const [device = "", point = "", suffix, ...rest] = levelsUnder(gateway.prefix, message.topic) ?? []
+      if (suffix !== "$meta" || rest.length > 0) return []
       const meta = Option.getOrUndefined(decodeMeta(message.payload))
       if (meta === undefined) return []
       const owned = meta.gateway === undefined ? devices.has(device) : meta.gateway === gateway.id
@@ -327,16 +361,14 @@ export const pointsOf = (gateway: FleetGateway, messages: ReadonlyArray<Pick<Inb
     .toSorted((left, right) => left.topic.localeCompare(right.topic))
 }
 
-/** One gateway's points, from the `$meta` the broker keeps under its site and building. */
+/** One gateway's points, from the `$meta` the broker keeps under its prefix. */
 export const gatewayPoints = Effect.fn("gatewayPoints")(function* (
   settings: MqttSettings,
   text: string,
   wait: Duration.Input
 ) {
   const ref = yield* parseGatewayRef(text)
-  const site = ref.site ?? "+"
-  const building = ref.building ?? "+"
-  const messages = yield* collectMessages(settings, [healthFilter(ref), `${site}/${building}/+/+/$meta`], wait)
+  const messages = yield* collectMessages(settings, [...healthFilters(ref), ...prefixFilters(ref, "+/+/$meta")], wait)
   const gateway = yield* pickGateway(gatewaysOf(messages), ref, text)
   return { ok: true as const, gateway: gateway.name, status: gateway.status, points: pointsOf(gateway, messages) }
 })
@@ -354,9 +386,7 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
   options: { readonly dryRun: boolean }
 ) {
   const ref = yield* parseGatewayRef(text)
-  const site = ref.site ?? "+"
-  const building = ref.building ?? "+"
-  const messages = yield* collectMessages(settings, [healthFilter(ref), `${site}/${building}/+/+/$meta`], wait)
+  const messages = yield* collectMessages(settings, [...healthFilters(ref), ...prefixFilters(ref, "+/+/$meta")], wait)
   const gateway = yield* pickGateway(gatewaysOf(messages), ref, text)
   if (gateway.status === "online") {
     return yield* new FleetError({
@@ -373,15 +403,14 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
       hint: "use the release of ot-gateway that the gateway runs (ot-gateway upgrade --check), or clear its health topic by hand once you know it is gone"
     })
   }
-  const health = `${gateway.site}/${gateway.building}/$gateway/${gateway.id}/health`
+  const health = healthTopic(gateway.prefix, gateway.id)
   const meta = pointsOf(gateway, messages).map((point) => `${point.topic}/$meta`)
   const topics = [health, ...meta]
   // $meta from a release that did not name its gateway: an offline gateway's health lists no devices, so whose
   // they are cannot be told. They stay, and the answer names them.
   const unnamed = messages
     .filter((message) => {
-      const [messageSite, messageBuilding, , , suffix, ...rest] = message.topic.split("/")
-      if (messageSite !== gateway.site || messageBuilding !== gateway.building) return false
+      const [, , suffix, ...rest] = levelsUnder(gateway.prefix, message.topic) ?? []
       if (suffix !== "$meta" || rest.length > 0) return false
       const decoded = Option.getOrUndefined(decodeMeta(message.payload))
       return decoded !== undefined && decoded.gateway === undefined
@@ -415,6 +444,7 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
     dryRun: options.dryRun,
     broker: settings.url,
     gateway: gateway.name,
+    prefix: gateway.prefix,
     was: gateway.status,
     ...(gateway.reason === undefined ? {} : { reason: gateway.reason }),
     cleared: options.dryRun ? [] : topics,
@@ -431,7 +461,7 @@ export const formatForgotten = (report: Effect.Success<ReturnType<typeof forgetG
     report.notCleared === undefined
       ? []
       : [
-          `! ${plural(report.notCleared.length, "retained $meta")} under ${withoutControls(report.gateway.split("/").slice(0, 2).join("/"))} name no gateway, so whose they are is unknown and they stay: clear the ones of this gateway with ot-gateway publish <topic> --retain (--json lists them as notCleared)`
+          `! ${plural(report.notCleared.length, "retained $meta")} under ${withoutControls(report.prefix)} name no gateway, so whose they are is unknown and they stay: clear the ones of this gateway with ot-gateway publish <topic> --retain (--json lists them as notCleared)`
         ]
   return [
     report.dryRun
@@ -472,7 +502,7 @@ export const formatGatewayList = (
   if (report.gateways.length === 0) {
     return [
       `no gateway keeps its health on ${report.broker}`,
-      "  A gateway publishes it retained on site/building/$gateway/<id>/health once it connects: check the broker it is configured with."
+      "  A gateway publishes it retained on {prefix}/$gateway/<id>/health once it connects: check the broker it is configured with."
     ].join("\n")
   }
   const width = Math.max(...report.gateways.map((gateway) => gateway.name.length))
@@ -578,7 +608,7 @@ export const statusFailure = (gateway: FleetGateway) => {
     return new FleetError({
       code: "health-unreadable",
       message: `${gateway.name}: its health is not a message this CLI reads, so it may well be online`,
-      hint: "the gateway likely runs a newer release than this CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), or something else publishes on its health topic: ot-gateway watch --topic '<site>/<building>/$gateway/#' shows it"
+      hint: "the gateway likely runs a newer release than this CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
     })
   }
   if (gateway.status !== "online") {

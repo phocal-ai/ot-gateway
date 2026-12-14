@@ -89,7 +89,7 @@ export const Flow = () => (
         <li>shows status, history and telemetry</li>
       </ul>
     </div>
-    <Pipe label="publishes" note={"site/building/\ndevice/point"} />
+    <Pipe label="publishes" note={"v1/site/building/\ndevice/point"} />
     <Column items={software} note="for whatever subscribes:" title="Your MQTT broker" />
   </div>
 )

@@ -70,7 +70,7 @@ describe("runDevice", () => {
       yield* TestClock.adjust("2 seconds")
       yield* Fiber.interrupt(fiber)
 
-      expect(messages[0]).toMatchObject({ topic: "s/b/test-device/zone-temp/$meta", retain: true })
+      expect(messages[0]).toMatchObject({ topic: "v1/s/b/test-device/zone-temp/$meta", retain: true })
       const values = messages.slice(1).map((m) => JSON.parse(m.payload).value)
       // 20.0 publishes, 20.2 is inside the 0.5 deadband, 21.0 publishes.
       expect(values).toEqual([20, 21])
@@ -201,7 +201,7 @@ describe("runDevice", () => {
       yield* Fiber.interrupt(fiber)
 
       // Metadata first, exactly once, then the value that never got out.
-      expect(topics).toEqual(["s/b/late-broker/zone-temp/$meta", "s/b/late-broker/zone-temp"])
+      expect(topics).toEqual(["v1/s/b/late-broker/zone-temp/$meta", "v1/s/b/late-broker/zone-temp"])
     })
   )
   it.effect("skips a point the broker refuses and still publishes the others", () =>
@@ -235,10 +235,10 @@ describe("runDevice", () => {
       yield* TestClock.adjust("1 second")
       yield* Fiber.interrupt(fiber)
 
-      expect(delivered).toEqual(["s/b/acl/zone-humidity/$meta", "s/b/acl/zone-humidity"])
+      expect(delivered).toEqual(["v1/s/b/acl/zone-humidity/$meta", "v1/s/b/acl/zone-humidity"])
       // Refused metadata is given up on; a refused value is tried again with the next reading.
-      expect(attempts.filter((topic) => topic === "s/b/acl/zone-temp/$meta")).toHaveLength(1)
-      expect(attempts.filter((topic) => topic === "s/b/acl/zone-temp")).toHaveLength(2)
+      expect(attempts.filter((topic) => topic === "v1/s/b/acl/zone-temp/$meta")).toHaveLength(1)
+      expect(attempts.filter((topic) => topic === "v1/s/b/acl/zone-temp")).toHaveLength(2)
       expect(yield* countOf(pollCycles, { device: "acl", outcome: "ok" })).toBe(2)
     })
   )
@@ -275,8 +275,8 @@ describe("runDevice", () => {
       expect(recorded).toEqual(["zone-temp", "zone-humidity", "zone-temp", "zone-humidity"])
       // A broker that is down is asked once per cycle, not once per point, each waiting for the publish timeout.
       expect(attempts.filter((topic) => !topic.endsWith("$meta"))).toEqual([
-        "s/b/offline/zone-temp",
-        "s/b/offline/zone-temp"
+        "v1/s/b/offline/zone-temp",
+        "v1/s/b/offline/zone-temp"
       ])
       expect(yield* countOf(pollCycles, { device: "offline", outcome: "publish_failed" })).toBe(2)
     })
@@ -676,7 +676,7 @@ describe("runDevice publishing a cycle concurrently", () => {
   it.effect("keeps a refused point's deadband reference while its neighbours' references update", () =>
     Effect.gen(function* () {
       const { attempts, layer } = slowPublisher({
-        failWith: (topic) => (topic === "s/b/deadbands/p-1" ? "rejected" : undefined)
+        failWith: (topic) => (topic === "v1/s/b/deadbands/p-1" ? "rejected" : undefined)
       })
       const fiber = yield* runDevice(
         { site: "s", building: "b", pollIntervalMs: 1000 },
@@ -688,9 +688,9 @@ describe("runDevice publishing a cycle concurrently", () => {
 
       const tries = (topic: string) => valuesOf(attempts).filter((attempt) => attempt.topic === topic).length
       // The refused value is offered again; the others stayed inside their deadband.
-      expect(tries("s/b/deadbands/p-1")).toBe(2)
-      expect(tries("s/b/deadbands/p-0")).toBe(1)
-      expect(tries("s/b/deadbands/p-2")).toBe(1)
+      expect(tries("v1/s/b/deadbands/p-1")).toBe(2)
+      expect(tries("v1/s/b/deadbands/p-0")).toBe(1)
+      expect(tries("v1/s/b/deadbands/p-2")).toBe(1)
     })
   )
 
@@ -721,7 +721,7 @@ describe("runDevice publishing a cycle concurrently", () => {
     Effect.gen(function* () {
       const device = "concurrent-refused"
       const { delivered, layer } = slowPublisher({
-        failWith: (topic) => (topic === `s/b/${device}/p-50` ? "rejected" : undefined)
+        failWith: (topic) => (topic === `v1/s/b/${device}/p-50` ? "rejected" : undefined)
       })
       const fiber = yield* runDevice(
         { site: "s", building: "b", pollIntervalMs: 60_000 },
@@ -732,7 +732,7 @@ describe("runDevice publishing a cycle concurrently", () => {
 
       const topics = new Set(valuesOf(delivered).map((attempt) => attempt.topic))
       expect(topics.size).toBe(99)
-      expect(topics.has(`s/b/${device}/p-50`)).toBe(false)
+      expect(topics.has(`v1/s/b/${device}/p-50`)).toBe(false)
       expect(yield* countOf(pollCycles, { device, outcome: "ok" })).toBe(1)
     })
   )
@@ -762,7 +762,7 @@ describe("runDevice publishing a cycle concurrently", () => {
       yield* Fiber.interrupt(fiber)
 
       const values = valuesOf(delivered)
-        .filter((attempt) => attempt.topic === "s/b/twice/p-0")
+        .filter((attempt) => attempt.topic === "v1/s/b/twice/p-0")
         .map((attempt) => JSON.parse(attempt.payload).value)
       expect(values).toEqual([1, 2])
     })
@@ -784,7 +784,7 @@ describe("runDevice publishing a cycle concurrently", () => {
 
   it.effect("retries only the metadata the broker did not take", () =>
     Effect.gen(function* () {
-      const failing = "s/b/meta-retry/p-1/$meta"
+      const failing = "v1/s/b/meta-retry/p-1/$meta"
       let failures = 0
       const { attempts, delivered, layer } = slowPublisher({
         // The others finish at once; the failing one fails after they did, so nothing in flight is interrupted.
@@ -803,15 +803,15 @@ describe("runDevice publishing a cycle concurrently", () => {
       yield* Fiber.interrupt(fiber)
 
       expect(metaTopics(attempts).toSorted()).toEqual([
-        "s/b/meta-retry/p-0/$meta",
-        "s/b/meta-retry/p-1/$meta",
-        "s/b/meta-retry/p-1/$meta",
-        "s/b/meta-retry/p-2/$meta"
+        "v1/s/b/meta-retry/p-0/$meta",
+        "v1/s/b/meta-retry/p-1/$meta",
+        "v1/s/b/meta-retry/p-1/$meta",
+        "v1/s/b/meta-retry/p-2/$meta"
       ])
       expect(metaTopics(delivered).toSorted()).toEqual([
-        "s/b/meta-retry/p-0/$meta",
-        "s/b/meta-retry/p-1/$meta",
-        "s/b/meta-retry/p-2/$meta"
+        "v1/s/b/meta-retry/p-0/$meta",
+        "v1/s/b/meta-retry/p-1/$meta",
+        "v1/s/b/meta-retry/p-2/$meta"
       ])
     })
   )
@@ -852,7 +852,7 @@ describe("runDevice closing aggregate windows", () => {
       // After the outage each point's message covers the one window [10 s, 15 s), with its five reads.
       for (const aggregated of points) {
         const last = delivered
-          .filter((message) => message.topic === `s/b/${device}/${aggregated.id}`)
+          .filter((message) => message.topic === `v1/s/b/${device}/${aggregated.id}`)
           .map((message) => JSON.parse(message.payload))
           .at(-1)
         expect(last).toMatchObject({ count: 5, from: 10_000, to: 15_000 })
@@ -954,7 +954,7 @@ describe("runDevice reading meters on the minute", () => {
       // The temperature on every tick.
       expect(asked.filter((read) => read.points.includes("temperature"))).toHaveLength(11)
       // The same messages as reading it every tick: its value at 5 s and at 10 s.
-      const sent = messages.filter((message) => message.topic === "s/b/meter/energy")
+      const sent = messages.filter((message) => message.topic === "v1/s/b/meter/energy")
       expect(sent.map((message) => JSON.parse(message.payload).value)).toEqual([5000, 10_000])
     })
   )

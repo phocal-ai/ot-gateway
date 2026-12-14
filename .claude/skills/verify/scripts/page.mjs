@@ -29,7 +29,10 @@ const config = JSON.parse(
 const deviceIds = config.devices.map((device) => device.id)
 const pointIds = config.devices.flatMap((device) => device.points.map((point) => point.id))
 const points = config.devices.flatMap((device) => device.points.map((point) => ({ id: point.id, device: device.id })))
-const topicPrefix = `${config.site}/${config.building}`
+// The topic prefix as packages/core/src/Topic.ts resolves it: the config's topicPrefix, or v1/{site}/{building}.
+const topicPrefix = (config.topicPrefix ?? "v1/{site}/{building}")
+  .replaceAll("{site}", config.site)
+  .replaceAll("{building}", config.building)
 const health = `${topicPrefix}/$gateway/${config.id ?? "main"}/health`
 const playwright = loadPlaywright()
 

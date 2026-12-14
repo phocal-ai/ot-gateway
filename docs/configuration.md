@@ -8,7 +8,7 @@ Decoding is strict. A key the schema does not know (a typo) fails the start with
 node apps/gateway/src/main.ts --check ot-gateway.json
 ```
 
-Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels, `site/building/device/point`.
+Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels: `v1/site/building/device/point` with the default [topic prefix](#topic-prefix).
 
 Durations are milliseconds unless the key says seconds.
 
@@ -20,18 +20,33 @@ The status page's Settings tab edits the gateway's keys and the `mqtt` block in 
 
 The top level of the document.
 
-| Key                | Type         | Default  | Meaning                                                                                                       |
-| ------------------ | ------------ | -------- | ------------------------------------------------------------------------------------------------------------- |
-| `site`             | slug         | required | First topic level.                                                                                            |
-| `building`         | slug         | required | Second topic level.                                                                                           |
-| `id`               | slug         | `main`   | This gateway within the building. Its health topic is `site/building/$gateway/<id>/health`.                   |
-| `healthIntervalMs` | 1000–3600000 | 60000    | How often the retained health message is refreshed; a device status change also publishes it within a second. |
-| `mqtt`             | object       | required | The broker; see [mqtt](#mqtt).                                                                                |
-| `buffer`           | object       | none     | Store-and-forward outbox; see [buffer](#buffer). Without it, values read while the broker is down are lost.   |
-| `history`          | object       | none     | Every read kept on the device; see [history](#history). The status page charts it.                            |
-| `status`           | object       | none     | The local status page; see [status](#status). Without it, nothing is served.                                  |
-| `bacnet`           | object       | defaults | The gateway's BACnet/IP endpoint, shared by every BACnet device; see [bacnet](#bacnet).                       |
-| `devices`          | array        | required | Modbus TCP, BACnet/IP and simulated devices, ids unique; may be empty.                                        |
+| Key                | Type         | Default                | Meaning                                                                                                       |
+| ------------------ | ------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `site`             | slug         | required               | The site, `{site}` in the topic prefix.                                                                       |
+| `building`         | slug         | required               | The building, `{building}` in the topic prefix.                                                               |
+| `topicPrefix`      | template     | `v1/{site}/{building}` | What every topic starts with; see [Topic prefix](#topic-prefix).                                              |
+| `id`               | slug         | `main`                 | This gateway within the building. Its health topic is `{prefix}/$gateway/<id>/health`.                        |
+| `healthIntervalMs` | 1000–3600000 | 60000                  | How often the retained health message is refreshed; a device status change also publishes it within a second. |
+| `mqtt`             | object       | required               | The broker; see [mqtt](#mqtt).                                                                                |
+| `buffer`           | object       | none                   | Store-and-forward outbox; see [buffer](#buffer). Without it, values read while the broker is down are lost.   |
+| `history`          | object       | none                   | Every read kept on the device; see [history](#history). The status page charts it.                            |
+| `status`           | object       | none                   | The local status page; see [status](#status). Without it, nothing is served.                                  |
+| `bacnet`           | object       | defaults               | The gateway's BACnet/IP endpoint, shared by every BACnet device; see [bacnet](#bacnet).                       |
+| `devices`          | array        | required               | Modbus TCP, BACnet/IP and simulated devices, ids unique; may be empty.                                        |
+
+### Topic prefix
+
+Every topic the gateway publishes or listens on starts with the same prefix, and everything after it has one shape: `{prefix}/{device}/{point}` for values, with `/$meta`, `/$set` and `/$set/result` after it, and `{prefix}/$gateway/{id}/health` for the gateway's health ([The MQTT contract](mqtt-contract.md#topics)). The default prefix is `v1/{site}/{building}`, so a gateway with the site `demo-site` and the building `building-a` publishes under `v1/demo-site/building-a/`. The `v1` names the layout of the topics below it.
+
+`topicPrefix` sets another one, for a broker whose topics follow a plan of their own:
+
+```json
+{ "site": "plant-3", "building": "hall-1", "topicPrefix": "acme/ot/{site}/{building}" }
+```
+
+The template may use `{site}` and `{building}`, anywhere in a level (`acme/{site}-{building}`), or neither. It is checked when the config is: no MQTT wildcard (`+`, `#`), no level that starts with `$`, no empty level and so no leading or trailing `/`, no whitespace around a level, at most 8 levels and 256 characters, also with the site and building in it. A prefix without `{site}` and `{building}` is shared by every gateway that has it, so give each gateway on one broker its own.
+
+One broker access rule, `{prefix}/#`, covers everything a gateway does, and its online health message names the prefix (`"prefix": "v1/demo-site/building-a"`), so `ot-gateway gateways list` finds gateways whatever their prefix is. Changing the prefix moves every topic: subscribers must follow, and `ot-gateway diff` shows what moves. The gateway clears the retained `$meta` and health it left under the 1.x layout (`site/building`) and, after a change saved on the status page, under the prefix before it; after a change by hand, `ot-gateway gateways forget <old-prefix>/<id>` clears a stopped gateway's old ones.
 
 ## mqtt
 

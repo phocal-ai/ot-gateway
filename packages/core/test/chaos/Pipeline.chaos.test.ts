@@ -70,7 +70,7 @@ describe("chaos: values that are not finite numbers", () => {
       yield* TestClock.adjust("5 seconds")
       yield* Fiber.interrupt(fiber)
 
-      expect(valuesOn(messages, "s/b/nan-first/temp")).toEqual([20, 25, 30])
+      expect(valuesOn(messages, "v1/s/b/nan-first/temp")).toEqual([20, 25, 30])
     })
   )
 
@@ -102,10 +102,10 @@ describe("chaos: values that are not finite numbers", () => {
       yield* TestClock.adjust("2 seconds")
       yield* Fiber.interrupt(fiber)
 
-      expect(payloadsOn(messages, "s/b/not-finite/temp").some((payload) => payload.includes("null"))).toBe(false)
-      expect(valuesOn(messages, "s/b/not-finite/temp")).toEqual([21])
+      expect(payloadsOn(messages, "v1/s/b/not-finite/temp").some((payload) => payload.includes("null"))).toBe(false)
+      expect(valuesOn(messages, "v1/s/b/not-finite/temp")).toEqual([21])
       // 10 × 1e308 overflows to Infinity after scaling; 1 × 1e308 is finite.
-      expect(valuesOn(messages, "s/b/not-finite/energy")).toEqual([1e308, 0])
+      expect(valuesOn(messages, "v1/s/b/not-finite/energy")).toEqual([1e308, 0])
       expect(yield* countOf(pointReadFailures, { device: "not-finite", reason: "not_finite" })).toBe(3)
     })
   )
@@ -126,7 +126,7 @@ describe("chaos: values that are not finite numbers", () => {
       yield* Fiber.interrupt(fiber)
 
       // 20.5 is inside the deadband of 20, not "changed" because NaN came in between.
-      expect(valuesOn(messages, "s/b/nan-between/temp")).toEqual([20, 22])
+      expect(valuesOn(messages, "v1/s/b/nan-between/temp")).toEqual([20, 22])
     })
   )
 
@@ -148,7 +148,7 @@ describe("chaos: values that are not finite numbers", () => {
       yield* Fiber.interrupt(fiber)
 
       // The window with the good read reports it; the windows that only read NaN report nothing.
-      const aggregates = payloadsOn(messages, "s/b/nan-aggregate/temp").map((payload) => JSON.parse(payload))
+      const aggregates = payloadsOn(messages, "v1/s/b/nan-aggregate/temp").map((payload) => JSON.parse(payload))
       expect(aggregates).toHaveLength(1)
       expect(aggregates[0]).toMatchObject({ avg: 20, count: 1, to: 5000 })
     })
@@ -239,8 +239,8 @@ describe("chaos: hangs", () => {
       yield* Fiber.interrupt(fiber)
 
       // The pushed 99 hung and was dropped; the polled values that waited for it went out after.
-      expect(valuesOn(messages, "s/b/hang-push/temp")).toContain(3)
-      expect(valuesOn(messages, "s/b/hang-push/temp")).not.toContain(99)
+      expect(valuesOn(messages, "v1/s/b/hang-push/temp")).toContain(3)
+      expect(valuesOn(messages, "v1/s/b/hang-push/temp")).not.toContain(99)
       expect(yield* countOf(publishFailures, { device: "hang-push" })).toBeGreaterThanOrEqual(1)
     })
   )

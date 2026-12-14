@@ -211,7 +211,7 @@ ot-gateway init site-1 --json \
 | Flag                           | What it sets                                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `site-1` (the argument)        | the folder, created if missing; `.` for the current one                                                |
-| `--site`, `--building`         | the first two parts of every topic: `site-1/main/energy-meter/active-power`                            |
+| `--site`, `--building`         | in every topic, after `v1`: `v1/site-1/main/energy-meter/active-power`                                 |
 | `--broker`                     | the broker's URL                                                                                       |
 | `--username`, `--password-env` | the broker login; the password's variable name, `MQTT_PASSWORD` unless you say otherwise               |
 | `--points`                     | the points list from step 3                                                                            |
@@ -293,17 +293,17 @@ It logs in as the gateway will, sends one message and waits for it to come back,
 }
 ```
 
-| `code`                 | What happened                                                                 | What to do                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `broker-unreachable`   | nothing accepts a connection there                                            | check `mqtt.url`, and that the broker runs                                                      |
-| `broker-timeout`       | something is in the way, or answers other than MQTT                           | a firewall, the wrong port, or TLS on one side only (`mqtts://`, 8883)                          |
-| `broker-login-refused` | the broker refused the username or password                                   | check `mqtt.username` and the password in `ot-gateway.env`                                      |
-| `broker-refused`       | the broker refused for another reason, which it names                         | read `hint`: it carries the broker's own words                                                  |
-| `no-round-trip`        | connected, but the message did not come back; `warnings[]` says so            | the broker's access rules must allow this user to publish and subscribe under `site/building/#` |
-| `password-unset`       | the config names a password variable that has no value                        | put the password in `ot-gateway.env`; nothing was sent                                          |
-| `broker-certificate`   | the broker's certificate did not pass: a private CA, another name, or expired | name the CA's PEM file in `mqtt.tls.caFile`, the name in `mqtt.tls.serverName`; check the clock |
-| `client-certificate`   | the broker asks for a client certificate and got none it accepts              | name it and its key in `mqtt.tls.certFile` and `mqtt.tls.keyFile`                               |
-| `tls-file-unusable`    | a file `mqtt.tls` names is missing, unreadable or not PEM                     | read `error`: it names the key and the file; nothing was sent                                   |
+| `code`                 | What happened                                                                 | What to do                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `broker-unreachable`   | nothing accepts a connection there                                            | check `mqtt.url`, and that the broker runs                                                         |
+| `broker-timeout`       | something is in the way, or answers other than MQTT                           | a firewall, the wrong port, or TLS on one side only (`mqtts://`, 8883)                             |
+| `broker-login-refused` | the broker refused the username or password                                   | check `mqtt.username` and the password in `ot-gateway.env`                                         |
+| `broker-refused`       | the broker refused for another reason, which it names                         | read `hint`: it carries the broker's own words                                                     |
+| `no-round-trip`        | connected, but the message did not come back; `warnings[]` says so            | the broker's access rules must allow this user to publish and subscribe under `v1/site/building/#` |
+| `password-unset`       | the config names a password variable that has no value                        | put the password in `ot-gateway.env`; nothing was sent                                             |
+| `broker-certificate`   | the broker's certificate did not pass: a private CA, another name, or expired | name the CA's PEM file in `mqtt.tls.caFile`, the name in `mqtt.tls.serverName`; check the clock    |
+| `client-certificate`   | the broker asks for a client certificate and got none it accepts              | name it and its key in `mqtt.tls.certFile` and `mqtt.tls.keyFile`                                  |
+| `tls-file-unusable`    | a file `mqtt.tls` names is missing, unreadable or not PEM                     | read `error`: it names the key and the file; nothing was sent                                      |
 
 ## 7. Run it
 

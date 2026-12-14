@@ -122,8 +122,8 @@ export const HostStatus = Schema.Struct({
 export type HostStatus = typeof HostStatus.Type
 
 /**
- * The latest message the gateway published on one topic under its site and building: values, `$meta`, health and
- * command results. What a subscriber to `site/building/#` would see, kept on the gateway so the page can show it.
+ * The latest message the gateway published on one topic under its topic prefix: values, `$meta`, health and
+ * command results. What a subscriber to `{prefix}/#` would see, kept on the gateway so the page can show it.
  */
 export const MessageStatus = Schema.Struct({
   topic: Schema.String,
@@ -270,6 +270,11 @@ export const ALARM_WINDOW_MS = 15 * 60_000
 const gatewayStatusFields = {
   site: Schema.String,
   building: Schema.String,
+  /**
+   * The topic prefix every topic of the gateway starts with (`topicPrefix`, resolved). Absent from a gateway before
+   * MQTT contract 2.0, whose prefix was `site/building`: read it with `statusTopicPrefix`.
+   */
+  prefix: Schema.optionalKey(Schema.String),
   id: Schema.String,
   /** Unix ms when the gateway started, and when this snapshot was taken. */
   since: Schema.Number,
@@ -418,6 +423,13 @@ export const TopicMessages = Schema.Struct({
 })
 export type TopicMessages = typeof TopicMessages.Type
 
+/** The topic prefix of a gateway's status: its `prefix`, or `site/building` from a gateway before contract 2.0. */
+export const statusTopicPrefix = (status: {
+  readonly site: string
+  readonly building: string
+  readonly prefix?: string | undefined
+}): string => status.prefix ?? `${status.site}/${status.building}`
+
 /** What a topic carries: a point's value, its `$meta`, the gateway's health, a command's result, or something else. */
 export const topicKinds = ["value", "metadata", "health", "command result", "other"] as const
 export type TopicKind = (typeof topicKinds)[number]
@@ -451,9 +463,12 @@ const kindOfMessage = {
   "command-result": "command result"
 } as const satisfies Record<ContractMessage, TopicKind>
 
-/** The kind of a full topic, by the MQTT contract's topic table (`contractMessageOf`). */
-export const topicKind = (topic: string): TopicKind => {
-  const message = contractMessageOf(topic)
+/**
+ * The kind of a full topic, by the MQTT contract's topic table (`contractMessageOf`): under `prefix` when it is
+ * known, else read from the topic's end (every topic the gateway keeps is under its prefix anyway).
+ */
+export const topicKind = (topic: string, prefix?: string): TopicKind => {
+  const message = contractMessageOf(topic, prefix)
   return message === undefined ? "other" : kindOfMessage[message]
 }
 
@@ -556,7 +571,7 @@ export const PointInfo = Schema.Struct({
   name: Schema.String,
   unit: Schema.optionalKey(Schema.String),
   writable: Schema.Boolean,
-  /** The MQTT topic its values go to (`site/building/device/point`). */
+  /** The MQTT topic its values go to (`{prefix}/device/point`). */
   topic: Schema.String,
   /** Where the gateway reads it, in the config's words: `holding 40 · float32 CDAB`, `analog-input 3 · present-value`. */
   source: Schema.String,
@@ -1119,7 +1134,7 @@ export class StatusGroup extends HttpApiGroup.make("status")
   .add(
     HttpApiEndpoint.get("topicMessages", "/api/messages/topic", {
       query: {
-        /** The full topic (`site/building/device/point`). */
+        /** The full topic (`{prefix}/device/point`). */
         topic: Schema.String,
         /** Unix ms: only the messages published at or after it. */
         since: Schema.optional(Schema.FiniteFromString)

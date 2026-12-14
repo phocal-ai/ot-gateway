@@ -256,8 +256,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "broker",
     reportedBy: ["broker", "write", "doctor"],
     meaning:
-      "The broker took a message but did not deliver it back: its access rules let this user publish under site/building/# but not subscribe there, or the reverse.",
-    fix: "Allow the gateway's user both to publish and to subscribe under site/building/#: the gateway reads its own topics, and write reads the command's result.",
+      "The broker took a message but did not deliver it back: its access rules let this user publish under {prefix}/# but not subscribe there, or the reverse.",
+    fix: "Allow the gateway's user both to publish and to subscribe under {prefix}/#: the gateway reads its own topics, and write reads the command's result.",
     next: "ot-gateway broker"
   },
   {
@@ -328,7 +328,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: fleetCommands,
     meaning:
       "The broker refused to let this login read the topics a gateways command needs: the gateways' health or their points' $meta.",
-    fix: "Give the login read access to +/+/$gateway/+/health and +/+/+/+/$meta in the broker's access rules, or use a login that has it (--username).",
+    fix: "Give the login read access to {prefix}/$gateway/+/health and {prefix}/+/+/$meta (v1/+/+/… with the default prefix) in the broker's access rules, or use a login that has it (--username).",
     next: "ot-gateway gateways list --broker mqtt://host:1883 --username viewer"
   },
   {
@@ -336,7 +336,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: ["gateways status", "gateways points"],
     meaning:
-      "The broker keeps no health of the gateway named, or the name is not site/building/id or an id: it never connected to this broker, or it is under another site or building.",
+      "The broker keeps no health of the gateway named, or the name is not its topic prefix and id (v1/site/building/id) or an id: it never connected to this broker, or it is under another prefix.",
     fix: "List the gateways the broker knows and use a name from there; check that the gateway's config names this broker.",
     next: "ot-gateway gateways list"
   },
@@ -347,14 +347,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "A gateway's retained health is not a message this CLI reads: the gateway runs a newer release, or something else publishes on its health topic. It may well be online.",
     fix: "Update the CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), then look at what the topic holds.",
-    next: "ot-gateway watch --topic '<site>/<building>/$gateway/#' --seconds 5"
+    next: "ot-gateway watch --topic 'v1/+/+/$gateway/#' --seconds 5"
   },
   {
     code: "gateway-ambiguous",
     area: "gateway",
     reportedBy: ["gateways status", "gateways points"],
-    meaning: "Several gateways on the broker have the id given, in different sites or buildings.",
-    fix: "Name the gateway as site/building/id; the message lists the ones that match.",
+    meaning: "Several gateways on the broker have the id given, under different topic prefixes.",
+    fix: "Name the gateway by its topic prefix and id (v1/site/building/id); the message lists the ones that match.",
     next: "ot-gateway gateways list"
   },
   {
@@ -938,7 +938,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "command",
     reportedBy: ["write"],
     meaning: "The broker's access rules did not let the command through; nothing was sent to the device.",
-    fix: "Allow this user to publish on site/building/+/+/$set.",
+    fix: "Allow this user to publish on {prefix}/+/+/$set (the gateway's topic prefix, v1/site/building by default).",
     next: "ot-gateway broker"
   },
   {
@@ -989,8 +989,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "nothing-checked",
     area: "watch",
     reportedBy: ["watch"],
-    meaning: "watch --check saw no message under the config's site and building, so nothing was checked.",
-    fix: "Is the gateway running? --check looks only at topics under the config's site and building.",
+    meaning: "watch --check saw no message under the config's topic prefix, so nothing was checked.",
+    fix: "Is the gateway running? --check looks only at topics under the config's topic prefix.",
     next: "ot-gateway status"
   },
   {
@@ -998,7 +998,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "watch",
     reportedBy: ["watch"],
     meaning: "The --topic filter covers none of the config's points, so --until-values has nothing to wait for.",
-    fix: "Leave out --topic, or name a filter under the config's site and building.",
+    fix: "Leave out --topic, or name a filter under the config's topic prefix.",
     next: "ot-gateway watch --until-values"
   },
 

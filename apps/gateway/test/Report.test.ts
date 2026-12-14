@@ -75,6 +75,15 @@ describe("publicText", () => {
     expect(replaced).toMatchObject({ device: 3, site: 1, building: 1, gateway: 1 })
   })
 
+  it("replaces the levels of a topic prefix of its own, which name the site in words of its own", () => {
+    const prefixed = Schema.decodeUnknownSync(GatewayConfig)({ ...site, topicPrefix: "acme-corp/{site}-{building}/ot" })
+    const { text } = publicText(`no value on acme-corp/${prefixed.site}-${prefixed.building}/ot/x`, {
+      identifiers: identifiersOf(prefixed)
+    })
+    expect(text).not.toContain("acme-corp")
+    expect(text).not.toContain(prefixed.site)
+  })
+
   it("leaves a two-letter id and the default gateway id, which would match too much", () => {
     expect(publicText("t1 on main", options).text).toBe("t1 on main")
     expect(identifiersOf(Schema.decodeUnknownSync(GatewayConfig)({ ...site, id: "main" }))).not.toContainEqual(

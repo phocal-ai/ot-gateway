@@ -52,11 +52,13 @@ import {
   readFailures,
   withMetricAttributes
 } from "./Telemetry.ts"
-import { metaTopic, pointTopic } from "./Topic.ts"
+import { metaTopic, pointTopic, topicPrefixOf } from "./Topic.ts"
 
 export interface DeviceContext {
   readonly site: Slug
   readonly building: Slug
+  /** The config's `topicPrefix` template (absent: `v1/{site}/{building}`), which the device's topics start with. */
+  readonly topicPrefix?: string
   /**
    * The gateway that runs the device (its config `id`), named in each `$meta` so a gateway only ever clears metadata
    * it published itself.
@@ -215,9 +217,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const fresh = new Set<string>()
   /** Aggregate mode: each point's open window. */
   const windows = new Map<string, Window>()
+  const prefix = topicPrefixOf(ctx)
   const topicFor = (point: Slug) => ({
-    site: ctx.site,
-    building: ctx.building,
+    prefix,
     device: driver.deviceId,
     point
   })

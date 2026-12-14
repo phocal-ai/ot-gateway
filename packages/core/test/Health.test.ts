@@ -123,15 +123,16 @@ describe("runHealthReporter on change", () => {
 
 describe("health messages", () => {
   it("uses the $gateway topic convention", () => {
-    expect(healthTopic("s", "b", "main")).toBe("s/b/$gateway/main/health")
+    expect(healthTopic("v1/s/b", "main")).toBe("v1/s/b/$gateway/main/health")
   })
 
   it("renders online with device status and offline with a reason", () => {
     const registry = makeHealthRegistry(["meter"])
     registry.recordSuccess("meter", 5)
-    expect(JSON.parse(onlinePayload(registry, 1, 10))).toEqual({
+    expect(JSON.parse(onlinePayload(registry, "v1/s/b", 1, 10))).toEqual({
       status: "online",
       contract: contractVersion,
+      prefix: "v1/s/b",
       since: 1,
       ts: 10,
       devices: { meter: { status: "ok", lastSuccess: 5 } }
@@ -143,16 +144,17 @@ describe("health messages", () => {
     const registry = makeHealthRegistry(["meter"])
     registry.recordSuccess("meter", 5)
     registry.recordFailure("meter", fail("connection", 7, "could not connect: connection refused by 10.0.0.9:502"))
-    expect(JSON.parse(onlinePayload(registry, 1, 10)).devices).toEqual({
+    expect(JSON.parse(onlinePayload(registry, "v1/s/b", 1, 10)).devices).toEqual({
       meter: { status: "failing", reason: "connection", lastSuccess: 5, failingSince: 7 }
     })
   })
 
   it("carries the host's sample once there is one", () => {
     const host = { memoryBytes: 1e8, eventLoopLagMs: 12, clockSteps: 1, temperatureC: 61.2, throttled: [] }
-    expect(JSON.parse(onlinePayload(makeHealthRegistry([]), 1, 10, host))).toEqual({
+    expect(JSON.parse(onlinePayload(makeHealthRegistry([]), "v1/s/b", 1, 10, host))).toEqual({
       status: "online",
       contract: contractVersion,
+      prefix: "v1/s/b",
       since: 1,
       ts: 10,
       devices: {},
@@ -167,7 +169,7 @@ describe("runHealthReporter", () => {
       const { messages, layer } = yield* makeMemoryPublisher
       let renders = 0
       const fiber = yield* runHealthReporter({
-        topic: "s/b/$gateway/main/health",
+        topic: "v1/s/b/$gateway/main/health",
         intervalMs: 60_000,
         online: Effect.sync(() => `{"n":${++renders}}`)
       }).pipe(Effect.provide(layer), Effect.forkChild)
@@ -178,9 +180,9 @@ describe("runHealthReporter", () => {
       yield* TestClock.adjust("121 seconds")
       yield* Fiber.interrupt(fiber)
       expect(messages).toEqual([
-        { topic: "s/b/$gateway/main/health", payload: '{"n":1}', retain: true },
-        { topic: "s/b/$gateway/main/health", payload: '{"n":2}', retain: true },
-        { topic: "s/b/$gateway/main/health", payload: '{"n":3}', retain: true }
+        { topic: "v1/s/b/$gateway/main/health", payload: '{"n":1}', retain: true },
+        { topic: "v1/s/b/$gateway/main/health", payload: '{"n":2}', retain: true },
+        { topic: "v1/s/b/$gateway/main/health", payload: '{"n":3}', retain: true }
       ])
     })
   )
@@ -192,7 +194,7 @@ describe("runHealthReporter", () => {
       const fiber = yield* runHealthReporter({
         topic: "t",
         intervalMs: 60_000,
-        online: Effect.sync(() => onlinePayload(registry, 0, 0)),
+        online: Effect.sync(() => onlinePayload(registry, "v1/s/b", 0, 0)),
         registry
       }).pipe(Effect.provide(layer), Effect.forkChild)
       const payloads = () => messages.map((message): unknown => JSON.parse(message.payload))
@@ -225,7 +227,7 @@ describe("runHealthReporter", () => {
       const fiber = yield* runHealthReporter({
         topic: "t",
         intervalMs: 60_000,
-        online: Effect.sync(() => onlinePayload(registry, 0, 0)),
+        online: Effect.sync(() => onlinePayload(registry, "v1/s/b", 0, 0)),
         registry
       }).pipe(Effect.provide(layer), Effect.forkChild)
 

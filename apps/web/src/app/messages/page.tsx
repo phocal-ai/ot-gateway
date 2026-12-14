@@ -2,14 +2,14 @@
 
 /**
  * The Messages tab: what the gateway publishes to the broker, the latest message on each topic, as a client
- * subscribed to `site/building/#` receives it. Polls `/api/messages` every two seconds while open (the Status page
+ * subscribed to `{prefix}/#` receives it. Polls `/api/messages` every two seconds while open (the Status page
  * does not ask for it), for the rows on screen only: the gateway keeps up to 20,000 topics, searches them and filters
  * them by kind, and answers with a page and what it is of. The search and kind filter stay at the top while the list
  * scrolls, and only the rows on screen are drawn. The Messages column counts since the gateway started, or over the
  * last 15 or 60 minutes (`/api/messages/window`, the most the gateway keeps per-minute counts for). A row opens the
  * topic's earlier messages in a dialog (`TopicMessagesDialog`), from the same start. Read-only.
  */
-import { MAX_MESSAGES_QUERY, type Messages } from "@ot-gateway/api"
+import { MAX_MESSAGES_QUERY, type Messages, statusTopicPrefix } from "@ot-gateway/api"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { schedulePoll } from "@/lib/poll"
 import { useGateway, useListCount } from "@/components/gateway-shell"
@@ -230,7 +230,7 @@ const MessagesPage = () => {
     ]
   }, [about?.kinds, about?.topics, filter.kind])
 
-  const prefix = status === undefined ? "" : `${status.site}/${status.building}/`
+  const prefix = status === undefined ? "" : `${statusTopicPrefix(status)}/`
   const now = status?.now ?? Date.now()
   const openRow = (topic: string, button: HTMLElement | null) => {
     opener.current = button
@@ -300,7 +300,7 @@ const MessagesPage = () => {
       </div>
     </StickyBar>
   )
-  // Not before the status either: it names the site and building every topic starts with, set apart in each row.
+  // Not before the status either: it names the topic prefix every topic starts with, set apart in each row.
   if (list === undefined || status === undefined)
     return (
       <>

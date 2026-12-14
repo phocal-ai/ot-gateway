@@ -21,6 +21,7 @@ export const sectionTitle = (key: string) => sectionTitles[key] ?? words(key)
 const labels: Readonly<Record<string, string>> = {
   site: "Site",
   building: "Building",
+  topicPrefix: "Topic prefix",
   id: "Gateway id",
   healthIntervalMs: "Health message every",
   url: "Broker",

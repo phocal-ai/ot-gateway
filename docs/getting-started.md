@@ -39,13 +39,13 @@ npx ot-gateway demo
 The demo is a small site on your computer. It simulates an energy meter on Modbus, a heat pump on BACnet and a PV inverter, runs the gateway against them and starts a test broker to receive what the gateway sends. Nothing leaves your machine. The terminal prints every message the broker receives:
 
 ```text
-[retained] demo-site/building-a/heat-pump/flow-temp/$meta {"name":"Heat pump flow temperature","unit":"unit:DEG_C",...}
-demo-site/building-a/heat-pump/flow-temp {"value":35.44,"ts":1793631666939,"unit":"unit:DEG_C"}
-demo-site/building-a/energy-meter/breaker-tripped {"value":true,"ts":1793631666942}
-demo-site/building-a/energy-meter/energy {"value":49646,"ts":1793631720005,"unit":"unit:KiloW-HR"}
+[retained] v1/demo-site/building-a/heat-pump/flow-temp/$meta {"name":"Heat pump flow temperature","unit":"unit:DEG_C",...}
+v1/demo-site/building-a/heat-pump/flow-temp {"value":35.44,"ts":1793631666939,"unit":"unit:DEG_C"}
+v1/demo-site/building-a/energy-meter/breaker-tripped {"value":true,"ts":1793631666942}
+v1/demo-site/building-a/energy-meter/energy {"value":49646,"ts":1793631720005,"unit":"unit:KiloW-HR"}
 ```
 
-Each line is a topic and a JSON message. The topic always has four parts, `site/building/device/point`, and the `$meta` message next to each point carries its name and unit. [The MQTT contract](mqtt-contract.md) lists every topic and field.
+Each line is a topic and a JSON message. The topic always has the same shape, `v1/site/building/device/point`, and the `$meta` message next to each point carries its name and unit. [The MQTT contract](mqtt-contract.md) lists every topic and field.
 
 The gateway reads every device every 10 seconds. It sends states such as the breaker when they change, and measurements once a minute.
 

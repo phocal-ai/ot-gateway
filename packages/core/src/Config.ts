@@ -4,6 +4,7 @@
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
+import { maxTopicPrefixLength, TopicPrefix, topicPrefixOf } from "./Topic.ts"
 import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
 const pollIntervalMs = Schema.Int.pipe(
@@ -547,10 +548,31 @@ const publicBrokerOnlyForLocalDevices = Schema.makeFilter<{
   )
 })
 
+/** The prefix with the site and building in it stays as short as the template must be: a long name repeated could not. */
+const resolvedPrefixFits = Schema.makeFilter<{
+  readonly site: string
+  readonly building: string
+  readonly topicPrefix?: string
+}>((config) =>
+  topicPrefixOf(config).length <= maxTopicPrefixLength
+    ? []
+    : [
+        {
+          path: ["topicPrefix"],
+          issue: `with the site and building in it, the prefix is ${topicPrefixOf(config).length} characters, more than ${maxTopicPrefixLength}`
+        }
+      ]
+)
+
 export const GatewayConfig = Schema.Struct({
   site: Slug,
   building: Slug,
-  /** This gateway within the building (default `main`). Its health topic is `site/building/$gateway/<id>/health`. */
+  /**
+   * The topic levels before `device/point` (MQTT contract 2.0), a template that may use `{site}` and `{building}`.
+   * Absent: `v1/{site}/{building}`. Values, `$meta`, health and commands all sit under it (Topic.ts).
+   */
+  topicPrefix: Schema.optionalKey(TopicPrefix),
+  /** This gateway within the building (default `main`). Its health topic is `{prefix}/$gateway/<id>/health`. */
   id: Slug.pipe(Schema.withDecodingDefaultKey(Effect.succeed("main"))),
   /** How often the retained health message is refreshed (default 60 s). */
   healthIntervalMs: Schema.Int.pipe(
@@ -563,7 +585,7 @@ export const GatewayConfig = Schema.Struct({
   status: Schema.optionalKey(StatusSettings),
   bacnet: BacnetSettings.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
   devices: Schema.Array(Device).pipe(Schema.check(uniqueIds("device")))
-}).pipe(Schema.check(publicBrokerOnlyForLocalDevices))
+}).pipe(Schema.check(publicBrokerOnlyForLocalDevices, resolvedPrefixFits))
 export type GatewayConfig = typeof GatewayConfig.Type
 
 /**

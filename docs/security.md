@@ -40,13 +40,13 @@ The status page sends no commands by itself. It can allow a point to take comman
 
 The gateway accepts a command from anyone the broker lets publish on a `$set` topic. It cannot tell one MQTT client from another, so who may write is the broker's decision. Set the broker's access control list so that:
 
-| Client                     | May publish on                            | May subscribe to  |
-| -------------------------- | ----------------------------------------- | ----------------- |
-| The gateway                | `site/building/#`                         | `site/building/#` |
-| Software that reads values | nothing                                   | `site/building/#` |
-| Software that may write    | `site/building/+/+/$set`, or fewer points | `site/building/#` |
+| Client                     | May publish on                               | May subscribe to     |
+| -------------------------- | -------------------------------------------- | -------------------- |
+| The gateway                | `v1/site/building/#`                         | `v1/site/building/#` |
+| Software that reads values | nothing                                      | `v1/site/building/#` |
+| Software that may write    | `v1/site/building/+/+/$set`, or fewer points | `v1/site/building/#` |
 
-The gateway subscribes to more than commands. It reads the retained `$meta` of its own devices to clear what a removed point left behind, and the health of other gateways under `site/building/$gateway/` to notice a second gateway on its topics. `ot-gateway broker`, `doctor` and `write` send a test message to `site/building/$gateway/<id>/check/…` and wait for it to come back, so the user that runs them must be able to publish and subscribe there too.
+The gateway subscribes to more than commands. It reads the retained `$meta` of its own devices to clear what a removed point left behind, and the health of other gateways under `v1/site/building/$gateway/` to notice a second gateway on its topics. `ot-gateway broker`, `doctor` and `write` send a test message to `v1/site/building/$gateway/<id>/check/…` and wait for it to come back, so the user that runs them must be able to publish and subscribe there too.
 
 The gateway ignores a command's Response Topic. Answering wherever a sender asks would let that sender make the gateway publish on topics the sender may not publish on itself.
 

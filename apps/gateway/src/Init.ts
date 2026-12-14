@@ -9,7 +9,7 @@
  * own schema before anything is written, so `init` never leaves a config that `run` refuses. An existing file
  * is only replaced after a yes.
  */
-import { GatewayConfig, parseConfig, Slug } from "@ot-gateway/core"
+import { defaultTopicPrefix, GatewayConfig, parseConfig, resolveTopicPrefix, Slug } from "@ot-gateway/core"
 import { parseBrokerUrl } from "@ot-gateway/mqtt"
 import { unitLabel } from "@ot-gateway/api"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
@@ -652,7 +652,7 @@ export const runInit = Effect.fn("runInit")(function* (
         : !devices.every(located)
           ? yield* network(beforeDevices)
           : beforeDevices
-  // The names are the first two segments of every topic: shown before they are asked, and with them after.
+  // The names are in every topic, after the layout's version: shown before they are asked, and with them after.
   const asksNames = !yes && (flags.site === undefined || flags.building === undefined)
   if (asksNames) yield* Console.error(`topics: ${topicPattern("<site>", "<building>")}`)
   const site = yield* slug("site", flags.site, yes, "What is the site called?", "my-site")
@@ -668,8 +668,9 @@ export const runInit = Effect.fn("runInit")(function* (
   return config
 })
 
-/** Where a point's values go, for the site and building given: `plant-3/hall-a/<device>/<point>`. */
-export const topicPattern = (site: string, building: string) => `${site}/${building}/<device>/<point>`
+/** Where a point's values go, for the site and building given: `v1/plant-3/hall-a/<device>/<point>`. */
+export const topicPattern = (site: string, building: string) =>
+  `${resolveTopicPrefix(defaultTopicPrefix, site, building)}/<device>/<point>`
 
 /** The folder `init` creates when it is given none and asks nothing, as create-next-app's `my-app`. */
 export const defaultFolder = "ot-gateway"

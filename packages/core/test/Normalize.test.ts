@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Option } from "effect"
+import { Exit, Option, Schema } from "effect"
 import {
   applyScaling,
   exceedsDeadband,
+  GatewayConfig,
   metaTopic,
+  topicPrefixOf,
+  topicPrefixProblem,
   pointTopic,
   shortestFloat32,
   withoutBinaryNoise
@@ -80,9 +83,54 @@ describe("exceedsDeadband", () => {
 })
 
 describe("topics", () => {
-  const parts = { site: "site-1", building: "building-a", device: "ventilation-1", point: "supply-air-temp" }
-  it("follows site/building/device/point", () => {
-    expect(pointTopic(parts)).toBe("site-1/building-a/ventilation-1/supply-air-temp")
-    expect(metaTopic(parts)).toBe("site-1/building-a/ventilation-1/supply-air-temp/$meta")
+  const parts = { prefix: "v1/site-1/building-a", device: "ventilation-1", point: "supply-air-temp" }
+  it("follows prefix/device/point", () => {
+    expect(pointTopic(parts)).toBe("v1/site-1/building-a/ventilation-1/supply-air-temp")
+    expect(metaTopic(parts)).toBe("v1/site-1/building-a/ventilation-1/supply-air-temp/$meta")
+  })
+
+  it("resolves the default prefix and a custom one", () => {
+    expect(topicPrefixOf({ site: "site-1", building: "building-a", topicPrefix: undefined })).toBe(
+      "v1/site-1/building-a"
+    )
+    expect(topicPrefixOf({ site: "s", building: "b", topicPrefix: "acme/{site}-{building}/ot" })).toBe("acme/s-b/ot")
+    expect(topicPrefixOf({ site: "s", building: "b", topicPrefix: "acme/plant-3" })).toBe("acme/plant-3")
+  })
+
+  it("refuses a config whose prefix grows too long with the site and building in it", () => {
+    const decode = Schema.decodeUnknownExit(GatewayConfig)
+    const long = "s".repeat(64)
+    const config = (topicPrefix: string) => ({
+      site: long,
+      building: "b",
+      topicPrefix,
+      mqtt: { url: "mqtt://localhost" },
+      devices: []
+    })
+    expect(Exit.isSuccess(decode(config("v1/{site}/{building}")))).toBe(true)
+    expect(Exit.isFailure(decode(config("{site}/{site}/{site}/{site}/{site}")))).toBe(true)
+  })
+
+  it("accepts a prefix only when every topic under it stays parseable", () => {
+    for (const valid of ["v1/{site}/{building}", "acme", "acme/plant-3", "a/{site}/x_{building}"]) {
+      expect(topicPrefixProblem(valid)).toBeUndefined()
+    }
+    for (const invalid of [
+      "",
+      "/acme",
+      "acme/",
+      "acme//plant",
+      "acme/+",
+      "acme/#",
+      "$share/x",
+      "acme/$gateway",
+      "acme/{room}",
+      "acme/{site",
+      " acme",
+      "a/b/c/d/e/f/g/h/i",
+      "acme\u0000x"
+    ]) {
+      expect({ invalid, problem: topicPrefixProblem(invalid) }).toMatchObject({ problem: expect.any(String) })
+    }
   })
 })

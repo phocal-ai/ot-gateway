@@ -306,7 +306,8 @@ wait_broker() {
 journey_command() {
   node "$scripts/api.mjs" "$URL" wait ready || die "not ready before the journey: control.sh doctor"
   local prefix setpoint flow failed=0 logged line
-  prefix=$(node -p 'const c = require(process.argv[1]); `${c.site}/${c.building}`' "$RUN_DIR/gateway.json")
+  # The topic prefix as packages/core/src/Topic.ts resolves it: the config's topicPrefix, or v1/{site}/{building}.
+  prefix=$(node -p 'const c = require(process.argv[1]); (c.topicPrefix ?? "v1/{site}/{building}").replaceAll("{site}", c.site).replaceAll("{building}", c.building)' "$RUN_DIR/gateway.json")
   setpoint=$prefix/heat-pump/setpoint
   flow=$prefix/heat-pump/flow-temp
   # A value the device does not hold yet: the setpoint publishes on change, so writing the same one sends nothing.

@@ -19,6 +19,7 @@ import {
   type GatewayConfig,
   type HealthRegistry,
   healthTopic,
+  topicPrefixOf,
   type HistorySink,
   makeHealthRegistry,
   type Network,
@@ -202,6 +203,7 @@ const runOne = (
   const ctx = {
     site: config.site,
     building: config.building,
+    ...(config.topicPrefix === undefined ? {} : { topicPrefix: config.topicPrefix }),
     gateway: config.id,
     // A device of meters read for their reading at the minute is read once a minute (`deviceReadIntervalMs`).
     pollIntervalMs: deviceReadIntervalMs(device),
@@ -263,9 +265,9 @@ const runDevices = Effect.fn("runGateway")(function* (
   const sampleRatio = yield* traceSampleRatio
   // The sample ratio only when traces are exported: without an exporter it describes nothing.
   const sampling = (yield* tracesExported) ? { traceSampleRatio: sampleRatio } : {}
-  yield* Effect.log(
-    `OT Gateway starting: ${config.site}/${config.building}, ${plural(config.devices.length, "device")}`
-  ).pipe(Effect.annotateLogs({ ...sampling, health: health.topic }))
+  yield* Effect.log(`OT Gateway starting: ${topicPrefixOf(config)}, ${plural(config.devices.length, "device")}`).pipe(
+    Effect.annotateLogs({ ...sampling, health: health.topic })
+  )
   let bacnet: BacnetNetwork
   if (config.devices.some((device) => device.protocol === "bacnet-ip")) {
     bacnet = yield* Deferred.make<BacnetClient>()
@@ -338,7 +340,7 @@ const northbound = (
       ? []
       : [
           {
-            filter: commandFilter(config.site, config.building),
+            filter: commandFilter(topicPrefixOf(config)),
             qos: 1 as const,
             retainAsPublished: true,
             noLocal: true
@@ -368,12 +370,13 @@ const northbound = (
       }),
     ...(options.network === undefined ? {} : { network: options.network }),
     subscriptions: [...commandSubscriptions, ...staleMeta.subscriptions, otherGateways.subscription],
-    // `$meta`, health and command (`.../$set`) topics end differently, so each message has one taker.
+    // `$meta`, health and command (`.../$set`) topics end differently, so each message has one taker; health has two:
+    // another gateway's under this prefix, and this gateway's own under a former one, left to clear.
     onMessage: (message) =>
       message.topic.endsWith("/$meta")
         ? staleMeta.onMessage(message)
         : message.topic.endsWith("/health")
-          ? otherGateways.onMessage(message)
+          ? Effect.andThen(staleMeta.onMessage(message), otherGateways.onMessage(message))
           : routing === undefined
             ? Effect.void
             : routing.onMessage(message)
@@ -516,6 +519,8 @@ interface Shared {
   readonly fatal: Deferred.Deferred<never, DevicesError>
   /** When the latest config started (Unix ms), for the status page: set by each start. */
   configSince: number
+  /** The topic prefix of the config started last, so the next one clears what it left behind (StaleMeta.ts). */
+  lastPrefix: string | undefined
 }
 
 /** What the devices of a config can fail with (reading telemetry settings from the environment). */
@@ -578,11 +583,17 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   registry.onChange(shared.alarms.deviceChanged)
   const latestHost = () => shared.host?.latest()
   const health: GatewayHealth = {
-    topic: healthTopic(config.site, config.building, config.id),
+    topic: healthTopic(topicPrefixOf(config), config.id),
     registry,
     online: Effect.map(Clock.currentTimeMillis, (now) => {
       const snapshot = latestHost()
-      return onlinePayload(registry, startedAt, now, snapshot === undefined ? undefined : hostHealth(snapshot))
+      return onlinePayload(
+        registry,
+        topicPrefixOf(config),
+        startedAt,
+        now,
+        snapshot === undefined ? undefined : hostHealth(snapshot)
+      )
     })
   }
   // Each start a later time than the one before, even within a millisecond: the page keys what it keeps on it.
@@ -604,6 +615,7 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   const guard = makeCommandGuard({
     site: config.site,
     building: config.building,
+    ...(config.topicPrefix === undefined ? {} : { topicPrefix: config.topicPrefix }),
     devices: config.devices,
     drivers,
     ...(status === undefined
@@ -615,7 +627,13 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     drivers,
     routing: writable ? yield* makeCommandRouting(config, guard.handle) : undefined
   }
-  const staleMeta = yield* makeStaleMetaCleaner(config)
+  // What a former prefix left retained goes: the 1.x layout's `site/building`, and the config before this one's.
+  const formerPrefixes = [
+    `${config.site}/${config.building}`,
+    ...(shared.lastPrefix === undefined ? [] : [shared.lastPrefix])
+  ]
+  shared.lastPrefix = topicPrefixOf(config)
+  const staleMeta = yield* makeStaleMetaCleaner({ ...config, formerPrefixes })
   const otherGateways = makeOtherGatewaysCheck(config, startedAt, (overlap) =>
     events.gatewayConflict(overlap.gateway, overlap.devices, overlap.sameId)
   )
@@ -781,7 +799,8 @@ export const runGateway = Effect.fn("Gateway")(
       serving: config.status !== undefined,
       scope: yield* Effect.scope,
       fatal: yield* Deferred.make<never, DevicesError>(),
-      configSince: startedAt - 1
+      configSince: startedAt - 1,
+      lastPrefix: undefined
     }
     let running: Running = yield* startConfig(config, shared, {
       requireBuffer: false,

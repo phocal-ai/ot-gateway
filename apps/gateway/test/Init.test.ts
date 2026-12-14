@@ -547,8 +547,8 @@ describe("picking discovered points", () => {
 
 describe("init for a person at the terminal", () => {
   it("shows the topic the site and building go into", () => {
-    expect(topicPattern("<site>", "<building>")).toBe("<site>/<building>/<device>/<point>")
-    expect(topicPattern("plant-3", "hall-a")).toBe("plant-3/hall-a/<device>/<point>")
+    expect(topicPattern("<site>", "<building>")).toBe("v1/<site>/<building>/<device>/<point>")
+    expect(topicPattern("plant-3", "hall-a")).toBe("v1/plant-3/hall-a/<device>/<point>")
   })
 
   it("says whether a broker answers on localhost", () => {

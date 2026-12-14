@@ -344,7 +344,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "gateways_export",
     title: "Export the gateways on a broker as CSV",
     description:
-      "Every gateway whose retained health the broker keeps as a CSV (or JSON) list, returned or written to a file (output: ~/Downloads/gateways.csv), one row each: gateway (site/building/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices, ok, failing, starting, health_topic. Needs only a broker (broker, or the config's). An existing file is kept unless force",
+      "Every gateway whose retained health the broker keeps as a CSV (or JSON) list, returned or written to a file (output: ~/Downloads/gateways.csv), one row each: gateway (prefix/id), status, reason, contract, since and heartbeat (ISO 8601, UTC), devices, ok, failing, starting, health_topic. Needs only a broker (broker, or the config's). An existing file is kept unless force",
     input: { ...fleetInput, ...exportFileInput("~/Downloads/gateways.csv") },
     // It writes over the file output names with force, and asks the broker.
     annotations: { ...writesFile, openWorldHint: true },

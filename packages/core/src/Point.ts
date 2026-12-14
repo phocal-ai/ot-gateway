@@ -11,8 +11,8 @@ import { Publish } from "./Publish.ts"
 /**
  * Identifier used in MQTT topics: lowercase letters, digits, `-` and `_`, at
  * most 64 characters. MQTT wildcards and separators (`+`, `#`, `/`) can never
- * appear, and the longest topic (`site/building/device/point/$meta`, or the
- * health topic that is also the MQTT will) stays far below MQTT's 65,535-byte
+ * appear, and the longest topic (`{prefix}/device/point/$meta` with a prefix of
+ * at most 256 characters, or the health topic that is also the MQTT will) stays far below MQTT's 65,535-byte
  * limit, past which the CONNECT packet could not even be encoded.
  */
 export const Slug = Schema.String.pipe(

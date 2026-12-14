@@ -19,11 +19,13 @@ import {
 
 describe("topicKind", () => {
   it("tells values, metadata, health and command results apart", () => {
-    expect(topicKind("demo-site/building-a/energy-meter/active-power")).toBe("value")
-    expect(topicKind("demo-site/building-a/energy-meter/active-power/$meta")).toBe("metadata")
-    expect(topicKind("demo-site/building-a/$gateway/main/health")).toBe("health")
-    expect(topicKind("demo-site/building-a/ventilation-1/setpoint/$set/result")).toBe("command result")
-    expect(topicKind("demo-site/building-a/something")).toBe("other")
+    expect(topicKind("v1/demo-site/building-a/energy-meter/active-power")).toBe("value")
+    expect(topicKind("v1/demo-site/building-a/energy-meter/active-power/$meta")).toBe("metadata")
+    expect(topicKind("v1/demo-site/building-a/$gateway/main/health")).toBe("health")
+    expect(topicKind("v1/demo-site/building-a/ventilation-1/setpoint/$set/result")).toBe("command result")
+    expect(topicKind("v1/demo-site/building-a/$gateway/main/check/abc")).toBe("other")
+    expect(topicKind("v1/demo-site/building-a/something", "v1/demo-site/building-a")).toBe("other")
+    expect(topicKind("acme/meter/power", "acme")).toBe("value")
   })
 })
 

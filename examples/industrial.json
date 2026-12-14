@@ -1,6 +1,7 @@
 {
   "site": "plant-1",
   "building": "hall-a",
+  "topicPrefix": "factory/{site}/{building}",
   "id": "main",
   "mqtt": {
     "url": "mqtts://broker.example.com:8883",

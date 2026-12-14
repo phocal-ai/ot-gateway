@@ -283,7 +283,7 @@ describe("history", () => {
     name: "Active power",
     unit: "unit:KiloW",
     writable: false,
-    topic: "plant-1/hall-a/energy-meter/active-power",
+    topic: "v1/plant-1/hall-a/energy-meter/active-power",
     source: "holding 0 · float32 ABCD",
     read: "polled every 5 s",
     cov: false,
@@ -841,7 +841,7 @@ describe("against a running status page", () => {
         expect(unknown.message).toContain("no device meter")
 
         // What went out per topic, since start, and how much reached the broker.
-        const power = "plant-1/hall-a/energy-meter/active-power"
+        const power = "v1/plant-1/hall-a/energy-meter/active-power"
         for (let sent = 0; sent < 3; sent++) {
           state.recordPublish(power, `{"value":${sent},"ts":1}`, { retained: false, at: Date.now() })
         }
@@ -850,7 +850,7 @@ describe("against a running status page", () => {
         state.recordPublish(`${power}/$meta`, `{"name":"Active power"}`, { retained: true, at: Date.now() })
         // The broker was away for it: retained, so not buffered, and no loss.
         state.recordUnsent(`${power}/$meta`, "notSent")
-        state.recordPublish("plant-1/hall-a/energy-meter/voltage", `{"value":230,"ts":1}`, {
+        state.recordPublish("v1/plant-1/hall-a/energy-meter/voltage", `{"value":230,"ts":1}`, {
           retained: false,
           at: Date.now()
         })

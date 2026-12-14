@@ -113,7 +113,7 @@ describe("the status page's test write", () => {
       const result = yield* write("setpoint", 21.5)
       expect(result).toEqual({
         target: "heat-pump/setpoint",
-        topic: "s/b/heat-pump/setpoint/$set",
+        topic: "v1/s/b/heat-pump/setpoint/$set",
         status: "written",
         value: 21.5,
         written: true
@@ -122,7 +122,7 @@ describe("the status page's test write", () => {
       expect(writes).toEqual([["setpoint", 215]])
       // The result goes to the broker after the page has its answer.
       yield* TestClock.adjust("10 millis")
-      expect(messages.map((message) => message.topic)).toEqual(["s/b/heat-pump/setpoint/$set/result"])
+      expect(messages.map((message) => message.topic)).toEqual(["v1/s/b/heat-pump/setpoint/$set/result"])
       expect(logs).toContain("command from the status page")
       expect(logs).toContain("command written")
     }).pipe(Effect.scoped)

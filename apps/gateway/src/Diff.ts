@@ -1,6 +1,6 @@
 /**
  * What a config change does on the broker, before it is applied (`ot-gateway diff`): which topics appear, which go
- * silent, which move (a point or device renamed, the site or building changed), which points start or stop taking
+ * silent, which move (a point or device renamed, the topic prefix changed), which points start or stop taking
  * commands, whose retained `$meta` changes, and which retained messages stay behind as ghosts.
  *
  * Both sides are the points page's catalog (`GET /api/points`, PointCatalog.ts) with the gateway's site, building
@@ -18,8 +18,8 @@
  * describing a point nobody publishes, and the result says how to clear it. A retained health message stays the
  * same way when the gateway's site, building or id changes.
  */
-import type { ConfigView, PointInfo } from "@ot-gateway/api"
-import { type GatewayConfig, healthTopic } from "@ot-gateway/core"
+import { type ConfigView, type PointInfo, statusTopicPrefix } from "@ot-gateway/api"
+import { type GatewayConfig, healthTopic, topicPrefixOf } from "@ot-gateway/core"
 import { Effect, type FileSystem } from "effect"
 import { configView } from "./ConfigView.ts"
 import { DEFAULT_STATUS_URL, gatewayName, targetOf } from "./GatewayTarget.ts"
@@ -33,6 +33,8 @@ import { count, firstOf, LISTED, NAMED, plural } from "./Words.ts"
 export interface DiffSide {
   readonly site: string
   readonly building: string
+  /** The resolved topic prefix every topic of the side starts with. */
+  readonly prefix: string
   readonly id: string
   readonly points: ReadonlyArray<PointInfo>
   readonly settings: ConfigView
@@ -53,7 +55,7 @@ export interface RemovedTopic {
   readonly metaCleared: boolean
 }
 
-/** Why a topic moved: the point's id, its device's id, or the site or building above them. */
+/** Why a topic moved: the point's id, its device's id, or the topic prefix above them. */
 export type MoveReason = "point" | "device" | "site"
 
 export interface MovedTopic {
@@ -150,7 +152,7 @@ const settingsChanges = (before: ConfigView, after: ConfigView): ReadonlyArray<s
     else {
       // The gateway's identity shows as moved topics already.
       const keys = changedKeys(was, is).filter(
-        (each) => name !== "gateway" || !["site", "building", "id"].includes(each)
+        (each) => name !== "gateway" || !["site", "building", "topicPrefix", "id"].includes(each)
       )
       if (keys.length > 0) lines.push(`${name}: ${keys.join(", ")}`)
     }
@@ -170,8 +172,8 @@ const settingsChanges = (before: ConfigView, after: ConfigView): ReadonlyArray<s
 
 /** What changes on the broker when `after` replaces `before`. */
 export const diffConfigs = (before: DiffSide, after: DiffSide): ConfigDiff => {
-  const sameGateway = before.site === after.site && before.building === after.building && before.id === after.id
-  const sameBase = before.site === after.site && before.building === after.building
+  const sameBase = before.prefix === after.prefix
+  const sameGateway = sameBase && before.id === after.id
   const devicesAfter = new Set(after.points.map((point) => point.device))
   const devicesBefore = new Set(before.points.map((point) => point.device))
   // The gateway clears a point's retained $meta when it still has the device, under the same name in the same place.
@@ -264,8 +266,8 @@ export const diffConfigs = (before: DiffSide, after: DiffSide): ConfigDiff => {
   })
   const brokerChanged = !sameJson(settingOf(before.settings, "mqtt", "url"), settingOf(after.settings, "mqtt", "url"))
   const settings = settingsChanges(before.settings, after.settings)
-  const oldHealth = healthTopic(before.site, before.building, before.id)
-  const newHealth = healthTopic(after.site, after.building, after.id)
+  const oldHealth = healthTopic(before.prefix, before.id)
+  const newHealth = healthTopic(after.prefix, after.id)
   const health = oldHealth === newHealth ? undefined : { from: oldHealth, to: newHealth }
   // On another broker, the gateway publishes nothing to the old one again: all it retained there stays.
   const stale = brokerChanged
@@ -295,7 +297,7 @@ export const diffConfigs = (before: DiffSide, after: DiffSide): ConfigDiff => {
 const moveText: Readonly<Record<MoveReason, string>> = {
   point: "point renamed (same source)",
   device: "device renamed (same points)",
-  site: "site or building changed"
+  site: "topic prefix changed (site, building or topicPrefix)"
 }
 
 const limitsText = (limits: { readonly min: number; readonly max: number } | undefined) =>
@@ -325,11 +327,11 @@ export const clearCommands = (diff: ConfigDiff, context: ClearContext): Readonly
   return diff.stale.map((topic) => clearCommand(context.command, topic, config))
 }
 
-/** The device's part of a topic: `site/building/device` of `site/building/device/point`. */
+/** The device's part of a topic: `{prefix}/device` of `{prefix}/device/point`. */
 const deviceOf = (topic: string) => topic.slice(0, Math.max(0, topic.lastIndexOf("/")))
 
 /**
- * Lines for one kind of change: one per topic, or with `grouped` one per device, `+ site/building/ahu-1/…  15 new
+ * Lines for one kind of change: one per topic, or with `grouped` one per device, `+ v1/site/building/ahu-1/…  15 new
  * topics`, a device's single topic still on its own, the first devices and how many more.
  */
 const changeLines = <A>(
@@ -465,6 +467,7 @@ export const formatDiff = (
 export const sideOfConfig = (config: GatewayConfig): DiffSide => ({
   site: config.site,
   building: config.building,
+  prefix: topicPrefixOf(config),
   id: config.id,
   points: pointCatalog(config).points,
   settings: configView(config)
@@ -511,7 +514,14 @@ export const diffReport = Effect.fn("diffReport")(function* (
   const status = yield* ask(fetchGatewayStatus(url, "none"))
   const catalog = yield* ask(askGateway(url, (client) => client.status.points()))
   const settings = yield* ask(askGateway(url, (client) => client.status.config()))
-  const before = { site: status.site, building: status.building, id: status.id, points: catalog.points, settings }
+  const before = {
+    site: status.site,
+    building: status.building,
+    prefix: statusTopicPrefix(status),
+    id: status.id,
+    points: catalog.points,
+    settings
+  }
   return {
     path,
     against: { url, gateway: gatewayName(status) },

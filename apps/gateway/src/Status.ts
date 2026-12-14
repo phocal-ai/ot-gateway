@@ -87,6 +87,7 @@ import {
   pageLogins,
   publishFailures,
   type StatusSettings,
+  topicPrefixOf,
   valuesPublished
 } from "@ot-gateway/core"
 import { ByteSize, Clock, Duration, Effect, FileSystem, Layer, Metric, Option, Schema } from "effect"
@@ -173,8 +174,8 @@ export const webBuildStale = (fs: FileSystem.FileSystem, webRoot: string) =>
 export interface StatusState {
   /**
    * Note a message the gateway is publishing: the latest per topic under the
-   * site and building, for the messages view, and values
-   * (`site/building/device/point`) for the devices. Called before the publish,
+   * topic prefix, for the messages view, and values
+   * (`{prefix}/device/point`) for the devices. Called before the publish,
    * so the page shows what the devices read even while the broker is down.
    */
   readonly recordPublish: (
@@ -240,9 +241,9 @@ export const makeStatusState = (
   /** The monotonic clock in ms, for the messages per minute: the gateway's `Clock`, a test's `TestClock`. */
   monotonicMs: () => number = () => performance.now()
 ): StatusState => {
-  const prefix = `${config.site}/${config.building}/`
+  const prefix = `${topicPrefixOf(config)}/`
   /** The gateway's own health topic: kept past `MAX_TOPICS`, so a full site still shows that the gateway is up. */
-  const ownHealth = healthTopic(config.site, config.building, config.id)
+  const ownHealth = healthTopic(topicPrefixOf(config), config.id)
   // The last payload per point, decoded only when someone asks for a snapshot: publishing stays cheap.
   const payloads = new Map<string, string>()
   // The last read per device/point: one entry per configured point, so bounded by the config.
@@ -412,6 +413,7 @@ export const makeStatusState = (
         return {
           site: config.site,
           building: config.building,
+          prefix: topicPrefixOf(config),
           id: config.id,
           since,
           now,

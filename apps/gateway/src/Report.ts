@@ -22,6 +22,7 @@
  * Nothing here runs on its own and no report leaves the machine without --yes: there is no setting that files
  * without asking.
  */
+import { topicPrefixOf } from "@ot-gateway/core"
 import type { GatewayConfig } from "@ot-gateway/core"
 import {
   Context,
@@ -184,6 +185,14 @@ export const identifiersOf = (config: GatewayConfig): ReadonlyArray<Identifier> 
     { kind: "site", value: config.site, placeholder: "site-1" },
     { kind: "building", value: config.building, placeholder: "building-1" }
   ]
+  // A topic prefix of its own names the site in words of its own (`acme/plant-3-hall-1/ot`): each of its levels
+  // goes, except the default's `v1` and a level that is the site or the building alone (those are above).
+  const prefixLevels = topicPrefixOf(config)
+    .split("/")
+    .filter((level) => level !== "v1" && level !== config.site && level !== config.building)
+  prefixLevels.forEach((level, index) =>
+    found.push({ kind: "prefix", value: level, placeholder: `prefix-${index + 1}` })
+  )
   // `main` is what every gateway is called that was not given an id.
   if (config.id !== "main") found.push({ kind: "gateway", value: config.id, placeholder: "gateway-1" })
   const hosts: Array<string> = []

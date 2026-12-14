@@ -229,7 +229,8 @@ describe("status", () => {
         { key: "site", value: "s" },
         { key: "building", value: "b" },
         { key: "id", value: "main" },
-        { key: "healthIntervalMs", value: 60_000 }
+        { key: "healthIntervalMs", value: 60_000 },
+        { key: "topicPrefix", value: "v1/{site}/{building}" }
       ])
       expect(view.sections[1]?.entries).toContainEqual({ key: "url", value: "mqtt://broker" })
       expect(view.devices).toHaveLength(1)
@@ -287,10 +288,13 @@ describe("status", () => {
       health.recordSuccess("meter", 1_000)
       const state = makeStatusState(parsed, health, 500)
       // An undecodable payload shows as no value, not an error; the next good one replaces it.
-      state.recordPublish("s/b/meter/power", "not json", { retained: false, at: 1 })
+      state.recordPublish("v1/s/b/meter/power", "not json", { retained: false, at: 1 })
       expect((yield* state.snapshot()).devices[0]?.points[0]?.value).toBeUndefined()
-      state.recordPublish("s/b/meter/power", '{"value":12.5,"ts":900,"unit":"unit:KiloW"}', { retained: false, at: 1 })
-      state.recordPublish("s/b/meter/power/$meta", '{"name":"Power"}', { retained: false, at: 1 })
+      state.recordPublish("v1/s/b/meter/power", '{"value":12.5,"ts":900,"unit":"unit:KiloW"}', {
+        retained: false,
+        at: 1
+      })
+      state.recordPublish("v1/s/b/meter/power/$meta", '{"name":"Power"}', { retained: false, at: 1 })
       state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 1 })
       for (let index = 0; index < 52; index++) {
         state.recordCommand(index, { device: "meter", point: "setpoint" }, { status: "written", value: index })
@@ -365,25 +369,25 @@ describe("status", () => {
     () =>
       Effect.gen(function* () {
         const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
-        state.recordPublish("s/b/meter/power/$meta", '{"name":"Power"}', { retained: true, at: 10 })
-        state.recordDelivered("s/b/meter/power/$meta")
-        state.recordPublish("s/b/meter/power", '{"value":1,"ts":11}', { retained: false, at: 11 })
+        state.recordPublish("v1/s/b/meter/power/$meta", '{"name":"Power"}', { retained: true, at: 10 })
+        state.recordDelivered("v1/s/b/meter/power/$meta")
+        state.recordPublish("v1/s/b/meter/power", '{"value":1,"ts":11}', { retained: false, at: 11 })
         // The broker is down: the second value waits in the buffer, so one of two reached the broker.
-        state.recordDelivered("s/b/meter/power")
-        state.recordPublish("s/b/meter/power", '{"value":2,"ts":12}', { retained: false, at: 12 })
+        state.recordDelivered("v1/s/b/meter/power")
+        state.recordPublish("v1/s/b/meter/power", '{"value":2,"ts":12}', { retained: false, at: 12 })
         // A topic it keeps nothing for (another site's) is not counted, and nothing is added for it.
         state.recordDelivered("other/site/meter/power")
-        state.recordPublish("s/b/$gateway/main/health", '{"status":"online"}', { retained: true, at: 13 })
+        state.recordPublish("v1/s/b/$gateway/main/health", '{"status":"online"}', { retained: true, at: 13 })
         // The broker is away for the health message (retained: not buffered) and refused a value: not sent, lost.
-        state.recordUnsent("s/b/$gateway/main/health", "notSent")
-        state.recordPublish("s/b/meter/power", '{"value":3,"ts":13}', { retained: false, at: 13 })
-        state.recordUnsent("s/b/meter/power", "lost")
+        state.recordUnsent("v1/s/b/$gateway/main/health", "notSent")
+        state.recordPublish("v1/s/b/meter/power", '{"value":3,"ts":13}', { retained: false, at: 13 })
+        state.recordUnsent("v1/s/b/meter/power", "lost")
         state.recordUnsent("other/site/meter/power", "lost")
         state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 14 })
         expect(yield* state.messages()).toEqual({
           messages: [
             {
-              topic: "s/b/$gateway/main/health",
+              topic: "v1/s/b/$gateway/main/health",
               payload: '{"status":"online"}',
               truncated: false,
               retained: true,
@@ -394,7 +398,7 @@ describe("status", () => {
               lost: 0
             },
             {
-              topic: "s/b/meter/power",
+              topic: "v1/s/b/meter/power",
               payload: '{"value":3,"ts":13}',
               truncated: false,
               retained: false,
@@ -405,7 +409,7 @@ describe("status", () => {
               lost: 1
             },
             {
-              topic: "s/b/meter/power/$meta",
+              topic: "v1/s/b/meter/power/$meta",
               payload: '{"name":"Power"}',
               truncated: false,
               retained: true,
@@ -428,7 +432,7 @@ describe("status", () => {
       state.reads.record("meter", "power", 4.2, 20)
       expect(pointOf(yield* state.snapshot())).toMatchObject({ value: 4.2, ts: 20 })
       // A change or deadband point publishes less often than it is read.
-      state.recordPublish("s/b/meter/power", '{"value":4.2,"ts":20}', { retained: false, at: 20 })
+      state.recordPublish("v1/s/b/meter/power", '{"value":4.2,"ts":20}', { retained: false, at: 20 })
       state.reads.record("meter", "power", 4.25, 25)
       expect(pointOf(yield* state.snapshot())).toMatchObject({ value: 4.25, ts: 25 })
     })
@@ -446,13 +450,13 @@ describe("status", () => {
         undefined,
         () => monotonic
       )
-      state.recordPublish("s/b/meter/power", '{"value":1,"ts":10}', { retained: false, at: 10 })
+      state.recordPublish("v1/s/b/meter/power", '{"value":1,"ts":10}', { retained: false, at: 10 })
       monotonic = 2_000
-      state.recordPublish("s/b/meter/power", '{"value":2,"ts":20}', { retained: false, at: 20 })
+      state.recordPublish("v1/s/b/meter/power", '{"value":2,"ts":20}', { retained: false, at: 20 })
       // Another site's topic is not the gateway's and is not kept.
       state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 30 })
-      expect(yield* state.topicMessages("s/b/meter/power")).toEqual({
-        topic: "s/b/meter/power",
+      expect(yield* state.topicMessages("v1/s/b/meter/power")).toEqual({
+        topic: "v1/s/b/meter/power",
         messages: [
           { payload: '{"value":2,"ts":20}', truncated: false, at: 20, afterMs: 1_000 },
           { payload: '{"value":1,"ts":10}', truncated: false, at: 10 }
@@ -460,19 +464,21 @@ describe("status", () => {
         kept: 100
       })
       // The wall clock (the TestClock's 0) is 500 ms past `since`: measured back on the monotonic clock, from 1,500.
-      expect((yield* state.topicMessages("s/b/meter/power", -500)).messages.map((message) => message.at)).toEqual([20])
+      expect((yield* state.topicMessages("v1/s/b/meter/power", -500)).messages.map((message) => message.at)).toEqual([
+        20
+      ])
       expect((yield* state.topicMessages("other/site/meter/power")).messages).toEqual([])
-      state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
-      state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
-      expect((yield* state.topicMessages("s/b/meter/old/$meta")).messages).toEqual([])
+      state.recordPublish("v1/s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
+      state.recordPublish("v1/s/b/meter/old/$meta", "", { retained: true, at: 11 })
+      expect((yield* state.topicMessages("v1/s/b/meter/old/$meta")).messages).toEqual([])
     })
   )
 
   it.effect("forgets a topic cleared with an empty retained message", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
-      state.recordPublish("s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
-      state.recordPublish("s/b/meter/old/$meta", "", { retained: true, at: 11 })
+      state.recordPublish("v1/s/b/meter/old/$meta", '{"name":"Old"}', { retained: true, at: 10 })
+      state.recordPublish("v1/s/b/meter/old/$meta", "", { retained: true, at: 11 })
       expect((yield* state.messages()).messages).toEqual([])
     })
   )
@@ -490,22 +496,22 @@ describe("status", () => {
         () => monotonic
       )
       // Ten minutes ago: a value and its $meta; then a value a minute for the last five minutes, one not delivered.
-      state.recordPublish("s/b/meter/power/$meta", '{"name":"Power"}', { retained: true, at: 0 })
-      state.recordDelivered("s/b/meter/power/$meta")
-      state.recordPublish("s/b/meter/power", '{"value":1,"ts":0}', { retained: false, at: 0 })
-      state.recordDelivered("s/b/meter/power")
+      state.recordPublish("v1/s/b/meter/power/$meta", '{"name":"Power"}', { retained: true, at: 0 })
+      state.recordDelivered("v1/s/b/meter/power/$meta")
+      state.recordPublish("v1/s/b/meter/power", '{"value":1,"ts":0}', { retained: false, at: 0 })
+      state.recordDelivered("v1/s/b/meter/power")
       for (let minute = 5; minute < 10; minute++) {
         monotonic = minute * 60_000 + 30_000
-        state.recordPublish("s/b/meter/power", `{"value":${minute},"ts":0}`, { retained: false, at: monotonic })
-        if (minute < 9) state.recordDelivered("s/b/meter/power")
-        else state.recordUnsent("s/b/meter/power", "lost")
+        state.recordPublish("v1/s/b/meter/power", `{"value":${minute},"ts":0}`, { retained: false, at: monotonic })
+        if (minute < 9) state.recordDelivered("v1/s/b/meter/power")
+        else state.recordUnsent("v1/s/b/meter/power", "lost")
       }
       yield* TestClock.setTime(monotonic)
       // The last 4 minutes and a half: the minute it starts in counts whole, so five values.
       const window = yield* state.messagesWindow(monotonic - 270_000)
       expect(window.messages).toEqual([
         expect.objectContaining({
-          topic: "s/b/meter/power",
+          topic: "v1/s/b/meter/power",
           count: 5,
           delivered: 4,
           notSent: 0,
@@ -526,17 +532,20 @@ describe("status", () => {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       // 20,000 topics are kept, a site of 10,000 points; those past it are each counted, past 2,000 too.
       for (let index = 0; index < 40_000; index++) {
-        state.recordPublish(`s/b/meter/p${index}`, "x".repeat(index === 0 ? 2_500 : 1), { retained: false, at: index })
+        state.recordPublish(`v1/s/b/meter/p${index}`, "x".repeat(index === 0 ? 2_500 : 1), {
+          retained: false,
+          at: index
+        })
       }
       // The gateway's health is kept past the cap: a full site still shows it.
-      state.recordPublish("s/b/$gateway/main/health", "{}", { retained: true, at: 1 })
+      state.recordPublish("v1/s/b/$gateway/main/health", "{}", { retained: true, at: 1 })
       // A topic already kept is still updated once the cap is reached.
-      state.recordPublish("s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
+      state.recordPublish("v1/s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
       const { messages, droppedTopics } = yield* state.messages()
       expect(messages).toHaveLength(20_001)
-      expect(messages.some((message) => message.topic === "s/b/$gateway/main/health")).toBe(true)
+      expect(messages.some((message) => message.topic === "v1/s/b/$gateway/main/health")).toBe(true)
       expect(droppedTopics).toBe(20_000)
-      const first = messages.find((message) => message.topic === "s/b/meter/p0")
+      const first = messages.find((message) => message.topic === "v1/s/b/meter/p0")
       expect(first?.payload).toHaveLength(2_000)
       expect(first?.truncated).toBe(true)
       expect(first?.count).toBe(2)
@@ -547,14 +556,14 @@ describe("status", () => {
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       for (let index = 0; index < 20_000; index++) {
-        state.recordPublish(`s/b/meter/p${index}`, "1", { retained: true, at: index })
+        state.recordPublish(`v1/s/b/meter/p${index}`, "1", { retained: true, at: index })
       }
-      state.recordPublish("s/b/meter/late", "1", { retained: false, at: 1 })
+      state.recordPublish("v1/s/b/meter/late", "1", { retained: false, at: 1 })
       expect((yield* state.messages()).droppedTopics).toBe(1)
-      state.recordPublish("s/b/meter/p0", "", { retained: true, at: 2 })
-      state.recordPublish("s/b/meter/late", "2", { retained: false, at: 3 })
+      state.recordPublish("v1/s/b/meter/p0", "", { retained: true, at: 2 })
+      state.recordPublish("v1/s/b/meter/late", "2", { retained: false, at: 3 })
       const { messages, droppedTopics } = yield* state.messages()
-      expect(messages.some((message) => message.topic === "s/b/meter/late")).toBe(true)
+      expect(messages.some((message) => message.topic === "v1/s/b/meter/late")).toBe(true)
       expect(droppedTopics).toBe(0)
     })
   )
@@ -563,13 +572,13 @@ describe("status", () => {
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
       // Below the topic cap: not kept.
-      state.recordPublish(`s/b/${"x".repeat(600)}/p/$set/result`, "{}", { retained: false, at: 1 })
+      state.recordPublish(`v1/s/b/${"x".repeat(600)}/p/$set/result`, "{}", { retained: false, at: 1 })
       expect((yield* state.messages()).messages).toEqual([])
       for (let index = 0; index < 2_000; index++) {
-        state.recordPublish(`s/b/meter/p${index}`, "x", { retained: false, at: index })
+        state.recordPublish(`v1/s/b/meter/p${index}`, "x", { retained: false, at: index })
       }
       // At the cap: not counted as a dropped topic either.
-      state.recordPublish(`s/b/meter/p0/${"y".repeat(600)}`, "{}", { retained: false, at: 3_001 })
+      state.recordPublish(`v1/s/b/meter/p0/${"y".repeat(600)}`, "{}", { retained: false, at: 3_001 })
       const { messages, droppedTopics } = yield* state.messages()
       expect(messages).toHaveLength(2_000)
       expect(messages.every((message) => message.topic.length <= 512)).toBe(true)
@@ -603,7 +612,7 @@ describe("status", () => {
       const parsed = yield* config
       const port = yield* freePort
       const state = makeStatusState(parsed, makeHealthRegistry(["meter"]), 500)
-      state.recordPublish("s/b/meter/power", '{"value":3,"ts":700}', { retained: false, at: 1 })
+      state.recordPublish("v1/s/b/meter/power", '{"value":3,"ts":700}', { retained: false, at: 1 })
       const ring = yield* Effect.map(Clock.clockWith(Effect.succeed), (clock) => makeGatewayEvents(clock, 3))
       ring.started("v1", 1)
       ring.brokerDisconnected("connection closed by the peer")
@@ -635,11 +644,11 @@ describe("status", () => {
       const { readings } = yield* client.status.values({ query: { points: "meter/power" } })
       expect(readings).toEqual([{ device: "meter", point: "power", value: 3, ts: 700 }])
       const { messages } = yield* client.status.messages({ query: {} })
-      expect(messages.map((message) => message.topic)).toEqual(["s/b/meter/power"])
+      expect(messages.map((message) => message.topic)).toEqual(["v1/s/b/meter/power"])
       const { points } = yield* client.status.points()
       expect(points.map((point) => [point.topic, point.source])).toEqual([
-        ["s/b/meter/power", "holding 0 · float32 ABCD"],
-        ["s/b/meter/setpoint", "holding 2 · float32 ABCD"]
+        ["v1/s/b/meter/power", "holding 0 · float32 ABCD"],
+        ["v1/s/b/meter/setpoint", "holding 2 · float32 ABCD"]
       ])
       const settings = yield* client.status.config()
       expect(settings.devices.map((device) => [device.id, device.pointCount])).toEqual([["meter", 2]])
@@ -815,10 +824,10 @@ describe("the running gateway's delivery counts", () => {
         if (reconnect?.type === "broker-connected") connected = reconnect
       }
       const { messages } = yield* client.status.messages({ query: {} })
-      const power = messages.find((message) => message.topic === "s/b/meter/power")
-      const meta = messages.find((message) => message.topic === "s/b/meter/power/$meta")
+      const power = messages.find((message) => message.topic === "v1/s/b/meter/power")
+      const meta = messages.find((message) => message.topic === "v1/s/b/meter/power/$meta")
       // Every value the broker took came from the buffer or went straight, and the drained event counted the former.
-      const valuesAtBroker = control.messages.filter((message) => message.topic === "s/b/meter/power").length
+      const valuesAtBroker = control.messages.filter((message) => message.topic === "v1/s/b/meter/power").length
       expect(drained?.delivered).toBeGreaterThan(0)
       expect(power?.delivered).toBe(valuesAtBroker)
       expect(power?.count).toBeGreaterThanOrEqual(valuesAtBroker)

@@ -308,7 +308,7 @@ describe("applying a config saved from the status page", () => {
       expect(yield* fs.exists(`${path}.pending`)).toBe(false)
       expect(yield* fs.exists(`${path}.lock`)).toBe(false)
       yield* settle(10)
-      expect(topicsUnder(control, "t/b/meter/").length).toBeGreaterThan(0)
+      expect(topicsUnder(control, "v1/t/b/meter/").length).toBeGreaterThan(0)
       expect(control.connects.map((connect) => connect.clientId)).toContain("gw-2")
       expect(yield* eventTypes(port)).toContain("config-applied")
       const view = yield* call(port, "GET", "/api/status?points=none", {})
@@ -356,7 +356,7 @@ describe("applying a config saved from the status page", () => {
       expect(view.body).toMatchObject({ site: "s", building: "b" })
       const sent = control.messages.length
       yield* settle(10)
-      expect(topicsUnder(control, "s/b/meter/").length).toBeGreaterThan(0)
+      expect(topicsUnder(control, "v1/s/b/meter/").length).toBeGreaterThan(0)
       expect(control.messages.length).toBeGreaterThan(sent)
       expect(topicsUnder(control, "t/")).toEqual([])
       yield* Fiber.interrupt(running)
@@ -374,7 +374,7 @@ describe("applying a config saved from the status page", () => {
       expect(saved.status).toBe(200)
       yield* startBroker
       yield* settle(120)
-      const delivered = topicsUnder(control, "s/b/meter/power")
+      const delivered = topicsUnder(control, "v1/s/b/meter/power")
         .filter((message) => !message.topic.endsWith("$meta"))
         .map((message) => decodeValue(message.payload).ts)
       expect(delivered.filter((ts) => ts < appliedAt).length).toBeGreaterThanOrEqual(5)

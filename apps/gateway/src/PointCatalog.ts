@@ -9,16 +9,17 @@ import {
   type BacnetPoint,
   covPointIds,
   type Device,
-  everyRead,
   deviceReadIntervalMs,
+  everyRead,
   type GatewayConfig,
   type ModbusPoint,
-  type Publish,
-  writeKind,
   pointTopic,
+  type Publish,
   publishOf,
   readIntervalMs,
-  type SimulatedPoint
+  type SimulatedPoint,
+  topicPrefixOf,
+  writeKind
 } from "@ot-gateway/core"
 
 /** 60000 → "1 min", 900000 → "15 min", 3600000 → "1 h": publish intervals divide a day, so these stay whole. */
@@ -127,7 +128,7 @@ export const pointCatalog = (config: GatewayConfig): PointCatalog => ({
         ...(point.unit === undefined ? {} : { unit: point.unit }),
         writable: point.writable,
         ...(point.writable ? { writeKind: writeKind(device, point) } : {}),
-        topic: pointTopic({ site: config.site, building: config.building, device: device.id, point: point.id }),
+        topic: pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: point.id }),
         source,
         read: readLabel(device, cov, point),
         cov: cov.has(point.id),

@@ -71,7 +71,7 @@ describe("ot-gateway broker", () => {
       const report = yield* checkBroker(yield* brokerAndConfig(control))
       expect(report).toMatchObject({ ok: true, protocolVersion: "5", receiveMaximum: 20, retainAvailable: true })
       expect(report.roundTripMs).toBeGreaterThanOrEqual(0)
-      expect(report.roundTripTopic).toMatch(/^s\/b\/\$gateway\/[^/]+\/check\/[0-9a-f]{6}$/)
+      expect(report.roundTripTopic).toMatch(/^v1\/s\/b\/\$gateway\/[^/]+\/check\/[0-9a-f]{6}$/)
       expect(report.warnings).toEqual([])
       expect(formatBrokerReport(report)).toContain("connected with MQTT 5")
       expect(control.connects[0]?.clientId).toMatch(/^ot-gateway-check-[0-9a-f]{6}$/)
@@ -269,7 +269,7 @@ describe("ot-gateway broker", () => {
         expect(formatBrokerReport(report)).toContain("round trip: NO ANSWER")
         expect(roundTripFailure(report)).toMatchObject({
           code: "no-round-trip",
-          hint: expect.stringContaining("s/b/#")
+          hint: expect.stringContaining("v1/s/b/#")
         })
       }),
     15_000
@@ -297,7 +297,7 @@ describe("ot-gateway broker", () => {
       retainAvailable: false,
       keepAliveSeconds: 30
     } as const
-    expect(brokerWarnings(info, undefined, "s/b/$gateway/g/check/x")).toEqual([
+    expect(brokerWarnings(info, undefined, "v1/s/b/$gateway/g/check/x")).toEqual([
       expect.stringContaining("no retained messages"),
       expect.stringContaining("QoS 0 only"),
       expect.stringContaining("did not come back")
@@ -313,16 +313,16 @@ describe("ot-gateway read --publish", () => {
       const sent = yield* publishReadings(
         config,
         [
-          { topic: "s/b/room/temperature", value: 21.5, unit: "°C" },
-          { topic: "s/b/room/heating", value: false }
+          { topic: "v1/s/b/room/temperature", value: 21.5, unit: "°C" },
+          { topic: "v1/s/b/room/heating", value: false }
         ],
         1_700_000_000_000
       )
       expect(sent).toEqual({ broker: config.mqtt.url, sent: 2, failed: [] })
       // Sent side by side: the order on the wire is not the point.
       expect(control.messages.toSorted((a, b) => a.topic.localeCompare(b.topic))).toMatchObject([
-        { topic: "s/b/room/heating", payload: '{"value":false,"ts":1700000000000}', qos: 1 },
-        { topic: "s/b/room/temperature", payload: '{"value":21.5,"unit":"°C","ts":1700000000000}', qos: 1 }
+        { topic: "v1/s/b/room/heating", payload: '{"value":false,"ts":1700000000000}', qos: 1 },
+        { topic: "v1/s/b/room/temperature", payload: '{"value":21.5,"unit":"°C","ts":1700000000000}', qos: 1 }
       ])
       expect(control.retained.size).toBe(0)
     })
@@ -334,12 +334,12 @@ describe("ot-gateway publish", () => {
     Effect.gen(function* () {
       const control = makeBrokerControl()
       const config = yield* brokerAndConfig(control)
-      const sent = yield* publishOnce(config, "s/b/test", "hello", { retain: true, qos: 1 })
-      expect(formatPublished(sent)).toBe("published 5 bytes to s/b/test (QoS 1, retained)")
-      expect(control.retained.get("s/b/test")).toBe("hello")
-      const cleared = yield* publishOnce(config, "s/b/test", "", { retain: true, qos: 1 })
-      expect(formatPublished(cleared)).toBe("cleared the retained message on s/b/test")
-      expect(control.retained.has("s/b/test")).toBe(false)
+      const sent = yield* publishOnce(config, "v1/s/b/test", "hello", { retain: true, qos: 1 })
+      expect(formatPublished(sent)).toBe("published 5 bytes to v1/s/b/test (QoS 1, retained)")
+      expect(control.retained.get("v1/s/b/test")).toBe("hello")
+      const cleared = yield* publishOnce(config, "v1/s/b/test", "", { retain: true, qos: 1 })
+      expect(formatPublished(cleared)).toBe("cleared the retained message on v1/s/b/test")
+      expect(control.retained.has("v1/s/b/test")).toBe(false)
     })
   )
 
@@ -347,11 +347,11 @@ describe("ot-gateway publish", () => {
     Effect.gen(function* () {
       const control = makeBrokerControl()
       control.speaksMqtt5 = false
-      yield* publishOnce(yield* brokerAndConfig(control, "3.1.1"), "s/b/test", "x", { retain: false, qos: 0 })
+      yield* publishOnce(yield* brokerAndConfig(control, "3.1.1"), "v1/s/b/test", "x", { retain: false, qos: 0 })
       expect(control.connects[0]?.protocolVersion).toBe(4)
       // QoS 0 has no PUBACK to wait for: give the broker a moment to read it.
       for (let tries = 0; control.messages.length === 0 && tries < 100; tries++) yield* Effect.sleep("10 millis")
-      expect(control.messages).toMatchObject([{ topic: "s/b/test", payload: "x", qos: 0 }])
+      expect(control.messages).toMatchObject([{ topic: "v1/s/b/test", payload: "x", qos: 0 }])
     })
   )
 
@@ -359,16 +359,16 @@ describe("ot-gateway publish", () => {
     Effect.gen(function* () {
       const control = makeBrokerControl()
       control.connackProperties.set(Property.MaximumQoS, 0)
-      const sent = yield* publishOnce(yield* brokerAndConfig(control), "s/b/test", "x", { retain: false, qos: 1 })
+      const sent = yield* publishOnce(yield* brokerAndConfig(control), "v1/s/b/test", "x", { retain: false, qos: 1 })
       expect(sent).toMatchObject({ qos: 0, requestedQos: 1 })
-      expect(formatPublished(sent)).toBe("published 1 byte to s/b/test (QoS 0: the broker allows QoS 0 only)")
+      expect(formatPublished(sent)).toBe("published 1 byte to v1/s/b/test (QoS 0: the broker allows QoS 0 only)")
     })
   )
 
   it.live("refuses a topic with a wildcard", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(
-        publishOnce(yield* brokerAndConfig(makeBrokerControl()), "s/b/#", "x", { retain: false, qos: 1 })
+        publishOnce(yield* brokerAndConfig(makeBrokerControl()), "v1/s/b/#", "x", { retain: false, qos: 1 })
       )
       expect(error.message).toContain("wildcard")
     })
