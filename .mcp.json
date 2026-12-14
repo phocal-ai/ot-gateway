@@ -2,7 +2,7 @@
   "mcpServers": {
     "shadcn": {
       "command": "sh",
-      "args": ["-c", "cd apps/web && npx shadcn@latest mcp"]
+      "args": ["-c", "cd apps/web && npx shadcn@4.24.1 mcp"]
     }
   }
 }

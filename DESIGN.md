@@ -2,7 +2,7 @@
 
 How this product looks, moves and reads, written for an agent that was not in the room. Read it before building or changing UI. It was seeded from the phocal-ai standard, and the repository owns it: add, change and delete rules here.
 
-Every rule here came from a person's correction or choice, not from an agent's defaults. The first rules were seeded on 2026-12-14, at Lukas's request, from conventions the status page (`apps/web`), the home page and the docs (`apps/site`) already share; each carries a comment that says so, and a later correction wins over it. Where the surfaces disagree, the question is under "Open questions" until someone decides it. The review they came from is [docs/design/review-2026-12-14.md](docs/design/review-2026-12-14.md). The design plugin's `/design:learn-taste` proposes rules from a session's corrections and writes the ones the person approves. Rules for code review go in `REVIEW.md` instead.
+Rules here come from a person's correction or choice, not from an agent's defaults. The exception is the first set, seeded on 2026-12-14 at the owner's request from conventions the status page (`apps/web`), the home page and the docs (`apps/site`) already share; each carries a comment that says so. They describe what the code does today and wait for a person to confirm or correct them; a later correction wins over them. Where the surfaces disagree, the question is under "Open questions" until someone decides it. The review they came from is [docs/design/review-2026-12-14.md](docs/design/review-2026-12-14.md). The design plugin's `/design:learn-taste` proposes rules from a session's corrections and writes the ones the person approves. Rules for code review go in `REVIEW.md` instead.
 
 Write each rule so a fresh agent building a different component would get it right:
 
@@ -65,7 +65,7 @@ An entry looks like this:
   <!-- 2026-12-14: seeded from both apps. -->
 - **Every animation is gated by reduced motion.** Use `motion-safe:` in Tailwind or a `prefers-reduced-motion` media query. Under reduced motion, opacity may stay and movement goes.
   <!-- 2026-12-14: seeded from globals.css in both apps, transition.ts and live.tsx. -->
-- **UI motion is short and eases out.** Dialogs scale from 0.97 with opacity in about 180 ms on `cubic-bezier(0.2, 0, 0, 1)`, exits are faster, and a changed value gets a neutral highlight of about 600 ms. Never `ease-in` on UI and never `transition: all`. Animate only `transform` and `opacity`.
+- **UI motion is short and eases out.** Dialogs scale from 0.97 with opacity in about 180 ms on `cubic-bezier(0.2, 0, 0, 1)`, exits are faster, and a changed value gets a neutral highlight of about 600 ms. Never `transition: all`. Movement animates only `transform` and `opacity`; a color highlight (the value flash) may animate `background-color`. New motion never uses `ease-in`; the point sheet's exit still does (E3, open).
   <!-- 2026-12-14: seeded from apps/web/src/app/globals.css. -->
 - **Hover effects only on devices that hover** (Tailwind 4's `hover:` does this). Anything that only shows on hover must also show on focus.
   <!-- 2026-12-14: seeded from both apps. -->

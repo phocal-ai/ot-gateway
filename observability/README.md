@@ -112,7 +112,7 @@ Per-request `api_request` events carry `cost_usd`, token counts, `duration_ms` a
 
 ### Querying from Claude
 
-`.mcp.json.example` configures the read-only Grafana MCP server (`mcp-grafana --disable-write`). The committed `.mcp.json` holds the project's shared servers (shadcn), so add Grafana's entry to your local scope instead: `claude mcp add-json grafana --scope local "$(node -p 'JSON.stringify(require("./.mcp.json.example").mcpServers.grafana)')"`. It reads `GRAFANA_MCP_URL` and `GRAFANA_MCP_READ_TOKEN` from your shell (`~/.config/grafana-mcp/env`).
+`.mcp.json.example` configures the read-only Grafana MCP server (`mcp-grafana --disable-write`). The committed `.mcp.json` holds the project's shared servers (shadcn), so add Grafana's entry to your local scope instead: `claude mcp add-json grafana --scope local "$(node -p 'JSON.stringify(JSON.parse(require("fs").readFileSync(".mcp.json.example", "utf8")).mcpServers.grafana)')"`. If you had copied the example to `.mcp.json` before it was committed, move your copy aside before you pull (git refuses to overwrite an untracked file), then add Grafana as above. It reads `GRAFANA_MCP_URL` and `GRAFANA_MCP_READ_TOKEN` from your shell (`~/.config/grafana-mcp/env`).
 
 The `/health` skill (`.claude/skills/health/SKILL.md`) runs the standard checks through it. It covers stale devices and failing cycles, failing tools and hooks, and token usage in this repo's Claude Code sessions. It also projects month-end Grafana usage against the free-plan quotas, with the thresholds for when to optimize.
 
