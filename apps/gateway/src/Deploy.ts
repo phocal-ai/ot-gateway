@@ -525,10 +525,14 @@ const refuseDockerDesktop = (options: DeployOptions, config: string) =>
       )
     : Effect.void
 
-/** The config, checked: compose.yaml runs `./ot-gateway.json`, so the config must be named so. */
+/**
+ * The config, checked: compose.yaml runs `./ot-gateway.json`, so the config must be named so. A config that is not
+ * there or not valid is said first, before Docker Desktop is refused: the next command that refusal names (`start`,
+ * `run`) needs the same config.
+ */
 const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, options: DeployOptions) {
-  yield* refuseDockerDesktop(options, paths.config)
   const config = yield* loadConfig(paths.config)
+  yield* refuseDockerDesktop(options, paths.config)
   if (basename(paths.config) !== folderConfigName) {
     return yield* new DeployFailed({
       code: "compose-config-name",
