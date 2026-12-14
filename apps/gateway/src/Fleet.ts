@@ -381,7 +381,7 @@ export const forgetGateway = Effect.fn("forgetGateway")(function* (
       hint: "stop it first on its machine (ot-gateway stop or down in its folder); a gateway that runs publishes its health again"
     })
   }
-  // Health this CLI cannot read is most likely a newer release's, of a gateway that runs: only offline is gone.
+  // Health this CLI cannot read is most likely another release's, of a gateway that may run: only offline is gone.
   if (gateway.status !== "offline") {
     return yield* new FleetError({
       code: "health-unreadable",
@@ -594,7 +594,7 @@ export const statusFailure = (gateway: FleetGateway) => {
     return new FleetError({
       code: "health-unreadable",
       message: `${gateway.name}: its health is not a message this CLI reads, so it may well be online`,
-      hint: "the gateway likely runs a newer release than this CLI (npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
+      hint: "the gateway likely runs another release than this CLI, a newer one or one from before MQTT contract 2.0 (bring both to the same release: npm i -g ot-gateway@latest, or pnpm add -g ot-gateway@VERSION with the VERSION npm view ot-gateway version prints; ot-gateway upgrade in the gateway's folder), or something else publishes on its health topic: ot-gateway watch --topic '<prefix>/$gateway/#' shows it"
     })
   }
   if (gateway.status !== "online") {

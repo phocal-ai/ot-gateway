@@ -110,14 +110,14 @@ Each tool returns the command's `--json`, so the agent reads the same fields you
 
 ## When it says something else
 
-| Code                | What it means                                                                                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `no-broker`         | No `--broker`, and no config in this folder to take one from.                                                                                                  |
-| `subscribe-refused` | The login may not read the health or `$meta` topics: grant read on `{prefix}/$gateway/+/health` and `{prefix}/+/+/$meta` (`v1/+/+/…` with the default prefix). |
-| `gateway-not-found` | No gateway of that name keeps its health on this broker: `gateways list` shows names.                                                                          |
-| `gateway-ambiguous` | Several gateways share that id: name it as `v1/site/building/id`.                                                                                              |
-| `gateway-offline`   | `gateways status`: the gateway stopped (`shutdown`) or went away (`connection-lost`).                                                                          |
-| `gateway-unhealthy` | `gateways status`: the gateway runs and a device fails; the report says which and why.                                                                         |
-| `health-unreadable` | Its health is not a message this CLI reads: a newer release, or something else publishes there. Update the CLI.                                                |
+| Code                | What it means                                                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-broker`         | No `--broker`, and no config in this folder to take one from.                                                                                                                         |
+| `subscribe-refused` | The login may not read the health or `$meta` topics: grant read on `{prefix}/$gateway/+/health` and `{prefix}/+/+/$meta` (`v1/+/+/…` with the default prefix).                        |
+| `gateway-not-found` | No gateway of that name keeps its health on this broker: `gateways list` shows names.                                                                                                 |
+| `gateway-ambiguous` | Several gateways share that id: name it as `v1/site/building/id`.                                                                                                                     |
+| `gateway-offline`   | `gateways status`: the gateway stopped (`shutdown`) or went away (`connection-lost`).                                                                                                 |
+| `gateway-unhealthy` | `gateways status`: the gateway runs and a device fails; the report says which and why.                                                                                                |
+| `health-unreadable` | Its health is not a message this CLI reads: a newer release, one from before MQTT contract 2.0, or something else publishes there. Bring the CLI and the gateway to the same release. |
 
 `ot-gateway explain <code>` says more about each, and [Troubleshooting](troubleshooting.md#codes) lists them all.

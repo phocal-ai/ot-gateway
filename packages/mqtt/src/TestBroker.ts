@@ -132,11 +132,26 @@ export const makeBrokerControl = (): BrokerControl => ({
 })
 
 /**
- * Whether the access rules allow `topic`, or every topic of a filter (its wildcards read as levels of their own, so
- * `v1/#` covers `v1/s/+/$meta` and not `#`). A refused one is recorded in `denied`.
+ * Whether access rule `rule` covers every topic of `filter`, level by level: `#` covers the rest, `+` any one level
+ * but `#`, and a literal level only itself. A topic is a filter without wildcards.
  */
+export const ruleCovers = (rule: string, filter: string): boolean => {
+  const ruleLevels = rule.split("/")
+  const filterLevels = filter.split("/")
+  if (filter.startsWith("$") && (ruleLevels[0] === "+" || ruleLevels[0] === "#")) return false
+  for (let index = 0; index < ruleLevels.length; index++) {
+    const level = ruleLevels[index]
+    if (level === "#") return true
+    const other = filterLevels[index]
+    if (other === undefined || other === "#") return false
+    if (level !== "+" && (other === "+" || level !== other)) return false
+  }
+  return ruleLevels.length === filterLevels.length
+}
+
+/** Whether the access rules allow `topic`, or every topic of a filter. A refused one is recorded in `denied`. */
 const allowed = (control: BrokerControl, topic: string) => {
-  if (control.allowedTopics === undefined || control.allowedTopics.some((rule) => topicMatches(rule, topic))) {
+  if (control.allowedTopics === undefined || control.allowedTopics.some((rule) => ruleCovers(rule, topic))) {
     return true
   }
   control.denied.push(topic)
