@@ -42,6 +42,7 @@ Check only the items whose trigger the diff matches, and name the items that mat
 - **When** code acquires a socket, file, handle or subscription: **check** that every exit path releases it, interruption included. (Seeded from the standard.)
 - **When** a config or environment key is added: **check** that it is decoded at startup, with a default or a clear failure, and documented where the other keys are. (Seeded from the standard.)
 - **When** a CI workflow, `REVIEW.md`, `CLAUDE.md` or anything under `.claude/` changes: **check** that the change does not loosen a check, skip a path or lower a severity without saying why in the pull request, since it changes the rules that judge other changes. (Seeded from the standard.)
+- **When** code signals or waits on a process by a pid it read from a file or an earlier run (`process.kill`, `kill` in a script): **check** that it first confirms the pid still belongs to that process (its command line names the same config or run), and that a pid it cannot confirm is neither signalled nor taken as stopped. (From the review fixes of #277, #379 and #424.)
 
 ## Skip
 
@@ -59,3 +60,6 @@ Check only the items whose trigger the diff matches, and name the items that mat
 ## Rules this repository learned
 
 Add a rule here only when a diff can show the problem and it showed up on at least two pull requests, or caused a revert or an incident. A person approves the pull request that adds the rule. Delete a rule once it stops catching anything. `/standard:learn` proposes both.
+
+- **When** a command prints a next command or a hint that names another command: **check** that it carries what the person gave this one (a config other than `./ot-gateway.json`, `--url`, `--bbmd`, `--profile`, the folder) and names a command that works for that setup (`run` rather than `up` where Compose cannot run it). (From the review fixes of #225, #263, #272, #277, #390 and #438.)
+- **When** a value taken from command arguments, the environment or the config goes into a log line, a span attribute, a support or report file, or text posted outside the gateway: **check** that secrets are left out or redacted (`redactJson`, `redactText` in `apps/gateway/src/Support.ts`), including a URL password and a whole value under a secret key. (From the review fixes of #229, #359 and #361.)
