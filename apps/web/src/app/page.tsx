@@ -850,7 +850,7 @@ const toneDot = {
 /**
  * One event, one line: a dot for bad news, a warning or good news, the local time and what happened, with a muted
  * detail after it (when a recovered device was detected failing) and a muted note under it (what a flapping alarm
- * usually means). Above the newest failure of devices that stopped answering within seconds of each other, a line
+ * usually means). Above the newest failure of devices that stopped answering together (`stoppedTogether`), a line
  * says they likely share a cause (their host, when they all sit on one). An event about a device opens it.
  */
 const EventRow = ({

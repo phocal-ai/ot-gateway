@@ -30,5 +30,5 @@ Preconditions: the baseline.
 ## Gotchas
 
 - The simulator device runs inside the gateway, so it never fails here; a failure of `pv-inverter` is real.
-- No shared-cause line ("both stopped together on one host") appears in this setup, although both devices run on 127.0.0.1. The two failures are detected about 15 s apart (Modbus at once, BACnet after its retries), more than the 10 s window of `packages/api/src/SharedCause.ts`, and the status view's shared cause also needs every device on the host failing, while the in-gateway simulator never fails. This is a product gap (reported in the run's evidence), not a harness one, so the drive does not assert it.
+- The events show one shared-cause line for energy-meter and heat-pump ("stopped answering within 15 s of each other, both on 127.0.0.1"): the two are called failing about 15 s apart (Modbus at once, BACnet after its retries), and `stoppedTogether` in `packages/api/src/SharedCause.ts` groups them by their last good reads. The status view's shared cause needs every device on the host failing, and the in-gateway simulator never fails, so `status` shows none here.
 - Values keep flowing after recovery whether or not COV subscribed again (a point without a live subscription is polled), so values are no proof of COV: the device's log is.
