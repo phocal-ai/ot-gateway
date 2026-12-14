@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Option } from "effect"
+import { Exit, Option, Schema } from "effect"
 import {
   applyScaling,
   exceedsDeadband,
+  GatewayConfig,
   metaTopic,
   topicPrefixOf,
   topicPrefixProblem,
@@ -94,6 +95,20 @@ describe("topics", () => {
     )
     expect(topicPrefixOf({ site: "s", building: "b", topicPrefix: "acme/{site}-{building}/ot" })).toBe("acme/s-b/ot")
     expect(topicPrefixOf({ site: "s", building: "b", topicPrefix: "acme/plant-3" })).toBe("acme/plant-3")
+  })
+
+  it("refuses a config whose prefix grows too long with the site and building in it", () => {
+    const decode = Schema.decodeUnknownExit(GatewayConfig)
+    const long = "s".repeat(64)
+    const config = (topicPrefix: string) => ({
+      site: long,
+      building: "b",
+      topicPrefix,
+      mqtt: { url: "mqtt://localhost" },
+      devices: []
+    })
+    expect(Exit.isSuccess(decode(config("v1/{site}/{building}")))).toBe(true)
+    expect(Exit.isFailure(decode(config("{site}/{site}/{site}/{site}/{site}")))).toBe(true)
   })
 
   it("accepts a prefix only when every topic under it stays parseable", () => {

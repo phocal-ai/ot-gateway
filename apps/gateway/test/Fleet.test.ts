@@ -291,10 +291,15 @@ describe("refusals", () => {
     Effect.gen(function* () {
       const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 })
       const control = makeBrokerControl()
-      control.refusedFilters.add("+/+/+/$gateway/+/health")
+      // An ACL that allows one depth only (v1/+/+/…) still lists; one that refuses every depth fails.
+      const depths = healthFilters({ id: "+" })
+      for (const filter of depths.filter((each) => each !== "+/+/+/$gateway/+/health"))
+        control.refusedFilters.add(filter)
       yield* serveMqtt(server, control).pipe(Effect.forkScoped)
       const port = server.address._tag === "UnixPathAddress" ? 0 : server.address.port
       const settings = yield* brokerSettings(`mqtt://127.0.0.1:${port}`, undefined)
+      expect((yield* listGateways(settings, "200 millis")).gateways).toEqual([])
+      control.refusedFilters.add("+/+/+/$gateway/+/health")
       const error = yield* Effect.flip(listGateways(settings, "200 millis"))
       expect(error._tag === "FleetError" ? error.code : error._tag).toBe("subscribe-refused")
     }).pipe(Effect.scoped)

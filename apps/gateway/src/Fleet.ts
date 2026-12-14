@@ -287,9 +287,11 @@ export const collectMessages = Effect.fn("collectMessages")(function* (
   })
   yield* firstDialOf(client, settings)
   // The wait counts from the broker's answer to the SUBSCRIBE, which the retained messages follow. A broker that
-  // does not answer in time gets the wait from now; one that refuses a filter (its ACL) is a failure, not "none".
+  // does not answer in time gets the wait from now; one that refuses every filter (its ACL) is a failure, not
+  // "none". Some refused is fine: an id alone asks under every depth a prefix can have, and an ACL that allows
+  // only `v1/+/+/…` refuses the other depths.
   const refused = yield* Deferred.await(subscribed).pipe(Effect.timeoutOption(SUBSCRIBE_TIMEOUT))
-  if (Option.isSome(refused) && refused.value.length > 0) {
+  if (Option.isSome(refused) && refused.value.length > 0 && refused.value.length >= filters.length) {
     return yield* new FleetError({
       code: "subscribe-refused",
       message: `${settings.url} refused the subscription to ${refused.value.join(", ")}`,

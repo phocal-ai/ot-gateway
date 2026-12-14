@@ -102,6 +102,6 @@ The contract has its own version, `major.minor` (`contractVersion`, now `2.0`), 
 
 ### Versions
 
-- **2.0**: every topic starts with the gateway's topic prefix, `v1/{site}/{building}` by default or the config's `topicPrefix`, instead of `{site}/{building}`; the online health message names it (`prefix`, required). Payloads are otherwise those of 1.1. To move a consumer: subscribe under the new prefix (`v1/site/building/#` for `site/building/#`), or keep the old topics for a while with `"topicPrefix": "{site}/{building}"`. Old retained `$meta` and health stay under the old prefix until cleared ([Topic prefix](configuration.md#topic-prefix)).
+- **2.0**: every topic starts with the gateway's topic prefix, `v1/{site}/{building}` by default or the config's `topicPrefix`, instead of `{site}/{building}`; the online health message names it (`prefix`, required). Payloads are otherwise those of 1.1. To move a consumer: subscribe under the new prefix (`v1/site/building/#` for `site/building/#`), or keep the old topics for a while with `"topicPrefix": "{site}/{building}"`. A 2.0 gateway clears its own retained `$meta` and health under the 1.x topics when it connects ([Topic prefix](configuration.md#topic-prefix)).
 - **1.1**: `quality` on a value and on an aggregate, `text` on a value, and text as a `value` ([Quality and text](#quality-and-text)).
 - **1.0**: the first version.

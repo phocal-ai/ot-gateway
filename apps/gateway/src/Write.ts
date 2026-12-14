@@ -321,7 +321,7 @@ export const writePoint = Effect.fn("writePoint")(function* (
     return yield* new WriteFailed({
       message: `${label}: no gateway answered on ${resultTopic} within ${Duration.format(timeout)}`,
       code: "no-result",
-      hint: `is the gateway running with this config, connected to ${config.mqtt.url}? ot-gateway status says; the command may still have been applied, so read ${label} back before trying again`,
+      hint: `is the gateway running with this config, connected to ${config.mqtt.url}, and taking commands under ${topicPrefixOf(config)}? ot-gateway status says (a gateway before MQTT contract 2.0 listens under ${config.site}/${config.building} instead); the command may still have been applied, so read ${label} back before trying again`,
       written: "unknown"
     })
   }

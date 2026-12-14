@@ -44,9 +44,9 @@ Every topic the gateway publishes or listens on starts with the same prefix, and
 { "site": "plant-3", "building": "hall-1", "topicPrefix": "acme/ot/{site}/{building}" }
 ```
 
-The template may use `{site}` and `{building}`, anywhere in a level (`acme/{site}-{building}`), or neither. It is checked when the config is: no MQTT wildcard (`+`, `#`), no level that starts with `$`, no empty level and so no leading or trailing `/`, no whitespace around a level, at most 8 levels and 256 characters. A prefix without `{site}` and `{building}` is shared by every gateway that has it, so give each gateway on one broker its own.
+The template may use `{site}` and `{building}`, anywhere in a level (`acme/{site}-{building}`), or neither. It is checked when the config is: no MQTT wildcard (`+`, `#`), no level that starts with `$`, no empty level and so no leading or trailing `/`, no whitespace around a level, at most 8 levels and 256 characters, also with the site and building in it. A prefix without `{site}` and `{building}` is shared by every gateway that has it, so give each gateway on one broker its own.
 
-One broker access rule, `{prefix}/#`, covers everything a gateway does, and its online health message names the prefix (`"prefix": "v1/demo-site/building-a"`), so `ot-gateway gateways list` finds gateways whatever their prefix is. Changing the prefix moves every topic: subscribers must follow, and the retained `$meta` and health under the old prefix stay on the broker until they are cleared (`ot-gateway diff` shows what moves, `ot-gateway gateways forget` clears a gateway's old health and `$meta`).
+One broker access rule, `{prefix}/#`, covers everything a gateway does, and its online health message names the prefix (`"prefix": "v1/demo-site/building-a"`), so `ot-gateway gateways list` finds gateways whatever their prefix is. Changing the prefix moves every topic: subscribers must follow, and `ot-gateway diff` shows what moves. The gateway clears the retained `$meta` and health it left under the 1.x layout (`site/building`) and, after a change saved on the status page, under the prefix before it; after a change by hand, `ot-gateway gateways forget <old-prefix>/<id>` clears a stopped gateway's old ones.
 
 ## mqtt
 

@@ -4,7 +4,7 @@
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
 import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
-import { TopicPrefix } from "./Topic.ts"
+import { maxTopicPrefixLength, TopicPrefix, topicPrefixOf } from "./Topic.ts"
 import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
 const pollIntervalMs = Schema.Int.pipe(
@@ -548,6 +548,22 @@ const publicBrokerOnlyForLocalDevices = Schema.makeFilter<{
   )
 })
 
+/** The prefix with the site and building in it stays as short as the template must be: a long name repeated could not. */
+const resolvedPrefixFits = Schema.makeFilter<{
+  readonly site: string
+  readonly building: string
+  readonly topicPrefix?: string
+}>((config) =>
+  topicPrefixOf(config).length <= maxTopicPrefixLength
+    ? []
+    : [
+        {
+          path: ["topicPrefix"],
+          issue: `with the site and building in it, the prefix is ${topicPrefixOf(config).length} characters, more than ${maxTopicPrefixLength}`
+        }
+      ]
+)
+
 export const GatewayConfig = Schema.Struct({
   site: Slug,
   building: Slug,
@@ -569,7 +585,7 @@ export const GatewayConfig = Schema.Struct({
   status: Schema.optionalKey(StatusSettings),
   bacnet: BacnetSettings.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
   devices: Schema.Array(Device).pipe(Schema.check(uniqueIds("device")))
-}).pipe(Schema.check(publicBrokerOnlyForLocalDevices))
+}).pipe(Schema.check(publicBrokerOnlyForLocalDevices, resolvedPrefixFits))
 export type GatewayConfig = typeof GatewayConfig.Type
 
 /**

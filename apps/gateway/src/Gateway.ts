@@ -370,12 +370,13 @@ const northbound = (
       }),
     ...(options.network === undefined ? {} : { network: options.network }),
     subscriptions: [...commandSubscriptions, ...staleMeta.subscriptions, otherGateways.subscription],
-    // `$meta`, health and command (`.../$set`) topics end differently, so each message has one taker.
+    // `$meta`, health and command (`.../$set`) topics end differently, so each message has one taker; health has two:
+    // another gateway's under this prefix, and this gateway's own under a former one, left to clear.
     onMessage: (message) =>
       message.topic.endsWith("/$meta")
         ? staleMeta.onMessage(message)
         : message.topic.endsWith("/health")
-          ? otherGateways.onMessage(message)
+          ? Effect.andThen(staleMeta.onMessage(message), otherGateways.onMessage(message))
           : routing === undefined
             ? Effect.void
             : routing.onMessage(message)
@@ -518,6 +519,8 @@ interface Shared {
   readonly fatal: Deferred.Deferred<never, DevicesError>
   /** When the latest config started (Unix ms), for the status page: set by each start. */
   configSince: number
+  /** The topic prefix of the config started last, so the next one clears what it left behind (StaleMeta.ts). */
+  lastPrefix: string | undefined
 }
 
 /** What the devices of a config can fail with (reading telemetry settings from the environment). */
@@ -624,7 +627,13 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     drivers,
     routing: writable ? yield* makeCommandRouting(config, guard.handle) : undefined
   }
-  const staleMeta = yield* makeStaleMetaCleaner(config)
+  // What a former prefix left retained goes: the 1.x layout's `site/building`, and the config before this one's.
+  const formerPrefixes = [
+    `${config.site}/${config.building}`,
+    ...(shared.lastPrefix === undefined ? [] : [shared.lastPrefix])
+  ]
+  shared.lastPrefix = topicPrefixOf(config)
+  const staleMeta = yield* makeStaleMetaCleaner({ ...config, formerPrefixes })
   const otherGateways = makeOtherGatewaysCheck(config, startedAt, (overlap) =>
     events.gatewayConflict(overlap.gateway, overlap.devices, overlap.sameId)
   )
@@ -790,7 +799,8 @@ export const runGateway = Effect.fn("Gateway")(
       serving: config.status !== undefined,
       scope: yield* Effect.scope,
       fatal: yield* Deferred.make<never, DevicesError>(),
-      configSince: startedAt - 1
+      configSince: startedAt - 1,
+      lastPrefix: undefined
     }
     let running: Running = yield* startConfig(config, shared, {
       requireBuffer: false,

@@ -489,7 +489,7 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
     return yield* new WatchError({
       message: `no message under ${topicPrefixOf(config)} arrived within ${seconds} s, so nothing was checked against the MQTT contract`,
       code: "nothing-checked",
-      hint: "is the gateway running (ot-gateway status)? --check looks only at topics under the config's topic prefix; the gateway's retained $meta and health arrive at once when it has published them"
+      hint: `is the gateway running (ot-gateway status)? --check looks only at topics under ${topicPrefixOf(config)}, the config's topic prefix (a gateway before MQTT contract 2.0 publishes under ${config.site}/${config.building}, so upgrade it); the gateway's retained $meta and health arrive at once when it has published them`
     })
   }
 }, Effect.scoped)
