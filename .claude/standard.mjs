@@ -286,8 +286,9 @@ const workspaceManifests = (repo) => {
 }
 
 /**
- * The recommended setups that apply to the repository, each with the signals that matched: a file at the root or
- * in a workspace package, a declared profile, a dependency any manifest declares, or the setup's name listed under
+ * The recommended setups that apply to the repository, each with the signals that matched: `always` for a setup
+ * every repository gets, a file at the root or in a workspace package, a declared profile, a dependency any manifest
+ * declares, or the setup's name listed under
  * `recommended` in the declaration. `optedOut` is set when an override covers `recommended.<name>`.
  */
 export const recommendedFor = (repo, standard, declaration) => {
@@ -307,6 +308,7 @@ export const recommendedFor = (repo, standard, declaration) => {
     if (name.startsWith("$")) continue
     const when = setup.when ?? {}
     const signals = [
+      ...(when.always === true ? ["every repository"] : []),
       ...(chosen.includes(name) ? [`listed in ${DECLARATION}`] : []),
       ...(when.files ?? []).flatMap((file) =>
         dirs.filter((dir) => existsSync(join(repo, dir, file))).map((dir) => `file ${join(dir, file)}`)

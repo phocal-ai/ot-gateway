@@ -46,7 +46,9 @@
     "standard@phocal-engineering": true,
     "verify@phocal-engineering": true,
     "vercel@phocal-engineering": true,
-    "design@phocal-engineering": true
+    "design@phocal-engineering": true,
+    "security-guidance@claude-plugins-official": true,
+    "security@phocal-engineering": true
   },
   "env": {
     "VERCEL_PLUGIN_TELEMETRY": "off"

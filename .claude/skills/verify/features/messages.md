@@ -30,4 +30,4 @@ Preconditions: the baseline, at least a minute after launch.
 ## Gotchas
 
 - Aggregated points publish once a minute: `$S check` waits until the run is a minute old before it counts topics.
-- After a broker outage, health messages published while it was down count as not sent (health is not buffered); `check --caused broker` allows that for health only.
+- After a broker outage, health messages published while it was down count as not sent (health and the retained `$meta` are not buffered: retained messages pass the outbox by); `check --caused broker` allows that for health only.
