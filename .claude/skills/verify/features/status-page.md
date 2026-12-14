@@ -4,7 +4,7 @@ A person opens the gateway's status page: the Status tab with a card each for th
 
 **TLA+ rules:** none directly; during a broker outage the Broker and Buffer cards show `Outbox.tla`'s outbox from the user's side.
 
-**Budget:** 4 s (`$S page`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of six runs on 2026-12-14. Raised from 3 s on purpose: the drive now also opens the Alarms, Devices and Events dialogs.
+**Budget:** 4 s (`$S page`); a Claude Code cloud container (Linux x86_64, 4 vCPUs), slowest of six runs on 2026-12-14. once the first incident happened. Raised from 3 s on purpose: the drive now also opens the Alarms, Devices and Events dialogs.
 
 ## Sub-features
 
@@ -34,5 +34,5 @@ Preconditions: the baseline (the page shows every `$meta` as soon as every devic
 
 - The page is a static export of `apps/web` served by the gateway. Launch builds it through turbo every time (a cache hit when nothing changed), so the page is never older than the checkout.
 - The bench's breaker raises and clears an alarm every 30 s, so the Alarms badge reads `1 alarm active` or `No alarm active, 1 raised in the last 15 min` depending on the moment; the drive checks the badge and its dialog, not the count.
-- Recent events has no "Show all" until the first incident (the breaker's first alarm, within 30 s of launch, or a fault). Before it, the drive checks that the card says nothing has happened and does not open the Events dialog: drive the page again after a journey or half a minute in to cover it.
+- Recent events has no "Show all" until the first incident (the breaker's first alarm, within 30 s of launch, or a fault). A drive right after launch waits for it, up to 35 s, so it takes up to half a minute longer than its budget.
 - The Machine card says `starting` for its first minute.

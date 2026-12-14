@@ -99,7 +99,7 @@ try {
 
   // 1b. The Status tab's dialogs: the header's Alarms badge, the Devices card and every event. Each opens a dialog
   // named after it that Esc closes. The bench's breaker raises and clears an alarm every 30 s, so the badge's count
-  // is not asserted, only that the badge and its dialog say the same.
+  // is not asserted, only that the dialog's headline is the badge's.
   const closes = async (dialog) => {
     await page.keyboard.press("Escape")
     return dialog.waitFor({ state: "hidden", timeout: 5000 }).then(
@@ -112,10 +112,17 @@ try {
     const headline = /^Alarms: (.*)\. Details$/.exec((await badge.getAttribute("aria-label")) ?? "")?.[1] ?? ""
     await badge.click()
     const alarms = page.getByRole("dialog", { name: "Alarms" })
-    const said = (await visible(alarms)) && (await visible(alarms.getByText(/alarm/i)))
+    // The dialog's headline is the badge's. The breaker can flip between reading the badge and opening the dialog, so
+    // the badge's label read again with the dialog open counts too.
+    const opened = await visible(alarms)
+    const after = /^Alarms: (.*)\. Details$/.exec((await badge.getAttribute("aria-label")) ?? "")?.[1] ?? ""
+    const said =
+      opened &&
+      ((await alarms.getByText(headline, { exact: true }).isVisible()) ||
+        (await alarms.getByText(after, { exact: true }).isVisible()))
     if (said) await capture("1b-alarms", alarms)
     step("alarms dialog", said && (await closes(alarms)), `badge "${headline}", dialog ${said ? "opened" : "missing"}`)
-  } else step("alarms badge", false, "no Alarms badge in the header")
+  } else step("alarms dialog", false, "no Alarms badge in the header")
 
   await page.getByRole("button", { name: /^Devices: / }).click()
   const devicesDialog = page.getByRole("dialog", { name: "Devices" })
@@ -133,14 +140,17 @@ try {
     `Answering ${answeringCount ?? "not shown"} of ${deviceIds.length}`
   )
 
-  // "Show all" comes with the first incident (the breaker's first alarm, up to 30 s after launch, or a fault); before
-  // it, Recent events says nothing has happened, and there is no dialog to open yet.
+  // "Show all" comes with the first incident: the bench's breaker raises its first alarm within 30 s of launch, so a
+  // drive right after launch waits for it (35 s at most) rather than skip the dialog.
   const showAll = page.getByRole("button", { name: /^Show all \(\d+\)$/ })
-  const nothingYet = page.getByText(/^Nothing has happened since the gateway started/)
-  await visible(showAll.or(nothingYet))
-  if (await nothingYet.isVisible())
-    step("events dialog", true, "no incident yet: Recent events says nothing has happened, no Show all")
-  else if (await showAll.isVisible()) {
+  const incident = await showAll
+    .first()
+    .waitFor({ timeout: 35_000 })
+    .then(() => true)
+    .catch(() => false)
+  if (!incident)
+    step("events dialog", false, "no Show all on Recent events 35 s in: no incident, not even the breaker's alarm")
+  if (await showAll.isVisible()) {
     const total = Number(/\d+/.exec((await showAll.textContent()) ?? "")?.[0] ?? 0)
     await showAll.click()
     const eventsDialog = page.getByRole("dialog", { name: "Events" })
