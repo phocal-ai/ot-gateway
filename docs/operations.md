@@ -755,6 +755,20 @@ The gateway reads the firmware's flags every second, so a dip between two sample
 
 With the standard OpenTelemetry variables in `ot-gateway.env` next to `compose.yaml` (or `/etc/ot-gateway/gateway.env` under systemd), the gateway sends traces, metrics and logs over OTLP; without them, nothing. See [observability/README.md](../observability/README.md) for the variables, the dashboard and the Grafana Cloud free-plan budget.
 
+### Debug mode, for a field test
+
+`ot-gateway run --debug` runs the gateway with what a field test needs to find a bug afterwards:
+
+- every polling cycle traced, whatever `OTEL_TRACES_SAMPLER` says;
+- a `BACnet.request` span for each request, with the service, the device's address, the round trip and what came back (the error class and code of an Error, the reason of a Reject or Abort), and `ot_gateway_debug_requests_total{service,outcome}` and `ot_gateway_debug_request_seconds{service}` beside it;
+- a `BACnet.discover` span for a discovery, a `BACnet.locate` span when the gateway looks for a configured device by Who-Is, and one debug line per device that answered, with its vendor id, maximum APDU and segmentation;
+- the log at debug level;
+- commands refused (`not-writable`, with a message that says why), so a test in a live building changes nothing. `--allow-commands` writes them as without `--debug`.
+
+It starts with three lines: until when it lasts, where telemetry goes (only where an `otlp` exporter and an endpoint are set, as without `--debug`; otherwise nothing leaves the machine) and whether commands are written. `--debug-hours` and `--allow-commands` without `--debug` are refused (`debug-flags`). It ends on its own after `--debug-hours` (8 by default, at most 72) and logs that it did: cycles are sampled again and requests are no longer timed one by one. The log stays at debug level and commands stay refused until the gateway is started again.
+
+On a Mac, run the gateway itself, not in Docker: Docker Desktop does not reach BACnet devices on the LAN.
+
 ## Uninstall
 
 With Docker Compose, from the folder with `compose.yaml`; `-v` also deletes the volume with the outbox and the history:

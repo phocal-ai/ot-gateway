@@ -32,13 +32,29 @@
  * dropped, and never stops the receive loop.
  */
 import {
+  debugActive,
+  debugRequestSeconds,
+  debugRequests,
   describeDatagramSocketError,
   driverConnects,
   driverRequests,
   monotonicMillis,
   timeRequest
 } from "@ot-gateway/core"
-import { Deferred, Duration, Effect, Exit, Metric, Option, Random, Result, Schema, Scope, Semaphore } from "effect"
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Metric,
+  Option,
+  Random,
+  Result,
+  Schema,
+  Scope,
+  Semaphore
+} from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { AbortReason, type Apdu, ConfirmedService, MAX_APDU_IP, RejectReason, UnconfirmedService } from "./Apdu.ts"
@@ -278,6 +294,148 @@ const countRequest = (outcome: "ok" | "timeout" | "exception" | "invalid_respons
 /** Opening the shared socket, counted like a driver connection under the device name `$bacnet`. */
 const countConnect = (outcome: "ok" | "failed") =>
   Metric.update(Metric.withAttributes(driverConnects, { device: "$bacnet", outcome }), 1)
+
+/** A confirmed service as a metric label: `ReadPropertyMultiple` is `read_property_multiple`. */
+export const serviceLabel = (service: number) =>
+  nameOf(ConfirmedService, service)
+    .replace(/([a-z])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+
+/**
+ * What became of a request in debug mode: the `outcome` its metrics carry and the span attributes with the detail.
+ * A device's Error carries its class and code by name (clause 18), a Reject or Abort its reason (clause 21).
+ */
+export const requestOutcome = (
+  error: BacnetRequestError | undefined
+): { readonly outcome: string; readonly attributes: Readonly<Record<string, string | number>> } => {
+  if (error === undefined) return { outcome: "ok", attributes: {} }
+  switch (error._tag) {
+    case "BacnetTimeout":
+      return { outcome: "timeout", attributes: { "bacnet.error": error.message } }
+    case "BacnetDeviceError": {
+      const detail =
+        error.kind === "error"
+          ? {
+              "bacnet.error_class": nameOf(ErrorClass, error.errorClass ?? -1),
+              "bacnet.error_code": nameOf(ErrorCode, error.code)
+            }
+          : { "bacnet.reason": nameOf(error.kind === "reject" ? RejectReason : AbortReason, error.code) }
+      return { outcome: error.kind, attributes: { ...detail, "bacnet.error": error.message } }
+    }
+    case "BacnetCodecError":
+      return { outcome: "invalid_response", attributes: { "bacnet.error": error.message } }
+    case "BacnetSocketError":
+      return { outcome: "connection", attributes: { "bacnet.error": error.message } }
+    case "BacnetEncodeError":
+      return { outcome: "not_sent", attributes: { "bacnet.error": error.message } }
+  }
+}
+
+/**
+ * `request` as debug mode sees it (`DebugMode` in `@ot-gateway/core`): a `BACnet.request` span with the service, the
+ * peer and what came back, its round trip in `ot_gateway_debug_request_seconds` and its outcome in
+ * `ot_gateway_debug_requests`, and a debug line for an answer that is not a timeout (a device that stops answering
+ * is logged by the driver, once). Outside debug mode it is `request` unchanged.
+ */
+const observed = <A>(
+  service: number,
+  target: DeviceAddress,
+  request: Effect.Effect<A, BacnetRequestError>
+): Effect.Effect<A, BacnetRequestError> =>
+  Effect.flatMap(debugActive, (active) => {
+    if (!active) return request
+    const label = serviceLabel(service)
+    const peer = describeTarget(target)
+    const record = (startedAt: number, exit: Exit.Exit<A, BacnetRequestError>) =>
+      Effect.gen(function* () {
+        const seconds = Math.max(0, (yield* monotonicMillis) - startedAt) / 1000
+        const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none<BacnetRequestError>()
+        const { outcome, attributes } = Exit.isSuccess(exit)
+          ? requestOutcome(undefined)
+          : Option.isSome(error)
+            ? requestOutcome(error.value)
+            : { outcome: "interrupted", attributes: {} }
+        yield* Effect.annotateCurrentSpan({ "bacnet.outcome": outcome, "bacnet.seconds": seconds, ...attributes })
+        yield* Metric.update(Metric.withAttributes(debugRequests, { service: label, outcome }), 1)
+        yield* Metric.update(Metric.withAttributes(debugRequestSeconds, { service: label }), seconds)
+        if (Option.isSome(error) && outcome !== "timeout") {
+          yield* Effect.logDebug("BACnet request failed").pipe(
+            Effect.annotateLogs({ service: label, peer, outcome, ...attributes })
+          )
+        }
+      })
+    return Effect.flatMap(monotonicMillis, (startedAt) =>
+      request.pipe(Effect.onExit((exit) => record(startedAt, exit)))
+    ).pipe(Effect.withSpan("BACnet.request", { attributes: { "bacnet.service": label, "bacnet.peer": peer } }))
+  })
+
+/**
+ * A discovery in debug mode: a `BACnet.discover` span with how many devices answered, and a debug line for each
+ * with what its I-Am said, so a capture shows every device that was there even if none was configured.
+ */
+const observedDiscovery = <D extends DiscoveredDevice, E>(
+  discovery: Effect.Effect<ReadonlyArray<D>, E>
+): Effect.Effect<ReadonlyArray<D>, E> =>
+  Effect.flatMap(debugActive, (active) =>
+    active
+      ? discovery.pipe(
+          Effect.tap((devices) =>
+            Effect.gen(function* () {
+              yield* Effect.annotateCurrentSpan({ "bacnet.devices": devices.length })
+              for (const device of devices) {
+                yield* Effect.logDebug("BACnet device answered Who-Is").pipe(
+                  Effect.annotateLogs({
+                    instance: device.instance,
+                    peer: describeTarget(device),
+                    vendorId: device.vendorId,
+                    maxApdu: device.maxApdu,
+                    segmentation: device.segmentation
+                  })
+                )
+              }
+            })
+          ),
+          Effect.withSpan("BACnet.discover")
+        )
+      : discovery
+  )
+
+/**
+ * Finding one configured device by Who-Is in debug mode (the driver does it for a device without an address, and
+ * again when it stops answering): a `BACnet.locate` span with the instance, and a debug line with what its I-Am said
+ * or that none came.
+ */
+const observedLocate = <E>(
+  instance: number,
+  locate: Effect.Effect<DiscoveredDevice, E>
+): Effect.Effect<DiscoveredDevice, E> =>
+  Effect.flatMap(debugActive, (active) =>
+    active
+      ? locate.pipe(
+          Effect.tap((device) =>
+            Effect.logDebug("BACnet device answered Who-Is").pipe(
+              Effect.annotateLogs({
+                instance,
+                peer: describeTarget(device),
+                vendorId: device.vendorId,
+                maxApdu: device.maxApdu,
+                segmentation: device.segmentation
+              })
+            )
+          ),
+          Effect.tapError(() =>
+            Effect.logDebug("BACnet device did not answer Who-Is").pipe(Effect.annotateLogs({ instance }))
+          ),
+          Effect.withSpan("BACnet.locate", { attributes: { "bacnet.instance": instance } })
+        )
+      : locate
+  )
+
+/** A device's address as a person reads it: `192.168.1.20:47808`, and `network 5 address 0c` behind a router. */
+const describeTarget = (target: DeviceAddress) =>
+  target.network === undefined
+    ? keyOf(target.address)
+    : `${keyOf(target.address)} network ${target.network.network} address ${Array.from(target.network.address, (byte) => byte.toString(16).padStart(2, "0")).join("")}`
 
 const socketError = (error: DatagramSocket.DatagramSocketError) =>
   new BacnetSocketError({
@@ -1343,10 +1501,13 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
       () => Effect.sync(() => iAmListeners.delete(listener))
     )
 
+  /** `request`, observed in debug mode (`observed`). */
+  const ask = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
+
   const client: BacnetClient = {
-    confirmed: (target, service, body) => request(target, service, () => body, Result.succeed),
+    confirmed: (target, service, body) => ask(target, service, () => body, Result.succeed),
     readProperty: (target, readRequest) =>
-      request(
+      ask(
         target,
         ConfirmedService.ReadProperty,
         () => encodeReadProperty(readRequest),
@@ -1360,7 +1521,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         }
       ),
     readPropertyMultiple: (target, specifications) =>
-      request(
+      ask(
         target,
         ConfirmedService.ReadPropertyMultiple,
         () => encodeReadPropertyMultiple(specifications),
@@ -1422,10 +1583,10 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
               )
             : sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses)
           ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
-        ).pipe(Effect.map(found.devices))
+        ).pipe(Effect.map(found.devices), observedDiscovery)
       }),
     writeProperty: (target, writeRequest) =>
-      request(
+      ask(
         target,
         ConfirmedService.WriteProperty,
         () => encodeWriteProperty(writeRequest),
@@ -1435,7 +1596,7 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
             : Result.fail(new BacnetCodecError({ message: "WriteProperty was answered with data, not a simple ack" }))
       ),
     subscribeCov: (target, subscription) =>
-      request(
+      ask(
         target,
         ConfirmedService.SubscribeCov,
         () => encodeSubscribeCov(subscription),
@@ -1462,32 +1623,35 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         () => Effect.sync(() => covListeners.delete(processId))
       ).pipe(Effect.asVoid),
     locate: (instance, locateOptions = {}) =>
-      Effect.suspend(() => {
-        const found = Deferred.makeUnsafe<DiscoveredDevice>()
-        const whoIs: WhoIs = { range: { low: instance, high: instance } }
-        const attempt = (
-          locateOptions.target === undefined
-            ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
-            : sendWhoIs(whoIs, locateOptions.target)
-        ).pipe(
-          Effect.andThen(Deferred.await(found)),
-          Effect.timeoutOrElse({
-            duration: requestTimeout,
-            orElse: () =>
-              Effect.fail(
-                new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
-              )
-          })
-        )
-        return listening(
-          (device) => {
-            const target = locateOptions.target
-            const fromTarget = target === undefined || sameDevice(device, target)
-            if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
-          },
-          attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
-        )
-      })
+      observedLocate(
+        instance,
+        Effect.suspend(() => {
+          const found = Deferred.makeUnsafe<DiscoveredDevice>()
+          const whoIs: WhoIs = { range: { low: instance, high: instance } }
+          const attempt = (
+            locateOptions.target === undefined
+              ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
+              : sendWhoIs(whoIs, locateOptions.target)
+          ).pipe(
+            Effect.andThen(Deferred.await(found)),
+            Effect.timeoutOrElse({
+              duration: requestTimeout,
+              orElse: () =>
+                Effect.fail(
+                  new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
+                )
+            })
+          )
+          return listening(
+            (device) => {
+              const target = locateOptions.target
+              const fromTarget = target === undefined || sameDevice(device, target)
+              if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+            },
+            attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
+          )
+        })
+      )
   }
   return client
 })
