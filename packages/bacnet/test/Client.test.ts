@@ -1027,6 +1027,22 @@ describe("debug mode", () => {
     })
   )
 
+  it.live("records a request cut off before its answer as interrupted", () =>
+    Effect.gen(function* () {
+      const { target } = yield* startDevice()
+      const silent = { address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 9) } as const
+      const client = yield* startClient(target.address)
+      const { spans, tracer } = keepingTracer()
+      const fiber = yield* client
+        .readProperty(silent, { object: supplyTemp, property: presentValue })
+        .pipe(Effect.withTracer(tracer), Effect.provideService(DebugMode, debugOn), Effect.forkChild)
+      yield* Effect.sleep("50 millis")
+      yield* Fiber.interrupt(fiber)
+      const requests = spans.filter((span) => span.name === "BACnet.request")
+      expect(requests.map((span) => span.attributes.get("bacnet.outcome"))).toEqual(["interrupted"])
+    })
+  )
+
   it.live("opens no span and counts nothing outside debug mode", () =>
     Effect.gen(function* () {
       const { target } = yield* startDevice()

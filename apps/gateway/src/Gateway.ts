@@ -34,7 +34,8 @@ import {
   bufferDrained,
   bufferRows,
   bufferWritten,
-  configApplies
+  configApplies,
+  debugModeEnds
 } from "@ot-gateway/core"
 import { endpointOf, makeModbusDriverFromClient, makeModbusLinks, type ModbusLink } from "@ot-gateway/modbus"
 import { MqttPublisher, readBrokerPassword } from "@ot-gateway/mqtt"
@@ -935,6 +936,7 @@ export const runGateway = Effect.fn("Gateway")(
     if (options.watch !== undefined) {
       yield* options.watch({ events, status: status?.state }).pipe(Effect.forkScoped)
     }
+    yield* debugModeEnds.pipe(Effect.forkScoped)
     // A stop (SIGTERM from Docker, Ctrl-C) interrupts the gateway: say so, so a clean stop is told from a crash.
     yield* Effect.addFinalizer((exit) =>
       Exit.hasInterrupts(exit)

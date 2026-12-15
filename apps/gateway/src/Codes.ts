@@ -157,6 +157,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: "Pass the flags it names in missing (--site, --broker, --points), or --yes for the defaults.",
     next: "ot-gateway init . --yes --site my-site --broker mqtt://127.0.0.1:1883"
   },
+  {
+    code: "debug-flags",
+    area: "config",
+    reportedBy: ["run"],
+    meaning:
+      "run was given --debug-hours or --allow-commands without --debug, or --debug-hours out of range, so it did not start.",
+    fix: "Add --debug, and give --debug-hours more than 0 and at most 72.",
+    next: "ot-gateway run --debug"
+  },
 
   // The broker
   {
@@ -891,8 +900,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "not-writable",
     area: "command",
     reportedBy: commandReporters,
-    meaning: "The point lacks writable: true, so the guard refused the command before it reached the device.",
-    fix: "Allow commands on it with ot-gateway points allow-commands (with --min and --max for a number), or on the status page, and restart the gateway.",
+    meaning:
+      "The point lacks writable: true, or the gateway runs in read-only debug mode (run --debug, the message says so), so the guard refused the command before it reached the device.",
+    fix: "Allow commands on it with ot-gateway points allow-commands (with --min and --max for a number), or on the status page, and restart the gateway; in debug mode, start it again with --allow-commands next to --debug.",
     next: "ot-gateway check"
   },
   {

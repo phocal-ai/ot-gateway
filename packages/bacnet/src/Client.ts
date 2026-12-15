@@ -41,7 +41,20 @@ import {
   monotonicMillis,
   timeRequest
 } from "@ot-gateway/core"
-import { Deferred, Duration, Effect, Exit, Metric, Option, Random, Result, Schema, Scope, Semaphore } from "effect"
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Metric,
+  Option,
+  Random,
+  Result,
+  Schema,
+  Scope,
+  Semaphore
+} from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { AbortReason, type Apdu, ConfirmedService, MAX_APDU_IP, RejectReason, UnconfirmedService } from "./Apdu.ts"
@@ -332,29 +345,28 @@ const observed = <A>(
   Effect.flatMap(debugActive, (active) => {
     if (!active) return request
     const label = serviceLabel(service)
-    const record = (error: BacnetRequestError | undefined, startedAt: number) =>
+    const peer = describeTarget(target)
+    const record = (startedAt: number, exit: Exit.Exit<A, BacnetRequestError>) =>
       Effect.gen(function* () {
         const seconds = Math.max(0, (yield* monotonicMillis) - startedAt) / 1000
-        const { outcome, attributes } = requestOutcome(error)
+        const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none<BacnetRequestError>()
+        const { outcome, attributes } = Exit.isSuccess(exit)
+          ? requestOutcome(undefined)
+          : Option.isSome(error)
+            ? requestOutcome(error.value)
+            : { outcome: "interrupted", attributes: {} }
         yield* Effect.annotateCurrentSpan({ "bacnet.outcome": outcome, "bacnet.seconds": seconds, ...attributes })
         yield* Metric.update(Metric.withAttributes(debugRequests, { service: label, outcome }), 1)
         yield* Metric.update(Metric.withAttributes(debugRequestSeconds, { service: label }), seconds)
-        if (error !== undefined && outcome !== "timeout") {
+        if (Option.isSome(error) && outcome !== "timeout") {
           yield* Effect.logDebug("BACnet request failed").pipe(
-            Effect.annotateLogs({ service: label, peer: describeTarget(target), outcome, ...attributes })
+            Effect.annotateLogs({ service: label, peer, outcome, ...attributes })
           )
         }
       })
     return Effect.flatMap(monotonicMillis, (startedAt) =>
-      request.pipe(
-        Effect.tap(() => record(undefined, startedAt)),
-        Effect.tapError((error) => record(error, startedAt))
-      )
-    ).pipe(
-      Effect.withSpan("BACnet.request", {
-        attributes: { "bacnet.service": label, "bacnet.peer": describeTarget(target) }
-      })
-    )
+      request.pipe(Effect.onExit((exit) => record(startedAt, exit)))
+    ).pipe(Effect.withSpan("BACnet.request", { attributes: { "bacnet.service": label, "bacnet.peer": peer } }))
   })
 
 /**
@@ -386,6 +398,37 @@ const observedDiscovery = <D extends DiscoveredDevice, E>(
           Effect.withSpan("BACnet.discover")
         )
       : discovery
+  )
+
+/**
+ * Finding one configured device by Who-Is in debug mode (the driver does it for a device without an address, and
+ * again when it stops answering): a `BACnet.locate` span with the instance, and a debug line with what its I-Am said
+ * or that none came.
+ */
+const observedLocate = <E>(
+  instance: number,
+  locate: Effect.Effect<DiscoveredDevice, E>
+): Effect.Effect<DiscoveredDevice, E> =>
+  Effect.flatMap(debugActive, (active) =>
+    active
+      ? locate.pipe(
+          Effect.tap((device) =>
+            Effect.logDebug("BACnet device answered Who-Is").pipe(
+              Effect.annotateLogs({
+                instance,
+                peer: describeTarget(device),
+                vendorId: device.vendorId,
+                maxApdu: device.maxApdu,
+                segmentation: device.segmentation
+              })
+            )
+          ),
+          Effect.tapError(() =>
+            Effect.logDebug("BACnet device did not answer Who-Is").pipe(Effect.annotateLogs({ instance }))
+          ),
+          Effect.withSpan("BACnet.locate", { attributes: { "bacnet.instance": instance } })
+        )
+      : locate
   )
 
 /** A device's address as a person reads it: `192.168.1.20:47808`, and `network 5 address 0c` behind a router. */
@@ -1580,32 +1623,35 @@ export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
         () => Effect.sync(() => covListeners.delete(processId))
       ).pipe(Effect.asVoid),
     locate: (instance, locateOptions = {}) =>
-      Effect.suspend(() => {
-        const found = Deferred.makeUnsafe<DiscoveredDevice>()
-        const whoIs: WhoIs = { range: { low: instance, high: instance } }
-        const attempt = (
-          locateOptions.target === undefined
-            ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
-            : sendWhoIs(whoIs, locateOptions.target)
-        ).pipe(
-          Effect.andThen(Deferred.await(found)),
-          Effect.timeoutOrElse({
-            duration: requestTimeout,
-            orElse: () =>
-              Effect.fail(
-                new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
-              )
-          })
-        )
-        return listening(
-          (device) => {
-            const target = locateOptions.target
-            const fromTarget = target === undefined || sameDevice(device, target)
-            if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
-          },
-          attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
-        )
-      })
+      observedLocate(
+        instance,
+        Effect.suspend(() => {
+          const found = Deferred.makeUnsafe<DiscoveredDevice>()
+          const whoIs: WhoIs = { range: { low: instance, high: instance } }
+          const attempt = (
+            locateOptions.target === undefined
+              ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
+              : sendWhoIs(whoIs, locateOptions.target)
+          ).pipe(
+            Effect.andThen(Deferred.await(found)),
+            Effect.timeoutOrElse({
+              duration: requestTimeout,
+              orElse: () =>
+                Effect.fail(
+                  new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
+                )
+            })
+          )
+          return listening(
+            (device) => {
+              const target = locateOptions.target
+              const fromTarget = target === undefined || sameDevice(device, target)
+              if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+            },
+            attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
+          )
+        })
+      )
   }
   return client
 })

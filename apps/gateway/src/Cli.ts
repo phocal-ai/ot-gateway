@@ -78,7 +78,7 @@ import {
 import {
   DEFAULT_DEBUG_HOURS,
   type DebugOptions,
-  debugHoursProblem,
+  debugFlagsProblem,
   MAX_DEBUG_HOURS,
   withDebugMode
 } from "./DebugRun.ts"
@@ -590,7 +590,7 @@ const run = Command.make(
       Flag.withDescription(
         `How long --debug lasts, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
       ),
-      Flag.withDefault(DEFAULT_DEBUG_HOURS)
+      Flag.optional
     ),
     allowCommands: Flag.Boolean("allow-commands").pipe(
       Flag.withDescription("With --debug, write commands as without it instead of refusing them"),
@@ -599,8 +599,11 @@ const run = Command.make(
   },
   ({ config, verbose, debug, debugHours, allowCommands }) =>
     Effect.suspend(() => {
-      const problem = debug ? debugHoursProblem(debugHours) : undefined
-      return problem === undefined ? Effect.void : Effect.fail(new ConfigFileError({ path: config, message: problem }))
+      const problem = debugFlagsProblem({ debug, hours: Option.getOrUndefined(debugHours), allowCommands })
+      const runDebug = `ot-gateway run${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug`
+      return problem === undefined
+        ? Effect.void
+        : Effect.fail(new UsageMistake({ code: "debug-flags", message: problem, missing: [], hint: runDebug }))
     }).pipe(
       Effect.andThen(loadConfig(config)),
       // `ot-gateway chek` reaches run as a config path (the form from before subcommands): name the command meant.
@@ -620,7 +623,7 @@ const run = Command.make(
           loaded,
           config,
           humanRun(verbose, process.stdout.isTTY, process.stderr.isTTY),
-          debug ? { hours: debugHours, allowCommands } : undefined
+          debug ? { hours: Option.getOrElse(debugHours, () => DEFAULT_DEBUG_HOURS), allowCommands } : undefined
         )
       )
     )

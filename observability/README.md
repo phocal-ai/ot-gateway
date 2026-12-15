@@ -38,11 +38,11 @@ Staleness is `time() - ot_gateway_device_last_success_timestamp_seconds`, per de
 
 ### Debug mode
 
-`ot-gateway run --debug` (see [docs/operations.md](../docs/operations.md#debug-mode-for-a-field-test)) traces every cycle and opens a `BACnet.request` span per request, child of its cycle, with `bacnet.service`, `bacnet.peer`, `bacnet.outcome`, `bacnet.seconds` and, when it failed, `bacnet.error_class` and `bacnet.error_code` or `bacnet.reason`. It also counts `ot_gateway_debug_requests_total{service,outcome}` and `ot_gateway_debug_request_seconds{service}` (4 buckets) per device. None of these exist outside debug mode.
+`ot-gateway run --debug` (see [docs/operations.md](../docs/operations.md#debug-mode-for-a-field-test)) traces every cycle and opens a `BACnet.request` span per request, child of its cycle, with `bacnet.service`, `bacnet.peer`, `bacnet.outcome` (`ok`, `timeout`, `error`, `reject`, `abort`, `invalid_response`, `connection`, `not_sent`, `interrupted`), `bacnet.seconds` (waiting for a free invoke ID included) and, when it failed, `bacnet.error_class` and `bacnet.error_code` or `bacnet.reason`. It also counts `ot_gateway_debug_requests_total{service,outcome}` and `ot_gateway_debug_request_seconds{service}` (4 buckets) per device. A `BACnet.locate` span covers each Who-Is for a configured device, a `BACnet.discover` span each discovery. None of these exist outside debug mode, and the dashboard has no panel for them: query them in Explore during a field test.
 
 Query the failures: `{resource.service.name="ot-gateway" && name="BACnet.request" && span.bacnet.outcome != "ok"}`; the slow ones: `histogram_quantile(0.95, sum by (le, device, service) (rate(ot_gateway_debug_request_seconds_bucket[5m])))`.
 
-**Budget:** about 10 more series per device and service in use (7 for the histogram, one per outcome seen) (usually 2: `read_property_multiple` and `subscribe_cov`), and one span per request: a device with 50 points read one at a time every 5 s is about 1 GB of traces a day (one span is about 1 KB). Debug mode ends on its own after `--debug-hours` (8 by default), so a forgotten laptop does not keep that up.
+**Budget:** about 10 more series per device and service in use (7 for the histogram, one per outcome seen) (usually 2: `read_property_multiple` and `subscribe_cov`), and one span per request: a device with 50 points read one at a time every 5 s is about 1 GB of traces a day (one span is about 1 KB). Debug mode ends on its own after `--debug-hours` (8 by default), which ends the cycle tracing and the request spans and metrics on a forgotten laptop. The log stays at debug level until the gateway stops; while BACnet devices are healthy that adds few lines.
 
 ### Sampling
 

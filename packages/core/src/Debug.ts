@@ -8,7 +8,7 @@
  *
  * The mode is a reference read where it is needed, so it ends on its own at `until` without a restart.
  */
-import { Context, Effect, Metric } from "effect"
+import { Context, Duration, Effect, Metric } from "effect"
 import { monotonicMillis } from "./Monotonic.ts"
 
 export interface DebugModeShape {
@@ -33,7 +33,7 @@ export const debugActive: Effect.Effect<boolean> = Effect.flatMap(DebugMode, ({ 
 
 /**
  * Requests a driver sent while debug mode was on, by `service` (`read_property`, `read_property_multiple`, …) and
- * `outcome` (`ok`, `timeout`, `error`, `reject`, `abort`, `invalid_response`, `connection`, `not_sent`). The span of
+ * `outcome` (`ok`, `timeout`, `error`, `reject`, `abort`, `invalid_response`, `connection`, `not_sent`, `interrupted`). The span of
  * each request has the detail (error class and code, reason).
  */
 export const debugRequests = Metric.counter("ot_gateway_debug_requests", {
@@ -41,10 +41,27 @@ export const debugRequests = Metric.counter("ot_gateway_debug_requests", {
   incremental: true
 })
 
-/** Round trip of one request in debug mode, by `service`: from the first send to the answer or the give-up. */
+/**
+ * Round trip of one request in debug mode, by `service`: from asking to the answer or the give-up, waiting for a free
+ * invoke ID or COV permit included, as a polling cycle sees it.
+ */
 export const debugRequestSeconds = Metric.histogram("ot_gateway_debug_request_seconds", {
   description: "Round trip of one request to a field device in debug mode, by service",
   attributes: { unit: "seconds" },
   // Four buckets: a quick answer, a slow one, one near the request timeout, and one that needed a resend.
   boundaries: [0.05, 0.25, 1, 5]
+})
+
+/**
+ * Waits until debug mode ends, then says so once; nothing when it is off. The gateway forks it, so the line reaches
+ * its log ring and telemetry like any other.
+ */
+export const debugModeEnds: Effect.Effect<void> = Effect.gen(function* () {
+  const { until, readOnly } = yield* DebugMode
+  if (until === undefined) return
+  const left = until - (yield* monotonicMillis)
+  if (left > 0) yield* Effect.sleep(Duration.millis(left))
+  yield* Effect.logInfo(
+    "debug mode ended: cycles are sampled again and requests no longer traced one by one; the log stays at debug level until the gateway stops"
+  ).pipe(Effect.annotateLogs(readOnly ? { commands: "still refused until the gateway stops" } : {}))
 })
