@@ -50,9 +50,9 @@ describe("debugBanner", () => {
   const at = new Date(2026, 11, 15, 14, 20).getTime()
 
   it("says until when, that nothing leaves the machine, and that commands are refused", () => {
-    expect(debugBanner({ hours: 8, allowCommands: false }, at, [], "debug/2026-12-15-0620")).toEqual([
+    expect(debugBanner({ hours: 8, allowCommands: false }, at, [], "debug")).toEqual([
       "Debug mode on until 14:20:00 (8 hours): every cycle traced, each BACnet request timed, debug logs.",
-      "Recording to debug/2026-12-15-0620 (BACnet traffic, log, spans, metrics; it stays on this machine).",
+      "Recording to a new folder in debug (BACnet traffic, log, spans, metrics) until debug mode ends; it stays on this machine.",
       "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to Grafana; see observability/README.md).",
       "Commands: refused until the gateway stops, read-only (--allow-commands writes them)."
     ])

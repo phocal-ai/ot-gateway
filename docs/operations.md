@@ -765,7 +765,7 @@ With the standard OpenTelemetry variables in `ot-gateway.env` next to `compose.y
 - the log at debug level;
 - commands refused (`not-writable`, with a message that says why), so a test in a live building changes nothing. `--allow-commands` writes them as without `--debug`.
 
-It also records everything in `debug/<date>-<time>/` next to the config, on this machine, so a building whose network reaches no Grafana loses nothing:
+It also records everything in a new folder `debug/<date>-<time>/` next to the config, on this machine, until debug mode ends, so a building whose network reaches no Grafana loses nothing:
 
 | File             | What                                                                                                         |
 | ---------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -776,7 +776,7 @@ It also records everything in `debug/<date>-<time>/` next to the config, on this
 | `spans.ndjson`   | every span when it ends: cycles, BACnet requests, discoveries, with their attributes                         |
 | `metrics.ndjson` | the gateway's metrics every 10 s                                                                             |
 
-Records are written once a second and never hold up the gateway. The folder stops growing at 500 MB, and the manifest says so; a write that fails (a full disk) stops the recording with one warning and the gateway runs on. The folder holds the site's data as it is (addresses, names, values): keep it on the laptop, and share it only after taking out what the site would not want shared.
+Records are written once a second and never hold up the gateway. The folder stops growing at 500 MB, or at half the free space of its disk when that is less, with one warning; a write that fails (a full disk) stops the recording with one warning and the gateway runs on. Where the config's folder is read-only (the systemd unit's `/etc/ot-gateway`), debug mode runs without a recording and says so (`debug-recording-off`). The manifest is written again every minute, so a power cut leaves its totals. In the pcap, the gateway's own address is the one its BACnet socket is bound to (`0.0.0.0` unless `bacnet.bindAddress` is set), and a datagram whose send failed is left out; its request span has the error. The folder holds the site's data as it is (addresses, names, values): keep it on the laptop, and share it only after taking out what the site would not want shared.
 
 It starts with four lines: until when it lasts, where it records, where telemetry goes (only where an `otlp` exporter and an endpoint are set, as without `--debug`; otherwise nothing leaves the machine) and whether commands are written. `--debug-hours` and `--allow-commands` without `--debug` are refused (`debug-flags`). It ends on its own after `--debug-hours` (8 by default, at most 72) and logs that it did: cycles are sampled again and requests are no longer timed one by one. The log stays at debug level and commands stay refused until the gateway is started again.
 
