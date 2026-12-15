@@ -13,7 +13,7 @@ import {
   type MemoryNetwork,
   withMetricAttributes
 } from "@ot-gateway/core"
-import { Effect, Exit, Fiber, Metric, Queue, Result, Schedule, Tracer } from "effect"
+import { Effect, Exit, Fiber, Metric, Option, Queue, Result, Schedule, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
@@ -994,6 +994,12 @@ const keepingTracer = () => {
   return { spans, tracer } as const
 }
 
+/** The name of a span's parent, `undefined` for a root span. */
+const parentName = (span: Tracer.NativeSpan | undefined) =>
+  span === undefined
+    ? undefined
+    : Option.getOrUndefined(Option.map(span.parent, (parent) => (parent._tag === "Span" ? parent.name : "")))
+
 /** How many read_property requests debug mode counted for the test device with `outcome`. */
 const counted = (outcome: string) =>
   Metric.value(Metric.withAttributes(debugRequests, { device: "debug-mode", service: "read_property", outcome })).pipe(
@@ -1024,6 +1030,24 @@ describe("debug mode", () => {
       expect(requests[1]?.attributes.get("bacnet.error_code")).toBe("unknown-property")
       expect(requests[1]?.attributes.get("bacnet.peer")).toBe(NetAddress.formatInet(target.address))
       expect([yield* counted("ok"), yield* counted("error")]).toEqual([1, 1])
+    })
+  )
+
+  it.live("puts a request under a poll cycle in its trace, and one under a long-lived span in a trace of its own", () =>
+    Effect.gen(function* () {
+      const { target } = yield* startDevice()
+      const client = yield* startClient(target.address)
+      const { spans, tracer } = keepingTracer()
+      const read = client.readProperty(target, { object: supplyTemp, property: presentValue })
+      const external = Tracer.externalSpan({ traceId: "0af7651916cd43dd8448eb211c80319c", spanId: "b7ad6b7169203331" })
+      yield* Effect.all([
+        read.pipe(Effect.withSpan("Device.pollCycle"), Effect.withSpan("runGateway")),
+        read.pipe(Effect.withSpan("Command"), Effect.withSpan("runGateway")),
+        read.pipe(Effect.withSpan("runGateway")),
+        read.pipe(Effect.withParentSpan(external))
+      ]).pipe(Effect.withTracer(tracer), Effect.provideService(DebugMode, debugOn))
+      const requests = spans.filter((span) => span.name === "BACnet.request")
+      expect(requests.map(parentName)).toEqual(["Device.pollCycle", "Command", undefined, undefined])
     })
   )
 

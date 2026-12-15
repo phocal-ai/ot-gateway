@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   frameSummary,
+  homeRelative,
   makeDebugRecording,
   pcapHeader,
   pcapRecord,
@@ -311,4 +312,12 @@ describe("makeDebugRecording", () => {
       expect(warnings).toEqual([expect.stringContaining("debug recording stopped")])
     }).pipe(Effect.provide(NodeServices.layer))
   )
+})
+
+describe("homeRelative", () => {
+  it("names a folder under the home folder from ~, and leaves any other as it is", () => {
+    expect(homeRelative("/Users/someone/site/debug", "/Users/someone")).toBe("~/site/debug")
+    expect(homeRelative("/Users/someone2/site", "/Users/someone")).toBe("/Users/someone2/site")
+    expect(homeRelative("/etc/ot-gateway/debug", "/Users/someone")).toBe("/etc/ot-gateway/debug")
+  })
 })

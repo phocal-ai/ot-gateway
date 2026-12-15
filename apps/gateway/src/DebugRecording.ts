@@ -28,7 +28,7 @@ import {
 import { DatagramTap, type DatagramRecord, type GatewayConfig } from "@ot-gateway/core"
 import { Context, Effect, Exit, FileSystem, Logger, Metric, Option, Redacted, Result, Schedule, Tracer } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
-import { arch, hostname, networkInterfaces, platform, release } from "node:os"
+import { arch, homedir, hostname, networkInterfaces, platform, release } from "node:os"
 import { statfsSync } from "node:fs"
 import { join } from "node:path"
 import { localIsoTime } from "./Output.ts"
@@ -310,6 +310,13 @@ export interface RecordingOptions {
   readonly env: Readonly<Record<string, string | undefined>>
 }
 
+/**
+ * A folder as the log names it: under the home folder as `~/…`, so the person's account name does not travel with
+ * the log to a telemetry backend.
+ */
+export const homeRelative = (folder: string, home = homedir()) =>
+  home !== "" && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder
+
 /** At most this much waits in memory for the disk: past it, records are left out rather than piling up on the heap. */
 const MAX_PENDING_BYTES = 16 * 1024 * 1024
 /** How long each step of closing the recording may take, so a stalled disk cannot hold up a stop. */
@@ -363,7 +370,13 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   if (Result.isFailure(made)) {
     yield* Effect.logWarning(
       "debug recording off: could not make its folder; debug mode runs without it (run the gateway from a folder it may write to)"
-    ).pipe(Effect.annotateLogs({ folder: options.parent, error: made.failure.message, code: "debug-recording-off" }))
+    ).pipe(
+      Effect.annotateLogs({
+        folder: homeRelative(options.parent),
+        error: made.failure.message,
+        code: "debug-recording-off"
+      })
+    )
     return undefined
   }
   const folder = made.success
@@ -444,7 +457,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
 
   yield* writeManifest(undefined)
   queue("bacnet.pcap", pcapHeader())
-  yield* Effect.logInfo("debug recording started").pipe(Effect.annotateLogs({ folder, maxBytes }))
+  yield* Effect.logInfo("debug recording started").pipe(Effect.annotateLogs({ folder: homeRelative(folder), maxBytes }))
 
   /** Say once in the log what changed: the limit reached, debug mode over, the disk behind. */
   const sayOnce = (key: string, message: string) =>
@@ -452,7 +465,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
       ? Effect.void
       : Effect.andThen(
           Effect.sync(() => state.said.add(key)),
-          Effect.logWarning(message).pipe(Effect.annotateLogs({ folder, bytes: totals.bytes }))
+          Effect.logWarning(message).pipe(Effect.annotateLogs({ folder: homeRelative(folder), bytes: totals.bytes }))
         )
 
   // Uninterruptible: a batch taken out of `pending` is written whole, so a stop never leaves half a pcap record.
@@ -481,7 +494,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
           pending.clear()
           pendingBytes = 0
           yield* Effect.logWarning("debug recording stopped: could not write to its folder; the gateway runs on").pipe(
-            Effect.annotateLogs({ folder, error: error.message })
+            Effect.annotateLogs({ folder: homeRelative(folder), error: error.message })
           )
         })
       )

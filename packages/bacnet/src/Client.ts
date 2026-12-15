@@ -53,7 +53,8 @@ import {
   Result,
   Schema,
   Scope,
-  Semaphore
+  Semaphore,
+  type Tracer
 } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
@@ -332,6 +333,38 @@ export const requestOutcome = (
 }
 
 /**
+ * Spans that end within seconds, so a request under one belongs in its trace. A request anywhere else (a COV
+ * renewal, a write) runs under a span that lasts as long as the gateway: as its child it would make one trace of
+ * hours that a trace store cuts or never shows whole, so it starts a trace of its own.
+ */
+const BOUNDED_SPANS = new Set([
+  "Device.pollCycle",
+  "BACnet.discover",
+  "BACnet.locate",
+  "Bacnet.describeDevice",
+  "Command",
+  "readOnce",
+  "Setup.discoverDevices",
+  "Setup.discoverObjects"
+])
+
+/** Whether `span` or a span above it is one of `BOUNDED_SPANS`. */
+const underBoundedSpan = (span: Tracer.AnySpan | undefined): boolean => {
+  for (let at = span; at !== undefined; at = at._tag === "Span" ? Option.getOrUndefined(at.parent) : undefined) {
+    if (at._tag === "Span" && BOUNDED_SPANS.has(at.name)) return true
+  }
+  return false
+}
+
+/** `effect` in a span named `name`: in the current trace under a bounded span, otherwise as a trace of its own. */
+const tracedSpan =
+  (name: string, attributes: Record<string, unknown> = {}) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.flatMap(Effect.option(Effect.currentParentSpan), (parent) =>
+      effect.pipe(Effect.withSpan(name, { root: !underBoundedSpan(Option.getOrUndefined(parent)), attributes }))
+    )
+
+/**
  * `request` as debug mode sees it (`DebugMode` in `@ot-gateway/core`): a `BACnet.request` span with the service, the
  * peer and what came back, its round trip in `ot_gateway_debug_request_seconds` and its outcome in
  * `ot_gateway_debug_requests`, and a debug line for an answer that is not a timeout (a device that stops answering
@@ -366,7 +399,7 @@ const observed = <A>(
       })
     return Effect.flatMap(monotonicMillis, (startedAt) =>
       request.pipe(Effect.onExit((exit) => record(startedAt, exit)))
-    ).pipe(Effect.withSpan("BACnet.request", { attributes: { "bacnet.service": label, "bacnet.peer": peer } }))
+    ).pipe(tracedSpan("BACnet.request", { "bacnet.service": label, "bacnet.peer": peer }))
   })
 
 /**
@@ -395,7 +428,7 @@ const observedDiscovery = <D extends DiscoveredDevice, E>(
               }
             })
           ),
-          Effect.withSpan("BACnet.discover")
+          tracedSpan("BACnet.discover")
         )
       : discovery
   )
@@ -426,7 +459,7 @@ const observedLocate = <E>(
           Effect.tapError(() =>
             Effect.logDebug("BACnet device did not answer Who-Is").pipe(Effect.annotateLogs({ instance }))
           ),
-          Effect.withSpan("BACnet.locate", { attributes: { "bacnet.instance": instance } })
+          tracedSpan("BACnet.locate", { "bacnet.instance": instance })
         )
       : locate
   )
