@@ -110,6 +110,8 @@ Only when the user asks, in their request or after the wrap-up.
 
 When something fails later, `otg events` says what broke, since when and why, `otg logs --level warn` gives the detail from the gateway's memory, and `otg history` what a value did. The status page binds to 127.0.0.1: from a laptop, `ssh -L 8080:127.0.0.1:8080 <user>@<host>`. To open it from a phone, set `status.bindAddress` to `"0.0.0.0"` (`otg config set status.bindAddress 0.0.0.0`) and have the person run `otg secret set page-password` (an agent never asks for the password), then `otg restart`: another machine signs in with that password, and without one the page is closed to the network. Without `status.tls` (a certificate, docs/configuration.md "status.tls") it is plain HTTP, so only on a trusted network; with it the phone opens `https://<ip>:8443`; its Settings tab then saves nothing without `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. On loopback, the Settings tab edits the site, broker and devices without a restart (docs/operations.md, "Editing in the status page").
 
+Telemetry to Grafana is optional; offer it only when the user asks for metrics, logs or traces off site. The person runs `otg telemetry grafana --endpoint <url> --instance <id>` in the folder and types the token there (it is not shown; an agent never asks for it), then `otg telemetry test --json` says whether Grafana takes it (`code` and `hint` when not) and `otg restart` starts sending. `otg doctor` names where telemetry goes.
+
 ## 9. Wrap up
 
 Short, for a glance:

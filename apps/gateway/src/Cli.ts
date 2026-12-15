@@ -229,6 +229,14 @@ import {
 } from "./Profile.ts"
 import { telemetryLayer, withFailedCyclesKept } from "./Telemetry.ts"
 import {
+  formatTelemetrySet,
+  formatTelemetryTest,
+  grafanaVariables,
+  setupGrafana,
+  TelemetryFailed,
+  testTelemetry
+} from "./TelemetrySetup.ts"
+import {
   failureFields,
   failureLine,
   localTimeZone,
@@ -2501,6 +2509,68 @@ const secretListCommand = Command.make(
   )
 )
 
+const telemetryGrafanaCommand = Command.make(
+  "grafana",
+  {
+    config: configFileFlag,
+    endpoint: Flag.String("endpoint").pipe(
+      Flag.withDescription(
+        "Grafana Cloud's OTLP endpoint (your stack, OpenTelemetry, Configure): https://otlp-gateway-prod-<region>.grafana.net/otlp"
+      )
+    ),
+    instance: Flag.String("instance").pipe(Flag.withDescription("The stack's instance id, on the same page (digits)")),
+    json: jsonFlag
+  },
+  ({ config, endpoint, instance, json }) =>
+    Effect.gen(function* () {
+      const command = yield* invocation
+      // Before the token is asked: a config, an endpoint or an instance id that cannot work is said first.
+      yield* loadConfig(config)
+      const checked = grafanaVariables(endpoint, instance, "x")
+      if (checked instanceof TelemetryFailed) return yield* checked
+      const token = process.stdin.isTTY
+        ? Redacted.value(
+            yield* Prompt.Password({ message: "token (logs:write, metrics:write, traces:write), not shown:" })
+          )
+        : yield* secretFromStdin("the token")
+      const report = yield* setupGrafana(config, { endpoint, instanceId: instance, token }, { command })
+      yield* json ? printJson(report) : Console.log(formatTelemetrySet(report))
+    }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Send this gateway's metrics, logs and traces to Grafana Cloud: the OTLP variables into ot-gateway.env, the token asked without echo or read from stdin, never printed. --json: file, variables, host, next"
+  ),
+  Command.withExamples([
+    {
+      command:
+        "ot-gateway telemetry grafana --endpoint https://otlp-gateway-prod-eu-west-2.grafana.net/otlp --instance 123456",
+      description: "Asks for the token, not shown"
+    },
+    {
+      command: 'printf %s "$GRAFANA_TOKEN" | ot-gateway telemetry grafana --endpoint … --instance 123456',
+      description: "From a script or a secret store"
+    }
+  ])
+)
+
+const telemetryTestCommand = Command.make("test", { config: configPath, json: jsonFlag }, ({ config, json }) =>
+  Effect.gen(function* () {
+    const report = yield* testTelemetry(config, process.env, Date.now(), { command: yield* invocation })
+    yield* json ? printJson(report) : Console.log(formatTelemetryTest(report))
+  }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Send one log line to where this gateway's telemetry goes, and say whether it was taken (exit 1 with code and hint when not). --json: host, status, query, next"
+  )
+)
+
+const telemetryCommand = Command.make("telemetry").pipe(
+  Command.withDescription(
+    "This gateway's metrics, logs and traces in Grafana: grafana writes the variables, test checks they are taken"
+  ),
+  Command.withSubcommands([telemetryGrafanaCommand, telemetryTestCommand])
+)
+
 const secretCommand = Command.make("secret").pipe(
   Command.withDescription(
     "The broker password and the edit token in ot-gateway.env, kept out of the config and off the screen: set, list"
@@ -4572,6 +4642,7 @@ export const cli = Command.make("ot-gateway").pipe(
     importCommand,
     configCommand,
     secretCommand,
+    telemetryCommand,
     diffCommand,
     points,
     devicesCommand,
@@ -4616,6 +4687,7 @@ const subcommands = new Set([
   "import",
   "config",
   "secret",
+  "telemetry",
   "diff",
   "points",
   "devices",

@@ -1095,6 +1095,66 @@ export const codes: ReadonlyArray<CodeEntry> = [
   },
 
   {
+    code: "telemetry-off",
+    area: "machine",
+    reportedBy: ["telemetry test", "doctor"],
+    meaning:
+      "No OTEL_EXPORTER_OTLP_ENDPOINT with an otlp exporter is set in ot-gateway.env or the environment, so no metrics, logs or traces leave this machine. The gateway runs as before.",
+    fix: "For Grafana Cloud, telemetry grafana writes the variables; for another OpenTelemetry backend, set them in ot-gateway.env (observability/README.md).",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-endpoint-invalid",
+    area: "machine",
+    reportedBy: ["telemetry grafana", "telemetry test"],
+    meaning: "The OTLP endpoint is not an http(s) URL, or holds a user name or password. Nothing was written.",
+    fix: "Copy the endpoint from Grafana Cloud, your stack, OpenTelemetry, Configure: https://otlp-gateway-prod-REGION.grafana.net/otlp.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-instance-invalid",
+    area: "machine",
+    reportedBy: ["telemetry grafana"],
+    meaning: "The Grafana Cloud instance id is not digits. Nothing was written.",
+    fix: "Copy the Instance ID from Grafana Cloud, your stack, OpenTelemetry, Configure.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-refused",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The OTLP endpoint refused the credential (HTTP 401 or 403): the gateway's telemetry would be dropped too.",
+    fix: "The instance id and the token do not match, or the token was revoked or lacks logs:write, metrics:write and traces:write. Make a new token for this gateway and write it again.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-not-found",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning: "The OTLP endpoint has no OTLP receiver at that address (HTTP 404).",
+    fix: "For Grafana Cloud the endpoint ends in /otlp; the gateway adds /v1/logs, /v1/metrics and /v1/traces itself.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-rejected",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The endpoint answered, but did not take the line as OTLP (HTTP 400, 413, 415, a redirect): it is not an OTLP/HTTP receiver, or a proxy in between changed the request.",
+    fix: "Use the OTLP endpoint of your stack's OpenTelemetry page for Grafana Cloud, or your collector's OTLP/HTTP port (4318).",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-unreachable",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The OTLP endpoint could not be reached, did not answer within 10 s, or failed or was busy on its side (HTTP 5xx, 408, 429).",
+    fix: "This machine must reach the endpoint over HTTPS (port 443); a site firewall may only let the broker out. A collector problem passes by itself.",
+    next: "ot-gateway telemetry test"
+  },
+  {
     code: "no-lan",
     area: "machine",
     reportedBy: ["doctor", "doctor network"],
