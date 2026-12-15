@@ -765,7 +765,20 @@ With the standard OpenTelemetry variables in `ot-gateway.env` next to `compose.y
 - the log at debug level;
 - commands refused (`not-writable`, with a message that says why), so a test in a live building changes nothing. `--allow-commands` writes them as without `--debug`.
 
-It starts with three lines: until when it lasts, where telemetry goes (only where an `otlp` exporter and an endpoint are set, as without `--debug`; otherwise nothing leaves the machine) and whether commands are written. `--debug-hours` and `--allow-commands` without `--debug` are refused (`debug-flags`). It ends on its own after `--debug-hours` (8 by default, at most 72) and logs that it did: cycles are sampled again and requests are no longer timed one by one. The log stays at debug level and commands stay refused until the gateway is started again.
+It also records everything in `debug/<date>-<time>/` next to the config, on this machine, so a building whose network reaches no Grafana loses nothing:
+
+| File             | What                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| `manifest.json`  | the version, the host, its networks, the config (secrets redacted), the start and end, what was recorded     |
+| `bacnet.pcap`    | every BACnet/IP datagram in and out; Wireshark opens it                                                      |
+| `frames.ndjson`  | the same datagrams as hex, with what the gateway's codec read in each (APDU, service, invoke ID, or why not) |
+| `log.ndjson`     | every log line, at debug level                                                                               |
+| `spans.ndjson`   | every span when it ends: cycles, BACnet requests, discoveries, with their attributes                         |
+| `metrics.ndjson` | the gateway's metrics every 10 s                                                                             |
+
+Records are written once a second and never hold up the gateway. The folder stops growing at 500 MB, and the manifest says so; a write that fails (a full disk) stops the recording with one warning and the gateway runs on. The folder holds the site's data as it is (addresses, names, values): keep it on the laptop, and share it only after taking out what the site would not want shared.
+
+It starts with four lines: until when it lasts, where it records, where telemetry goes (only where an `otlp` exporter and an endpoint are set, as without `--debug`; otherwise nothing leaves the machine) and whether commands are written. `--debug-hours` and `--allow-commands` without `--debug` are refused (`debug-flags`). It ends on its own after `--debug-hours` (8 by default, at most 72) and logs that it did: cycles are sampled again and requests are no longer timed one by one. The log stays at debug level and commands stay refused until the gateway is started again.
 
 On a Mac, run the gateway itself, not in Docker: Docker Desktop does not reach BACnet devices on the LAN.
 

@@ -9,6 +9,8 @@
  * The mode is a reference read where it is needed, so it ends on its own at `until` without a restart.
  */
 import { Context, Duration, Effect, Metric } from "effect"
+import type * as NetAddress from "effect/net/NetAddress"
+import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { monotonicMillis } from "./Monotonic.ts"
 
 export interface DebugModeShape {
@@ -65,3 +67,65 @@ export const debugModeEnds: Effect.Effect<void> = Effect.gen(function* () {
     "debug mode ended: cycles are sampled again and requests no longer traced one by one; the log stays at debug level until the gateway stops"
   ).pipe(Effect.annotateLogs(readOnly ? { commands: "still refused until the gateway stops" } : {}))
 })
+
+/** One UDP datagram the gateway sent or received, as debug mode records it. */
+export interface DatagramRecord {
+  readonly direction: "in" | "out"
+  readonly payload: Uint8Array
+  /** The other end: who sent it, or where it went. */
+  readonly peer: NetAddress.InetAddress
+  /** The gateway's own end, as its socket is bound (`0.0.0.0` for every address). */
+  readonly local: NetAddress.InetAddress
+}
+
+/**
+ * Told about every datagram on a socket opened while it is set (`tappedSocket`): debug mode's recording sets it. It
+ * is called synchronously on the socket's fiber, so it only queues the record; it must not throw.
+ */
+export const DatagramTap = Context.Reference<((record: DatagramRecord) => void) | undefined>(
+  "@ot-gateway/core/DatagramTap",
+  { defaultValue: () => undefined }
+)
+
+/**
+ * `socket` with every datagram read or written also given to `tap`. A string payload (never sent by a driver) and a
+ * write with no address are passed on untouched and not recorded.
+ */
+export const tappedSocket = (
+  socket: DatagramSocket.DatagramSocket,
+  tap: (record: DatagramRecord) => void
+): DatagramSocket.DatagramSocket => {
+  let local: NetAddress.InetAddress | undefined
+  const record = (datagram: DatagramSocket.OutgoingDatagram) => {
+    const to = datagram.address
+    if (typeof datagram.payload === "string" || to === undefined || local === undefined) return
+    tap({ direction: "out", payload: datagram.payload, peer: "payload" in to ? to.address : to, local })
+  }
+  return {
+    ...socket,
+    reader: Effect.map(socket.reader, (reader) => {
+      local = reader.address
+      return {
+        ...reader,
+        pull: Effect.tap(reader.pull, (datagrams) =>
+          Effect.sync(() => {
+            for (const datagram of datagrams) {
+              tap({ direction: "in", payload: datagram.payload, peer: datagram.address, local: reader.address })
+            }
+          })
+        )
+      }
+    }),
+    writer: Effect.map(socket.writer, (writer) => {
+      return {
+        write: (datagram) => Effect.tap(writer.write(datagram), () => Effect.sync(() => record(datagram))),
+        writeAll: (datagrams) =>
+          Effect.tap(writer.writeAll(datagrams), () =>
+            Effect.sync(() => {
+              for (const datagram of datagrams) record(datagram)
+            })
+          )
+      }
+    })
+  }
+}

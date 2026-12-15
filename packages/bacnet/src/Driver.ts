@@ -52,7 +52,9 @@ import {
   monotonicMillis,
   pointReadFailures,
   pushedPoints,
-  takesChangeOfValue
+  takesChangeOfValue,
+  DatagramTap,
+  tappedSocket
 } from "@ot-gateway/core"
 import type { BacnetPoint, Driver, Network, PointValue, QualityFlag, Reading, WriteValue } from "@ot-gateway/core"
 import { Clock, Duration, Effect, Equal, Metric, Option, Queue, Result, Schedule, Schema, Stream } from "effect"
@@ -1966,9 +1968,12 @@ export const makeBacnetNetwork = Effect.fn("makeBacnetNetwork")(function* (
 ) {
   const broadcastAddress = yield* parseSetting(settings.broadcastAddress)
   const bbmdAddress = settings.bbmdAddress === undefined ? undefined : yield* parseSetting(settings.bbmdAddress)
-  const socket = yield* network
+  const opened = yield* network
     ? network.udp({ address: settings.bindAddress, port: settings.port })
     : NodeDatagramSocket.make({ bind: { address: settings.bindAddress, port: settings.port }, broadcast: true })
+  // Debug mode's recording sees every BACnet/IP datagram, in and out.
+  const tap = yield* DatagramTap
+  const socket = tap === undefined ? opened : tappedSocket(opened, tap)
   return yield* makeBacnetClient(socket, {
     broadcastAddress,
     requestTimeout: Duration.millis(settings.requestTimeoutMs),

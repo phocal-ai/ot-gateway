@@ -73,9 +73,15 @@ export const telemetryDestinations = (env: Readonly<Record<string, string | unde
   return [...new Set(hosts)]
 }
 
-/** The lines `run --debug` starts with: until when, where the data goes, whether commands are written. */
-export const debugBanner = (options: DebugOptions, endsAt: number, destinations: ReadonlyArray<string>) => [
+/** The lines `run --debug` starts with: until when, where it records, where telemetry goes, whether commands are written. */
+export const debugBanner = (
+  options: DebugOptions,
+  endsAt: number,
+  destinations: ReadonlyArray<string>,
+  folder: string
+) => [
   `Debug mode on until ${localTime(endsAt, endsAt - options.hours * 3_600_000)} (${plural(options.hours, "hour")}): every cycle traced, each BACnet request timed, debug logs.`,
+  `Recording to ${folder} (BACnet traffic, log, spans, metrics; it stays on this machine).`,
   destinations.length === 0
     ? "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to Grafana; see observability/README.md)."
     : `Telemetry: sending to ${destinations.join(" and ")}.`,
@@ -90,12 +96,12 @@ export const debugBanner = (options: DebugOptions, endsAt: number, destinations:
  * log ring and telemetry too); logs stay at debug and commands stay refused until it stops.
  */
 export const withDebugMode =
-  (options: DebugOptions, env: Readonly<Record<string, string | undefined>>, wallNow: number) =>
+  (options: DebugOptions, env: Readonly<Record<string, string | undefined>>, wallNow: number, folder: string) =>
   <A, E, R>(running: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.gen(function* () {
       const durationMs = options.hours * 3_600_000
       const until = (yield* monotonicMillis) + durationMs
-      yield* Console.error(debugBanner(options, wallNow + durationMs, telemetryDestinations(env)).join("\n"))
+      yield* Console.error(debugBanner(options, wallNow + durationMs, telemetryDestinations(env), folder).join("\n"))
       return yield* running.pipe(
         Effect.provideService(DebugMode, { until, readOnly: !options.allowCommands }),
         Effect.provideService(References.MinimumLogLevel, "Debug")

@@ -50,17 +50,18 @@ describe("debugBanner", () => {
   const at = new Date(2026, 11, 15, 14, 20).getTime()
 
   it("says until when, that nothing leaves the machine, and that commands are refused", () => {
-    expect(debugBanner({ hours: 8, allowCommands: false }, at, [])).toEqual([
+    expect(debugBanner({ hours: 8, allowCommands: false }, at, [], "debug/2026-12-15-0620")).toEqual([
       "Debug mode on until 14:20:00 (8 hours): every cycle traced, each BACnet request timed, debug logs.",
+      "Recording to debug/2026-12-15-0620 (BACnet traffic, log, spans, metrics; it stays on this machine).",
       "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to Grafana; see observability/README.md).",
       "Commands: refused until the gateway stops, read-only (--allow-commands writes them)."
     ])
   })
 
   it("names where telemetry goes, and commands written when allowed", () => {
-    const lines = debugBanner({ hours: 1, allowCommands: true }, at, ["grafana.example"])
-    expect(lines[1]).toBe("Telemetry: sending to grafana.example.")
-    expect(lines[2]).toBe("Commands: written, as without --debug.")
+    const lines = debugBanner({ hours: 1, allowCommands: true }, at, ["grafana.example"], "debug/x")
+    expect(lines[2]).toBe("Telemetry: sending to grafana.example.")
+    expect(lines[3]).toBe("Commands: written, as without --debug.")
   })
 })
 
@@ -108,7 +109,7 @@ describe("withDebugMode", () => {
         Effect.andThen(Effect.never)
       )
       const fiber = yield* running.pipe(
-        withDebugMode({ hours: 1, allowCommands: false }, {}, 0),
+        withDebugMode({ hours: 1, allowCommands: false }, {}, 0, "debug/x"),
         Effect.provide(logger),
         Effect.forkChild
       )
