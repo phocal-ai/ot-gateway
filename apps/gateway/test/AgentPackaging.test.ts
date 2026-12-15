@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { mcpTools } from "../src/McpTools.ts"
+import { mcpTools, refuseCommandLine } from "../src/McpTools.ts"
 
 const root = join(import.meta.dirname, "..", "..", "..")
 const read = (path: string) => readFileSync(join(root, path), "utf8")
@@ -138,11 +138,28 @@ describe("the agent packages", () => {
     expect(skill.split("\n").length).toBeLessThan(30)
   })
 
+  it("the plugin's debug skill runs a session with the server's tools and keeps the recording on the machine", () => {
+    const skill = read("plugins/ot-gateway/skills/debug/SKILL.md")
+    const tools = mcpTools.map((tool) => tool.name)
+    for (const tool of ["start", "stop", "debug_note", "debug_export", "report_draft"]) {
+      expect(skill).toContain(`the \`${tool}\` tool`)
+      expect(tools).toContain(tool)
+    }
+    expect(skill).toContain("`debug: true`")
+    // Every otg command it names is one the otg tool takes.
+    for (const command of ["status", "events", "logs", "doctor", "debug analyze"]) {
+      expect(skill).toContain(`\`otg ${command}`)
+      expect(refuseCommandLine(command.split(" "))).toBeUndefined()
+    }
+    expect(skill).toContain("never the site")
+  })
+
   it.each([
     ".claude/skills/setup",
     "plugins/ot-gateway/skills/setup",
     "plugins/ot-gateway/skills/setup-demo",
-    "plugins/ot-gateway/skills/teardown-demo"
+    "plugins/ot-gateway/skills/teardown-demo",
+    "plugins/ot-gateway/skills/debug"
   ])("%s is an Agent Skill", (folder) => {
     const fields = frontmatterOf(read(join(folder, "SKILL.md")))
     const name = fields.get("name") ?? ""

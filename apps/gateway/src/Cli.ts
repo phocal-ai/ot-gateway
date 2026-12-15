@@ -78,6 +78,7 @@ import {
 import { makeDebugRecording } from "./DebugRecording.ts"
 import { analyzeFolder, DebugFailed, formatAnalysis } from "./DebugAnalyze.ts"
 import { addNote, exportRecording, formatExport, pickRecording } from "./DebugExport.ts"
+import { formatFixture, makeFixture } from "./RecordingFixture.ts"
 import { replayBacnet } from "./SimulateReplay.ts"
 import {
   DEFAULT_DEBUG_HOURS,
@@ -3798,11 +3799,57 @@ const debugNoteCommand = Command.make(
   ])
 )
 
+const debugFixtureCommand = Command.make(
+  "fixture",
+  {
+    recording: recordingArgument,
+    config: configFileFlag,
+    name: Flag.String("name").pipe(
+      Flag.withDescription("The fixture's name, after what it shows (default: the recording's folder)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    output: Flag.String("output").pipe(
+      Flag.withDescription("Where the fixture goes (default: apps/gateway/test/recordings/<name> in this checkout)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    key: Flag.String("key").pipe(
+      Flag.withDescription(
+        "The recording's export-map.json, when the shared copy is not beside its recording (default: <recording>/export-map.json)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ recording, config, name, output, key, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const report = yield* makeFixture(folder, {
+        ...(name === undefined ? {} : { name }),
+        ...(output === undefined ? {} : { output }),
+        ...(key === undefined ? {} : { key })
+      })
+      yield* json ? printJson(report) : Console.log(formatFixture(report))
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "A recording's BACnet devices as a regression test, in a checkout: its shared copy (debug export) trimmed to the requests and answers a replay needs, in apps/gateway/test/recordings/, which the tests replay on every run. --json: fixture, from, devices, points, frames, bytes, next"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway debug fixture debug/2026-12-15-062059 --name rpm-abort-on-one-object",
+      description: "From the shared copy beside the recording"
+    }
+  ])
+)
+
 const debugCommand = Command.make("debug").pipe(
   Command.withDescription(
-    "The recordings of run --debug: analyze what went wrong, note what you did, export a copy that can leave the building"
+    "The recordings of run --debug: analyze what went wrong, note what you did, export a copy that can leave the building, turn it into a regression test"
   ),
-  Command.withSubcommands([debugAnalyzeCommand, debugNoteCommand, debugExportCommand])
+  Command.withSubcommands([debugAnalyzeCommand, debugNoteCommand, debugExportCommand, debugFixtureCommand])
 )
 
 const simulateBacnetCommand = Command.make(
@@ -4499,11 +4546,43 @@ const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag 
 
 const startBackgroundCommand = Command.make(
   "start",
-  { config: deployTarget, timeout: waitSeconds, noWait: noWaitFlag, json: jsonFlag },
-  ({ config, timeout, noWait, json }) =>
+  {
+    config: deployTarget,
+    timeout: waitSeconds,
+    noWait: noWaitFlag,
+    debug: Flag.Boolean("debug").pipe(
+      Flag.withDescription(
+        "For a field test: run --debug in the background (every BACnet request traced and recorded to debug/ next to the config, commands refused)"
+      ),
+      Flag.withDefault(false)
+    ),
+    debugHours: Flag.Finite("debug-hours").pipe(
+      Flag.withDescription(
+        `How long --debug lasts, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
+      ),
+      Flag.optional
+    ),
+    json: jsonFlag
+  },
+  ({ config, timeout, noWait, debug, debugHours, json }) =>
     Effect.gen(function* () {
+      const hours = Option.getOrUndefined(debugHours)
+      const problem = debugFlagsProblem({ debug, hours, allowCommands: false })
+      if (problem !== undefined) {
+        return yield* new UsageMistake({
+          code: "debug-flags",
+          message: problem,
+          missing: [],
+          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${hours === undefined ? "" : ` --debug-hours ${hours}`}`
+        })
+      }
       const context = yield* deployContext
-      const report = yield* startBackground(config, { ...context, wait: !noWait, timeout: Duration.seconds(timeout) })
+      const report = yield* startBackground(config, {
+        ...context,
+        wait: !noWait,
+        timeout: Duration.seconds(timeout),
+        ...(debug ? { debugHours: hours ?? DEFAULT_DEBUG_HOURS } : {})
+      })
       yield* deployDone(json, report)
     }).pipe(Effect.provide(processesLayer), jsonFailure(json, { action: "start", config }))
 ).pipe(
@@ -4515,6 +4594,7 @@ const startBackgroundCommand = Command.make(
       command: "ot-gateway start",
       description: "Start ./ot-gateway.json's gateway in the background, wait for values"
     },
+    { command: "ot-gateway start --debug", description: "For a field test: in debug mode, recording to debug/" },
     { command: "ot-gateway stop", description: "Stop it again" }
   ])
 )

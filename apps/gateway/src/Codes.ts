@@ -160,16 +160,16 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "debug-flags",
     area: "config",
-    reportedBy: ["run"],
+    reportedBy: ["run", "start"],
     meaning:
-      "run was given --debug-hours or --allow-commands without --debug, or --debug-hours out of range, so it did not start.",
+      "run or start was given --debug-hours (or run --allow-commands) without --debug, or --debug-hours out of range, so it did not start.",
     fix: "Add --debug, and give --debug-hours more than 0 and at most 72.",
     next: "ot-gateway run --debug"
   },
   {
     code: "debug-recording-missing",
     area: "config",
-    reportedBy: ["debug analyze", "debug export", "debug note"],
+    reportedBy: ["debug analyze", "debug export", "debug note", "debug fixture"],
     meaning:
       "The folder named is not a debug recording (it has no manifest.json), or there is no recording in debug/ next to the config yet.",
     fix: "Name a folder that ot-gateway run --debug made, in debug/ next to the config; with no folder named, the newest one is taken.",
@@ -190,6 +190,75 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "The shared copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
     fix: "Replace the names it lists by hand in the copy, or leave that file out, before the copy leaves this machine.",
+    next: "ot-gateway debug export <recording> --json"
+  },
+  {
+    code: "debug-fixture-not-shared",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording named is as the site wrote it, with its names and addresses, and has no shared copy beside it: a fixture is made only of a shared copy.",
+    fix: "Make the shared copy first, then name it or the recording again.",
+    next: "ot-gateway debug export <recording>"
+  },
+  {
+    code: "debug-fixture-name",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning: "The fixture's name has no letter or digit left once it is made a folder name.",
+    fix: "Name it after what it shows, in a few words.",
+    next: "ot-gateway debug fixture <recording> --name <what-it-shows>"
+  },
+  {
+    code: "debug-fixture-where",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The command did not run in a checkout of ot-gateway, so there is no apps/gateway/test/recordings folder to put the fixture in.",
+    fix: "Run it from a checkout, or name the folder with --output.",
+    next: "ot-gateway debug fixture <recording> --output <folder>"
+  },
+  {
+    code: "debug-fixture-no-key",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording's key to the site's names (export-map.json) is not beside the shared copy, so the fixture could not be checked for them and was not written.",
+    fix: "Name the recording's export-map.json with --key; debug export writes it into the recording.",
+    next: "ot-gateway debug fixture <shared copy> --key <recording>/export-map.json"
+  },
+  {
+    code: "debug-fixture-exists",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning: "A fixture of that name is there already; nothing was written over it.",
+    fix: "Remove it to make it again, or give the new one another name.",
+    next: "ot-gateway debug fixture <recording> --name <other-name>"
+  },
+  {
+    code: "debug-fixture-empty",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording's config has no BACnet device, or its shared copy holds no answer from one, so there is nothing to replay.",
+    fix: "Record a run with at least one BACnet device that answers, and export it again.",
+    next: "ot-gateway run --debug"
+  },
+  {
+    code: "debug-fixture-too-large",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning: "Trimmed to what the replay needs, the fixture is still over 2 MB, too much to keep in the repository.",
+    fix: "Record a shorter run with only the devices that show the bug, and export it again.",
+    next: "ot-gateway run --debug --debug-hours 1"
+  },
+  {
+    code: "debug-fixture-leftovers",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The fixture held a name or an address that the recording's key (export-map.json) says is the site's own, so it was removed again.",
+    fix: "Export the recording again and check the shared copy before making a fixture of it.",
     next: "ot-gateway debug export <recording> --json"
   },
   {

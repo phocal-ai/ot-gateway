@@ -235,6 +235,8 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["profiles", "get"],
   ["profiles", "schema"],
   ["secret", "list"],
+  // What a run --debug recording says went wrong; it reads the folder only.
+  ["debug", "analyze"],
   // One log line to where the gateway's telemetry already goes, as broker sends its round trip.
   ["telemetry", "test"]
 ]
@@ -813,10 +815,49 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "start",
     title: "Start the gateway in the background",
     description:
-      "Start the gateway of the config's folder as a background process on this machine and wait until every point has a value: the way on macOS, where Docker Desktop reaches no device on the LAN. It runs until stop, a crash or a reboot. Returns pid, url and values; isError with code (already-running, gateway-exited, device-failing, values-missing), hint and next when values do not flow",
-    input: { config: configArgument, timeout: Schema.optionalKey(waitSeconds) },
+      "Start the gateway of the config's folder as a background process on this machine and wait until every point has a value: the way on macOS, where Docker Desktop reaches no device on the LAN. It runs until stop, a crash or a reboot. debug: true starts it in debug mode for a field test (every BACnet request traced and recorded to debug/ next to the config, commands refused, for debugHours, 8 by default). Returns pid, url, values and debug; isError with code (already-running, gateway-exited, device-failing, values-missing), hint and next when values do not flow",
+    input: {
+      config: configArgument,
+      timeout: Schema.optionalKey(waitSeconds),
+      debug: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Run in debug mode for a field test (run --debug), recording to debug/"
+        })
+      ),
+      debugHours: Schema.optionalKey(count("With debug: how many hours debug mode lasts (default 8)", 1, 72))
+    },
     annotations: deploys,
-    argv: ({ config, timeout }) => ["start", config, flag("timeout", timeout)]
+    argv: ({ config, timeout, debug, debugHours }) => [
+      "start",
+      config,
+      flag("timeout", timeout),
+      flag("debug", debug),
+      flag("debug-hours", debugHours)
+    ]
+  }),
+  defineTool({
+    name: "debug_note",
+    title: "Note what happened during a field test",
+    description:
+      "Write what the user did or saw on site (a cable pulled, a value read off a controller's display), with this machine's time, into the newest run --debug recording next to the config, so debug analyze lines it up with what the gateway saw. Returns folder, t and text",
+    input: {
+      note: Schema.String.check(notAFlag).annotate({ description: "The note, in the user's words" }),
+      config: configArgument
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    argv: ({ note, config }) => ["debug", "note", note, flag("config", config)]
+  }),
+  defineTool({
+    name: "debug_export",
+    title: "Make a debug recording shareable",
+    description:
+      "Write a copy of a run --debug recording (the newest next to the config unless recording names one) beside it as <folder>-shared, with the site's names, every IPv4 address and the text of BACnet answers replaced; the key back stays in the recording. Read the copy before it leaves the machine. Returns shared, map, names, addresses, strings, files and leftovers (names still in it: not ready to share)",
+    input: {
+      recording: optionalText("The recording's folder (default: the newest in debug/ next to the config)"),
+      config: configArgument
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    argv: ({ recording, config }) => ["debug", "export", recording, flag("config", config)]
   }),
   defineTool({
     name: "stop",

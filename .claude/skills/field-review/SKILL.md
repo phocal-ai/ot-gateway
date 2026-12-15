@@ -1,6 +1,6 @@
 ---
 name: field-review
-description: Weekly review of the gateways running on sites, from their telemetry in Grafana. Reads a week of metrics, logs and failed-cycle traces per site and building against the week before, sorts each finding into a site action, a gateway bug or log noise, writes a private report, and opens up to two pull requests that fix gateway bugs. Use for "/field-review", "weekly review", "what did the sites tell us this week", "review the field telemetry". scripts/field-review.sh runs it every week on a Mac.
+description: Weekly review of the gateways running on sites, from their telemetry in Grafana, and the same review right after a field-test session, from its run --debug recording. Reads a week of metrics, logs and failed-cycle traces per site and building against the week before, sorts each finding into a site action, a gateway bug or log noise, writes a private report, and opens up to two pull requests that fix gateway bugs. Use for "/field-review", "weekly review", "what did the sites tell us this week", "review the field telemetry", "review this session", "what did today's field test show". scripts/field-review.sh runs it every week on a Mac, and after a session with scripts/field-review.sh session.
 allowed-tools: mcp__grafana
 ---
 
@@ -94,6 +94,16 @@ The pull request stays open for a person (or a thread that takes it over) to rev
 - `git push -u origin field-review/<topic>-<YYYYMMDD>`
 - `gh pr create --base dev --head field-review/<topic>-<YYYYMMDD> --title '<title>' --body '<text>'`, `gh pr list`, `gh pr view`
 
+## Session mode
+
+`scripts/field-review.sh session <recording>` runs this skill right after a field-test session (`/field-test`), so a bug found on site is in a pull request before the next session, not next Monday. The prompt gives the session's window, the analysis of its `run --debug` recording (`debug analyze --json` of the shared copy), the shared copy's folder and the report's path. What changes:
+
+- **The window** is the session, not a week, and there is no week before: compare a device with the other devices of the session, and with the recording's start and end. Section 5 (budget) is left out.
+- **The recording comes first.** Read the analysis's `findings`, worst first, then `requests`, `cycles`, `devices` and the `notes`: what the person did and saw on site, with the time. A note explains a finding ("pulled the router cable" at the minute the timeouts start): that is a site action or nothing, never a bug. Open the evidence the findings name in the shared copy (`frames.ndjson`, `spans.ndjson`, `log.ndjson`); never look for the recording itself, which holds the site's names.
+- **Grafana, when it is there,** is the same session seen from outside: run sections 2 to 4 for the window, keeping only the site and building of the recording's config (the shared copy calls them `site-1` and `building-1`; Grafana has the real names, so match on the window and on the gateway that exported during it). Keep the gateways sections 1 leaves out: a field-test laptop is often `dev` or `local`. List what Grafana shows in `$FIELD_REVIEW_NAMES`, as section 1 says; the recording's own names and addresses are in `$FIELD_REVIEW_KEY_NAMES`, which the guard reads too and you cannot change. When the prompt says Grafana is not available, say so in the report's first line and work from the recording.
+- **The report** goes to the path the prompt gives, and names the session's devices by the placeholders of the shared copy (`device-3`); the key back to the site's names stays with the recording on the laptop.
+- **Fixes** follow section 8. A frame from the shared copy is a ready test (a codec case from its hex: names and BACnet text are blanked there); a device's behaviour is a client or driver test on the simulator shaped like it. Never copy anything from the recording itself, and never make a fixture of the recording (`debug fixture`) in this run: whether a building's recording goes into the public repository is the person's choice. Say in the report which recording would make a good fixture, and why.
+
 ## Finish
 
-End with three lines: the verdict, the report's path, and the pull requests opened (links), or "none". `scripts/field-review.sh` shows them as a notification.
+End with three lines: the verdict, the report's path, and the pull requests opened (links), or "none". `scripts/field-review.sh` shows them as a notification, for a session too.

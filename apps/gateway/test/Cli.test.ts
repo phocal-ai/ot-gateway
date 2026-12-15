@@ -38,6 +38,27 @@ import {
 } from "../src/Demo.ts"
 import { loadConfig } from "../src/LoadConfig.ts"
 
+/** The code of the --json failure that `start` with `args` printed last. */
+const startCodeOf = (args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    yield* runCli(["start", ...args, "--json"]).pipe(Effect.ignore)
+    const lines = yield* TestConsole.logLines
+    const last = lines.at(-1)
+    const parsed: unknown = JSON.parse(typeof last === "string" ? last : "{}")
+    return typeof parsed === "object" && parsed !== null && "code" in parsed ? parsed.code : undefined
+  })
+
+describe("start", () => {
+  it.effect("takes --debug, needs it for --debug-hours, and starts without it as before", () =>
+    Effect.gen(function* () {
+      // No config there: the flags parsed, so the failure is the config's.
+      expect(yield* startCodeOf(["/nowhere/ot-gateway.json"])).toBe("no-config")
+      expect(yield* startCodeOf(["/nowhere/ot-gateway.json", "--debug", "--debug-hours", "2"])).toBe("no-config")
+      expect(yield* startCodeOf(["/nowhere/ot-gateway.json", "--debug-hours", "2"])).toBe("debug-flags")
+    }).pipe(Effect.provide([TestConsole.layer, NodeServices.layer]))
+  )
+})
+
 describe("versionLine", () => {
   it("prints a release as its tag", () => {
     expect(versionLine("ot-gateway", "v0.7.0")).toBe("ot-gateway v0.7.0")

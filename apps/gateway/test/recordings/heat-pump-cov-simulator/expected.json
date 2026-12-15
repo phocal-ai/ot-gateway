@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "summary": {
+    "devices": 1,
+    "points": 4,
+    "read": 4,
+    "failed": 0
+  },
+  "devices": [
+    {
+      "device": "device-3",
+      "protocol": "bacnet-ip",
+      "target": "device 2001 at 198.19.255.254",
+      "ok": true,
+      "points": [
+        {
+          "id": "point-6",
+          "name": "name-6",
+          "topic": "v1/site-1/building-1/device-3/point-6",
+          "ok": true,
+          "value": 25,
+          "unit": "unit:DEG_C"
+        },
+        {
+          "id": "point-7",
+          "name": "name-7",
+          "topic": "v1/site-1/building-1/device-3/point-7",
+          "ok": true,
+          "value": 18.57,
+          "unit": "unit:DEG_C"
+        },
+        {
+          "id": "point-8",
+          "name": "name-8",
+          "topic": "v1/site-1/building-1/device-3/point-8",
+          "ok": true,
+          "value": true
+        },
+        {
+          "id": "point-9",
+          "name": "name-9",
+          "topic": "v1/site-1/building-1/device-3/point-9",
+          "ok": true,
+          "value": 0,
+          "unit": "unit:DEG_C"
+        }
+      ]
+    }
+  ]
+}

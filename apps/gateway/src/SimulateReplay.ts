@@ -18,6 +18,7 @@
 import { describeDatagramSocketError, type Network } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { Console, Effect, FileSystem, Schema } from "effect"
+import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { join } from "node:path"
 import { parseLines } from "./DebugAnalyze.ts"
 import { apduLayout, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
@@ -238,6 +239,18 @@ export const replayBacnet = Effect.fn("replayBacnet")(function* (
       "Stop with Ctrl-C."
     ].join("\n")
   )
+  return yield* serveReplay(reader, writer, replayer)
+})
+
+/**
+ * Answer each datagram that `reader` brings with the recorded answers, until the socket fails. `replayBacnet` serves a
+ * recording this way; a test serves a fixture it read itself, on an in-memory network.
+ */
+export const serveReplay = Effect.fn("serveReplay")(function* (
+  reader: DatagramSocket.Reader,
+  writer: DatagramSocket.Writer,
+  replayer: ReturnType<typeof makeReplayer>
+) {
   let lastUnanswered = 0
   return yield* Effect.forever(
     Effect.gen(function* () {
