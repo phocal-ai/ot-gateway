@@ -1,0 +1,245 @@
+/**
+ * `ot-gateway simulate bacnet --replay <recording>`: the building's devices again, from a debug recording
+ * (`DebugRecording.ts`, or its shared copy from `debug export`), so a bug seen on site can be run again at a desk, by
+ * a person or an agent, as often as it takes.
+ *
+ * It answers on one UDP port as every device of the recording at once:
+ *
+ *   a confirmed request   with the answer the device gave to the same request (the same NPDU, service and values;
+ *                         only the invoke ID may differ), the recorded answers in turn when there were several (so
+ *                         values move as they did), with the request's invoke ID in it; a Reject or an Error comes
+ *                         back as it came, and a request the recording has no answer to gets none, as a device that
+ *                         did not answer
+ *   Who-Is                with every I-Am of the recording
+ *
+ * Answers that came in segments are left out (the gateway asks for unsegmented ones). A device is matched by what was
+ * asked, not by its address, so point the config's devices at this port (the commands are printed at the start).
+ */
+import { describeDatagramSocketError, type Network } from "@ot-gateway/core"
+import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
+import { Console, Effect, FileSystem, Schema } from "effect"
+import { join } from "node:path"
+import { parseLines } from "./DebugAnalyze.ts"
+import { apduLayout, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
+
+export class ReplayError extends Schema.TaggedError<ReplayError>()("ReplayError", { message: Schema.String }) {}
+
+/** Unconfirmed services (clause 21): I-Am and Who-Is. */
+const I_AM = 0
+const WHO_IS = 8
+
+export interface ReplayIndex {
+  /** Recorded answers by request (`requestKey`), in the order they came. */
+  readonly answers: ReadonlyMap<string, ReadonlyArray<Uint8Array>>
+  /** Every I-Am, once each. */
+  readonly iAms: ReadonlyArray<Uint8Array>
+  /** Answers left out because they came in segments. */
+  readonly segmented: number
+}
+
+/**
+ * A request as the replay matches it: its NPDU and APDU, with the invoke ID set to 0 and the BVLC header left out
+ * (a request through a BBMD or not is the same request). `undefined` for anything that is not a confirmed request.
+ */
+export const requestKey = (payload: Uint8Array): string | undefined => {
+  const layout = frameLayout(payload)
+  if (layout?.npdu === undefined || layout.apdu === undefined) return undefined
+  const apdu = apduLayout(payload, layout.apdu)
+  if (apdu?.kind !== "ConfirmedRequest" || apdu.invokeId === undefined || apdu.segmented) return undefined
+  const copy = Uint8Array.from(payload.subarray(layout.npdu))
+  copy[apdu.invokeId - layout.npdu] = 0
+  return toHex(copy)
+}
+
+/** A recorded datagram re-sent from here: as an Original-Unicast-NPDU (a forwarded one loses its origin). */
+export const asUnicast = (payload: Uint8Array): Uint8Array | undefined => {
+  const layout = frameLayout(payload)
+  if (layout?.npdu === undefined) return undefined
+  const npdu = payload.subarray(layout.npdu)
+  const out = new Uint8Array(4 + npdu.length)
+  out.set([0x81, 0x0a, out.length >> 8, out.length & 0xff])
+  out.set(npdu, 4)
+  return out
+}
+
+/** The recorded answers of frames.ndjson, by the request they answered. */
+export const replayIndex = (frames: ReadonlyArray<Readonly<Record<string, unknown>>>): ReplayIndex => {
+  const answers = new Map<string, Array<Uint8Array>>()
+  const iAms = new Map<string, Uint8Array>()
+  const asked = new Map<string, string>()
+  let segmented = 0
+  for (const frame of frames) {
+    const bytes = typeof frame["hex"] === "string" ? fromHex(frame["hex"]) : undefined
+    const layout = bytes === undefined ? undefined : frameLayout(bytes)
+    if (bytes === undefined || layout?.apdu === undefined) continue
+    const apdu = apduLayout(bytes, layout.apdu)
+    if (apdu === undefined) continue
+    const peer = typeof frame["peer"] === "string" ? frame["peer"] : ""
+    const invokeId = apdu.invokeId === undefined ? undefined : bytes[apdu.invokeId]
+    if (frame["direction"] === "out") {
+      const key = requestKey(bytes)
+      if (key !== undefined) asked.set(`${peer} ${invokeId}`, key)
+      continue
+    }
+    if (apdu.kind === "UnconfirmedRequest" && apdu.service !== undefined && bytes[apdu.service] === I_AM) {
+      const unicast = asUnicast(bytes)
+      if (unicast !== undefined) iAms.set(toHex(unicast), unicast)
+      continue
+    }
+    if (apdu.kind === "ConfirmedRequest" || apdu.kind === "UnconfirmedRequest" || apdu.kind === "SegmentAck") continue
+    const key = asked.get(`${peer} ${invokeId}`)
+    if (key === undefined) continue
+    if (apdu.segmented) {
+      segmented++
+      asked.delete(`${peer} ${invokeId}`)
+      continue
+    }
+    asked.delete(`${peer} ${invokeId}`)
+    const answer = asUnicast(bytes)
+    if (answer === undefined) continue
+    const list = answers.get(key)
+    if (list === undefined) answers.set(key, [answer])
+    else list.push(answer)
+  }
+  return { answers, iAms: [...iAms.values()], segmented }
+}
+
+/** What the replay sends back to `request`, and moves on to the next recorded answer: `[]` when it has none. */
+export const makeReplayer = (index: ReplayIndex) => {
+  const next = new Map<string, number>()
+  let unanswered = 0
+  const answer = (request: Uint8Array): ReadonlyArray<Uint8Array> => {
+    const layout = frameLayout(request)
+    if (layout?.apdu === undefined) return []
+    const apdu = apduLayout(request, layout.apdu)
+    if (apdu === undefined) return []
+    if (apdu.kind === "UnconfirmedRequest" && apdu.service !== undefined && request[apdu.service] === WHO_IS) {
+      return index.iAms
+    }
+    const key = requestKey(request)
+    if (key === undefined || apdu.invokeId === undefined) return []
+    const answers = index.answers.get(key)
+    if (answers === undefined || answers.length === 0) {
+      unanswered++
+      return []
+    }
+    const turn = next.get(key) ?? 0
+    next.set(key, (turn + 1) % answers.length)
+    const recorded = answers[turn]
+    if (recorded === undefined) return []
+    const reply = Uint8Array.from(recorded)
+    const replyLayout = frameLayout(reply)
+    const replyApdu = replyLayout?.apdu === undefined ? undefined : apduLayout(reply, replyLayout.apdu)
+    if (replyApdu?.invokeId !== undefined) reply[replyApdu.invokeId] = request[apdu.invokeId] ?? 0
+    return [reply]
+  }
+  return { answer, unanswered: () => unanswered }
+}
+
+/** The recording's index, read from its frames.ndjson. */
+export const loadReplay = Effect.fn("loadReplay")(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem
+  const text = yield* fs.readFileString(join(folder, "frames.ndjson")).pipe(
+    Effect.catchTag("PlatformError", () =>
+      Effect.fail(
+        new ReplayError({
+          message: `${folder} has no frames.ndjson to replay: name a folder that run --debug made (or its shared copy)`
+        })
+      )
+    )
+  )
+  return replayIndex(parseLines(text))
+})
+
+/** The BACnet devices of the recording's config, for the commands that point them at the replay. */
+const bacnetDevices = (manifest: Readonly<Record<string, unknown>>) => {
+  const config = manifest["config"]
+  const devices = typeof config === "object" && config !== null && "devices" in config ? config.devices : undefined
+  if (!Array.isArray(devices)) return []
+  return devices.flatMap((device: unknown) =>
+    typeof device === "object" &&
+    device !== null &&
+    "protocol" in device &&
+    device.protocol === "bacnet-ip" &&
+    "id" in device &&
+    typeof device.id === "string"
+      ? [device.id]
+      : []
+  )
+}
+
+export interface ReplayOptions {
+  readonly folder: string
+  readonly port: number
+  readonly listen: string
+}
+
+/** Answer as the recording's devices until interrupted. `network` stands in for Node's UDP in tests. */
+export const replayBacnet = Effect.fn("replayBacnet")(function* (
+  options: ReplayOptions,
+  network?: Pick<Network, "udp">
+) {
+  const fs = yield* FileSystem.FileSystem
+  const index = yield* loadReplay(options.folder)
+  const manifestText = yield* fs
+    .readFileString(join(options.folder, "manifest.json"))
+    .pipe(Effect.catchTag("PlatformError", () => Effect.succeed("")))
+  const manifest = parseLines(manifestText.replaceAll("\n", " "))[0] ?? {}
+  const replayer = makeReplayer(index)
+  const socket = yield* (
+    network === undefined
+      ? NodeDatagramSocket.make({ bind: { address: options.listen, port: options.port } })
+      : network.udp({ address: options.listen, port: options.port })
+  ).pipe(
+    Effect.mapError(
+      (error) =>
+        new ReplayError({
+          message: `could not listen on UDP ${options.listen}:${options.port}: ${describeDatagramSocketError(error)}`
+        })
+    )
+  )
+  const reader = yield* socket.reader.pipe(
+    Effect.mapError(
+      (error) =>
+        new ReplayError({
+          message: `could not listen on UDP ${options.listen}:${options.port}: ${describeDatagramSocketError(error)}`
+        })
+    )
+  )
+  const writer = yield* socket.writer
+  const answered = [...index.answers.values()].reduce((sum, list) => sum + list.length, 0)
+  const target = `${options.listen === "0.0.0.0" ? "127.0.0.1" : options.listen}:${options.port}`
+  yield* Console.log(
+    [
+      `Replaying ${options.folder} on UDP ${options.listen}:${options.port}: ${index.answers.size} requests with ${answered} recorded answers, ${index.iAms.length} I-Am${index.segmented > 0 ? `, ${index.segmented} segmented answers left out` : ""}.`,
+      "Point the config's BACnet devices here, then run the gateway (another port for its own BACnet socket):",
+      ...bacnetDevices(manifest).map((id) => `  ot-gateway config set devices.${id}.address ${target}`),
+      ...(typeof manifest["shared"] === "object"
+        ? ["  (a shared copy: these are its placeholder ids; export-map.json in the recording names the site's own)"]
+        : []),
+      "Stop with Ctrl-C."
+    ].join("\n")
+  )
+  let lastUnanswered = 0
+  return yield* Effect.forever(
+    Effect.gen(function* () {
+      const datagrams = yield* reader.pull
+      for (const datagram of datagrams) {
+        for (const reply of replayer.answer(datagram.payload)) {
+          yield* writer.write({ payload: reply, address: datagram }).pipe(Effect.ignore)
+        }
+      }
+      if (replayer.unanswered() > lastUnanswered && lastUnanswered === 0) {
+        yield* Console.log(
+          "a request the recording has no answer to: left unanswered, as a device that did not answer (more are not printed)"
+        )
+      }
+      lastUnanswered = replayer.unanswered()
+    })
+  ).pipe(
+    Effect.mapError(
+      (error) =>
+        new ReplayError({ message: `the replay stopped answering on UDP: ${describeDatagramSocketError(error)}` })
+    )
+  )
+})
