@@ -10,7 +10,7 @@ Field tests and telemetry: `run --debug` records a session in a building on the 
 
 What an existing setup notices:
 
-- **Fewer traces by default.** With the `OTEL_*` variables set, a normal run now traces every failed poll cycle and 1 in 10 healthy ones, where it traced every cycle. `OTEL_TRACES_SAMPLER` still wins, and `always_off` still means no traces.
+- **Fewer traces by default.** With the `OTEL_*` variables set, a normal run now traces every failed poll cycle and 1 in 10 healthy ones, where it traced every cycle. `OTEL_TRACES_SAMPLER` still wins (with `traceidratio`, failed cycles are now traced on top of the ratio), and `always_off` still means no traces.
 - **Telemetry is batched and compressed.** Requests are gzipped, spans go every 30 s and logs every 10 s; metrics still go once a minute. A variable set in the environment wins.
 - **A failing telemetry export is logged**, once when it starts failing (with the host and the HTTP status or reason, never the path or a header) and once when it works again, and counted in `ot_gateway_telemetry_export_failures_total{signal}`. The run's log starts with where telemetry goes, or `Telemetry: off`.
 - **Undo after turning the history off works again** when the database had a path outside the data folder: a path the gateway has run with since it started may come back.
@@ -18,11 +18,12 @@ What an existing setup notices:
 
 New:
 
-- `ot-gateway run --debug`: a field test. Every poll cycle and BACnet request is traced, the log is at debug level, and commands are refused unless `--allow-commands` is given. It ends on its own after `--debug-hours` (8 by default, at most 72). It records everything on the laptop in `debug/<date>-<time>/` next to the config: the BACnet datagrams as a pcap for Wireshark and as decoded frames, the log, the spans and the metrics, with the config's secrets redacted, up to 500 MB.
+- `ot-gateway run --debug`: a field test. Every poll cycle and BACnet request is traced, the log is at debug level, and commands are refused unless `--allow-commands` is given. It ends on its own after `--debug-hours` (8 by default, at most 72). It records everything on the laptop in `debug/<date>-<time>/` next to the config: the BACnet datagrams as a pcap for Wireshark and as decoded frames, the log, the spans and the metrics, with the config's secrets redacted, up to 500 MB. `ot-gateway start --debug` does the same in the background (a restart starts without it). In debug mode a command is answered `not-writable`.
 - `ot-gateway debug analyze`: what a recording says went wrong, worst first (failing and slow requests per device and service, failed cycles, unreadable datagrams, repeated invoke IDs, warnings, memory and event-loop lag). `debug note "…"` puts a note with the time into the recording. `debug export` makes a copy that can leave the building, without the site's names, addresses and BACnet text. `simulate bacnet --replay <recording>` serves its devices again.
 - `ot-gateway debug fixture <recording> --name <what>` (in a checkout): a shared copy as a regression test that every test run replays.
-- `ot-gateway telemetry grafana --endpoint <url> --instance <id>` writes the OTLP variables for Grafana Cloud into `ot-gateway.env`, with the token asked without echo or read from stdin. `telemetry test` sends one log line there and says whether it was taken (`telemetry-refused`, `telemetry-not-found`, `telemetry-unreachable`, `telemetry-off`). `doctor` names where telemetry goes and warns when the variables are half set.
-- The Claude Code plugin has `/ot-gateway:debug`, which runs a field-test session from start to findings.
+- `ot-gateway telemetry grafana --endpoint <url> --instance <id>` writes the OTLP variables for Grafana Cloud into `ot-gateway.env`, with the token asked without echo or read from stdin. `telemetry test` sends one log line there and says whether it was taken (`telemetry-refused`, `telemetry-not-found`, `telemetry-unreachable`, `telemetry-off`). `doctor` has a telemetry line: where each signal goes, and a warning when the variables are half set.
+- New codes: `telemetry-*` and `debug-*`; `ot-gateway explain` lists them.
+- The Claude Code plugin has `/ot-gateway:debug`, which runs a field-test session from start to findings, and the MCP server has `debug_note` and `debug_export`.
 
 Fixed:
 
