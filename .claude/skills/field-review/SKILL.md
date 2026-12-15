@@ -8,21 +8,24 @@ The gateways on sites send health metrics, logs from info up and sampled traces 
 
 It reads Grafana through the read-only Grafana MCP and never changes a site: no command to a device, no config edit, no restart, nothing published to a broker. `/health` is the daily check of the same data; this is the weekly one that looks for patterns and fixes them.
 
+If no `mcp__grafana__*` tool is there, or the first query fails to reach Grafana, print one line that starts with `FIELD_REVIEW_FAILED: Grafana MCP unavailable` and the reason, and stop: a review without data must not read as a quiet week.
+
 Datasource UIDs: `grafanacloud-prom` (metrics), `grafanacloud-logs` (Loki), `grafanacloud-traces` (Tempo), `grafanacloud-usage` (billing). The window `$W` is `7d` unless the person names another; the week before is the same query with `offset 7d`. Run the queries of a section in parallel.
 
 ## 1. Which gateways spoke
 
-- `count by (site, building, instance, deployment_environment) (max_over_time(ot_gateway_device_last_success_timestamp_seconds[$W]))`: every gateway that exported this week. Leave out `deployment_environment` values that are a laptop or CI (`development`, `test`, `ci`) unless nothing else is there; say which were left out.
-- `max by (site, building, instance) (max_over_time(ot_gateway_device_last_success_timestamp_seconds[$W]))` against `time()`: one that went quiet before the end of the week stopped exporting (switched off, offline or its token revoked). That is a site finding, with the time it went quiet.
+- `count by (site, building, instance, deployment_environment) (max_over_time(ot_gateway_device_last_success_timestamp_seconds[$W]))`: every gateway that exported this week. Leave out the ones whose `deployment_environment` is a laptop, a dev loop or CI (`dev`, `devloop`, `development`, `local`, `test`, `ci`; the README's dev setup sets `dev`), and say which were left out. If the label is empty for every gateway, keep them all and say so.
+- **Gone quiet:** `max by (site, building, instance) (max_over_time(timestamp(ot_gateway_device_last_success_timestamp_seconds)[$W:5m]))` against `time()`: the last time each gateway exported anything. One that stopped well before now was switched off, lost its network or had its token revoked; that is a site finding, with the time. A gateway that still exports but whose devices stopped reading shows here as fine and in section 2 as stale.
 - If no gateway exported this week, write a short report that says so and stop.
+- **Names:** before anything else is written, list every `site`, `building`, `device` and `instance` value of this week in the file `$FIELD_REVIEW_NAMES` (when it is set), one per line, with `list_prometheus_label_values` on `ot_gateway_poll_cycles_total`. The guard of the weekly run refuses a branch, commit, push or pull request that names one of them, and refuses them all until the file exists.
 
 ## 2. What happened, per site and building
 
 Each query once for `$W` and once with `offset 7d`, grouped by `site, building, device`:
 
 - **Cycle outcomes:** `sum by (site, building, device, outcome) (increase(ot_gateway_poll_cycles_total[$W]))`. A non-`ok` share above 1 % of a device's cycles is a finding; so is one that doubled since last week.
-- **Read failures by reason:** `sum by (site, building, device, reason) (increase(ot_gateway_read_failures_total[$W]))` and per point `sum by (site, building, device, reason) (increase(ot_gateway_point_read_failures_total[$W]))`. The point names are in the log lines (section 3).
-- **Stale stretches:** `max_over_time((time() - ot_gateway_device_last_success_timestamp_seconds)[$W:5m]) > 120`: the longest a device went without a good read.
+- **Read failures by reason:** `sum by (site, building, device, reason) (increase(ot_gateway_read_failures_total[$W]))` and the failures of single points inside a device that otherwise reads, `sum by (site, building, device, reason) (increase(ot_gateway_point_read_failures_total[$W]))` (no `point` label: the point names are in the log lines, section 3).
+- **Stale stretches:** `max by (site, building, device) (max_over_time((time() - ot_gateway_device_last_success_timestamp_seconds)[$W:5m]))`: the longest a device went without a good read. A device's usual gap is its poll interval, about `7 * 86400 / increase(ot_gateway_poll_cycles_total[$W])` seconds summed over outcomes; flag a stretch longer than three of those and at least 120 s, so a device polled every hour is not stale every week.
 - **Restarts:** `sum by (site, building, device) (increase(ot_gateway_device_restarts_total[$W]))`.
 - **Driver refusals:** `sum by (site, building, device, exception) (increase(ot_gateway_driver_refusals_total[$W]))`, and connects that failed: `sum by (site, building, device, outcome) (increase(ot_gateway_driver_connects_total{outcome!="ok"}[$W]))`.
 - **Slow polls:** `histogram_quantile(0.95, sum by (site, building, device, le) (rate(ot_gateway_poll_duration_seconds_bucket[$W])))`, flagged above half the device's poll interval (in the config when the person has it; otherwise above 5 s).
@@ -31,19 +34,20 @@ Each query once for `$W` and once with `offset 7d`, grouped by `site, building, 
 
 ## 3. What the logs say
 
-On `grafanacloud-logs`, `service_name="ot-gateway"`; `site`, `building`, `device`, `reason` and `error` are structured metadata.
+On `grafanacloud-logs`, `service_name="ot-gateway"`. `device`, `reason`, `error` and `point` are structured metadata from the log lines; the site and building are resource attributes, so in Loki they are `ot_gateway_site` and `ot_gateway_building` (structured metadata too, not `site` and `building`).
 
 - **Volume by level:** `sum by (detected_level) (count_over_time({service_name="ot-gateway"} [$W]))`, against last week.
-- **The loudest warnings and errors:** `topk(20, sum by (site, building, device, reason) (count_over_time({service_name="ot-gateway"} | detected_level=~"warn|error" [$W])))`, then a few lines of each with `{service_name="ot-gateway"} | detected_level=~"warn|error" | reason="<reason>"`, limit 5. Group lines that differ only in a number, an address or a time as one message.
+- **The loudest warnings and errors:** `topk(20, sum by (ot_gateway_site, ot_gateway_building, device, reason) (count_over_time({service_name="ot-gateway"} | detected_level=~"warn|error" [$W])))`, then a few lines of each with `{service_name="ot-gateway"} | detected_level=~"warn|error" | reason="<reason>"`, limit 5. Group lines that differ only in a number, an address or a time as one message.
 - A message that comes more than about once an hour from one device for days is a state logged on every cycle, not a transition (`.claude/rules/edge.md`, "Log transitions, not states"): **log noise**, a gateway fix.
 
 ## 4. Failed cycles, from the traces
 
 Every failed cycle is traced. On `grafanacloud-traces`:
 
-- `{resource.service.name="ot-gateway" && name="Device.pollCycle" && span.ot_gateway.outcome != nil}`, limit 20, over `$W`. Only a cycle that went wrong carries `ot_gateway.outcome` (`read_failed` with `ot_gateway.reason`, `publish_failed`, `timed_out`). Group by `span.ot_gateway.site`, `span.ot_gateway.building`, `span.ot_gateway.device`, the outcome and the reason.
+- Only a cycle that went wrong carries `ot_gateway.outcome` (`read_failed` with `ot_gateway.reason`, `publish_failed`, `timed_out`). Count them with `query_tempo_metrics`: `{resource.service.name="ot-gateway" && name="Device.pollCycle" && span.ot_gateway.outcome != nil} | count_over_time() by (span.ot_gateway.site, span.ot_gateway.building, span.ot_gateway.device, span.ot_gateway.outcome, span.ot_gateway.reason)`. If Tempo refuses a 7-day range, run it a day at a time.
+- Pick trace IDs with a search of the same filter, limit 20; a search is a sample, so group with the counts above, never with the search.
 - For the two or three biggest groups, open one trace each (the server's Tempo trace tool, by trace ID) and read which child span failed and how long each took. A cycle whose root carries `ot_gateway.spans_dropped` was cut at 256 spans; say so rather than reading the gap as missing work.
-- Rate of the failures over time: `{resource.service.name="ot-gateway" && name="Device.pollCycle" && span.ot_gateway.outcome != nil} | rate() by (span.ot_gateway.outcome)` with `query_tempo_metrics`. A failure that comes at the same minute every hour or day points at the site (a backup job, a controller's own schedule), not the gateway.
+- Rate of the failures over time: `{resource.service.name="ot-gateway" && name="Device.pollCycle" && span.ot_gateway.outcome != nil} | rate() by (span.ot_gateway.outcome)` with `query_tempo_metrics`, a day at a time if needed. A failure that comes at the same minute every hour or day points at the site (a backup job, a controller's own schedule), not the gateway.
 
 ## 5. Budget
 
@@ -73,14 +77,22 @@ The report is private and names the sites: write it to `$FIELD_REVIEW_REPORT_DIR
 
 At most two pull requests per run, the clearest findings first. For each one:
 
-1. Reproduce it without the site: a test against the simulator (`packages/simulator`, `ot-gateway simulate bacnet|modbus`) or a unit test that fails before the fix (REVIEW.md: a bug fix comes with a test that fails without it). If it cannot be reproduced, it stays in the report as a finding with what was tried; no pull request.
-2. Branch off `origin/dev` as `field-review/<short-topic>`, fix it following `CLAUDE.md`, `RULES.md` and `REVIEW.md`, and run `pnpm check`.
+1. Reproduce it without the site, in a test: the in-memory simulator (`packages/simulator`) or a unit test that fails before the fix (REVIEW.md: a bug fix comes with a test that fails without it). Never start a simulator or gateway process on the machine's network. If it cannot be reproduced, it stays in the report as a finding with what was tried; no pull request.
+2. Branch off `origin/dev` as `field-review/<short-topic>-<YYYYMMDD>`, fix it following `CLAUDE.md`, `RULES.md` and `REVIEW.md`, and check it with `pnpm check`.
 3. Run `/code-review` on the diff and fix what it finds.
-4. Commit with a `Verified-by:` trailer naming the test and `pnpm check`, push the branch and open a pull request against `dev` with `gh`.
+4. Commit with a `Verified-by:` trailer naming the test and `pnpm check`, push the branch and open a pull request against `dev`.
 
-The repository is public. The pull request, its commits and its branch name carry no site, building, device, point or person name, no address, host or instance, no trace ID, and no controller or router brand (R8.1, R8.2). Describe the bug by what the gateway did ("a BACnet device that answers ReadPropertyMultiple with an abort for one object made every cycle of that device fail"), cite the test that shows it, and say it came from the weekly field review. Run `pnpm rules` before pushing; it checks the brand list.
+The repository is public. The pull request, its commits and its branch name carry no site, building, device, point or person name, no address, host or instance, no trace ID, and no controller or router brand (R8.1, R8.2). Describe the bug by what the gateway did ("a device that answers a multi-property read with an abort for one object made every cycle of that device fail"), cite the test that shows it, and say it came from the weekly field review. `pnpm rules` checks the brand list.
 
 The pull request stays open for a person (or a thread that takes it over) to review and merge; this skill never merges, never pushes to `dev` or `main`, and never force-pushes.
+
+**In the weekly run** (`scripts/field-review.sh run`), a guard allows only these shell commands, with plain words and single-quoted text (`'\''` for an apostrophe), and the file tools reach only the worktree and the report folder:
+
+- `scripts/field-review-sandbox.sh pnpm check` (also `test`, `typecheck`, `lint`, `lint:fix`, `format`, `rules`), `scripts/field-review-sandbox.sh pnpm --filter @ot-gateway/<pkg> test` (or `typecheck`, or `exec vitest run <file>`): every pnpm command goes through the sandbox, which keeps the tokens out of its reach
+- `git status`, `git diff`, `git log`, `git show`
+- `git switch -c field-review/<topic>-<YYYYMMDD> origin/dev`, `git add <paths>`, `git commit -m '<subject>' -m '<body>'`
+- `git push -u origin field-review/<topic>-<YYYYMMDD>`
+- `gh pr create --base dev --head field-review/<topic>-<YYYYMMDD> --title '<title>' --body '<text>'`, `gh pr list`, `gh pr view`
 
 ## Finish
 
