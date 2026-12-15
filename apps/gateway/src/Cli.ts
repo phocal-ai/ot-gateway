@@ -2524,7 +2524,8 @@ const telemetryGrafanaCommand = Command.make(
   ({ config, endpoint, instance, json }) =>
     Effect.gen(function* () {
       const command = yield* invocation
-      // Before the token is asked: an endpoint or an instance id that cannot work is said first.
+      // Before the token is asked: a config, an endpoint or an instance id that cannot work is said first.
+      yield* loadConfig(config)
       const checked = grafanaVariables(endpoint, instance, "x")
       if (checked instanceof TelemetryFailed) return yield* checked
       const token = process.stdin.isTTY
@@ -4686,6 +4687,7 @@ const subcommands = new Set([
   "import",
   "config",
   "secret",
+  "telemetry",
   "diff",
   "points",
   "devices",

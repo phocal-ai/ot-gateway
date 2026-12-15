@@ -807,47 +807,52 @@ const clockCheck = Effect.fnUntraced(function* (path: string, platform: string) 
 const listsOtlp = (value: string | undefined) =>
   (value ?? "").split(",").some((exporter) => exporter.trim().toLowerCase() === "otlp")
 
+const isSet = (value: string | undefined) => (value ?? "").trim() !== ""
+
 /**
- * Where telemetry goes, from the variables alone: ok when it is off (it is optional) or goes somewhere, a warning
- * when it is half set, so that nothing is sent although someone meant it to be (an endpoint without an `otlp`
- * exporter, or the other way round).
+ * Where telemetry goes, from the variables alone: ok when it is off (it is optional) or every signal set up goes
+ * somewhere, a warning when one is half set so that it is not sent although someone meant it to be: a signal whose
+ * exporter is `otlp` without an endpoint, a signal's own endpoint without the `otlp` exporter, or the shared endpoint
+ * with no exporter at all. `telemetry test` is the next command only when logs are sent, since it sends a log line.
  */
 export const telemetryFinding = (
   env: Readonly<Record<string, string | undefined>>,
   command: (name: string, rest?: string) => string,
   grafana: string
 ): Finding => {
+  if (["true", "1", "yes", "on", "y"].includes((env["OTEL_SDK_DISABLED"] ?? "").trim().toLowerCase())) {
+    return { check: "telemetry", status: "ok", message: "off: OTEL_SDK_DISABLED, nothing leaves this machine" }
+  }
   const destinations = signalDestinations(env)
-  const signals = ["TRACES", "METRICS", "LOGS"]
-  const endpoint = [
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    ...signals.map((signal) => `OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`)
-  ].some((name) => (env[name] ?? "").trim() !== "")
-  const exporter = signals.some((signal) => listsOtlp(env[`OTEL_${signal}_EXPORTER`]))
-  if (destinations.length > 0) {
-    const hosts = [...new Set(destinations.map(({ host }) => host))]
+  const shared = isSet(env["OTEL_EXPORTER_OTLP_ENDPOINT"])
+  const half = (["traces", "metrics", "logs"] as const).flatMap((signal) => {
+    const upper = signal.toUpperCase()
+    const otlp = listsOtlp(env[`OTEL_${upper}_EXPORTER`])
+    const own = isSet(env[`OTEL_EXPORTER_OTLP_${upper}_ENDPOINT`])
+    if (otlp && !own && !shared) return [`${signal}: exporter otlp, but no endpoint`]
+    if (own && !otlp) return [`${signal}: an endpoint, but OTEL_${upper}_EXPORTER is not otlp`]
+    return []
+  })
+  if (shared && destinations.length === 0) half.push("an endpoint, but no OTEL_<SIGNAL>_EXPORTER=otlp")
+  if (half.length > 0) {
     return {
       check: "telemetry",
-      status: "ok",
-      message: `${destinations.map(({ signal }) => signal).join(", ")} to ${hosts.join(" and ")}`,
-      next: command("telemetry test")
+      status: "warn",
+      message: `half set, not sent: ${half.join("; ")}`,
+      code: "telemetry-off",
+      hint: "set OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_TRACES_EXPORTER, OTEL_METRICS_EXPORTER and OTEL_LOGS_EXPORTER to otlp in ot-gateway.env, or let telemetry grafana write them all",
+      next: grafana
     }
   }
-  if (
-    endpoint === exporter ||
-    ["true", "1", "yes", "on", "y"].includes((env["OTEL_SDK_DISABLED"] ?? "").toLowerCase())
-  ) {
+  if (destinations.length === 0) {
     return { check: "telemetry", status: "ok", message: "off: nothing leaves this machine (optional)" }
   }
+  const hosts = [...new Set(destinations.map(({ host }) => host))]
   return {
     check: "telemetry",
-    status: "warn",
-    message: endpoint
-      ? "an OTLP endpoint is set, but no OTEL_<SIGNAL>_EXPORTER=otlp: nothing is sent"
-      : "an exporter is set to otlp, but no OTEL_EXPORTER_OTLP_ENDPOINT: nothing is sent",
-    code: "telemetry-off",
-    hint: "set OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_TRACES_EXPORTER, OTEL_METRICS_EXPORTER and OTEL_LOGS_EXPORTER to otlp in ot-gateway.env, or let telemetry grafana write them all",
-    next: grafana
+    status: "ok",
+    message: `${destinations.map(({ signal }) => signal).join(", ")} to ${hosts.join(" and ")}`,
+    ...(destinations.some(({ signal }) => signal === "logs") ? { next: command("telemetry test") } : {})
   }
 }
 

@@ -8,7 +8,7 @@
  * terminal or read from stdin, never an argument and never printed. `test` sends one log line, as the gateway's logs
  * go, to where the variables point, and says whether it was taken and, if not, what to change.
  */
-import { Cause, Effect, Schema } from "effect"
+import { Cause, Config, ConfigProvider, Effect, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { envFileOf, envFileWith, envValue, readEnvFile, SecretFailed, writeEnvFile } from "./Secret.ts"
 import { defaultConfigPath } from "./Import.ts"
@@ -42,6 +42,21 @@ export const grafanaCommand = (cli: string, path: string) =>
   `${cli} telemetry grafana --endpoint URL --instance ID${path === defaultConfigPath ? "" : ` --config ${shellArgument(path)}`}`
 
 /**
+ * Whether a host is this machine or a private network's, where a collector may take plain http: `localhost`, a
+ * `.local` or dotless name, a loopback, private (RFC 1918) or link-local IPv4 address, or IPv6 loopback or ULA.
+ */
+export const isLocalHost = (hostname: string) => {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase()
+  if (host === "localhost" || host.endsWith(".local") || host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host)) return true
+  const ipv4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host)
+  if (ipv4 === null) return !host.includes(".") && !host.includes(":")
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+  return (
+    a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254)
+  )
+}
+
+/**
  * The variables for Grafana Cloud's OTLP endpoint, or why the inputs cannot make them: the endpoint an https URL
  * (http only for a collector on this machine or the LAN, which the person names), the instance id digits.
  */
@@ -60,9 +75,12 @@ export const grafanaVariables = (
       hint: "Grafana Cloud shows it under your stack, OpenTelemetry, Configure: https://otlp-gateway-prod-<region>.grafana.net/otlp"
     })
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLocalHost(url.hostname))) {
     return new TelemetryFailed({
-      message: `the endpoint must be an https:// URL, not ${url.protocol}`,
+      message:
+        url.protocol === "http:"
+          ? `the endpoint must be https:// for ${url.hostname}: over http:// the credential would cross the network in clear text`
+          : `the endpoint must be an https:// URL, not ${url.protocol}`,
       code: "telemetry-endpoint-invalid",
       hint: "Grafana Cloud shows it under your stack, OpenTelemetry, Configure"
     })
@@ -149,32 +167,46 @@ export const formatTelemetrySet = (report: TelemetrySetReport) =>
     ...report.next.map((step) => `  next: ${step.command}   # ${step.description}`)
   ].join("\n")
 
-/** `k=v,k2=v2` as the OTLP header variables hold them, each part URL-encoded. */
-export const parseOtlpHeaders = (text: string): Record<string, string> => {
-  const headers: Record<string, string> = {}
-  for (const part of text.split(",")) {
-    const at = part.indexOf("=")
-    if (at <= 0) continue
-    try {
-      headers[decodeURIComponent(part.slice(0, at).trim()).toLowerCase()] = decodeURIComponent(
-        part.slice(at + 1).trim()
-      )
-    } catch {
-      // A part that does not decode is left out, as the exporters leave it.
-    }
-  }
-  return headers
-}
+/** An OTLP headers variable, `k=v,k2=v2` with each value URL-decoded, as Effect's exporters read it. */
+const headersOf = (path: string) => Config.Record(Schema.String, Schema.StringFromUriComponent, path)
 
-/** Where logs go and with which headers, as the gateway's exporter reads the variables; undefined when they do not. */
-export const logsTarget = (env: Readonly<Record<string, string | undefined>>) => {
-  if (!signalDestinations(env).some(({ signal }) => signal === "logs")) return undefined
-  const own = env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]?.trim() ?? ""
-  const base = env["OTEL_EXPORTER_OTLP_ENDPOINT"]?.trim() ?? ""
-  const url = own !== "" ? own : `${base.replace(/\/$/, "")}/v1/logs`
-  const headers = parseOtlpHeaders(env["OTEL_EXPORTER_OTLP_LOGS_HEADERS"] ?? env["OTEL_EXPORTER_OTLP_HEADERS"] ?? "")
-  return { url, headers }
-}
+/** The variables that have a value, as an env provider takes them. */
+const definedOnly = (env: Readonly<Record<string, string | undefined>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])))
+
+/**
+ * Where the gateway's logs go and with which headers, read exactly as Effect's OTLP logger reads the variables
+ * (`effect/observability`'s otlpEnv): `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` as it is, or `OTEL_EXPORTER_OTLP_ENDPOINT`
+ * with `v1/logs` added to its path; `OTEL_EXPORTER_OTLP_LOGS_HEADERS`, else `OTEL_EXPORTER_OTLP_HEADERS`, as
+ * `k=v,k2=v2` with each value URL-decoded. Undefined when logs go nowhere; a `ConfigError` when a variable does not
+ * decode, which the gateway would not take either.
+ */
+export const logsTarget = (env: Readonly<Record<string, string | undefined>>) =>
+  Effect.gen(function* () {
+    if (!signalDestinations(env).some(({ signal }) => signal === "logs")) return undefined
+    const read = Effect.all({
+      url: Config.URL("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT").pipe(
+        Config.map((url) => ({ url, variable: "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" })),
+        Config.orElse(() =>
+          Config.URL("OTEL_EXPORTER_OTLP_ENDPOINT").pipe(
+            Config.map((url) => {
+              const slash = url.pathname.endsWith("/") ? "" : "/"
+              url.pathname += `${slash}v1/logs`
+              return { url, variable: "OTEL_EXPORTER_OTLP_ENDPOINT" }
+            })
+          )
+        )
+      ),
+      headers: headersOf("OTEL_EXPORTER_OTLP_LOGS_HEADERS").pipe(
+        Config.orElse(() => headersOf("OTEL_EXPORTER_OTLP_HEADERS")),
+        Config.withDefault<Record<string, string>>({})
+      )
+    })
+    const { url, headers } = yield* read.pipe(
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: definedOnly(env) })))
+    )
+    return { url: url.url.toString(), variable: url.variable, headers }
+  })
 
 /** One OTLP log record, as JSON: what `telemetry test` sends. Grafana shows it under `service_name="ot-gateway"`. */
 export const testLogRecord = (nowMs: number, site: string, building: string) => ({
@@ -241,11 +273,19 @@ export const refusalOf = (status: number, host: string, cli: string, configPath:
       next: grafanaCommand(cli, configPath)
     })
   }
+  if (status === 408 || status === 429 || status >= 500) {
+    return new TelemetryFailed({
+      message: `${host} did not take the line (HTTP ${status})`,
+      code: "telemetry-unreachable",
+      hint: "the collector had a problem of its own, or is busy; try again in a minute",
+      next: `${cli} telemetry test${at}`
+    })
+  }
   return new TelemetryFailed({
-    message: `${host} did not take the line (HTTP ${status})`,
-    code: "telemetry-unreachable",
-    hint: "the collector had a problem of its own; try again in a minute",
-    next: `${cli} telemetry test${at}`
+    message: `${host} did not take the line as OTLP (HTTP ${status})`,
+    code: "telemetry-rejected",
+    hint: "the endpoint is not an OTLP/HTTP receiver, or a proxy in between changed the request; for Grafana Cloud it is the OTLP endpoint of your stack's OpenTelemetry page",
+    next: grafanaCommand(cli, configPath)
   })
 }
 
@@ -263,25 +303,31 @@ export const testTelemetry = Effect.fn("testTelemetry")(function* (
   const at = configFlag(configPath)
   // Loading the config loads its folder's ot-gateway.env too, as `run` does.
   const config = yield* loadConfig(configPath)
-  const target = logsTarget(env)
+  const target = yield* logsTarget(env).pipe(
+    Effect.catchTag("ConfigError", (error) =>
+      Effect.fail(
+        new TelemetryFailed({
+          message: `the OTLP variables do not read as the gateway reads them: ${error.message}`,
+          code: "telemetry-endpoint-invalid",
+          hint: "the endpoint is a URL, and the headers k=v pairs with each value URL-encoded (%20 for a space)",
+          next: grafanaCommand(cli, configPath)
+        })
+      )
+    )
+  )
   if (target === undefined) {
+    const others = signalDestinations(env).map(({ signal }) => signal)
     return yield* new TelemetryFailed({
       message:
-        "telemetry is off: no OTEL_EXPORTER_OTLP_ENDPOINT with OTEL_LOGS_EXPORTER=otlp, so nothing leaves this machine",
+        others.length === 0
+          ? "telemetry is off: no OTEL_EXPORTER_OTLP_ENDPOINT with OTEL_LOGS_EXPORTER=otlp, so nothing leaves this machine"
+          : `logs are not exported (only ${others.join(" and ")}), so there is nowhere to send a test line: set OTEL_LOGS_EXPORTER=otlp to test`,
       code: "telemetry-off",
       hint: "set the variables in ot-gateway.env next to the config, for Grafana Cloud with the command below",
       next: grafanaCommand(cli, configPath)
     })
   }
-  const host = hostIn(target.url)
-  if (host === undefined) {
-    return yield* new TelemetryFailed({
-      message: "OTEL_EXPORTER_OTLP_ENDPOINT is not a URL",
-      code: "telemetry-endpoint-invalid",
-      hint: "Grafana Cloud shows it under your stack, OpenTelemetry, Configure",
-      next: grafanaCommand(cli, configPath)
-    })
-  }
+  const host = hostIn(target.url) ?? "the endpoint"
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.timeout(TEST_TIMEOUT_MS))
   const request = HttpClientRequest.post(target.url).pipe(
     HttpClientRequest.setHeaders(target.headers),

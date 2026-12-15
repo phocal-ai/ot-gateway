@@ -1137,11 +1137,20 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
   },
   {
+    code: "telemetry-rejected",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The endpoint answered, but did not take the line as OTLP (HTTP 400, 413, 415, a redirect): it is not an OTLP/HTTP receiver, or a proxy in between changed the request.",
+    fix: "Use the OTLP endpoint of your stack's OpenTelemetry page for Grafana Cloud, or your collector's OTLP/HTTP port (4318).",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
     code: "telemetry-unreachable",
     area: "machine",
     reportedBy: ["telemetry test"],
     meaning:
-      "The OTLP endpoint could not be reached, did not answer within 10 s or failed on its side (HTTP 5xx, 408, 429).",
+      "The OTLP endpoint could not be reached, did not answer within 10 s, or failed or was busy on its side (HTTP 5xx, 408, 429).",
     fix: "This machine must reach the endpoint over HTTPS (port 443); a site firewall may only let the broker out. A collector problem passes by itself.",
     next: "ot-gateway telemetry test"
   },

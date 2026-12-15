@@ -800,6 +800,15 @@ const nextCommand = (name: string, rest = "") => `ot-gateway ${name}${rest === "
 describe("telemetryFinding", () => {
   const grafana = "ot-gateway telemetry grafana --endpoint URL --instance ID"
 
+  it("offers telemetry test only when logs are sent, since it sends a log line", () => {
+    const metricsOnly = telemetryFinding(
+      { OTEL_EXPORTER_OTLP_ENDPOINT: "https://otlp.example/otlp", OTEL_METRICS_EXPORTER: "otlp" },
+      nextCommand,
+      grafana
+    )
+    expect(metricsOnly).toEqual({ check: "telemetry", status: "ok", message: "metrics to otlp.example" })
+  })
+
   it("is ok when telemetry is off or goes somewhere, and names where", () => {
     expect(telemetryFinding({}, nextCommand, grafana)).toMatchObject({
       status: "ok",
@@ -833,7 +842,19 @@ describe("telemetryFinding", () => {
     })
     expect(telemetryFinding({ OTEL_TRACES_EXPORTER: "otlp" }, nextCommand, grafana)).toMatchObject({
       status: "warn",
-      message: expect.stringContaining("no OTEL_EXPORTER_OTLP_ENDPOINT")
+      message: "half set, not sent: traces: exporter otlp, but no endpoint"
+    })
+    // An endpoint for one signal and the exporter for another: neither is sent.
+    expect(
+      telemetryFinding(
+        { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://t.example", OTEL_LOGS_EXPORTER: "otlp" },
+        nextCommand,
+        grafana
+      )
+    ).toMatchObject({
+      status: "warn",
+      message:
+        "half set, not sent: traces: an endpoint, but OTEL_TRACES_EXPORTER is not otlp; logs: exporter otlp, but no endpoint"
     })
     expect(
       telemetryFinding({ OTEL_TRACES_EXPORTER: "otlp", OTEL_SDK_DISABLED: "true" }, nextCommand, grafana)

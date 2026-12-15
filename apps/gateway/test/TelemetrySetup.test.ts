@@ -11,7 +11,7 @@ import {
   formatTelemetrySet,
   grafanaVariables,
   logsTarget,
-  parseOtlpHeaders,
+  isLocalHost,
   refusalOf,
   setupGrafana,
   TelemetryFailed,
@@ -52,6 +52,11 @@ describe("grafanaVariables", () => {
   it("refuses an endpoint that is no http(s) URL or holds a credential, and an instance id that is no number", () => {
     expect(grafanaVariables("otlp-gateway", "1", TOKEN)).toMatchObject({ code: "telemetry-endpoint-invalid" })
     expect(grafanaVariables("ftp://x.example", "1", TOKEN)).toMatchObject({ code: "telemetry-endpoint-invalid" })
+    // The credential never crosses the internet in clear text; a collector on the site's network may take http.
+    expect(grafanaVariables("http://otlp.example/otlp", "1", TOKEN)).toMatchObject({
+      code: "telemetry-endpoint-invalid"
+    })
+    expect(grafanaVariables("http://10.0.0.5:4318", "1", TOKEN)).not.toBeInstanceOf(TelemetryFailed)
     expect(grafanaVariables("https://u:p@x.example/otlp", "1", TOKEN)).toMatchObject({
       code: "telemetry-endpoint-invalid"
     })
@@ -73,8 +78,9 @@ describe("setupGrafana", () => {
           expect(env["TZ"]).toBe("Europe/Vienna")
           expect(env["OTEL_EXPORTER_OTLP_ENDPOINT"]).toBe(ENDPOINT)
           expect(env["OTEL_LOGS_EXPORTER"]).toBe("otlp")
-          expect(parseOtlpHeaders(env["OTEL_EXPORTER_OTLP_HEADERS"] ?? "")).toEqual({
-            authorization: `Basic ${Buffer.from(`123456:${TOKEN}`).toString("base64")}`
+          // As the gateway's exporter reads them back.
+          expect((yield* logsTarget(env))?.headers).toEqual({
+            Authorization: `Basic ${Buffer.from(`123456:${TOKEN}`).toString("base64")}`
           })
           expect(report.host).toBe("otlp-gateway-prod-eu-west-2.grafana.net")
           const shown = `${JSON.stringify(report)}\n${formatTelemetrySet(report)}`
@@ -98,21 +104,64 @@ describe("setupGrafana", () => {
 })
 
 describe("logsTarget", () => {
-  it("is where the gateway's logs go, with their headers, or undefined when they go nowhere", () => {
-    const env = {
-      OTEL_EXPORTER_OTLP_ENDPOINT: `${ENDPOINT}/`,
-      OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Basic%20abc,X-Scope=a%2Cb",
-      OTEL_LOGS_EXPORTER: "otlp"
-    }
-    expect(logsTarget(env)).toEqual({
-      url: `${ENDPOINT}/v1/logs`,
-      headers: { authorization: "Basic abc", "x-scope": "a,b" }
+  const env = {
+    OTEL_EXPORTER_OTLP_ENDPOINT: `${ENDPOINT}/`,
+    OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Basic%20abc,X-Scope=a%2Cb",
+    OTEL_LOGS_EXPORTER: "otlp"
+  }
+
+  it.effect("is where the gateway's logs go, with their headers, as Effect's exporter reads them", () =>
+    Effect.gen(function* () {
+      expect(yield* logsTarget(env)).toEqual({
+        url: `${ENDPOINT}/v1/logs`,
+        variable: "OTEL_EXPORTER_OTLP_ENDPOINT",
+        headers: { Authorization: "Basic abc", "X-Scope": "a,b" }
+      })
+      // The path gets v1/logs, the query stays where it is.
+      expect(
+        (yield* logsTarget({ ...env, OTEL_EXPORTER_OTLP_ENDPOINT: "https://otlp.example/otlp?tenant=1" }))?.url
+      ).toBe("https://otlp.example/otlp/v1/logs?tenant=1")
+      expect(
+        yield* logsTarget({
+          ...env,
+          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://logs.example/in",
+          OTEL_EXPORTER_OTLP_LOGS_HEADERS: "x=1"
+        })
+      ).toMatchObject({
+        url: "http://logs.example/in",
+        variable: "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+        headers: { x: "1" }
+      })
     })
-    expect(logsTarget({ ...env, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://logs.example/in" })?.url).toBe(
-      "http://logs.example/in"
-    )
-    expect(logsTarget({ ...env, OTEL_LOGS_EXPORTER: "none" })).toBeUndefined()
-    expect(logsTarget({})).toBeUndefined()
+  )
+
+  it.effect("is undefined when logs go nowhere, and fails on headers the gateway could not read either", () =>
+    Effect.gen(function* () {
+      expect(yield* logsTarget({ ...env, OTEL_LOGS_EXPORTER: "none" })).toBeUndefined()
+      expect(yield* logsTarget({})).toBeUndefined()
+      const error = yield* Effect.flip(logsTarget({ ...env, OTEL_EXPORTER_OTLP_HEADERS: "Authorization=%E0%A4%A" }))
+      expect(error._tag).toBe("ConfigError")
+    })
+  )
+})
+
+describe("isLocalHost", () => {
+  it("takes this machine and private networks, not the internet", () => {
+    for (const host of [
+      "localhost",
+      "127.0.0.1",
+      "10.1.2.3",
+      "192.168.0.5",
+      "172.20.0.1",
+      "collector",
+      "otel.local",
+      "[::1]"
+    ]) {
+      expect(isLocalHost(host)).toBe(true)
+    }
+    for (const host of ["otlp.example", "8.8.8.8", "172.32.0.1", "otlp-gateway-prod-eu-west-2.grafana.net"]) {
+      expect(isLocalHost(host)).toBe(false)
+    }
   })
 })
 
@@ -121,6 +170,8 @@ describe("refusalOf", () => {
     expect(refusalOf(401, "h", "ot-gateway", "site/ot-gateway.json")).toMatchObject({ code: "telemetry-refused" })
     expect(refusalOf(403, "h", "ot-gateway", "site/ot-gateway.json")).toMatchObject({ code: "telemetry-refused" })
     expect(refusalOf(404, "h", "ot-gateway", "site/ot-gateway.json")).toMatchObject({ code: "telemetry-not-found" })
+    expect(refusalOf(400, "h", "ot-gateway", "site/ot-gateway.json")).toMatchObject({ code: "telemetry-rejected" })
+    expect(refusalOf(429, "h", "ot-gateway", "site/ot-gateway.json")).toMatchObject({ code: "telemetry-unreachable" })
     expect(refusalOf(503, "h", "ot-gateway", "site/ot-gateway.json")).toMatchObject({
       code: "telemetry-unreachable",
       next: "ot-gateway telemetry test site/ot-gateway.json"
@@ -203,7 +254,11 @@ describe("testTelemetry", () => {
       Effect.gen(function* () {
         const { path } = yield* folder()
         const error = yield* Effect.flip(testTelemetry(path, {}, 0))
-        expect(error).toMatchObject({ code: "telemetry-off" })
+        expect(error).toMatchObject({ code: "telemetry-off", message: expect.stringContaining("nothing leaves") })
+        const metricsOnly = yield* Effect.flip(
+          testTelemetry(path, { OTEL_EXPORTER_OTLP_ENDPOINT: ENDPOINT, OTEL_METRICS_EXPORTER: "otlp" }, 0)
+        )
+        expect(metricsOnly.message).toContain("logs are not exported (only metrics)")
       })
     )
   )

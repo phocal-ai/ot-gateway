@@ -763,6 +763,8 @@ ot-gateway telemetry test     # one log line sent there: taken, or why not (tele
 ot-gateway restart            # the gateway reads ot-gateway.env when it starts
 ```
 
+Under systemd the gateway reads `/etc/ot-gateway/gateway.env`, not `ot-gateway.env`: write the same five variables there by hand (as `root`, keeping its mode 640), then `sudo systemctl restart ot-gateway`; `telemetry test` with `OT_GATEWAY_ENV_FILE=/etc/ot-gateway/gateway.env` checks them.
+
 `telemetry grafana` asks for the token without showing it, or reads it from stdin (`printf %s "$TOKEN" | ot-gateway telemetry grafana …`); it is never an argument and never printed. It writes `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` (the Basic credential made from the instance id and the token) and `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` as `otlp`, and keeps every other line of the file. `doctor` says where telemetry goes, or warns when the variables are half set so that nothing would be sent.
 
 A normal run is light enough to leave on for weeks in a building:
