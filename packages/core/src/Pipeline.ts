@@ -55,6 +55,9 @@ import {
 } from "./Telemetry.ts"
 import { metaTopic, pointTopic, topicPrefixOf } from "./Topic.ts"
 
+/** The root span of one polling cycle: what sampling decides on, and what the gateway keeps when it failed. */
+export const POLL_CYCLE_SPAN = "Device.pollCycle"
+
 export interface DeviceContext {
   readonly site: Slug
   readonly building: Slug
@@ -695,7 +698,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       Effect.flatMap(([duration]) => Metric.update(pollDuration, Duration.toSeconds(duration)))
     )
 
-  // Head sampling: the decision is made when the cycle starts.
+  // Head sampling: the decision is made when the cycle starts (the gateway keeps failed cycles anyway, by this name).
   const sampleRatio = ctx.traceSampleRatio ?? 1
   const tracedCycle = (tickAt: number | undefined) =>
     Effect.gen(function* () {
@@ -703,7 +706,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       // Debug mode traces every cycle, so each request span it opens has its cycle.
       const sampled = (yield* debugActive) || draw < sampleRatio
       return yield* pollCycle(tickAt).pipe(
-        Effect.withSpan("Device.pollCycle", {
+        Effect.withSpan(POLL_CYCLE_SPAN, {
           root: true,
           sampled,
           attributes: {

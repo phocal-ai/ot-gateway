@@ -39,6 +39,7 @@ import {
   driverConnects,
   driverRequests,
   monotonicMillis,
+  POLL_CYCLE_SPAN,
   timeRequest
 } from "@ot-gateway/core"
 import {
@@ -338,7 +339,7 @@ export const requestOutcome = (
  * hours that a trace store cuts or never shows whole, so it starts a trace of its own.
  */
 const BOUNDED_SPANS = new Set([
-  "Device.pollCycle",
+  POLL_CYCLE_SPAN,
   "BACnet.discover",
   "BACnet.locate",
   "Bacnet.describeDevice",

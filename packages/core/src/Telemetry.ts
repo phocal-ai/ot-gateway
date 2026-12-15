@@ -434,6 +434,16 @@ export const bufferDiskFree = Metric.gauge("ot_gateway_buffer_disk_free_bytes", 
   attributes: bytes
 })
 
+/**
+ * OTLP export requests that failed, by `signal` (`traces`, `metrics`, `logs`): refused by the collector, timed out or
+ * not sent. Counted while it fails and exported once it works again, so Grafana shows the gap and its cause after the
+ * fact. At most 3 series, none while exports work.
+ */
+export const telemetryExportFailures = Metric.counter("ot_gateway_telemetry_export_failures", {
+  description: "OTLP export requests that failed, by signal",
+  incremental: true
+})
+
 /** Add attributes to every metric updated inside `effect`, keeping the ones already set. */
 export const withMetricAttributes =
   (attributes: Metric.Metric.AttributeSet) =>

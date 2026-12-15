@@ -92,7 +92,7 @@ import {
   type StatusState,
   switchableStatus
 } from "./Status.ts"
-import { traceSampleRatio, tracesExported } from "./Telemetry.ts"
+import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
 import { plural } from "./Words.ts"
 
 export interface GatewayOptions {
@@ -774,6 +774,8 @@ export const runGateway = Effect.fn("Gateway")(
     }
     const logs = yield* GatewayLogs
     logs.addSecrets(yield* knownSecrets(config))
+    // Where telemetry goes, and each export that starts failing or works again, in the gateway's own log.
+    yield* reportTelemetry
     /** The running config's buffer file, set once the config runs (below); the start config's until then. */
     let bufferPath = (): string | undefined => config.buffer?.path
     const host =

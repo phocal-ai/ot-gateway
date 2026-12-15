@@ -51,27 +51,36 @@ const setting = (env: Readonly<Record<string, string | undefined>>, name: string
 const isTrue = (value: string | undefined) =>
   value !== undefined && ["true", "yes", "on", "1", "y"].includes(value.toLowerCase())
 
+export type TelemetrySignal = "traces" | "metrics" | "logs"
+
 /**
- * The hosts telemetry goes to, as the OTLP exporters decide it from the standard variables, one signal at a time:
- * a signal whose `OTEL_<SIGNAL>_EXPORTER` lists `otlp` goes to `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`, or else to
- * `OTEL_EXPORTER_OTLP_ENDPOINT`. Empty when nothing leaves the machine (`OTEL_SDK_DISABLED` included).
+ * Each signal that leaves the machine and the host it goes to, as the OTLP exporters decide it from the standard
+ * variables: a signal whose `OTEL_<SIGNAL>_EXPORTER` lists `otlp` goes to `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`, or
+ * else to `OTEL_EXPORTER_OTLP_ENDPOINT`. Empty when nothing leaves the machine (`OTEL_SDK_DISABLED` included). The
+ * host only, never the path or userinfo: this is printed and logged.
  */
-export const telemetryDestinations = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> => {
+export const signalDestinations = (
+  env: Readonly<Record<string, string | undefined>>
+): ReadonlyArray<{ readonly signal: TelemetrySignal; readonly host: string }> => {
   if (isTrue(setting(env, "OTEL_SDK_DISABLED"))) return []
-  const hosts = ["TRACES", "METRICS", "LOGS"].flatMap((signal) => {
-    const exporters = setting(env, `OTEL_${signal}_EXPORTER`) ?? ""
+  return (["traces", "metrics", "logs"] as const).flatMap((signal) => {
+    const upper = signal.toUpperCase()
+    const exporters = setting(env, `OTEL_${upper}_EXPORTER`) ?? ""
     const otlp = exporters.split(",").some((exporter) => exporter.trim().toLowerCase() === "otlp")
-    const endpoint =
-      setting(env, `OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`) ?? setting(env, "OTEL_EXPORTER_OTLP_ENDPOINT")
+    const endpoint = setting(env, `OTEL_EXPORTER_OTLP_${upper}_ENDPOINT`) ?? setting(env, "OTEL_EXPORTER_OTLP_ENDPOINT")
     if (!otlp || endpoint === undefined) return []
     try {
-      return [new URL(endpoint).host]
+      return [{ signal, host: new URL(endpoint).host }]
     } catch {
-      return [endpoint]
+      return [{ signal, host: "the endpoint" }]
     }
   })
-  return [...new Set(hosts)]
 }
+
+/** The hosts telemetry goes to (`signalDestinations`), each once. Empty when nothing leaves the machine. */
+export const telemetryDestinations = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> => [
+  ...new Set(signalDestinations(env).map(({ host }) => host))
+]
 
 /** The lines `run --debug` starts with: until when, where it records, where telemetry goes, whether commands are written. */
 export const debugBanner = (

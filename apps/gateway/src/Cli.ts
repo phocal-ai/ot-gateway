@@ -227,7 +227,7 @@ import {
   profileJsonSchema,
   resolveProfile
 } from "./Profile.ts"
-import { telemetryLayer } from "./Telemetry.ts"
+import { telemetryLayer, withFailedCyclesKept } from "./Telemetry.ts"
 import {
   failureFields,
   failureLine,
@@ -557,14 +557,16 @@ const runConfigured = Effect.fnUntraced(function* (
   const running = Effect.scoped(
     Effect.gen(function* () {
       const host = yield* liveHostSources
-      const gateway = runGateway(config, {
-        host,
-        version,
-        ...(configFile === undefined ? {} : { configFile }),
-        ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
-        ...(path === undefined ? {} : { deployFile: join(dirname(resolve(path)), DEPLOY_FILE) }),
-        ...(human ? { watch: runView(ui, config, pageUrl) } : {})
-      })
+      const gateway = withFailedCyclesKept(
+        runGateway(config, {
+          host,
+          version,
+          ...(configFile === undefined ? {} : { configFile }),
+          ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
+          ...(path === undefined ? {} : { deployFile: join(dirname(resolve(path)), DEPLOY_FILE) }),
+          ...(human ? { watch: runView(ui, config, pageUrl) } : {})
+        })
+      )
       if (debug === undefined) return yield* gateway
       const recording = yield* makeDebugRecording({
         parent: recordings,
