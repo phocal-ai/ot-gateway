@@ -1039,12 +1039,15 @@ describe("debug mode", () => {
       const client = yield* startClient(target.address)
       const { spans, tracer } = keepingTracer()
       const read = client.readProperty(target, { object: supplyTemp, property: presentValue })
+      const external = Tracer.externalSpan({ traceId: "0af7651916cd43dd8448eb211c80319c", spanId: "b7ad6b7169203331" })
       yield* Effect.all([
         read.pipe(Effect.withSpan("Device.pollCycle"), Effect.withSpan("runGateway")),
-        read.pipe(Effect.withSpan("runGateway"))
+        read.pipe(Effect.withSpan("Command"), Effect.withSpan("runGateway")),
+        read.pipe(Effect.withSpan("runGateway")),
+        read.pipe(Effect.withParentSpan(external))
       ]).pipe(Effect.withTracer(tracer), Effect.provideService(DebugMode, debugOn))
       const requests = spans.filter((span) => span.name === "BACnet.request")
-      expect(requests.map(parentName)).toEqual(["Device.pollCycle", undefined])
+      expect(requests.map(parentName)).toEqual(["Device.pollCycle", "Command", undefined, undefined])
     })
   )
 
