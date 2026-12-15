@@ -1,8 +1,8 @@
 /**
- * The status page's four tabs (README, "Look around"), in the home page's design. It says the same as the Mermaid
+ * The status page's five tabs (README, "Look around"), in the home page's design. It says the same as the Mermaid
  * block it stands for; keep the two in step, and both in step with apps/web.
  */
-import { Activity, List, MessagesSquare, Settings2 } from "lucide-react"
+import { Activity, List, MessagesSquare, ScrollText, Settings2 } from "lucide-react"
 import type * as React from "react"
 import { Eyebrow, Figure } from "./figure.tsx"
 
@@ -39,6 +39,13 @@ const tabs: ReadonlyArray<{
     click: "a kind to filter: values, metadata, health, commands"
   },
   {
+    icon: ScrollText,
+    name: "Logs",
+    question: "What did the gateway say?",
+    shows: ["Warnings and errors, or everything", "Search, then copy or download for a report"],
+    click: "a line: its cause"
+  },
+  {
     icon: Settings2,
     name: "Settings",
     question: "What do I want to change?",
@@ -48,17 +55,18 @@ const tabs: ReadonlyArray<{
 ]
 
 export const StatusPageTabs = () => (
-  <Figure label="The status page's four tabs and what each one answers">
+  <Figure label="The status page's five tabs and what each one answers">
     <div className="bg-fd-card rounded-xl border">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-3">
         <Eyebrow>The status page</Eyebrow>
         <span className="text-fd-muted-foreground font-mono text-xs">http://localhost:8080</span>
       </div>
-      <div className="grid divide-y sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+      {/* The cells sit on the border colour with a pixel between them, so the lines meet whatever the columns. */}
+      <div className="bg-fd-border grid gap-px overflow-hidden rounded-b-xl sm:grid-cols-2 xl:grid-cols-3">
         {tabs.map(({ icon: Icon, name, question, shows, click }, index) => (
           <div
             key={name}
-            className={`flex flex-col gap-3 p-4 ${index % 2 === 1 ? "sm:border-l" : ""} ${index >= 2 ? "sm:border-t lg:border-t-0" : ""} lg:border-l-0`}
+            className={`bg-fd-card flex flex-col gap-3 p-4 ${index === tabs.length - 1 ? "sm:col-span-2" : ""}`}
           >
             <div className="flex items-center gap-2">
               <Icon className="size-4 text-[var(--series-1)]" />
