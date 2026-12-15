@@ -51,7 +51,7 @@ The gateway reads every device every 10 seconds. It sends states such as the bre
 
 ## 2. Look around
 
-Open the status page at <http://localhost:8080> while the demo runs. It has four tabs, and each answers one question:
+Open the status page at <http://localhost:8080> while the demo runs. It has five tabs, and each answers one question:
 
 ```mermaid
 %% site: status-page-tabs
@@ -59,6 +59,7 @@ flowchart LR
   status["<b>Status</b><br/>Is everything working?<br/>alarms, broker, devices, what broke lately"]
   points["<b>Points</b><br/>What is this value now?<br/>every point live, with its history"]
   messages["<b>Messages</b><br/>What reaches the broker?<br/>the latest message on each topic"]
+  logs["<b>Logs</b><br/>What did the gateway say?<br/>warnings and errors, searchable, to copy"]
   settings["<b>Settings</b><br/>What do I want to change?<br/>add, find or upload devices, test, save"]
 ```
 
