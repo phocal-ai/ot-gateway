@@ -12,9 +12,10 @@
 # - git push -u origin field-review/<topic>: that one branch, nothing else (no refspec, no force)
 # - gh pr create --base dev ... (never another repository), gh pr list | view
 #
-# Branch names, commit messages and pull request text may not contain a name the run saw
-# in Grafana this week (a site, building, device or gateway): the skill lists them in the
-# file $FIELD_REVIEW_NAMES first, one per line, and this hook refuses a branch, commit, push
+# Branch names, commit messages, the lines a commit adds and pull request text may not
+# contain a name the run saw (a site, building, device or gateway in Grafana; in a session
+# review also every name and address of the recording's key): they are in the file
+# $FIELD_REVIEW_NAMES, one per line, and this hook refuses a branch, commit, push
 # or pull request until that file exists (R8.1, R8.2: the repository is public).
 #
 # Arguments are plain words or single-quoted strings ('\'' for an apostrophe).
@@ -28,10 +29,13 @@ deny() {
 }
 
 # Exit 2 blocks the call, so unreadable input fails closed.
-command=$(jq -r '.tool_input.command // ""') || {
+input=$(cat)
+command=$(jq -r '.tool_input.command // ""' <<<"$input") || {
   echo "field-review-guard: could not read the hook input" >&2
   exit 2
 }
+cwd=$(jq -r '.cwd // ""' <<<"$input" 2>/dev/null || true)
+[ -n "$cwd" ] && [ -d "$cwd" ] || cwd=$PWD
 
 [ "${#command}" -le 9000 ] || deny "Keep the command under 9,000 characters."
 
@@ -92,11 +96,16 @@ for pattern in "${publishes[@]}"; do
     [ -n "$names" ] && [ -s "$names" ] ||
       deny "List the site, building, device and gateway names this week's data showed in ${names:-the names file}, one per line (SKILL.md, section 1), before a commit, push or pull request."
     lower=$(printf '%s' "$command" | tr '[:upper:]' '[:lower:]')
+    # A commit also carries the lines it adds: a test written from a recording must not hold a name either.
+    if [[ $command =~ ^git\ +commit ]]; then
+      staged=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv -U0 2>/dev/null | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)
+      lower+=$'\n'$(printf '%s' "$staged" | tr '[:upper:]' '[:lower:]')
+    fi
     while IFS= read -r name || [ -n "$name" ]; do
       name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
       [ "${#name}" -ge 3 ] || continue
       case $lower in
-        *"$name"*) deny "This names something from a site (one of the names in $names). Describe it by what the gateway did; the repository is public." ;;
+        *"$name"*) deny "This names something from a site (one of the names in $names), in the command or in the lines a commit adds. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
       esac
     done <"$names"
     exit 0

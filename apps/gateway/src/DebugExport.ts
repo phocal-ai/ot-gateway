@@ -359,7 +359,7 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
  * replacer did not take (a key, another spelling) is found. bacnet.pcap's headers are checked by `pcapLeftovers`; its
  * payloads are the frames' hex, which is in frames.ndjson.
  */
-const findLeftovers = Effect.fn("findLeftovers")(function* (
+export const findLeftovers = Effect.fn("findLeftovers")(function* (
   shared: string,
   files: ReadonlyArray<string>,
   originals: ReadonlyArray<string>

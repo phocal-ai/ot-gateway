@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests the weekly field review's scripts: the Bash guard (scripts/field-review-guard.sh),
-# the sandbox's refusals (field-review-sandbox.sh) and the runner's arguments and launchd
-# plist (field-review.sh). No network, no Grafana, no Claude.
+# Tests the field review's scripts: the Bash guard (scripts/field-review-guard.sh), the
+# sandbox's refusals (field-review-sandbox.sh) and the runner's arguments, launchd plist and
+# the recording a session review picks (field-review.sh). No network, no Grafana, no Claude.
 #
 #   scripts/test-field-review.sh
 set -euo pipefail
@@ -91,6 +91,22 @@ denied "git push -u origin field-review/north-wing-20261221"
 denied "gh pr create --base dev --title 'Fix' --body 'Seen on AHU-3'"
 passes "git commit -m 'A table about the fix'"
 
+# Nor in the lines a commit adds (a test written from a recording).
+repo="$work/repo"
+git init --quiet "$repo"
+printf 'const reading = 21.5\n' >"$repo/ok.ts"
+git -C "$repo" add ok.ts
+staged_decision() {
+  local output
+  output=$(jq -n --arg command "$1" --arg cwd "$repo" '{ tool_name: "Bash", cwd: $cwd, tool_input: { command: $command } }' |
+    FIELD_REVIEW_NAMES="$names" "$guard")
+  if [ -z "$output" ]; then echo pass; else jq -r '.hookSpecificOutput.permissionDecision' <<<"$output"; fi
+}
+[ "$(staged_decision "git commit -m 'Add a test'")" = pass ] || fail "guard denied a commit with clean staged lines"
+printf '// seen on the AHU-3 controller\n' >"$repo/leak.ts"
+git -C "$repo" add leak.ts
+[ "$(staged_decision "git commit -m 'Add a test'")" = deny ] || fail "guard let through a commit whose staged lines name a device"
+
 # The runner
 runner="$root/scripts/field-review.sh"
 plist=$("$runner" install --dry-run --weekday 3 --hour 6)
@@ -105,6 +121,23 @@ for args in "--weekday 7" "--hour 24" "--weekday" "--nope"; do
   if "$runner" install --dry-run $args >/dev/null 2>&1; then fail "install took $args"; fi
 done
 if "$runner" nope >/dev/null 2>&1; then fail "the runner took an unknown command"; fi
+
+# A session review finds its recording: the folder named, a shared copy's recording, the
+# newest next to a config or in ./debug; and refuses what it cannot use.
+site="$work/site"
+mkdir -p "$site/debug/2026-12-14-090000" "$site/debug/2026-12-15-090000" "$site/debug/2026-12-15-090000-shared"
+for folder in "$site"/debug/*; do echo '{}' >"$folder/manifest.json"; done
+touch "$site/ot-gateway.json"
+session_dry() { (cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session "$@" 2>&1 | sed -n 's/^recording *//p'); }
+[ "$(session_dry)" = "$site/debug/2026-12-15-090000" ] || fail "session did not take the newest recording in ./debug"
+[ "$(session_dry ot-gateway.json)" = "$site/debug/2026-12-15-090000" ] || fail "session did not take the newest recording next to the config"
+[ "$(session_dry debug/2026-12-14-090000)" = "$site/debug/2026-12-14-090000" ] || fail "session did not take the recording named"
+[ "$(session_dry debug/2026-12-15-090000-shared)" = "$site/debug/2026-12-15-090000" ] || fail "session did not take a shared copy's recording"
+(cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session --minutes 20 | grep -q '^minutes *20$') || fail "session did not take --minutes"
+for args in "--minutes" "--minutes 0" "--minutes x" "--nope" "a b" "$work/nowhere"; do
+  # shellcheck disable=SC2086
+  if (cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session $args >/dev/null 2>&1); then fail "session took $args"; fi
+done
 
 # The sandbox runs pnpm only, and without the tokens.
 if "$root/scripts/field-review-sandbox.sh" node -e 1 >/dev/null 2>&1; then fail "the sandbox ran something other than pnpm"; fi

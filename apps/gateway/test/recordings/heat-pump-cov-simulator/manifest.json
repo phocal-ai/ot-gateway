@@ -1,0 +1,94 @@
+{
+  "fixture": 1,
+  "recordedWith": "dev",
+  "note": "A shared debug recording (debug export) as a regression test: see apps/gateway/src/RecordingFixture.ts.",
+  "config": {
+    "site": "site-1",
+    "building": "building-1",
+    "bacnet": {
+      "requestTimeoutMs": 3000,
+      "retries": 2
+    },
+    "devices": [
+      {
+        "protocol": "bacnet-ip",
+        "id": "device-3",
+        "deviceInstance": 2001,
+        "cov": true,
+        "pollIntervalMs": 10000,
+        "points": [
+          {
+            "id": "point-6",
+            "name": "name-6",
+            "unit": "unit:DEG_C",
+            "writable": false,
+            "publish": {
+              "mode": "aggregate",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Leaving_Hot_Water_Temperature_Sensor",
+              "haystack": ["leaving", "hot", "water", "temp", "sensor"]
+            },
+            "objectType": "analog-input",
+            "instance": 1,
+            "property": "present-value",
+            "priority": 8
+          },
+          {
+            "id": "point-7",
+            "name": "name-7",
+            "unit": "unit:DEG_C",
+            "writable": false,
+            "publish": {
+              "mode": "aggregate",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Entering_Hot_Water_Temperature_Sensor",
+              "haystack": ["entering", "hot", "water", "temp", "sensor"]
+            },
+            "objectType": "analog-input",
+            "instance": 2,
+            "property": "present-value",
+            "priority": 8
+          },
+          {
+            "id": "point-8",
+            "name": "name-8",
+            "writable": false,
+            "publish": {
+              "mode": "change"
+            },
+            "semantics": {
+              "brick": "Run_Status",
+              "haystack": ["compressor", "run", "sensor"]
+            },
+            "objectType": "binary-input",
+            "instance": 1,
+            "property": "present-value",
+            "priority": 8
+          },
+          {
+            "id": "point-9",
+            "name": "name-9",
+            "unit": "unit:DEG_C",
+            "writable": true,
+            "limits": {
+              "min": 15,
+              "max": 25
+            },
+            "publish": {
+              "mode": "change"
+            },
+            "objectType": "analog-value",
+            "instance": 1,
+            "property": "present-value",
+            "priority": 8
+          }
+        ],
+        "address": "10.0.2.1"
+      }
+    ]
+  }
+}

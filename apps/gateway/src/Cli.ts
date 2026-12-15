@@ -78,6 +78,7 @@ import {
 import { makeDebugRecording } from "./DebugRecording.ts"
 import { analyzeFolder, DebugFailed, formatAnalysis } from "./DebugAnalyze.ts"
 import { addNote, exportRecording, formatExport, pickRecording } from "./DebugExport.ts"
+import { formatFixture, makeFixture } from "./RecordingFixture.ts"
 import { replayBacnet } from "./SimulateReplay.ts"
 import {
   DEFAULT_DEBUG_HOURS,
@@ -3798,11 +3799,49 @@ const debugNoteCommand = Command.make(
   ])
 )
 
+const debugFixtureCommand = Command.make(
+  "fixture",
+  {
+    recording: recordingArgument,
+    config: configFileFlag,
+    name: Flag.String("name").pipe(
+      Flag.withDescription("The fixture's name, after what it shows (default: the recording's folder)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    output: Flag.String("output").pipe(
+      Flag.withDescription("Where the fixture goes (default: apps/gateway/test/recordings/<name> in this checkout)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ recording, config, name, output, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const report = yield* makeFixture(folder, {
+        ...(name === undefined ? {} : { name }),
+        ...(output === undefined ? {} : { output })
+      })
+      yield* json ? printJson(report) : Console.log(formatFixture(report))
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "A recording's BACnet devices as a regression test, in a checkout: its shared copy (debug export) trimmed to the requests and answers a replay needs, in apps/gateway/test/recordings/, which the tests replay on every run. --json: fixture, from, devices, points, frames, bytes, next"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway debug fixture debug/2026-12-15-062059 --name rpm-abort-on-one-object",
+      description: "From the shared copy beside the recording"
+    }
+  ])
+)
+
 const debugCommand = Command.make("debug").pipe(
   Command.withDescription(
-    "The recordings of run --debug: analyze what went wrong, note what you did, export a copy that can leave the building"
+    "The recordings of run --debug: analyze what went wrong, note what you did, export a copy that can leave the building, turn it into a regression test"
   ),
-  Command.withSubcommands([debugAnalyzeCommand, debugNoteCommand, debugExportCommand])
+  Command.withSubcommands([debugAnalyzeCommand, debugNoteCommand, debugExportCommand, debugFixtureCommand])
 )
 
 const simulateBacnetCommand = Command.make(
