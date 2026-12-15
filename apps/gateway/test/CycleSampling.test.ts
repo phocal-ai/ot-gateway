@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, Tracer } from "effect"
+import { type Driver, DriverError, makeMemoryPublisher, type Reading, runDevice } from "@ot-gateway/core"
+import { Clock, Effect, Fiber, Option, Tracer } from "effect"
+import { TestClock } from "effect/testing"
 import { CYCLE_SPAN, keepFailedCycles, MAX_HELD } from "../src/CycleSampling.ts"
 import { recordingTracer } from "../src/DebugRecording.ts"
 
@@ -68,16 +70,75 @@ describe("keepFailedCycles", () => {
     })
   )
 
-  it.effect("holds at most MAX_HELD spans of one cycle", () =>
+  it.effect("holds at most MAX_HELD spans of one cycle, drops what is under a dropped one and says how many", () =>
     Effect.gen(function* () {
-      const { exported, tracer } = exporting()
-      const many = Effect.forEach(Array.from({ length: MAX_HELD + 10 }), () =>
-        Effect.void.pipe(Effect.withSpan("Request"))
+      const exported: Array<Tracer.Span> = []
+      const tracer = keepFailedCycles(
+        recordingTracer(Tracer.nativeTracer, (span) => {
+          if (span.sampled) exported.push(span)
+        })
       )
+      const request = Effect.void.pipe(Effect.withSpan("Inner"), Effect.withSpan("Request"))
+      const many = Effect.forEach(Array.from({ length: MAX_HELD }), () => request)
       yield* cycle(Effect.andThen(many, Effect.fail("boom")), false).pipe(Effect.withTracer(tracer), Effect.ignore)
-      // The read span and MAX_HELD - 1 requests were held; the cycle itself is never cut.
-      expect(exported.length).toBe(MAX_HELD + 1)
-      expect(exported.at(-1)).toBe(CYCLE_SPAN)
+      // The read span and MAX_HELD - 1 more were held; every span after them is dropped with all under it.
+      expect(exported).toHaveLength(MAX_HELD + 1)
+      const ids = new Set(exported.map((span) => span.spanId))
+      for (const span of exported) {
+        const parent = Option.getOrUndefined(span.parent)
+        if (parent !== undefined) expect(ids.has(parent.spanId)).toBe(true)
+      }
+      const root = exported.at(-1)
+      expect(root?.name).toBe(CYCLE_SPAN)
+      // Spans 1 to 256 held (the read, 127 requests with their inner span, a 128th request); the 128th's inner span
+      // and the 128 requests after it dropped, but not the inner spans under those, which were never counted.
+      expect(root?.attributes.get("ot_gateway.spans_dropped")).toBe(129)
+    })
+  )
+})
+
+/** A device whose reads fail from `failFrom` ms on. */
+const deviceFailingFrom = (failFrom: number): Driver => {
+  const read = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis
+    if (at >= failFrom) return yield* new DriverError({ device: "meter", reason: "timeout", message: "no reply" })
+    return [{ pointId: "power", value: 1, timestamp: at } satisfies Reading]
+  })
+  return {
+    deviceId: "meter",
+    points: [{ id: "power", name: "Power", writable: false }],
+    readAll: read,
+    write: () => Effect.void
+  }
+}
+
+describe("keepFailedCycles under the pipeline", () => {
+  it.effect("exports no healthy cycle at ratio 0, and every failed one", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeMemoryPublisher
+      const kept: Array<unknown> = []
+      const all: Array<unknown> = []
+      // Outside: every cycle as the pipeline ran it. Inside: what telemetry's tracer would export.
+      const tracer = recordingTracer(
+        keepFailedCycles(
+          recordingTracer(Tracer.nativeTracer, (span) => {
+            if (span.sampled && span.name === CYCLE_SPAN) kept.push(span.attributes.get("ot_gateway.outcome"))
+          })
+        ),
+        (span) => {
+          if (span.name === CYCLE_SPAN) all.push(span.attributes.get("ot_gateway.outcome"))
+        }
+      )
+      const fiber = yield* runDevice(
+        { site: "s", building: "b", pollIntervalMs: 1000, traceSampleRatio: 0 },
+        deviceFailingFrom(5000)
+      ).pipe(Effect.provide(layer), Effect.withTracer(tracer), Effect.forkChild)
+      yield* TestClock.adjust("60 seconds")
+      yield* Fiber.interrupt(fiber)
+      const failed = all.filter((outcome) => outcome === "read_failed")
+      expect(all.filter((outcome) => outcome === undefined).length).toBeGreaterThanOrEqual(5)
+      expect(failed.length).toBeGreaterThanOrEqual(2)
+      expect(kept).toEqual(failed)
     })
   )
 })

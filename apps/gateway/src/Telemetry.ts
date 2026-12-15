@@ -8,12 +8,12 @@
  * gateway runs exactly as before. See `observability/README.md`.
  */
 import { hostname } from "node:os"
-import { type GatewayConfig, telemetryExportFailures } from "@ot-gateway/core"
+import { debugActive, type GatewayConfig, telemetryExportFailures } from "@ot-gateway/core"
 import { Cause, Config, ConfigProvider, Context, Effect, Layer, Metric, Option, Queue } from "effect"
 import { FetchHttpClient, HttpClient, type HttpClientError } from "effect/http"
 import { Otlp, OtlpSerialization } from "effect/observability"
 import { keepFailedCycles } from "./CycleSampling.ts"
-import { telemetryDestinations } from "./DebugRun.ts"
+import { signalDestinations, type TelemetrySignal } from "./DebugRun.ts"
 
 export const serviceName = "ot-gateway"
 
@@ -84,27 +84,36 @@ export const tracesExported = Effect.gen(function* () {
 })
 
 /**
- * The line a run without `--debug` starts with: where telemetry goes and how much of it, or that it stays off. So a
- * person in a plant room, and an agent reading the log, knows whether Grafana will see this building.
+ * The line a run without `--debug` starts with: which signals go where and how much of each, or that telemetry stays
+ * off. So a person in a plant room, and an agent reading the log, knows whether Grafana will see this building.
  */
 export const telemetryLine = (
-  destinations: ReadonlyArray<string>,
+  destinations: ReadonlyArray<{ readonly signal: TelemetrySignal; readonly host: string }>,
   ratio: number,
-  tracesSent: boolean,
   metricIntervalMs = 60_000
 ) => {
   if (destinations.length === 0) {
     return "Telemetry: off, nothing leaves this machine (OTEL_EXPORTER_OTLP_ENDPOINT sends metrics, logs and traces to Grafana)"
   }
-  const traces = !tracesSent
-    ? "no traces"
-    : ratio >= 1
-      ? "every cycle traced"
-      : ratio <= 0
-        ? "no traces"
-        : `${Math.round(ratio * 100)} % of healthy cycles traced and every failed one`
-  const metrics = metricIntervalMs === 60_000 ? "every minute" : `every ${Math.round(metricIntervalMs / 100) / 10} s`
-  return `Telemetry: sending to ${destinations.join(" and ")} (metrics ${metrics}, info logs and up, ${traces})`
+  const what: Record<TelemetrySignal, string> = {
+    metrics:
+      metricIntervalMs === 60_000
+        ? "metrics every minute"
+        : `metrics every ${Math.round(metricIntervalMs / 100) / 10} s`,
+    logs: "logs from info up",
+    traces:
+      ratio >= 1
+        ? "every cycle traced"
+        : ratio <= 0
+          ? "no traces (always_off)"
+          : `${Math.round(ratio * 100)} % of healthy cycles traced and every failed one`
+  }
+  const hosts = [...new Set(destinations.map(({ host }) => host))]
+  const byHost = hosts.map((host) => {
+    const signals = destinations.filter((each) => each.host === host).map(({ signal }) => what[signal])
+    return `${signals.join(", ")} to ${host}`
+  })
+  return `Telemetry: sending ${byHost.join("; ")}`
 }
 
 /**
@@ -123,8 +132,16 @@ export const withFailedCyclesKept = <A, E, R>(effect: Effect.Effect<A, E, R>): E
     return yield* effect.pipe(Effect.withTracer(keepFailedCycles(inner)))
   })
 
-/** The signal an OTLP request carries, from its path (`/v1/traces`, `/v1/metrics`, `/v1/logs`). */
-export const signalOf = (url: string) => /\/v1\/(traces|metrics|logs)\b/.exec(url)?.[1] ?? "otlp"
+/**
+ * The signal an OTLP request carries: from the exporter's user agent (`…-Effect-OtlpTracer/…`, set on every request
+ * Effect's exporters send), else from the path (`/v1/traces`); `otlp` only for a request neither names.
+ */
+export const signalOf = (url: string, userAgent = ""): TelemetrySignal | "otlp" => {
+  const agent = /Effect-Otlp(Tracer|Metrics|Logger)\b/.exec(userAgent)?.[1]
+  if (agent !== undefined) return agent === "Tracer" ? "traces" : agent === "Metrics" ? "metrics" : "logs"
+  const path = /\/v1\/(traces|metrics|logs)\b/.exec(url)?.[1]
+  return path === "traces" || path === "metrics" || path === "logs" ? path : "otlp"
+}
 
 /** The collector's host, and nothing else of the URL (no path, query or userinfo), for a log line. */
 const hostOf = (url: string) => {
@@ -147,23 +164,31 @@ export type ExportChange =
  */
 export class TelemetryExports extends Context.Service<
   TelemetryExports,
-  { readonly summary: string; readonly changes: Queue.Queue<ExportChange> }
+  {
+    readonly summary: string
+    readonly changes: Queue.Queue<ExportChange>
+    /** `site` and `building`, as every other metric of the gateway carries them. */
+    readonly attributes: Readonly<Record<string, string>>
+  }
 >()("@ot-gateway/gateway/TelemetryExports") {}
 
 /** The line `run` starts with, and a queue of the changes. Few: two per signal and outage at most, a sliding window. */
-export const telemetryExportsLayer = (env: Readonly<Record<string, string | undefined>> = process.env) =>
+export const telemetryExportsLayer = (
+  attributes: Readonly<Record<string, string>>,
+  env: Readonly<Record<string, string | undefined>> = process.env
+) =>
   Layer.effect(
     TelemetryExports,
     Effect.gen(function* () {
-      const sending = yield* Effect.all([traceSampleRatio, tracesExported]).pipe(Effect.option)
-      const [ratio, traces] = Option.getOrElse(sending, () => [DEFAULT_TRACE_SAMPLE_RATIO, false] as const)
+      const ratio = yield* traceSampleRatio.pipe(Effect.orElseSucceed(() => DEFAULT_TRACE_SAMPLE_RATIO))
       const intervalMs = yield* Config.Int("OTEL_METRIC_EXPORT_INTERVAL").pipe(
         Config.withDefault(60_000),
         Effect.orElseSucceed(() => 60_000)
       )
       return {
-        summary: telemetryLine(telemetryDestinations(env), ratio, traces, intervalMs),
-        changes: yield* Queue.sliding<ExportChange>(32)
+        summary: telemetryLine(signalDestinations(env), ratio, intervalMs),
+        changes: yield* Queue.sliding<ExportChange>(32),
+        attributes
       }
     })
   ).pipe(Layer.provide(withBudgetDefaults))
@@ -173,7 +198,8 @@ export const reportTelemetry = Effect.gen(function* () {
   const exports = yield* Effect.serviceOption(TelemetryExports)
   if (Option.isNone(exports)) return
   const { summary, changes } = exports.value
-  yield* Effect.log(summary)
+  // Debug mode's banner says where telemetry goes, and that its logs are at debug level.
+  if (!(yield* debugActive)) yield* Effect.log(summary)
   yield* Queue.take(changes).pipe(
     Effect.flatMap((change) =>
       change._tag === "Failing"
@@ -197,6 +223,53 @@ export const exportFailureReason = (error: HttpClientError.HttpClientError, time
   return Cause.isTimeoutError(reason.cause) ? `no answer within ${timeoutMs} ms` : "not sent: network"
 }
 
+/** A status Effect's exporter retries (as `retryTransient` does): a timeout, too many requests, a server error. */
+export const isTransientStatus = (status: number) => status === 408 || status === 429 || status >= 500
+
+/**
+ * Whether each signal's exports fail, from the attempts in the order they started, so one outage is one warning:
+ *
+ * - A refusal that will not change by itself (401, 403, 404: a token or an endpoint that is wrong) fails the signal
+ *   at once; a transient one (a server error, a timeout, the network) only at the second in a row, since Effect's
+ *   exporter retries it and a blip it rides out is no outage.
+ * - It works again on a success of an attempt that started after the last failure; an attempt that was already in
+ *   flight (up to 4 are) and succeeds during an outage says nothing.
+ */
+export class ExportWatch {
+  #started = 0
+  readonly #signals = new Map<string, { failing: boolean; streak: number; failedAt: number }>()
+  /** The number of an attempt that starts now. */
+  start() {
+    return ++this.#started
+  }
+  #of(signal: string) {
+    let state = this.#signals.get(signal)
+    if (state === undefined) {
+      state = { failing: false, streak: 0, failedAt: 0 }
+      this.#signals.set(signal, state)
+    }
+    return state
+  }
+  /** The change when attempt `attempt` failed, if it starts an outage. */
+  failed(signal: string, host: string, attempt: number, reason: string, transient: boolean): ExportChange | undefined {
+    const state = this.#of(signal)
+    state.streak++
+    state.failedAt = Math.max(state.failedAt, attempt)
+    if (state.failing || (transient && state.streak < 2)) return undefined
+    state.failing = true
+    return { _tag: "Failing", signal, host, reason }
+  }
+  /** The change when attempt `attempt` succeeded, if it ends an outage. */
+  worked(signal: string, host: string, attempt: number): ExportChange | undefined {
+    const state = this.#of(signal)
+    if (attempt < state.failedAt) return undefined
+    state.streak = 0
+    if (!state.failing) return undefined
+    state.failing = false
+    return { _tag: "Working", signal, host }
+  }
+}
+
 /**
  * The HTTP client the OTLP exporters send with, with a deadline on every
  * request: `OTEL_EXPORTER_OTLP_TIMEOUT` ms (default 10 s, as in the
@@ -206,39 +279,47 @@ export const exportFailureReason = (error: HttpClientError.HttpClientError, time
  * leaked socket a minute, until the gateway runs out of file descriptors.
  * A request that times out is aborted, which closes its socket.
  *
- * Each failed request is counted (`ot_gateway_telemetry_export_failures_total`), and a signal that starts failing is
- * handed to the gateway once (`TelemetryExports`), with the host and the HTTP status or the error's kind (never the
- * URL's path or a header, which holds the token), and once more when it works again. Effect's exporter drops a failed batch and pauses for a minute, so a
- * building whose uplink is down loses telemetry, never memory, and says so in its own log.
+ * Each failed attempt is counted (`ot_gateway_telemetry_export_failures_total`, retries included), and a signal that
+ * starts failing is handed to the gateway once (`ExportWatch`, `TelemetryExports`), with the host and the HTTP status
+ * or the error's kind (never the URL's path or a header, which holds the token), and once more when it works again.
+ * Effect's exporter drops a failed batch and pauses for a minute, so a building whose uplink is down loses
+ * telemetry, never memory, and says so in its own log.
  */
 export const otlpHttpClient = Layer.effect(
   HttpClient.HttpClient,
   Effect.gen(function* () {
     const timeoutMs = yield* Config.Int("OTEL_EXPORTER_OTLP_TIMEOUT").pipe(Config.withDefault(10_000))
-    const { changes } = yield* TelemetryExports
-    const failing = new Set<string>()
-    const failed = (url: string, reason: string) =>
-      Effect.gen(function* () {
-        const signal = signalOf(url)
-        yield* Metric.update(Metric.withAttributes(telemetryExportFailures, { signal }), 1)
-        if (failing.has(signal)) return
-        failing.add(signal)
-        yield* Queue.offer(changes, { _tag: "Failing", signal, host: hostOf(url), reason })
-      })
-    const worked = (url: string) =>
-      Effect.gen(function* () {
-        const signal = signalOf(url)
-        if (!failing.delete(signal)) return
-        yield* Queue.offer(changes, { _tag: "Working", signal, host: hostOf(url) })
-      })
+    const { changes, attributes } = yield* TelemetryExports
+    const watch = new ExportWatch()
+    const handOver = (change: ExportChange | undefined) =>
+      change === undefined ? Effect.void : Queue.offer(changes, change)
     return (yield* HttpClient.HttpClient).pipe(
       HttpClient.timeout(timeoutMs),
-      HttpClient.tap((response) =>
-        response.status >= 200 && response.status < 300
-          ? worked(response.request.url)
-          : failed(response.request.url, `HTTP ${response.status}`)
-      ),
-      HttpClient.tapError((error) => failed(error.request.url, exportFailureReason(error, timeoutMs)))
+      HttpClient.transform((response, request) =>
+        Effect.suspend(() => {
+          const signal = signalOf(request.url, request.headers["user-agent"])
+          const host = hostOf(request.url)
+          const attempt = watch.start()
+          const failed = (reason: string, transient: boolean) =>
+            Effect.andThen(
+              Metric.update(Metric.withAttributes(telemetryExportFailures, { ...attributes, signal }), 1),
+              handOver(watch.failed(signal, host, attempt, reason, transient))
+            )
+          return response.pipe(
+            Effect.tap((answer) =>
+              answer.status >= 200 && answer.status < 300
+                ? handOver(watch.worked(signal, host, attempt))
+                : failed(`HTTP ${answer.status}`, isTransientStatus(answer.status))
+            ),
+            Effect.tapError((error) =>
+              failed(
+                exportFailureReason(error, timeoutMs),
+                error.response === undefined || isTransientStatus(error.response.status)
+              )
+            )
+          )
+        })
+      )
     )
   })
 ).pipe(Layer.provide(FetchHttpClient.layer))
@@ -265,6 +346,6 @@ export const telemetryLayer = (config: GatewayConfig, version: string) =>
   ).pipe(
     Layer.provide(OtlpSerialization.layerProtobuf),
     Layer.provide(otlpHttpClient),
-    Layer.provideMerge(telemetryExportsLayer()),
+    Layer.provideMerge(telemetryExportsLayer({ site: config.site, building: config.building })),
     Layer.provide(withBudgetDefaults)
   )

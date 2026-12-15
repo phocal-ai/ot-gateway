@@ -7,11 +7,14 @@
  * (read failed, publish failed, timed out) or failed outright is exported with all its spans; any other is dropped.
  * So a site sends a tenth of its healthy cycles and every failure, each with what happened inside it.
  *
- * Held spans live only as long as their cycle, at most `MAX_HELD` of them; a cycle that opened more drops the rest.
+ * Held spans live only as long as their cycle, at most `MAX_HELD` of them. A span opened past that is never exported,
+ * nor anything under it, so a kept trace has no span whose parent is missing; the root then carries
+ * `ot_gateway.spans_dropped`.
  */
+import { POLL_CYCLE_SPAN } from "@ot-gateway/core"
 import { Cause, Exit, Option, Tracer } from "effect"
 
-export const CYCLE_SPAN = "Device.pollCycle"
+export const CYCLE_SPAN = POLL_CYCLE_SPAN
 /** A cycle's child spans held while it runs: a Modbus cycle opens a few, a BACnet one a few per request batch. */
 export const MAX_HELD = 256
 
@@ -19,7 +22,13 @@ export const MAX_HELD = 256
 interface Held {
   kept: boolean | undefined
   readonly ends: Array<() => void>
+  /** Child spans opened under the cycle, and those past `MAX_HELD`, which are never exported. */
+  opened: number
+  dropped: number
 }
+
+/** The verdict of a span opened past the cap: never exported, and neither is anything under it. */
+const overflow = (): Held => ({ kept: false, ends: [], opened: 0, dropped: 0 })
 
 /** Whether a cycle's span says it failed: an outcome other than `ok`, or an exit that failed for any reason but a stop. */
 const cycleFailed = (span: Tracer.Span, exit: Exit.Exit<unknown, unknown>) => {
@@ -78,6 +87,7 @@ class HeldSpan implements Tracer.Span {
     const end = () => this.#inner.end(endTime, exit)
     const held = this.held
     if (this.#root) {
+      if (held.dropped > 0) this.#inner.attribute("ot_gateway.spans_dropped", held.dropped)
       held.kept = cycleFailed(this.#inner, exit)
       const ends = held.ends.splice(0)
       if (!held.kept) return
@@ -86,7 +96,7 @@ class HeldSpan implements Tracer.Span {
       return end()
     }
     if (held.kept === undefined) {
-      if (held.ends.length < MAX_HELD) held.ends.push(end)
+      held.ends.push(end)
       return
     }
     // A child that outlived its cycle (a fiber the cycle forked) follows the cycle's verdict.
@@ -111,10 +121,19 @@ export const keepFailedCycles = (inner: Tracer.Tracer): Tracer.Tracer =>
   Tracer.make({
     span: (options) => {
       if (options.name === CYCLE_SPAN && options.root && !options.sampled) {
-        return new HeldSpan(inner.span({ ...options, sampled: true }), { kept: undefined, ends: [] }, true)
+        const held: Held = { kept: undefined, ends: [], opened: 0, dropped: 0 }
+        return new HeldSpan(inner.span({ ...options, sampled: true }), held, true)
       }
       const parent = Option.getOrUndefined(options.parent)
-      if (parent instanceof HeldSpan) return new HeldSpan(inner.span(options), parent.held, false)
+      if (parent instanceof HeldSpan) {
+        const held = parent.held
+        // Counted while the cycle runs; a span a forked fiber opens after it follows the verdict, uncounted.
+        if (held.kept === undefined && ++held.opened > MAX_HELD) {
+          held.dropped++
+          return new HeldSpan(inner.span(options), overflow(), false)
+        }
+        return new HeldSpan(inner.span(options), held, false)
+      }
       return inner.span(options)
     },
     ...(inner.context === undefined ? {} : { context: inner.context })

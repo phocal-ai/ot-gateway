@@ -5,6 +5,7 @@ import { Config, ConfigProvider, Effect, Layer, Logger } from "effect"
 import { HttpClient } from "effect/http"
 import {
   DEFAULT_TRACE_SAMPLE_RATIO,
+  ExportWatch,
   otlpHttpClient,
   reportTelemetry,
   signalOf,
@@ -158,7 +159,7 @@ describe("otlpHttpClient", () => {
     Effect.gen(function* () {
       const collector = yield* silentServer
       const client = yield* HttpClient.HttpClient.pipe(
-        Effect.provide(otlpHttpClient.pipe(Layer.provide(telemetryExportsLayer({})))),
+        Effect.provide(otlpHttpClient.pipe(Layer.provide(telemetryExportsLayer({}, {})))),
         withEnv({ OTEL_EXPORTER_OTLP_TIMEOUT: "200" })
       )
       for (let request = 0; request < 3; request++) {
@@ -191,7 +192,9 @@ const scriptedCollector = (statuses: Array<number>) =>
   )
 
 describe("otlpHttpClient's failures", () => {
-  it("names the signal from the request's path", () => {
+  it("names the signal from the exporter's user agent, else from the request's path", () => {
+    expect(signalOf("https://otlp.example/x", "OTel-OTLP-Exporter-JavaScript-Effect-OtlpMetrics/4.0.0")).toBe("metrics")
+    expect(signalOf("https://otlp.example/x", "OTel-OTLP-Exporter-JavaScript-Effect-OtlpLogger/4.0.0")).toBe("logs")
     expect(signalOf("https://otlp.example/otlp/v1/traces")).toBe("traces")
     expect(signalOf("http://collector:4318/v1/logs")).toBe("logs")
     expect(signalOf("http://collector:4318/somewhere")).toBe("otlp")
@@ -199,16 +202,16 @@ describe("otlpHttpClient's failures", () => {
 
   it.live("logs a signal once when it starts failing and once when it works again, never the URL's path", () =>
     Effect.gen(function* () {
-      const collector = yield* scriptedCollector([401, 401, 200, 503])
+      const collector = yield* scriptedCollector([401, 401, 200, 503, 503])
       const lines: Array<string> = []
       const capture = Logger.make<unknown, void>(({ message, logLevel }) => {
         lines.push(`${logLevel}: ${Array.isArray(message) ? message.join(" ") : String(message)}`)
       })
-      const layer = otlpHttpClient.pipe(Layer.provideMerge(telemetryExportsLayer({})))
+      const layer = otlpHttpClient.pipe(Layer.provideMerge(telemetryExportsLayer({}, {})))
       yield* Effect.gen(function* () {
         yield* reportTelemetry.pipe(Effect.provide(Logger.layer([capture])))
         const client = yield* HttpClient.HttpClient
-        for (let request = 0; request < 4; request++) {
+        for (let request = 0; request < 5; request++) {
           yield* client.post(`http://127.0.0.1:${collector.port}/otlp/v1/traces`)
         }
         // The gateway's reporter logs what the exporters handed over.
@@ -224,18 +227,59 @@ describe("otlpHttpClient's failures", () => {
   )
 })
 
-describe("telemetryLine", () => {
-  it("says telemetry is off when nothing is exported", () => {
-    expect(telemetryLine([], 0.1, false)).toContain("Telemetry: off, nothing leaves this machine")
+describe("ExportWatch", () => {
+  it("fails a signal at once on a refusal, and at the second transient failure in a row", () => {
+    const watch = new ExportWatch()
+    expect(watch.failed("logs", "h", watch.start(), "HTTP 401", false)).toEqual({
+      _tag: "Failing",
+      signal: "logs",
+      host: "h",
+      reason: "HTTP 401"
+    })
+    // A 503 the exporter's retry rides out is no outage.
+    expect(watch.failed("traces", "h", watch.start(), "HTTP 503", true)).toBeUndefined()
+    expect(watch.worked("traces", "h", watch.start())).toBeUndefined()
+    expect(watch.failed("traces", "h", watch.start(), "HTTP 503", true)).toBeUndefined()
+    expect(watch.failed("traces", "h", watch.start(), "HTTP 503", true)?._tag).toBe("Failing")
   })
 
-  it("says where it goes and how much of the cycles are traced", () => {
-    expect(telemetryLine(["otlp.example"], 0.1, true)).toBe(
-      "Telemetry: sending to otlp.example (metrics every minute, info logs and up, 10 % of healthy cycles traced and every failed one)"
+  it("works again only on an attempt that started after the last failure", () => {
+    const watch = new ExportWatch()
+    const early = watch.start()
+    expect(watch.failed("metrics", "h", watch.start(), "HTTP 401", false)?._tag).toBe("Failing")
+    // In flight before the failure: says nothing about the outage.
+    expect(watch.worked("metrics", "h", early)).toBeUndefined()
+    expect(watch.worked("metrics", "h", watch.start())).toEqual({ _tag: "Working", signal: "metrics", host: "h" })
+    expect(watch.worked("metrics", "h", watch.start())).toBeUndefined()
+  })
+})
+
+/** Every signal, to `host`. */
+const all = (host: string) => (["traces", "metrics", "logs"] as const).map((signal) => ({ signal, host }))
+
+describe("telemetryLine", () => {
+  it("says telemetry is off when nothing is exported", () => {
+    expect(telemetryLine([], 0.1)).toContain("Telemetry: off, nothing leaves this machine")
+  })
+
+  it("says which signals go where and how much of the cycles are traced", () => {
+    expect(telemetryLine(all("otlp.example"), 0.1)).toBe(
+      "Telemetry: sending 10 % of healthy cycles traced and every failed one, metrics every minute, logs from info up to otlp.example"
     )
-    expect(telemetryLine(["otlp.example"], 1, true)).toContain("every cycle traced")
-    expect(telemetryLine(["otlp.example"], 0.1, false)).toContain("no traces")
-    expect(telemetryLine(["otlp.example"], 0, true)).toContain("no traces")
-    expect(telemetryLine(["otlp.example"], 0.1, true, 10_000)).toContain("metrics every 10 s")
+    expect(telemetryLine(all("otlp.example"), 1)).toContain("every cycle traced")
+    expect(telemetryLine(all("otlp.example"), 0)).toContain("no traces (always_off)")
+    expect(telemetryLine(all("otlp.example"), 0.1, 10_000)).toContain("metrics every 10 s")
+    expect(telemetryLine([{ signal: "metrics", host: "otlp.example" }], 0.1)).toBe(
+      "Telemetry: sending metrics every minute to otlp.example"
+    )
+    expect(
+      telemetryLine(
+        [
+          { signal: "metrics", host: "m.example" },
+          { signal: "logs", host: "l.example" }
+        ],
+        0.1
+      )
+    ).toBe("Telemetry: sending metrics every minute to m.example; logs from info up to l.example")
   })
 })

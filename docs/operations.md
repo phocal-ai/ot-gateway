@@ -759,8 +759,8 @@ A normal run is light enough to leave on for weeks in a building:
 
 - metrics once a minute, the log from info up (quiet while healthy: a problem is logged when it starts and when it ends), every request gzipped, spans sent every 30 s and log lines every 10 s;
 - a tenth of the healthy polling cycles traced, and **every failed one** (read failed, publish failed, timed out) with all its spans, whatever share was drawn. `OTEL_TRACES_SAMPLER=always_on` traces every cycle, `traceidratio` with `OTEL_TRACES_SAMPLER_ARG` another share (failed cycles still all of them), `always_off` none;
-- the run's log starts with where telemetry goes and how much, or `Telemetry: off`;
-- when Grafana stops taking a signal (a revoked token, the uplink down, a collector that does not answer within `OTEL_EXPORTER_OTLP_TIMEOUT`), the gateway logs a warning once, with the host and the HTTP status or the reason, and a line when it works again (`ot-gateway logs`). The failed requests are counted in `ot_gateway_telemetry_export_failures_total{signal}`, which reaches Grafana once it takes metrics again. What could not be sent is dropped, never held in memory.
+- the run's log starts with which signals go where and how much of each, or `Telemetry: off`;
+- when Grafana stops taking a signal (a revoked token, the uplink down, a collector that does not answer within `OTEL_EXPORTER_OTLP_TIMEOUT`), the gateway logs a warning once, with the host and the HTTP status or the reason, and a line when it works again (`ot-gateway logs`). A single failure the exporter's retry rides out is not logged. Failed attempts are counted in `ot_gateway_telemetry_export_failures_total{signal}`, which reaches Grafana once it takes metrics again. What could not be sent is dropped, never held in memory.
 
 Every default is a standard variable, so one set in `ot-gateway.env` wins.
 
