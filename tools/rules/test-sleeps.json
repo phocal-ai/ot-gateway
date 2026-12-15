@@ -1,10 +1,7 @@
 {
-  "total": 17,
+  "total": 12,
   "files": {
-    "apps/gateway/test/Background.test.ts": 1,
     "apps/gateway/test/ConfigEditor.test.ts": 3,
-    "apps/gateway/test/Deploy.test.ts": 1,
-    "apps/gateway/test/Discover.test.ts": 3,
     "apps/gateway/test/OtherGateways.test.ts": 1,
     "apps/gateway/test/PreviousRun.test.ts": 1,
     "apps/gateway/test/StaleMeta.test.ts": 1,

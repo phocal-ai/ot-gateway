@@ -139,6 +139,7 @@ const reserved = new Set([
   "run",
   "secret",
   "simulate",
+  "telemetry",
   "start",
   "status",
   "stop",
@@ -398,7 +399,18 @@ export const commandWords = (command: string) => {
     .filter((word) => word !== "")
   const start = words.findIndex((word) => /^(ot-gateway(@[\w.-]+)?|otg)$/.test(word))
   const rest = start < 0 ? words : words.slice(start + 1)
-  const groups = new Set(["points", "devices", "topics", "config", "gateways", "secret", "profiles", "report", "guide"])
+  const groups = new Set([
+    "points",
+    "devices",
+    "topics",
+    "config",
+    "gateways",
+    "secret",
+    "telemetry",
+    "profiles",
+    "report",
+    "guide"
+  ])
   const [first, second] = rest
   if (first === undefined || first.startsWith("-")) return ""
   return groups.has(first) && second !== undefined && /^[a-z][a-z-]*$/.test(second) ? `${first} ${second}` : first

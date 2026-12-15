@@ -11,6 +11,8 @@
  *   bacnet-port  the BACnet/IP port is free for the gateway (only with BACnet devices)
  *   disk         free space where the buffer and the history write
  *   clock        the wall clock is not behind the config's last change (a Pi has no real-time clock)
+ *   telemetry    where the OTLP variables send metrics, logs and traces, or that they are off or only half set (no
+ *                traffic; `telemetry test` sends one line)
  *
  * Each finding has a status (`ok`, `warn`, `fail`, `skip`), what was found and, when it is not `ok`, a `code`, a
  * `hint` (what to check, most likely first) and `next` (one command to run). The codes are the ones the commands
@@ -28,6 +30,8 @@ import { statfs } from "node:fs/promises"
 import { networkInterfaces } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
+import { signalDestinations } from "./DebugRun.ts"
+import { grafanaCommand } from "./TelemetrySetup.ts"
 import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
 import {
@@ -46,7 +50,16 @@ import { count, firstOf, named, plural } from "./Words.ts"
 import { probe, type ProbeFailure } from "./Probe.ts"
 import { fetchStatusFor, unhealthySummary } from "./StatusReport.ts"
 
-export type DoctorCheck = "config" | "broker" | "gateway" | "network" | "device" | "bacnet-port" | "disk" | "clock"
+export type DoctorCheck =
+  | "config"
+  | "broker"
+  | "gateway"
+  | "network"
+  | "device"
+  | "bacnet-port"
+  | "disk"
+  | "clock"
+  | "telemetry"
 export type FindingStatus = "ok" | "warn" | "fail" | "skip"
 
 export interface Finding {
@@ -102,6 +115,8 @@ export interface DoctorOptions {
   readonly lans?: ReadonlyArray<LanInterface>
   /** This machine's point-to-point links (`pointToPointInterfaces`); none when `lans` is given without them. */
   readonly links?: ReadonlyArray<PointToPoint>
+  /** The environment the OTLP variables are read from, after the config's env file (`process.env`). */
+  readonly env?: Readonly<Record<string, string | undefined>>
 }
 
 /** A process that holds a port, and its command line. */
@@ -788,6 +803,59 @@ const clockCheck = Effect.fnUntraced(function* (path: string, platform: string) 
   return clockFinding(yield* Clock.currentTimeMillis, changedAt, path, platform)
 })
 
+/** Whether a variable names the otlp exporter, as the exporters read it. */
+const listsOtlp = (value: string | undefined) =>
+  (value ?? "").split(",").some((exporter) => exporter.trim().toLowerCase() === "otlp")
+
+const isSet = (value: string | undefined) => (value ?? "").trim() !== ""
+
+/**
+ * Where telemetry goes, from the variables alone: ok when it is off (it is optional) or every signal set up goes
+ * somewhere, a warning when one is half set so that it is not sent although someone meant it to be: a signal whose
+ * exporter is `otlp` without an endpoint, a signal's own endpoint without the `otlp` exporter, or the shared endpoint
+ * with no exporter at all. `telemetry test` is the next command only when logs are sent, since it sends a log line.
+ */
+export const telemetryFinding = (
+  env: Readonly<Record<string, string | undefined>>,
+  command: (name: string, rest?: string) => string,
+  grafana: string
+): Finding => {
+  if (["true", "1", "yes", "on", "y"].includes((env["OTEL_SDK_DISABLED"] ?? "").trim().toLowerCase())) {
+    return { check: "telemetry", status: "ok", message: "off: OTEL_SDK_DISABLED, nothing leaves this machine" }
+  }
+  const destinations = signalDestinations(env)
+  const shared = isSet(env["OTEL_EXPORTER_OTLP_ENDPOINT"])
+  const half = (["traces", "metrics", "logs"] as const).flatMap((signal) => {
+    const upper = signal.toUpperCase()
+    const otlp = listsOtlp(env[`OTEL_${upper}_EXPORTER`])
+    const own = isSet(env[`OTEL_EXPORTER_OTLP_${upper}_ENDPOINT`])
+    if (otlp && !own && !shared) return [`${signal}: exporter otlp, but no endpoint`]
+    if (own && !otlp) return [`${signal}: an endpoint, but OTEL_${upper}_EXPORTER is not otlp`]
+    return []
+  })
+  if (shared && destinations.length === 0) half.push("an endpoint, but no OTEL_<SIGNAL>_EXPORTER=otlp")
+  if (half.length > 0) {
+    return {
+      check: "telemetry",
+      status: "warn",
+      message: `half set, not sent: ${half.join("; ")}`,
+      code: "telemetry-off",
+      hint: "set OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_TRACES_EXPORTER, OTEL_METRICS_EXPORTER and OTEL_LOGS_EXPORTER to otlp in ot-gateway.env, or let telemetry grafana write them all",
+      next: grafana
+    }
+  }
+  if (destinations.length === 0) {
+    return { check: "telemetry", status: "ok", message: "off: nothing leaves this machine (optional)" }
+  }
+  const hosts = [...new Set(destinations.map(({ host }) => host))]
+  return {
+    check: "telemetry",
+    status: "ok",
+    message: `${destinations.map(({ signal }) => signal).join(", ")} to ${hosts.join(" and ")}`,
+    ...(destinations.some(({ signal }) => signal === "logs") ? { next: command("telemetry test") } : {})
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The run
 
@@ -1026,7 +1094,11 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
     findings.push(...asked.devices, ...asked.port)
   }
 
-  findings.push(...(yield* diskFindings(config, path, platform)), yield* clockCheck(path, platform))
+  findings.push(
+    ...(yield* diskFindings(config, path, platform)),
+    yield* clockCheck(path, platform),
+    telemetryFinding(options.env ?? process.env, command, grafanaCommand(cli, path))
+  )
   return report(path, findings)
 })
 

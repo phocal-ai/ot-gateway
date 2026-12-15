@@ -16,7 +16,7 @@ const steps = [
     "Read the meter's and the inverter's registers from their datasheets",
     "power, energy and status, with scaling and units"
   ],
-  ["Wrote ot-gateway.json and checked it", "valid, every datapoint read-only"],
+  ["Wrote config/ot-gateway.json and checked it", "valid, every datapoint read-only"],
   ["Started the gateway", "3/3 devices answering, values arriving on v1/site-1/building-a/#"]
 ] as const
 

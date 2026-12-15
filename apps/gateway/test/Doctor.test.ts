@@ -25,7 +25,8 @@ import {
   formatDoctor,
   otGatewayCommand,
   report,
-  runDoctor
+  runDoctor,
+  telemetryFinding
 } from "../src/Doctor.ts"
 import { LOW_DISK_BYTES } from "../src/Host.ts"
 import { type LanInterface, lanInterfaces } from "../src/Networks.ts"
@@ -126,6 +127,7 @@ describe("doctor on a network", () => {
       const control = yield* building(network)
       const path = yield* writeConfig(configJson())
       const doctor = yield* runDoctor(path, {
+        env: {},
         network: network.host("10.0.0.1"),
         platform: "linux",
         lans: vlanAndCable
@@ -144,7 +146,8 @@ describe("doctor on a network", () => {
         ["device", "pv", "ok"],
         ["bacnet-port", null, "ok"],
         ["disk", expect.any(String), expect.stringMatching(/ok|skip/)],
-        ["clock", null, "ok"]
+        ["clock", null, "ok"],
+        ["telemetry", null, "ok"]
       ])
       expect(byLabel(doctor.findings)["gateway"]?.code).toBe("no-status-page")
       expect(byLabel(doctor.findings)["ahu"]?.message).toBe("bacnet-ip device 2001: answered from 10.0.0.9:47808")
@@ -789,4 +792,72 @@ describe("the network check of a config", () => {
       expect(networkConfigFindings(located, [], options)[0]).toMatchObject({ status: "fail", code: "no-network" })
     })
   )
+})
+
+/** `ot-gateway <name> [rest]`, as doctor builds a next command for this folder's config. */
+const nextCommand = (name: string, rest = "") => `ot-gateway ${name}${rest === "" ? "" : ` ${rest}`}`
+
+describe("telemetryFinding", () => {
+  const grafana = "ot-gateway telemetry grafana --endpoint URL --instance ID"
+
+  it("offers telemetry test only when logs are sent, since it sends a log line", () => {
+    const metricsOnly = telemetryFinding(
+      { OTEL_EXPORTER_OTLP_ENDPOINT: "https://otlp.example/otlp", OTEL_METRICS_EXPORTER: "otlp" },
+      nextCommand,
+      grafana
+    )
+    expect(metricsOnly).toEqual({ check: "telemetry", status: "ok", message: "metrics to otlp.example" })
+  })
+
+  it("is ok when telemetry is off or goes somewhere, and names where", () => {
+    expect(telemetryFinding({}, nextCommand, grafana)).toMatchObject({
+      status: "ok",
+      message: expect.stringContaining("off")
+    })
+    expect(
+      telemetryFinding(
+        {
+          OTEL_EXPORTER_OTLP_ENDPOINT: "https://otlp.example/otlp",
+          OTEL_METRICS_EXPORTER: "otlp",
+          OTEL_LOGS_EXPORTER: "otlp"
+        },
+        nextCommand,
+        grafana
+      )
+    ).toEqual({
+      check: "telemetry",
+      status: "ok",
+      message: "metrics, logs to otlp.example",
+      next: "ot-gateway telemetry test"
+    })
+  })
+
+  it("warns when it is half set, so nothing is sent although someone meant it to be", () => {
+    expect(
+      telemetryFinding({ OTEL_EXPORTER_OTLP_ENDPOINT: "https://otlp.example/otlp" }, nextCommand, grafana)
+    ).toMatchObject({
+      status: "warn",
+      code: "telemetry-off",
+      next: grafana
+    })
+    expect(telemetryFinding({ OTEL_TRACES_EXPORTER: "otlp" }, nextCommand, grafana)).toMatchObject({
+      status: "warn",
+      message: "half set, not sent: traces: exporter otlp, but no endpoint"
+    })
+    // An endpoint for one signal and the exporter for another: neither is sent.
+    expect(
+      telemetryFinding(
+        { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://t.example", OTEL_LOGS_EXPORTER: "otlp" },
+        nextCommand,
+        grafana
+      )
+    ).toMatchObject({
+      status: "warn",
+      message:
+        "half set, not sent: traces: an endpoint, but OTEL_TRACES_EXPORTER is not otlp; logs: exporter otlp, but no endpoint"
+    })
+    expect(
+      telemetryFinding({ OTEL_TRACES_EXPORTER: "otlp", OTEL_SDK_DISABLED: "true" }, nextCommand, grafana)
+    ).toMatchObject({ status: "ok" })
+  })
 })

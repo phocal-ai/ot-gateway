@@ -34,7 +34,8 @@ import {
   bufferDrained,
   bufferRows,
   bufferWritten,
-  configApplies
+  configApplies,
+  debugModeEnds
 } from "@ot-gateway/core"
 import { endpointOf, makeModbusDriverFromClient, makeModbusLinks, type ModbusLink } from "@ot-gateway/modbus"
 import { MqttPublisher, readBrokerPassword } from "@ot-gateway/mqtt"
@@ -91,7 +92,7 @@ import {
   type StatusState,
   switchableStatus
 } from "./Status.ts"
-import { traceSampleRatio, tracesExported } from "./Telemetry.ts"
+import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
 import { plural } from "./Words.ts"
 
 export interface GatewayOptions {
@@ -773,6 +774,8 @@ export const runGateway = Effect.fn("Gateway")(
     }
     const logs = yield* GatewayLogs
     logs.addSecrets(yield* knownSecrets(config))
+    // Where telemetry goes, and each export that starts failing or works again, in the gateway's own log.
+    yield* reportTelemetry
     /** The running config's buffer file, set once the config runs (below); the start config's until then. */
     let bufferPath = (): string | undefined => config.buffer?.path
     const host =
@@ -935,6 +938,7 @@ export const runGateway = Effect.fn("Gateway")(
     if (options.watch !== undefined) {
       yield* options.watch({ events, status: status?.state }).pipe(Effect.forkScoped)
     }
+    yield* debugModeEnds.pipe(Effect.forkScoped)
     // A stop (SIGTERM from Docker, Ctrl-C) interrupts the gateway: say so, so a clean stop is told from a crash.
     yield* Effect.addFinalizer((exit) =>
       Exit.hasInterrupts(exit)

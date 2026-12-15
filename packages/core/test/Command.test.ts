@@ -7,6 +7,7 @@ import { Effect, Fiber, Logger, Metric, References, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import {
   commands,
+  DebugMode,
   type Device,
   type Driver,
   DriverError,
@@ -189,6 +190,22 @@ const setup = Effect.fnUntraced(function* () {
 })
 
 describe("command guard", () => {
+  it.effect("writes nothing in read-only debug mode, and says how to allow it", () =>
+    Effect.gen(function* () {
+      const { meter, send, results } = yield* setup()
+      yield* send("meter/setpoint", { value: 21.5 }).pipe(
+        Effect.provideService(DebugMode, { until: Number.MAX_SAFE_INTEGER, readOnly: true })
+      )
+      expect(meter.writes).toEqual([])
+      expect(results()).toEqual([expect.objectContaining({ status: "rejected", reason: "not-writable" })])
+      // Debug mode with --allow-commands writes as without it.
+      yield* send("meter/setpoint", { value: 21.5 }).pipe(
+        Effect.provideService(DebugMode, { until: Number.MAX_SAFE_INTEGER, readOnly: false })
+      )
+      expect(meter.writes).toHaveLength(1)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("writes an in-range value in device units and answers once, with the correlation data", () =>
     Effect.gen(function* () {
       const { meter, ahu, messages, send, results, guard } = yield* setup()

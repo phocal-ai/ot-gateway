@@ -52,7 +52,8 @@ import {
   configFolderName,
   folderConfigName,
   folderConfigPath,
-  isComposeConfig
+  isComposeConfig,
+  moveIntoConfigFolder
 } from "./Folder.ts"
 import { compareReleases, gatewayVersionOf, parseRelease, type Release, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
@@ -592,12 +593,14 @@ const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, 
     const top = dirname(paths.config)
     return yield* new DeployFailed({
       code: "compose-config-name",
-      message: `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${paths.config}`,
+      message: older
+        ? `${paths.config} is not in ${configFolderName}/, which compose.yaml from this release runs ./${configFolderName}/${folderConfigName} from`
+        : `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${paths.config}`,
       hint: older
-        ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config and its env file there, then in compose.yaml mount ./${configFolderName} instead of . and read ./${configFolderName}/ot-gateway.env (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`
+        ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config, its env file and any file mqtt.tls or status.tls names there, then in compose.yaml mount ./${configFolderName} instead of . and read ./${configFolderName}/ot-gateway.env (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`
         : `Put it in a folder named ${configFolderName}, as ${folderConfigName}, with compose.yaml in the folder above`,
       next: older
-        ? `cd ${shellArgument(top)} && mkdir -p ${configFolderName} && mv ot-gateway.json* ot-gateway.env ${configFolderName}/`
+        ? `cd ${shellArgument(top)} && ${moveIntoConfigFolder}`
         : `mkdir -p ${shellArgument(join(top, configFolderName))} && mv ${shellArgument(paths.config)} ${shellArgument(join(top, configFolderName, folderConfigName))}`
     })
   }

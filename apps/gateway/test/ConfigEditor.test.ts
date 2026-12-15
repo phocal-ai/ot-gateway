@@ -85,6 +85,39 @@ describe("ConfigEditor.save", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("offers Undo after the history was turned off, back to the hand-set path it ran with, and no other", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const path = `${directory}/ot-gateway.json`
+      const withHistory = (history: string) =>
+        `${JSON.stringify({ ...JSON.parse(oldText), history: { path: history } }, null, 2)}\n`
+      const started = withHistory("/srv/data/history.sqlite")
+      // Started with a hand-set history path, then the page turned the history off.
+      let running = yield* parseConfig(started)
+      const editorFor = (bak: string) =>
+        Effect.gen(function* () {
+          yield* fs.writeFileString(path, oldText)
+          yield* fs.writeFileString(`${path}.bak`, bak)
+          return yield* makeConfigEditor({
+            file: { path, resolve: (config) => config },
+            bindAddress: "127.0.0.1",
+            running: () => running,
+            secrets: yield* makePageSecrets({ configPath: path }),
+            apply: () => Effect.succeed(change)
+          })
+        })
+      const editor = yield* editorFor(started)
+      running = yield* parseConfig(oldText)
+      expect((yield* editor.previous).available).toBe(true)
+      // A .bak naming a path the gateway never ran with is still refused.
+      const other = yield* editorFor(withHistory("/etc/passwd"))
+      const refused = yield* other.previous
+      expect(refused.available).toBe(false)
+      expect(refused.reason).toContain("moves a file path")
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("puts the previous text back when the request is interrupted", () =>
     Effect.gen(function* () {
       const { editor, read } = yield* setup("fail")

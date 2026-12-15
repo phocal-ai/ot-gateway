@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import type { DeviceStatus } from "@ot-gateway/api"
 import { Deferred, Effect, Exit, Fiber, Layer, Option } from "effect"
-import { TestClock } from "effect/testing"
+import { stepUntil } from "./support/VirtualTime.ts"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -93,9 +93,9 @@ const scripted = (
     const layer = Layer.succeed(
       Processes,
       Processes.of({
-        launch: (configPath) =>
+        launch: (configPath, _cwd, flags = []) =>
           Effect.sync(() => {
-            running.set(4242, `node main.ts run ${configPath} --verbose`)
+            running.set(4242, [`node main.ts run ${configPath} --verbose`, ...flags].join(" "))
             if (options.exitsWith !== undefined) running.delete(4242)
             return { pid: 4242, exited: Deferred.await(exit) }
           }),
@@ -149,6 +149,26 @@ describe("start", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("starts it in debug mode for a field test, says so, and still stops it", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const processes = yield* scripted()
+      const report = yield* startBackground(directory, { ...options(status(snapshot())), debugHours: 2 }).pipe(
+        Effect.provide(processes.layer)
+      )
+      expect(processes.running.get(4242)).toContain("--verbose --debug --debug-hours=2")
+      expect(report.debug).toEqual({ hours: 2, recordings: join(directory, "debug") })
+      expect(report.warnings.join("\n")).toContain("Debug mode for 2 hours:")
+      expect(report.next).toContain("debug analyze")
+      // Its command line still names the gateway of this config, so stop confirms it and stops it.
+      const stopped = yield* stopBackground(directory, options(status(snapshot()))).pipe(
+        Effect.provide(processes.layer)
+      )
+      expect(stopped.stopped).toBe(true)
+      expect(processes.signals).toContain("SIGTERM 4242")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("says the gateway exited when it does before values flow, and leaves no pid file", () =>
     Effect.gen(function* () {
       const directory = folder()
@@ -171,11 +191,8 @@ describe("start", () => {
         deployFailure,
         Effect.forkChild
       )
-      // Real file I/O between the waits: the clock a second at a time, with a moment for it.
-      for (let second = 0; second < 30 && fiber.pollUnsafe() === undefined; second += 1) {
-        yield* TestClock.adjust("1 second")
-        yield* Effect.promise(() => new Promise((done) => setTimeout(done, 1)))
-      }
+      // Real file I/O between the waits: the clock a second at a time, each step once the disk is done.
+      yield* stepUntil(() => fiber.pollUnsafe() !== undefined, "1 second", 30)
       const failure = yield* Fiber.join(fiber)
       expect(failure.code).toBe("wrong-gateway")
       expect(failure.hint).toContain("8099")

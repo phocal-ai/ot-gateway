@@ -157,6 +157,119 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: "Pass the flags it names in missing (--site, --broker, --points), or --yes for the defaults.",
     next: "ot-gateway init . --yes --site my-site --broker mqtt://127.0.0.1:1883"
   },
+  {
+    code: "debug-flags",
+    area: "config",
+    reportedBy: ["run", "start"],
+    meaning:
+      "run or start was given --debug-hours (or run --allow-commands) without --debug, or --debug-hours out of range, so it did not start.",
+    fix: "Add --debug, and give --debug-hours more than 0 and at most 72.",
+    next: "ot-gateway run --debug"
+  },
+  {
+    code: "debug-recording-missing",
+    area: "config",
+    reportedBy: ["debug analyze", "debug export", "debug note", "debug fixture"],
+    meaning:
+      "The folder named is not a debug recording (it has no manifest.json), or there is no recording in debug/ next to the config yet.",
+    fix: "Name a folder that ot-gateway run --debug made, in debug/ next to the config; with no folder named, the newest one is taken.",
+    next: "ot-gateway run --debug"
+  },
+  {
+    code: "debug-export-exists",
+    area: "config",
+    reportedBy: ["debug export"],
+    meaning: "The shared copy's folder is there already, from an export before; nothing was written over it.",
+    fix: "Remove the old copy, or name another folder with --output.",
+    next: "ot-gateway debug export <recording> --output <folder>"
+  },
+  {
+    code: "debug-export-leftovers",
+    area: "config",
+    reportedBy: ["debug export"],
+    meaning:
+      "The shared copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
+    fix: "Replace the names it lists by hand in the copy, or leave that file out, before the copy leaves this machine.",
+    next: "ot-gateway debug export <recording> --json"
+  },
+  {
+    code: "debug-fixture-not-shared",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording named is as the site wrote it, with its names and addresses, and has no shared copy beside it: a fixture is made only of a shared copy.",
+    fix: "Make the shared copy first, then name it or the recording again.",
+    next: "ot-gateway debug export <recording>"
+  },
+  {
+    code: "debug-fixture-name",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning: "The fixture's name has no letter or digit left once it is made a folder name.",
+    fix: "Name it after what it shows, in a few words.",
+    next: "ot-gateway debug fixture <recording> --name <what-it-shows>"
+  },
+  {
+    code: "debug-fixture-where",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The command did not run in a checkout of ot-gateway, so there is no apps/gateway/test/recordings folder to put the fixture in.",
+    fix: "Run it from a checkout, or name the folder with --output.",
+    next: "ot-gateway debug fixture <recording> --output <folder>"
+  },
+  {
+    code: "debug-fixture-no-key",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording's key to the site's names (export-map.json) is not beside the shared copy, so the fixture could not be checked for them and was not written.",
+    fix: "Name the recording's export-map.json with --key; debug export writes it into the recording.",
+    next: "ot-gateway debug fixture <shared copy> --key <recording>/export-map.json"
+  },
+  {
+    code: "debug-fixture-exists",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning: "A fixture of that name is there already; nothing was written over it.",
+    fix: "Remove it to make it again, or give the new one another name.",
+    next: "ot-gateway debug fixture <recording> --name <other-name>"
+  },
+  {
+    code: "debug-fixture-empty",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording's config has no BACnet device, or its shared copy holds no answer from one, so there is nothing to replay.",
+    fix: "Record a run with at least one BACnet device that answers, and export it again.",
+    next: "ot-gateway run --debug"
+  },
+  {
+    code: "debug-fixture-too-large",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning: "Trimmed to what the replay needs, the fixture is still over 2 MB, too much to keep in the repository.",
+    fix: "Record a shorter run with only the devices that show the bug, and export it again.",
+    next: "ot-gateway run --debug --debug-hours 1"
+  },
+  {
+    code: "debug-fixture-leftovers",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The fixture held a name or an address that the recording's key (export-map.json) says is the site's own, so it was removed again.",
+    fix: "Export the recording again and check the shared copy before making a fixture of it.",
+    next: "ot-gateway debug export <recording> --json"
+  },
+  {
+    code: "debug-recording-off",
+    area: "config",
+    reportedBy: ["run"],
+    meaning:
+      "run --debug could not make its recording folder (debug/ next to the config, read-only under systemd), so debug mode runs without a recording.",
+    fix: "Run ot-gateway run --debug from a folder the gateway may write to, with the config copied there.",
+    next: "ot-gateway run --debug"
+  },
 
   // The broker
   {
@@ -509,7 +622,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["up", "restart", "upgrade"],
     meaning:
       "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it.",
-    fix: "Move the config and its env file into config/ (mkdir -p config && mv ot-gateway.json* ot-gateway.env config/), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
+    fix: "Move the config, its env file and any file mqtt.tls or status.tls names into config/ (mkdir -p config && mv ot-gateway.json* config/, and mv ot-gateway.env config/ when there is one), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
   },
   {
     code: "no-compose",
@@ -891,8 +1004,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "not-writable",
     area: "command",
     reportedBy: commandReporters,
-    meaning: "The point lacks writable: true, so the guard refused the command before it reached the device.",
-    fix: "Allow commands on it with ot-gateway points allow-commands (with --min and --max for a number), or on the status page, and restart the gateway.",
+    meaning:
+      "The point lacks writable: true, or the gateway runs in read-only debug mode (run --debug, the message says so), so the guard refused the command before it reached the device.",
+    fix: "Allow commands on it with ot-gateway points allow-commands (with --min and --max for a number), or on the status page, and restart the gateway; in debug mode, start it again with --allow-commands next to --debug.",
     next: "ot-gateway check"
   },
   {
@@ -1049,6 +1163,66 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "timedatectl status"
   },
 
+  {
+    code: "telemetry-off",
+    area: "machine",
+    reportedBy: ["telemetry test", "doctor"],
+    meaning:
+      "No OTEL_EXPORTER_OTLP_ENDPOINT with an otlp exporter is set in ot-gateway.env or the environment, so no metrics, logs or traces leave this machine. The gateway runs as before.",
+    fix: "For Grafana Cloud, telemetry grafana writes the variables; for another OpenTelemetry backend, set them in ot-gateway.env (observability/README.md).",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-endpoint-invalid",
+    area: "machine",
+    reportedBy: ["telemetry grafana", "telemetry test"],
+    meaning: "The OTLP endpoint is not an http(s) URL, or holds a user name or password. Nothing was written.",
+    fix: "Copy the endpoint from Grafana Cloud, your stack, OpenTelemetry, Configure: https://otlp-gateway-prod-REGION.grafana.net/otlp.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-instance-invalid",
+    area: "machine",
+    reportedBy: ["telemetry grafana"],
+    meaning: "The Grafana Cloud instance id is not digits. Nothing was written.",
+    fix: "Copy the Instance ID from Grafana Cloud, your stack, OpenTelemetry, Configure.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-refused",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The OTLP endpoint refused the credential (HTTP 401 or 403): the gateway's telemetry would be dropped too.",
+    fix: "The instance id and the token do not match, or the token was revoked or lacks logs:write, metrics:write and traces:write. Make a new token for this gateway and write it again.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-not-found",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning: "The OTLP endpoint has no OTLP receiver at that address (HTTP 404).",
+    fix: "For Grafana Cloud the endpoint ends in /otlp; the gateway adds /v1/logs, /v1/metrics and /v1/traces itself.",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-rejected",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The endpoint answered, but did not take the line as OTLP (HTTP 400, 413, 415, a redirect): it is not an OTLP/HTTP receiver, or a proxy in between changed the request.",
+    fix: "Use the OTLP endpoint of your stack's OpenTelemetry page for Grafana Cloud, or your collector's OTLP/HTTP port (4318).",
+    next: "ot-gateway telemetry grafana --endpoint URL --instance ID"
+  },
+  {
+    code: "telemetry-unreachable",
+    area: "machine",
+    reportedBy: ["telemetry test"],
+    meaning:
+      "The OTLP endpoint could not be reached, did not answer within 10 s, or failed or was busy on its side (HTTP 5xx, 408, 429).",
+    fix: "This machine must reach the endpoint over HTTPS (port 443); a site firewall may only let the broker out. A collector problem passes by itself.",
+    next: "ot-gateway telemetry test"
+  },
   {
     code: "no-lan",
     area: "machine",

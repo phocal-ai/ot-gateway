@@ -75,6 +75,18 @@ import {
   pointsListTarget,
   simulateModbus
 } from "./SimulateModbus.ts"
+import { makeDebugRecording } from "./DebugRecording.ts"
+import { analyzeFolder, DebugFailed, formatAnalysis } from "./DebugAnalyze.ts"
+import { addNote, exportRecording, formatExport, pickRecording } from "./DebugExport.ts"
+import { formatFixture, makeFixture } from "./RecordingFixture.ts"
+import { replayBacnet } from "./SimulateReplay.ts"
+import {
+  DEFAULT_DEBUG_HOURS,
+  type DebugOptions,
+  debugFlagsProblem,
+  MAX_DEBUG_HOURS,
+  withDebugMode
+} from "./DebugRun.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
@@ -216,7 +228,15 @@ import {
   profileJsonSchema,
   resolveProfile
 } from "./Profile.ts"
-import { telemetryLayer } from "./Telemetry.ts"
+import { telemetryLayer, withFailedCyclesKept } from "./Telemetry.ts"
+import {
+  formatTelemetrySet,
+  formatTelemetryTest,
+  grafanaVariables,
+  setupGrafana,
+  TelemetryFailed,
+  testTelemetry
+} from "./TelemetrySetup.ts"
 import {
   failureFields,
   failureLine,
@@ -518,9 +538,15 @@ export const humanRun = (verbose: boolean, stdoutIsTTY: boolean | undefined, std
 
 /**
  * The gateway for `config`, with host monitoring and telemetry, until it is stopped. With the file it came from,
- * the status page can edit it.
+ * the status page can edit it. Untraced: a span here would open before telemetry is provided, so it would never be
+ * exported, and the gateway's start-up trace would have no root.
  */
-const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfig, path?: string, human = false) {
+const runConfigured = Effect.fnUntraced(function* (
+  loaded: GatewayConfig,
+  path?: string,
+  human = false,
+  debug?: DebugOptions
+) {
   const version = yield* readVersion
   const configFile = path === undefined ? undefined : yield* configFileSource(path)
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: Start, a page save cut off before it ended)
@@ -534,20 +560,37 @@ const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfi
   const ui = terminalUi()
   const pageUrl = config.status === undefined ? undefined : statusUrlOf(config.status)
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
+  const startedAt = Date.now()
+  // Debug mode records next to the config, in a folder of its own for each run.
+  const recordings = recordingsOf(path ?? DEFAULT_CONFIG)
   const running = Effect.scoped(
-    Effect.flatMap(liveHostSources, (host) =>
-      runGateway(config, {
-        host,
+    Effect.gen(function* () {
+      const host = yield* liveHostSources
+      const gateway = withFailedCyclesKept(
+        runGateway(config, {
+          host,
+          version,
+          ...(configFile === undefined ? {} : { configFile }),
+          ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
+          ...(path === undefined ? {} : { deployFile: join(dirname(resolve(path)), DEPLOY_FILE) }),
+          ...(human ? { watch: runView(ui, config, pageUrl) } : {})
+        })
+      )
+      if (debug === undefined) return yield* gateway
+      const recording = yield* makeDebugRecording({
+        parent: recordings,
+        config,
+        configPath: path,
         version,
-        ...(configFile === undefined ? {} : { configFile }),
-        ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
-        ...(path === undefined ? {} : { deployFile: join(dirname(resolve(path)), DEPLOY_FILE) }),
-        ...(human ? { watch: runView(ui, config, pageUrl) } : {})
+        hours: debug.hours,
+        env: process.env
       })
-    )
+      return yield* recording === undefined ? gateway : recording.record(gateway)
+    })
   ).pipe(Effect.provide(telemetryLayer(config, version)))
   // The person's logger replaces the one on stderr, outside telemetry's, which adds to it; the ring adds to both.
-  return yield* human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
+  const shown = human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
+  return yield* debug === undefined ? shown : shown.pipe(withDebugMode(debug, process.env, startedAt, recordings))
 })
 
 const DEFAULT_CONFIG = defaultConfigPath
@@ -566,10 +609,33 @@ const run = Command.make(
         "Print the gateway's log, as under Docker or in a pipe, instead of the overview and the changes a terminal gets"
       ),
       Flag.withDefault(false)
+    ),
+    debug: Flag.Boolean("debug").pipe(
+      Flag.withDescription(
+        "For a field test: trace every cycle, time each BACnet request with what came back, log at debug, and refuse commands; ends on its own after --debug-hours"
+      ),
+      Flag.withDefault(false)
+    ),
+    debugHours: Flag.Finite("debug-hours").pipe(
+      Flag.withDescription(
+        `How long --debug lasts, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
+      ),
+      Flag.optional
+    ),
+    allowCommands: Flag.Boolean("allow-commands").pipe(
+      Flag.withDescription("With --debug, write commands as without it instead of refusing them"),
+      Flag.withDefault(false)
     )
   },
-  ({ config, verbose }) =>
-    loadConfig(config).pipe(
+  ({ config, verbose, debug, debugHours, allowCommands }) =>
+    Effect.suspend(() => {
+      const problem = debugFlagsProblem({ debug, hours: Option.getOrUndefined(debugHours), allowCommands })
+      const runDebug = `ot-gateway run${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug`
+      return problem === undefined
+        ? Effect.void
+        : Effect.fail(new UsageMistake({ code: "debug-flags", message: problem, missing: [], hint: runDebug }))
+    }).pipe(
+      Effect.andThen(loadConfig(config)),
       // `ot-gateway chek` reaches run as a config path (the form from before subcommands): name the command meant.
       Effect.catchTag("ConfigFileError", (error) => {
         const meant = config.includes(".") || config.includes("/") ? undefined : closestMatch(config, subcommands)
@@ -583,7 +649,12 @@ const run = Command.make(
         )
       }),
       Effect.flatMap((loaded) =>
-        runConfigured(loaded, config, humanRun(verbose, process.stdout.isTTY, process.stderr.isTTY))
+        runConfigured(
+          loaded,
+          config,
+          humanRun(verbose, process.stdout.isTTY, process.stderr.isTTY),
+          debug ? { hours: Option.getOrElse(debugHours, () => DEFAULT_DEBUG_HOURS), allowCommands } : undefined
+        )
       )
     )
 ).pipe(
@@ -592,7 +663,11 @@ const run = Command.make(
   ),
   Command.withExamples([
     { command: "ot-gateway run /etc/ot-gateway/gateway.json", description: "Run a config" },
-    { command: "ot-gateway run --verbose", description: "The gateway's log instead of the overview" }
+    { command: "ot-gateway run --verbose", description: "The gateway's log instead of the overview" },
+    {
+      command: "ot-gateway run --debug",
+      description: "A field test: every request timed and traced, read-only, 8 hours"
+    }
   ])
 )
 
@@ -2435,6 +2510,68 @@ const secretListCommand = Command.make(
   )
 )
 
+const telemetryGrafanaCommand = Command.make(
+  "grafana",
+  {
+    config: configFileFlag,
+    endpoint: Flag.String("endpoint").pipe(
+      Flag.withDescription(
+        "Grafana Cloud's OTLP endpoint (your stack, OpenTelemetry, Configure): https://otlp-gateway-prod-<region>.grafana.net/otlp"
+      )
+    ),
+    instance: Flag.String("instance").pipe(Flag.withDescription("The stack's instance id, on the same page (digits)")),
+    json: jsonFlag
+  },
+  ({ config, endpoint, instance, json }) =>
+    Effect.gen(function* () {
+      const command = yield* invocation
+      // Before the token is asked: a config, an endpoint or an instance id that cannot work is said first.
+      yield* loadConfig(config)
+      const checked = grafanaVariables(endpoint, instance, "x")
+      if (checked instanceof TelemetryFailed) return yield* checked
+      const token = process.stdin.isTTY
+        ? Redacted.value(
+            yield* Prompt.Password({ message: "token (logs:write, metrics:write, traces:write), not shown:" })
+          )
+        : yield* secretFromStdin("the token")
+      const report = yield* setupGrafana(config, { endpoint, instanceId: instance, token }, { command })
+      yield* json ? printJson(report) : Console.log(formatTelemetrySet(report))
+    }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Send this gateway's metrics, logs and traces to Grafana Cloud: the OTLP variables into ot-gateway.env, the token asked without echo or read from stdin, never printed. --json: file, variables, host, next"
+  ),
+  Command.withExamples([
+    {
+      command:
+        "ot-gateway telemetry grafana --endpoint https://otlp-gateway-prod-eu-west-2.grafana.net/otlp --instance 123456",
+      description: "Asks for the token, not shown"
+    },
+    {
+      command: 'printf %s "$GRAFANA_TOKEN" | ot-gateway telemetry grafana --endpoint … --instance 123456',
+      description: "From a script or a secret store"
+    }
+  ])
+)
+
+const telemetryTestCommand = Command.make("test", { config: configPath, json: jsonFlag }, ({ config, json }) =>
+  Effect.gen(function* () {
+    const report = yield* testTelemetry(config, process.env, Date.now(), { command: yield* invocation })
+    yield* json ? printJson(report) : Console.log(formatTelemetryTest(report))
+  }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Send one log line to where this gateway's telemetry goes, and say whether it was taken (exit 1 with code and hint when not). --json: host, status, query, next"
+  )
+)
+
+const telemetryCommand = Command.make("telemetry").pipe(
+  Command.withDescription(
+    "This gateway's metrics, logs and traces in Grafana: grafana writes the variables, test checks they are taken"
+  ),
+  Command.withSubcommands([telemetryGrafanaCommand, telemetryTestCommand])
+)
+
 const secretCommand = Command.make("secret").pipe(
   Command.withDescription(
     "The broker password and the edit token in ot-gateway.env, kept out of the config and off the screen: set, list"
@@ -3557,6 +3694,164 @@ const probeCommand = Command.make(
   ])
 )
 
+/** Where `run --debug` puts its recordings for `config`: debug/ next to it. */
+const recordingsOf = (config: string) => join(dirname(resolve(config)), "debug")
+
+const recordingArgument = Argument.String("recording").pipe(
+  Argument.withDescription("A recording's folder (default: the newest in debug/ next to the config)"),
+  Argument.optional,
+  Argument.map(Option.getOrUndefined)
+)
+
+const debugAnalyzeCommand = Command.make(
+  "analyze",
+  { recording: recordingArgument, config: configFileFlag, json: jsonFlag },
+  ({ recording, config, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const analysis = yield* analyzeFolder(folder)
+      yield* json ? printJson(analysis) : Console.log(formatAnalysis(analysis))
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "What a debug recording says went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes. --json: findings [{severity, title, detail, evidence}], requests, cycles, devices, notes, counts"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway debug analyze", description: "The newest recording next to ./ot-gateway.json" },
+    { command: "ot-gateway debug analyze debug/2026-12-15-062059 --json", description: "One recording, for an agent" }
+  ])
+)
+
+const debugExportCommand = Command.make(
+  "export",
+  {
+    recording: recordingArgument,
+    config: configFileFlag,
+    output: Flag.String("output").pipe(
+      Flag.withDescription("Where the shared copy goes (default: the recording's folder with -shared)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ recording, config, output, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const report = yield* exportRecording(folder, output)
+      yield* json ? printJson({ ok: report.leftovers.length === 0, ...report }) : Console.log(formatExport(report))
+      if (report.leftovers.length > 0) {
+        return yield* new DebugFailed({
+          message: `the shared copy in ${report.shared} still holds ${report.leftovers.length} of the site's names or addresses`,
+          code: "debug-export-leftovers",
+          hint: "replace them by hand in the copy, or leave that file out, before it leaves this machine"
+        })
+      }
+    }).pipe(
+      // The report was printed whole; the failure only sets the exit code.
+      Effect.catchTag("DebugFailed", (error) =>
+        error.code === "debug-export-leftovers" ? Effect.sync(() => (process.exitCode = 1)) : Effect.fail(error)
+      ),
+      jsonFailure(json, { recording: recording ?? null })
+    )
+).pipe(
+  Command.withDescription(
+    "A copy of a debug recording that can leave the building: the config's names, every IPv4 address and the text in BACnet answers replaced, the key back kept in the recording (export-map.json). Exit 1 when a name is left in it. --json: shared, map, names, addresses, strings, files, leftovers"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway debug export", description: "The newest recording, as <folder>-shared beside it" },
+    {
+      command: "ot-gateway debug export debug/2026-12-15-062059 --output ~/Desktop/field-test",
+      description: "One recording, to a folder of your choice"
+    }
+  ])
+)
+
+const debugNoteCommand = Command.make(
+  "note",
+  {
+    text: Argument.String("text").pipe(
+      Argument.withDescription("What you did or saw, in quotes"),
+      Argument.variadic({ min: 1 })
+    ),
+    config: configFileFlag,
+    recording: Flag.String("recording").pipe(
+      Flag.withDescription("The recording's folder (default: the newest in debug/ next to the config)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ text, config, recording, json }) =>
+    Effect.gen(function* () {
+      const note = yield* addNote(recordingsOf(config), text.join(" "), recording)
+      yield* json ? printJson(note) : Console.log(`Noted at ${note.t} in ${note.folder}`)
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "Write down what you did or saw during a field test, with the time, into the running recording, so the analysis lines it up with what the gateway saw. --json: folder, t, text"
+  ),
+  Command.withExamples([
+    {
+      command: 'ot-gateway debug note "unplugged the router to the 2nd floor"',
+      description: "Into the newest recording"
+    },
+    { command: 'ot-gateway debug note "AHU display shows 21.5 supply temp"', description: "A value to compare" }
+  ])
+)
+
+const debugFixtureCommand = Command.make(
+  "fixture",
+  {
+    recording: recordingArgument,
+    config: configFileFlag,
+    name: Flag.String("name").pipe(
+      Flag.withDescription("The fixture's name, after what it shows (default: the recording's folder)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    output: Flag.String("output").pipe(
+      Flag.withDescription("Where the fixture goes (default: apps/gateway/test/recordings/<name> in this checkout)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    key: Flag.String("key").pipe(
+      Flag.withDescription(
+        "The recording's export-map.json, when the shared copy is not beside its recording (default: <recording>/export-map.json)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ recording, config, name, output, key, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const report = yield* makeFixture(folder, {
+        ...(name === undefined ? {} : { name }),
+        ...(output === undefined ? {} : { output }),
+        ...(key === undefined ? {} : { key })
+      })
+      yield* json ? printJson(report) : Console.log(formatFixture(report))
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "A recording's BACnet devices as a regression test, in a checkout: its shared copy (debug export) trimmed to the requests and answers a replay needs, in apps/gateway/test/recordings/, which the tests replay on every run. --json: fixture, from, devices, points, frames, bytes, next"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway debug fixture debug/2026-12-15-062059 --name rpm-abort-on-one-object",
+      description: "From the shared copy beside the recording"
+    }
+  ])
+)
+
+const debugCommand = Command.make("debug").pipe(
+  Command.withDescription(
+    "The recordings of run --debug: analyze what went wrong, note what you did, export a copy that can leave the building, turn it into a regression test"
+  ),
+  Command.withSubcommands([debugAnalyzeCommand, debugNoteCommand, debugExportCommand, debugFixtureCommand])
+)
+
 const simulateBacnetCommand = Command.make(
   "bacnet",
   {
@@ -3599,9 +3894,16 @@ const simulateBacnetCommand = Command.make(
         "Also be a BBMD that takes foreign devices, to try discover --bbmd and bacnet.foreignDevice from another subnet"
       ),
       Flag.withDefault(false)
+    ),
+    replay: Flag.String("replay").pipe(
+      Flag.withDescription(
+        "Answer as the devices of a debug recording (run --debug), or its shared copy: every request with the answer recorded for it"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     )
   },
-  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd }) =>
+  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
       if ((network === undefined) !== (mac === undefined)) {
         return yield* new SimulateError({
@@ -3621,6 +3923,23 @@ const simulateBacnetCommand = Command.make(
         return yield* new SimulateError({
           message: `--listen takes an IPv4 address (BACnet/IP is IPv4 only), not ${listen}`
         })
+      }
+      if (replay !== undefined) {
+        // The recording says which devices answer and how: flags that shape the simulated room have no say.
+        const unused = [
+          instance === 1001 ? undefined : "--instance",
+          readPropertyOnly ? "--read-property-only" : undefined,
+          network === undefined ? undefined : "--network and --mac",
+          bbmd ? "--bbmd" : undefined
+        ].filter((flag) => flag !== undefined)
+        if (unused.length > 0) {
+          return yield* new SimulateError({
+            message: `--replay answers as the recorded devices: ${unused.join(", ")} ${unused.length === 1 ? "does" : "do"} not apply to it (only --port and --listen do)`
+          })
+        }
+        return yield* replayBacnet({ folder: replay, port, listen }).pipe(
+          Effect.mapError((error) => new SimulateError({ message: error.message }))
+        )
       }
       return yield* simulateBacnet({
         instance,
@@ -3658,6 +3977,10 @@ const simulateBacnetCommand = Command.make(
     {
       command: "ot-gateway simulate bacnet --bbmd",
       description: "Also a BBMD that takes foreign devices: find it from another subnet with discover --bbmd <ip>"
+    },
+    {
+      command: "ot-gateway simulate bacnet --replay debug/2026-12-15-062059 --port 47810",
+      description: "The building's devices again, from a field test's recording, to run a bug again at a desk"
     }
   ])
 )
@@ -4223,11 +4546,43 @@ const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag 
 
 const startBackgroundCommand = Command.make(
   "start",
-  { config: deployTarget, timeout: waitSeconds, noWait: noWaitFlag, json: jsonFlag },
-  ({ config, timeout, noWait, json }) =>
+  {
+    config: deployTarget,
+    timeout: waitSeconds,
+    noWait: noWaitFlag,
+    debug: Flag.Boolean("debug").pipe(
+      Flag.withDescription(
+        "For a field test: run --debug in the background (every BACnet request traced and recorded to debug/ next to the config, commands refused)"
+      ),
+      Flag.withDefault(false)
+    ),
+    debugHours: Flag.Finite("debug-hours").pipe(
+      Flag.withDescription(
+        `How long --debug lasts, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
+      ),
+      Flag.optional
+    ),
+    json: jsonFlag
+  },
+  ({ config, timeout, noWait, debug, debugHours, json }) =>
     Effect.gen(function* () {
+      const hours = Option.getOrUndefined(debugHours)
+      const problem = debugFlagsProblem({ debug, hours, allowCommands: false })
+      if (problem !== undefined) {
+        return yield* new UsageMistake({
+          code: "debug-flags",
+          message: problem,
+          missing: [],
+          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${hours === undefined ? "" : ` --debug-hours ${hours}`}`
+        })
+      }
       const context = yield* deployContext
-      const report = yield* startBackground(config, { ...context, wait: !noWait, timeout: Duration.seconds(timeout) })
+      const report = yield* startBackground(config, {
+        ...context,
+        wait: !noWait,
+        timeout: Duration.seconds(timeout),
+        ...(debug ? { debugHours: hours ?? DEFAULT_DEBUG_HOURS } : {})
+      })
       yield* deployDone(json, report)
     }).pipe(Effect.provide(processesLayer), jsonFailure(json, { action: "start", config }))
 ).pipe(
@@ -4239,6 +4594,7 @@ const startBackgroundCommand = Command.make(
       command: "ot-gateway start",
       description: "Start ./ot-gateway.json's gateway in the background, wait for values"
     },
+    { command: "ot-gateway start --debug", description: "For a field test: in debug mode, recording to debug/" },
     { command: "ot-gateway stop", description: "Stop it again" }
   ])
 )
@@ -4366,6 +4722,7 @@ export const cli = Command.make("ot-gateway").pipe(
     importCommand,
     configCommand,
     secretCommand,
+    telemetryCommand,
     diffCommand,
     points,
     devicesCommand,
@@ -4387,6 +4744,7 @@ export const cli = Command.make("ot-gateway").pipe(
     explainCommand,
     supportCommand,
     reportCommand,
+    debugCommand,
     simulate,
     guideCommand,
     mcpCommand
@@ -4409,6 +4767,7 @@ const subcommands = new Set([
   "import",
   "config",
   "secret",
+  "telemetry",
   "diff",
   "points",
   "devices",
@@ -4430,6 +4789,7 @@ const subcommands = new Set([
   "explain",
   "support",
   "report",
+  "debug",
   "simulate",
   "guide",
   "mcp"

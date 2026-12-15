@@ -24,6 +24,7 @@ import { type BacnetDevice, makeMemoryNetwork, parseConfig } from "@ot-gateway/c
 import { Effect, Fiber, FileSystem, Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { TestClock, TestConsole } from "effect/testing"
+import { stepUntil } from "./support/VirtualTime.ts"
 import type { LanInterface } from "../src/Networks.ts"
 import {
   broadcastEndpoints,
@@ -980,10 +981,7 @@ describe("discover --points-list", () => {
       )
       const running = yield* discoverToPointsList(config, path, network.host("10.0.0.1")).pipe(Effect.forkChild)
       // The file check before discovery is real I/O, so virtual time moves in steps until the fiber listens.
-      for (let step = 0; step < 30; step++) {
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2)))
-        yield* TestClock.adjust("200 millis")
-      }
+      yield* stepUntil(() => running.pollUnsafe() !== undefined, "200 millis", 30)
       const written = yield* Fiber.join(running)
       const next = `ot-gateway import ${path}`
       expect(written).toEqual({ path, devices: 1, points: 2, added: 2, skipped: 0, appended: false, next })
@@ -1024,10 +1022,7 @@ describe("discover --points-list", () => {
         const running = yield* discoverToPointsList(config, path, network.host("10.0.0.1"), options).pipe(
           Effect.forkChild
         )
-        for (let step = 0; step < 30; step++) {
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2)))
-          yield* TestClock.adjust("200 millis")
-        }
+        yield* stepUntil(() => running.pollUnsafe() !== undefined, "200 millis", 30)
         return yield* Fiber.join(running)
       })
       const next = `ot-gateway import ${path} '/srv/site 1/ot-gateway.json'`
@@ -1065,10 +1060,7 @@ describe("discover --points-list", () => {
         Effect.flip,
         Effect.forkChild
       )
-      for (let step = 0; step < 30; step++) {
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2)))
-        yield* TestClock.adjust("200 millis")
-      }
+      yield* stepUntil(() => running.pollUnsafe() !== undefined, "200 millis", 30)
       const error = yield* Fiber.join(running)
       expect(error._tag).toBe("DiscoverError")
       expect(error.message).toBe(`no points to list; ${path} was not written.`)

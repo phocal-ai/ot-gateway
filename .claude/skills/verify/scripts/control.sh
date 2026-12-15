@@ -130,7 +130,7 @@ cmd_launch() {
   URL=http://127.0.0.1:$STATUS_PORT
   start_part broker
   start_part devices
-  (gateway_node "$RUN_DIR/gateway.json") >"$RUN_DIR/logs/gateway.log" 2>&1 &
+  (gateway_node "$RUN_DIR/gateway.json" ${VERIFY_GATEWAY_ARGS:-}) >"$RUN_DIR/logs/gateway.log" 2>&1 &
   set_env GATEWAY_PID $!
   note "launch $id: broker $BROKER_PID, devices $DEVICES_PID, gateway $GATEWAY_PID, status page $URL"
   wait_status ready 90 "every device ok"

@@ -36,6 +36,12 @@ export const folderConfigName = "ot-gateway.json"
 /** The folder beside compose.yaml that holds the gateway's files, the only one Compose mounts. */
 export const configFolderName = "config"
 
+/**
+ * Moves a folder made before config/ into it, run in that folder: the config and its .bak, and the env file when
+ * there is one (a plain `mv` of a missing file would stop the chain). Files `mqtt.tls` or `status.tls` name move by hand.
+ */
+export const moveIntoConfigFolder = `mkdir -p ${configFolderName} && mv ot-gateway.json* ${configFolderName}/ && { [ ! -e ot-gateway.env ] || mv ot-gateway.env ${configFolderName}/; }`
+
 /** Where a folder's config is: `config/ot-gateway.json`. */
 export const folderConfigPath = (folder: string) => join(folder, configFolderName, folderConfigName)
 
