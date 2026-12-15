@@ -106,6 +106,7 @@ jobs:
       - run: pnpm check
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
+      - run: scripts/test-field-review.sh
       - run: apps/site/scripts/test-ignore-build.sh
       # Through turbo, so on a push to dev the export comes from the remote cache when the page and the
       # packages it reads did not change. A pull request has no remote cache and builds it.

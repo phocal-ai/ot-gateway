@@ -68,6 +68,7 @@ SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and d
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
 evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent, upgrade with rollback, the config save and apply, BACnet invoke IDs, change of value and the foreign device registration) with TLC: each design passes, each planted bug is caught, each known gap (*-gap-*.cfg) still breaks its rule (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)
+scripts/field-review.sh install   # on a Mac: /field-review every Monday (a week of the sites' telemetry in Grafana: a private report in plans/field-review/, up to two fix pull requests against dev; run, status, uninstall; observability/README.md)
 scripts/size.sh measure   # what ships: the bundle in bytes and gzipped, and its start time (report <base.json> <head.json>: the change, against size-budget.json's ceilings)
 scripts/build-package.sh   # the ot-gateway npm package (the CLI bundled, with the status page) in dist/
 ```
