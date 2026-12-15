@@ -24,6 +24,7 @@ import type { HealthReason, HealthRegistry } from "./Health.ts"
 import { applyScaling, exceedsDeadband } from "./Normalize.ts"
 import type { AnyPoint, Slug } from "./Point.ts"
 import { defaultCycleTimeoutMs } from "./Config.ts"
+import { debugActive } from "./Debug.ts"
 import { type DriverError, PipelineTimeout, type PublishError } from "./Errors.ts"
 import type { HistorySink } from "./History.ts"
 import { monotonicMillis } from "./Monotonic.ts"
@@ -699,10 +700,12 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const tracedCycle = (tickAt: number | undefined) =>
     Effect.gen(function* () {
       const draw = yield* Random.next
+      // Debug mode traces every cycle, so each request span it opens has its cycle.
+      const sampled = (yield* debugActive) || draw < sampleRatio
       return yield* pollCycle(tickAt).pipe(
         Effect.withSpan("Device.pollCycle", {
           root: true,
-          sampled: draw < sampleRatio,
+          sampled,
           attributes: {
             "ot_gateway.site": ctx.site,
             "ot_gateway.building": ctx.building,

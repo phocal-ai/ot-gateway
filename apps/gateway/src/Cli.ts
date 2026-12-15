@@ -75,6 +75,13 @@ import {
   pointsListTarget,
   simulateModbus
 } from "./SimulateModbus.ts"
+import {
+  DEFAULT_DEBUG_HOURS,
+  type DebugOptions,
+  debugHoursProblem,
+  MAX_DEBUG_HOURS,
+  withDebugMode
+} from "./DebugRun.ts"
 import { doctorProblems, formatDoctor, runDoctor } from "./Doctor.ts"
 import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
@@ -520,7 +527,12 @@ export const humanRun = (verbose: boolean, stdoutIsTTY: boolean | undefined, std
  * The gateway for `config`, with host monitoring and telemetry, until it is stopped. With the file it came from,
  * the status page can edit it.
  */
-const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfig, path?: string, human = false) {
+const runConfigured = Effect.fn("runConfigured")(function* (
+  loaded: GatewayConfig,
+  path?: string,
+  human = false,
+  debug?: DebugOptions
+) {
   const version = yield* readVersion
   const configFile = path === undefined ? undefined : yield* configFileSource(path)
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: Start, a page save cut off before it ended)
@@ -547,7 +559,8 @@ const runConfigured = Effect.fn("runConfigured")(function* (loaded: GatewayConfi
     )
   ).pipe(Effect.provide(telemetryLayer(config, version)))
   // The person's logger replaces the one on stderr, outside telemetry's, which adds to it; the ring adds to both.
-  return yield* human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
+  const shown = human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
+  return yield* debug === undefined ? shown : shown.pipe(withDebugMode(debug, process.env, Date.now()))
 })
 
 const DEFAULT_CONFIG = defaultConfigPath
@@ -566,10 +579,30 @@ const run = Command.make(
         "Print the gateway's log, as under Docker or in a pipe, instead of the overview and the changes a terminal gets"
       ),
       Flag.withDefault(false)
+    ),
+    debug: Flag.Boolean("debug").pipe(
+      Flag.withDescription(
+        "For a field test: trace every cycle, time each BACnet request with what came back, log at debug, and refuse commands; ends on its own after --debug-hours"
+      ),
+      Flag.withDefault(false)
+    ),
+    debugHours: Flag.Finite("debug-hours").pipe(
+      Flag.withDescription(
+        `How long --debug lasts, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
+      ),
+      Flag.withDefault(DEFAULT_DEBUG_HOURS)
+    ),
+    allowCommands: Flag.Boolean("allow-commands").pipe(
+      Flag.withDescription("With --debug, write commands as without it instead of refusing them"),
+      Flag.withDefault(false)
     )
   },
-  ({ config, verbose }) =>
-    loadConfig(config).pipe(
+  ({ config, verbose, debug, debugHours, allowCommands }) =>
+    Effect.suspend(() => {
+      const problem = debug ? debugHoursProblem(debugHours) : undefined
+      return problem === undefined ? Effect.void : Effect.fail(new ConfigFileError({ path: config, message: problem }))
+    }).pipe(
+      Effect.andThen(loadConfig(config)),
       // `ot-gateway chek` reaches run as a config path (the form from before subcommands): name the command meant.
       Effect.catchTag("ConfigFileError", (error) => {
         const meant = config.includes(".") || config.includes("/") ? undefined : closestMatch(config, subcommands)
@@ -583,7 +616,12 @@ const run = Command.make(
         )
       }),
       Effect.flatMap((loaded) =>
-        runConfigured(loaded, config, humanRun(verbose, process.stdout.isTTY, process.stderr.isTTY))
+        runConfigured(
+          loaded,
+          config,
+          humanRun(verbose, process.stdout.isTTY, process.stderr.isTTY),
+          debug ? { hours: debugHours, allowCommands } : undefined
+        )
       )
     )
 ).pipe(
@@ -592,7 +630,11 @@ const run = Command.make(
   ),
   Command.withExamples([
     { command: "ot-gateway run /etc/ot-gateway/gateway.json", description: "Run a config" },
-    { command: "ot-gateway run --verbose", description: "The gateway's log instead of the overview" }
+    { command: "ot-gateway run --verbose", description: "The gateway's log instead of the overview" },
+    {
+      command: "ot-gateway run --debug",
+      description: "A field test: every request timed and traced, read-only, 8 hours"
+    }
   ])
 )
 

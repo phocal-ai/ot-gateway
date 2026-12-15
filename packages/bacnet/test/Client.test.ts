@@ -5,8 +5,15 @@
  */
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { describe, expect, it } from "@effect/vitest"
-import { driverRequests, makeMemoryNetwork, type MemoryNetwork, withMetricAttributes } from "@ot-gateway/core"
-import { Effect, Exit, Fiber, Metric, Queue, Result, Schedule } from "effect"
+import {
+  DebugMode,
+  debugRequests,
+  driverRequests,
+  makeMemoryNetwork,
+  type MemoryNetwork,
+  withMetricAttributes
+} from "@ot-gateway/core"
+import { Effect, Exit, Fiber, Metric, Queue, Result, Schedule, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
@@ -25,12 +32,15 @@ import {
   makeBacnetClient,
   makeDiscoveryCollector,
   makeSimulatedDevice,
+  ConfirmedService,
   MAX_CONFLICTS,
   MAX_DEVICES,
   type NetworkAddress,
   ObjectType,
   PropertyId,
+  requestOutcome,
   serveSimulatedDevice,
+  serviceLabel,
   setPresentValue,
   UnconfirmedService
 } from "../src/index.ts"
@@ -968,5 +978,75 @@ describe("makeDiscoveryCollector", () => {
     const devices = collector.devices()
     expect(devices).toHaveLength(MAX_DEVICES)
     expect(devices[0]?.conflicts).toHaveLength(MAX_CONFLICTS)
+  })
+})
+
+/** A tracer that keeps every span it opens. */
+const keepingTracer = () => {
+  const spans: Array<Tracer.NativeSpan> = []
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options)
+      spans.push(span)
+      return span
+    }
+  })
+  return { spans, tracer } as const
+}
+
+/** How many read_property requests debug mode counted for the test device with `outcome`. */
+const counted = (outcome: string) =>
+  Metric.value(Metric.withAttributes(debugRequests, { device: "debug-mode", service: "read_property", outcome })).pipe(
+    Effect.map((state) => state.count)
+  )
+
+const debugOn = { until: Number.MAX_SAFE_INTEGER, readOnly: true } as const
+
+describe("debug mode", () => {
+  it.live("opens a span per request with what came back, and counts it by service and outcome", () =>
+    Effect.gen(function* () {
+      const { target } = yield* startDevice()
+      const client = yield* startClient(target.address)
+      const { spans, tracer } = keepingTracer()
+      const debugging = <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
+          withMetricAttributes({ device: "debug-mode" }),
+          Effect.withTracer(tracer),
+          Effect.provideService(DebugMode, debugOn)
+        )
+      yield* debugging(client.readProperty(target, { object: supplyTemp, property: presentValue }))
+      yield* debugging(
+        client.readProperty(target, { object: supplyTemp, property: PropertyId["cov-increment"] }).pipe(Effect.flip)
+      )
+      const requests = spans.filter((span) => span.name === "BACnet.request")
+      expect(requests.map((span) => span.attributes.get("bacnet.outcome"))).toEqual(["ok", "error"])
+      expect(requests[1]?.attributes.get("bacnet.service")).toBe("read_property")
+      expect(requests[1]?.attributes.get("bacnet.error_code")).toBe("unknown-property")
+      expect(requests[1]?.attributes.get("bacnet.peer")).toBe(NetAddress.formatInet(target.address))
+      expect([yield* counted("ok"), yield* counted("error")]).toEqual([1, 1])
+    })
+  )
+
+  it.live("opens no span and counts nothing outside debug mode", () =>
+    Effect.gen(function* () {
+      const { target } = yield* startDevice()
+      const client = yield* startClient(target.address)
+      const { spans, tracer } = keepingTracer()
+      yield* client
+        .readProperty(target, { object: supplyTemp, property: presentValue })
+        .pipe(withMetricAttributes({ device: "debug-off" }), Effect.withTracer(tracer))
+      expect(spans.filter((span) => span.name === "BACnet.request")).toEqual([])
+      const state = yield* Metric.value(
+        Metric.withAttributes(debugRequests, { device: "debug-off", service: "read_property", outcome: "ok" })
+      )
+      expect(state.count).toBe(0)
+    })
+  )
+
+  it("names services and outcomes as the metrics carry them", () => {
+    expect(serviceLabel(ConfirmedService.ReadPropertyMultiple)).toBe("read_property_multiple")
+    expect(serviceLabel(ConfirmedService.SubscribeCov)).toBe("subscribe_cov")
+    expect(serviceLabel(99)).toBe("99")
+    expect(requestOutcome(undefined).outcome).toBe("ok")
   })
 })
