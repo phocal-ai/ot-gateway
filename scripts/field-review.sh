@@ -198,7 +198,7 @@ take_lock() {
 
 cleanup() {
   local status=$?
-  if [ -n "${claude_pid:-}" ]; then kill "$claude_pid" 2>/dev/null || true; fi
+  if [ -n "${claude_pid:-}" ]; then kill -TERM -- "-$claude_pid" 2>/dev/null || kill "$claude_pid" 2>/dev/null || true; fi
   if [ -n "${watchdog_pid:-}" ]; then kill "$watchdog_pid" 2>/dev/null || true; fi
   if [ -n "${worktree:-}" ]; then
     git -C "$root" worktree remove --force "$worktree" 2>/dev/null || true
@@ -266,6 +266,9 @@ run() {
 
   # The token stays in the environment: Claude Code expands ${GRAFANA_MCP_READ_TOKEN}
   # in the MCP config itself, so no file holds it. Git hooks are off for the agent's commits.
+  # Its own process group (job control on for this one job), so the limit and the cleanup
+  # stop claude and everything it started, which would otherwise keep the log pipe open.
+  set -m
   (
     cd "$worktree" &&
       FIELD_REVIEW_REPORT_DIR="$reports" FIELD_REVIEW_NAMES="$names" \
@@ -278,9 +281,24 @@ run() {
         --add-dir "$reports" --max-turns 300 --output-format text </dev/null
   ) > >(tee "$out") 2>&1 &
   claude_pid=$!
-  (sleep $((minutes * 60)) && echo "field-review: stopped at the ${minutes}-minute limit" && kill "$claude_pid" 2>/dev/null) &
+  set +m
+  # The watchdog wakes every 5 s and ends with claude, so no sleep outlives the run.
+  (
+    waited=0
+    while kill -0 "$claude_pid" 2>/dev/null; do
+      if [ "$waited" -ge $((minutes * 60)) ]; then
+        echo "field-review: stopped at the ${minutes}-minute limit (FIELD_REVIEW_MINUTES)"
+        kill -TERM -- "-$claude_pid" 2>/dev/null || kill "$claude_pid" 2>/dev/null
+        exit 0
+      fi
+      sleep 5
+      waited=$((waited + 5))
+    done
+  ) &
   watchdog_pid=$!
   wait "$claude_pid" || status=$?
+  # Whatever it started and left behind goes with it.
+  kill -TERM -- "-$claude_pid" 2>/dev/null || true
   claude_pid=""
   kill "$watchdog_pid" 2>/dev/null || true
   watchdog_pid=""
