@@ -234,7 +234,9 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["profiles", "show"],
   ["profiles", "get"],
   ["profiles", "schema"],
-  ["secret", "list"]
+  ["secret", "list"],
+  // One log line to where the gateway's telemetry already goes, as broker sends its round trip.
+  ["telemetry", "test"]
 ]
 
 /**

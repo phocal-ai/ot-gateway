@@ -755,6 +755,16 @@ The gateway reads the firmware's flags every second, so a dip between two sample
 
 With the standard OpenTelemetry variables in `ot-gateway.env` next to `compose.yaml` (or `/etc/ot-gateway/gateway.env` under systemd), the gateway sends traces, metrics and logs over OTLP; without them, nothing. See [observability/README.md](../observability/README.md) for the variables, the dashboard and the Grafana Cloud free-plan budget.
 
+For Grafana Cloud, one command writes them (the endpoint and the instance id are on your stack's OpenTelemetry page; the token is one of an access policy with `logs:write`, `metrics:write` and `traces:write`, one token per gateway, so one can be revoked alone):
+
+```bash
+ot-gateway telemetry grafana --endpoint https://otlp-gateway-prod-eu-west-2.grafana.net/otlp --instance 123456
+ot-gateway telemetry test     # one log line sent there: taken, or why not (telemetry-refused, telemetry-not-found, telemetry-unreachable)
+ot-gateway restart            # the gateway reads ot-gateway.env when it starts
+```
+
+`telemetry grafana` asks for the token without showing it, or reads it from stdin (`printf %s "$TOKEN" | ot-gateway telemetry grafana …`); it is never an argument and never printed. It writes `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` (the Basic credential made from the instance id and the token) and `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` as `otlp`, and keeps every other line of the file. `doctor` says where telemetry goes, or warns when the variables are half set so that nothing would be sent.
+
 A normal run is light enough to leave on for weeks in a building:
 
 - metrics once a minute, the log from info up (quiet while healthy: a problem is logged when it starts and when it ends), every request gzipped, spans sent every 30 s and log lines every 10 s;

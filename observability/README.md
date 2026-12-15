@@ -22,6 +22,8 @@ OTEL_LOGS_EXPORTER=otlp
 OTEL_RESOURCE_ATTRIBUTES=service.namespace=ot-gateway,deployment.environment=dev
 ```
 
+`ot-gateway telemetry grafana --endpoint <url> --instance <id>` writes the first five lines (the token asked without echo), and `ot-gateway telemetry test` sends one log line there and says whether it was taken ([docs/operations.md](../docs/operations.md#telemetry)).
+
 - **Credential:** a token of the access policy `phocal-plenum-gateway-write` (`logs:write`, `metrics:write`, `traces:write`, realm: the `wimluk` stack only). It is separate from the Claude Code policy, so a gateway token on a device in a plant room can be revoked on its own. Use one token per device. The header value is URL-encoded (`%20` for the space).
 - **Resource:** `service.name=ot-gateway`, `service.version` from `apps/gateway/package.json`, `ot_gateway.site` and `ot_gateway.building` from the config, and `service.instance.id` = the hostname unless `OTEL_RESOURCE_ATTRIBUTES` sets one. Grafana maps these to `job="ot-gateway/ot-gateway"` and `instance`.
 - **Metric attributes:** every series carries `site`, `building` and `device`, so gateways and devices never share a cumulative series.
