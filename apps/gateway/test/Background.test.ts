@@ -93,9 +93,9 @@ const scripted = (
     const layer = Layer.succeed(
       Processes,
       Processes.of({
-        launch: (configPath) =>
+        launch: (configPath, _cwd, flags = []) =>
           Effect.sync(() => {
-            running.set(4242, `node main.ts run ${configPath} --verbose`)
+            running.set(4242, [`node main.ts run ${configPath} --verbose`, ...flags].join(" "))
             if (options.exitsWith !== undefined) running.delete(4242)
             return { pid: 4242, exited: Deferred.await(exit) }
           }),
@@ -146,6 +146,26 @@ describe("start", () => {
       )
       expect(again.code).toBe("already-running")
       expect(again.next).toContain("ot-gateway stop")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("starts it in debug mode for a field test, says so, and still stops it", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const processes = yield* scripted()
+      const report = yield* startBackground(directory, { ...options(status(snapshot())), debugHours: 2 }).pipe(
+        Effect.provide(processes.layer)
+      )
+      expect(processes.running.get(4242)).toContain("--verbose --debug --debug-hours=2")
+      expect(report.debug).toEqual({ hours: 2, recordings: join(directory, "debug") })
+      expect(report.warnings.join("\n")).toContain("Debug mode for 2 hours:")
+      expect(report.next).toContain("debug analyze")
+      // Its command line still names the gateway of this config, so stop confirms it and stops it.
+      const stopped = yield* stopBackground(directory, options(status(snapshot()))).pipe(
+        Effect.provide(processes.layer)
+      )
+      expect(stopped.stopped).toBe(true)
+      expect(processes.signals).toContain("SIGTERM 4242")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

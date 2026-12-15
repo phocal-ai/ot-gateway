@@ -4538,11 +4538,43 @@ const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag 
 
 const startBackgroundCommand = Command.make(
   "start",
-  { config: deployTarget, timeout: waitSeconds, noWait: noWaitFlag, json: jsonFlag },
-  ({ config, timeout, noWait, json }) =>
+  {
+    config: deployTarget,
+    timeout: waitSeconds,
+    noWait: noWaitFlag,
+    debug: Flag.Boolean("debug").pipe(
+      Flag.withDescription(
+        "For a field test: run --debug in the background (every BACnet request traced and recorded to debug/ next to the config, commands refused)"
+      ),
+      Flag.withDefault(false)
+    ),
+    debugHours: Flag.Finite("debug-hours").pipe(
+      Flag.withDescription(
+        `How long --debug lasts, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
+      ),
+      Flag.optional
+    ),
+    json: jsonFlag
+  },
+  ({ config, timeout, noWait, debug, debugHours, json }) =>
     Effect.gen(function* () {
+      const hours = Option.getOrUndefined(debugHours)
+      const problem = debugFlagsProblem({ debug, hours, allowCommands: false })
+      if (problem !== undefined) {
+        return yield* new UsageMistake({
+          code: "debug-flags",
+          message: problem,
+          missing: [],
+          hint: "ot-gateway start --debug"
+        })
+      }
       const context = yield* deployContext
-      const report = yield* startBackground(config, { ...context, wait: !noWait, timeout: Duration.seconds(timeout) })
+      const report = yield* startBackground(config, {
+        ...context,
+        wait: !noWait,
+        timeout: Duration.seconds(timeout),
+        ...(debug ? { debugHours: hours ?? DEFAULT_DEBUG_HOURS } : {})
+      })
       yield* deployDone(json, report)
     }).pipe(Effect.provide(processesLayer), jsonFailure(json, { action: "start", config }))
 ).pipe(
@@ -4554,6 +4586,7 @@ const startBackgroundCommand = Command.make(
       command: "ot-gateway start",
       description: "Start ./ot-gateway.json's gateway in the background, wait for values"
     },
+    { command: "ot-gateway start --debug", description: "For a field test: in debug mode, recording to debug/" },
     { command: "ot-gateway stop", description: "Stop it again" }
   ])
 )

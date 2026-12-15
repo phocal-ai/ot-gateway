@@ -160,9 +160,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "debug-flags",
     area: "config",
-    reportedBy: ["run"],
+    reportedBy: ["run", "start"],
     meaning:
-      "run was given --debug-hours or --allow-commands without --debug, or --debug-hours out of range, so it did not start.",
+      "run or start was given --debug-hours (or run --allow-commands) without --debug, or --debug-hours out of range, so it did not start.",
     fix: "Add --debug, and give --debug-hours more than 0 and at most 72.",
     next: "ot-gateway run --debug"
   },

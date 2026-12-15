@@ -817,7 +817,7 @@ ot-gateway simulate bacnet --replay debug/2026-12-15-062059 --port 47810   # the
 
 It starts with four lines: until when it lasts, where it records, where telemetry goes (only where an `otlp` exporter and an endpoint are set, as without `--debug`; otherwise nothing leaves the machine) and whether commands are written. `--debug-hours` and `--allow-commands` without `--debug` are refused (`debug-flags`). It ends on its own after `--debug-hours` (8 by default, at most 72) and logs that it did: cycles are sampled again and requests are no longer timed one by one. The log stays at debug level and commands stay refused until the gateway is started again.
 
-On a Mac, run the gateway itself, not in Docker: Docker Desktop does not reach BACnet devices on the LAN.
+On a Mac, run the gateway itself, not in Docker: Docker Desktop does not reach BACnet devices on the LAN. `ot-gateway start --debug` (with `--debug-hours`) runs it in debug mode in the background instead of in a terminal, so an agent can start it and watch it (the MCP server's `start` tool takes `debug: true`; `debug_note` and `debug_export` are tools too, and `debug analyze` goes through `otg`); `restart` starts it again without debug mode.
 
 ## Uninstall
 

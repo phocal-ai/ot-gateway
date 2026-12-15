@@ -24,6 +24,7 @@ import { Console, Context, Duration, Effect, FileSystem, Layer, Option, Schema, 
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { basename, dirname, join, resolve } from "node:path"
 import { DeployFailed, deployPaths, type FetchSnapshot, liveSnapshot, valuesFlowLine, waitForValues } from "./Deploy.ts"
+import { plural } from "./Words.ts"
 import { defaultConfigIn, folderConfigName } from "./Folder.ts"
 import { gatewayName, statusUrlOf } from "./GatewayTarget.ts"
 import { loadConfig } from "./LoadConfig.ts"
@@ -59,8 +60,15 @@ export interface Launched {
 export class Processes extends Context.Service<
   Processes,
   {
-    /** Starts `ot-gateway run <config>` in `cwd`, detached, in the caller's scope (closing it leaves it running). */
-    readonly launch: (config: string, cwd: string) => Effect.Effect<Launched, DeployFailed, Scope.Scope>
+    /**
+     * Starts `ot-gateway run <config>` in `cwd` with `flags` after it (`--debug`), detached, in the caller's scope
+     * (closing it leaves it running).
+     */
+    readonly launch: (
+      config: string,
+      cwd: string,
+      flags?: ReadonlyArray<string>
+    ) => Effect.Effect<Launched, DeployFailed, Scope.Scope>
     /** Whether a process with `pid` exists. */
     readonly alive: (pid: number) => Effect.Effect<boolean>
     /** The process's command line, when it can be read. */
@@ -110,10 +118,10 @@ export const processesLayer = Layer.effect(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const script = process.argv[1] ?? ""
-    const launch = (config: string, cwd: string) =>
+    const launch = (config: string, cwd: string, flags: ReadonlyArray<string> = []) =>
       Effect.gen(function* () {
         const handle = yield* spawner.spawn(
-          ChildProcess.make(process.execPath, [...process.execArgv, script, "run", config, "--verbose"], {
+          ChildProcess.make(process.execPath, [...process.execArgv, script, "run", config, "--verbose", ...flags], {
             cwd,
             detached: true,
             stdin: "ignore",
@@ -207,6 +215,8 @@ export interface BackgroundOptions {
   /** Wait for values (default true). */
   readonly wait?: boolean | undefined
   readonly fetchSnapshot?: FetchSnapshot | undefined
+  /** `run --debug` for a field test: for how many hours (`--debug-hours`). Commands stay refused. */
+  readonly debugHours?: number | undefined
 }
 
 export interface StartReport {
@@ -218,6 +228,8 @@ export interface StartReport {
   readonly gateway: string
   readonly url: string | null
   readonly values: { readonly points: number; readonly ms: number } | null
+  /** Started with `--debug`: for how many hours, and the folder its recordings go to. */
+  readonly debug: { readonly hours: number; readonly recordings: string } | null
   readonly warnings: ReadonlyArray<string>
   readonly next: string
 }
@@ -258,7 +270,8 @@ export const startBackground = Effect.fn("startBackground")(function* (target: s
   const absolute = resolve(paths.config)
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const launched = yield* processes.launch(absolute, paths.folder)
+      const debugFlags = options.debugHours === undefined ? [] : ["--debug", `--debug-hours=${options.debugHours}`]
+      const launched = yield* processes.launch(absolute, paths.folder, debugFlags)
       const record: PidRecord = { pid: launched.pid, config: absolute, started: Date.now() }
       // Through a new file renamed over it: a link planted at the pid file's name (config/ is the container's too)
       // is replaced, never written through.
@@ -267,6 +280,11 @@ export const startBackground = Effect.fn("startBackground")(function* (target: s
       const url = config.status === undefined ? null : statusUrlOf(config.status)
       const warnings = [
         notAService,
+        ...(options.debugHours === undefined
+          ? []
+          : [
+              `Debug mode for ${plural(options.debugHours, "hour")}: every BACnet request traced and recorded to debug/ next to the config, commands refused; restart starts it without debug mode`
+            ]),
         ...(config.status === undefined
           ? [`${paths.config} has no status block, so whether values flow is not checked: add "status": {} to it`]
           : [])
@@ -280,8 +298,15 @@ export const startBackground = Effect.fn("startBackground")(function* (target: s
         gateway: gatewayName(config),
         url,
         values,
+        debug:
+          options.debugHours === undefined
+            ? null
+            : { hours: options.debugHours, recordings: join(dirname(absolute), "debug") },
         warnings,
-        next: `${options.cli} status${argument}`
+        next:
+          options.debugHours === undefined
+            ? `${options.cli} status${argument}`
+            : `${options.cli} debug analyze${argument === "" ? "" : ` --config${argument}`}`
       })
       if (options.wait === false || config.status === undefined) return report(null)
       const port = config.status.port

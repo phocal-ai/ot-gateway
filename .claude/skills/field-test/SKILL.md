@@ -19,7 +19,7 @@ Find out first which phase the person is in, from what they say or from what is 
 
 1. Plug in, then `ot-gateway doctor network`: the building network, its devices, whether a BBMD is needed (another subnet).
 2. `ot-gateway discover <config>` to find devices and save points (read-only, no writes). Pick a few devices of different makes rather than everything.
-3. `ot-gateway run <config> --debug` (8 hours by default, `--debug-hours` up to 72). The banner says where it records.
+3. `ot-gateway run <config> --debug` (8 hours by default, `--debug-hours` up to 72). The banner says where it records. `ot-gateway start <config> --debug` runs it in the background instead, which is what the plugin's `debug` skill does through the MCP server.
 4. While it runs, write down what happens with `ot-gateway debug note "…"`: things done to the network (a cable pulled, a router restarted), values read off a controller's display to compare, a device that looks different from what the gateway says. The note gets the time, so the analysis lines it up.
 5. `ot-gateway status` and `ot-gateway events --since 1h` on the side show what fails now. Do not change the config mid-run unless that is the test; if you do, note it.
 6. Stop with Ctrl-C: the manifest gets its end and totals. A run cut by a power loss still has the totals of the last minute.
