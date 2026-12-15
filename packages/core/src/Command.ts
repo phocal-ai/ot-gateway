@@ -285,9 +285,10 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
   /**
    * Check, write, answer, log and count one command. Never fails: a command's problems are its result. `decided`
    * is told the outcome as soon as there is one, before it is logged and published: a sender in this process (the
-   * status page's test write) does not wait for the broker to learn it.
+   * status page's test write) does not wait for the broker to learn it. A trace of its own: the subscription it
+   * comes from lasts as long as the gateway, and a trace that long is never seen whole.
    */
-  const handle = Effect.fn("Command")(function* (
+  const handle = Effect.fn("Command", { root: true })(function* (
     command: InboundCommand,
     decided?: (outcome: CommandOutcome) => Effect.Effect<void>
   ) {

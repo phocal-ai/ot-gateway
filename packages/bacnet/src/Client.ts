@@ -53,7 +53,8 @@ import {
   Result,
   Schema,
   Scope,
-  Semaphore
+  Semaphore,
+  type Tracer
 } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
@@ -337,6 +338,21 @@ export const requestOutcome = (
  * `ot_gateway_debug_requests`, and a debug line for an answer that is not a timeout (a device that stops answering
  * is logged by the driver, once). Outside debug mode it is `request` unchanged.
  */
+/**
+ * Spans that end within seconds, so a request under one belongs in its trace. A request anywhere else (a COV
+ * renewal, a write) runs under a span that lasts as long as the gateway: as its child it would make one trace of
+ * hours that a trace store cuts or never shows whole, so it starts a trace of its own.
+ */
+const BOUNDED_SPANS = new Set(["Device.pollCycle", "BACnet.discover", "BACnet.locate", "Command", "readOnce"])
+
+/** Whether `span` or a span above it is one of `BOUNDED_SPANS`. */
+const underBoundedSpan = (span: Tracer.AnySpan | undefined): boolean => {
+  for (let at = span; at !== undefined; at = at._tag === "Span" ? Option.getOrUndefined(at.parent) : undefined) {
+    if (at._tag === "Span" && BOUNDED_SPANS.has(at.name)) return true
+  }
+  return false
+}
+
 const observed = <A>(
   service: number,
   target: DeviceAddress,
@@ -364,9 +380,16 @@ const observed = <A>(
           )
         }
       })
-    return Effect.flatMap(monotonicMillis, (startedAt) =>
-      request.pipe(Effect.onExit((exit) => record(startedAt, exit)))
-    ).pipe(Effect.withSpan("BACnet.request", { attributes: { "bacnet.service": label, "bacnet.peer": peer } }))
+    return Effect.flatMap(Effect.option(Effect.currentParentSpan), (parent) =>
+      Effect.flatMap(monotonicMillis, (startedAt) =>
+        request.pipe(Effect.onExit((exit) => record(startedAt, exit)))
+      ).pipe(
+        Effect.withSpan("BACnet.request", {
+          root: !underBoundedSpan(Option.getOrUndefined(parent)),
+          attributes: { "bacnet.service": label, "bacnet.peer": peer }
+        })
+      )
+    )
   })
 
 /**
