@@ -167,6 +167,32 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway run --debug"
   },
   {
+    code: "debug-recording-missing",
+    area: "config",
+    reportedBy: ["debug analyze", "debug export", "debug note"],
+    meaning:
+      "The folder named is not a debug recording (it has no manifest.json), or there is no recording in debug/ next to the config yet.",
+    fix: "Name a folder that ot-gateway run --debug made, in debug/ next to the config; with no folder named, the newest one is taken.",
+    next: "ot-gateway run --debug"
+  },
+  {
+    code: "debug-export-exists",
+    area: "config",
+    reportedBy: ["debug export"],
+    meaning: "The shared copy's folder is there already, from an export before; nothing was written over it.",
+    fix: "Remove the old copy, or name another folder with --output.",
+    next: "ot-gateway debug export <recording> --output <folder>"
+  },
+  {
+    code: "debug-export-leftovers",
+    area: "config",
+    reportedBy: ["debug export"],
+    meaning:
+      "The shared copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
+    fix: "Replace the names it lists by hand in the copy, or leave that file out, before the copy leaves this machine.",
+    next: "ot-gateway debug export <recording> --json"
+  },
+  {
     code: "debug-recording-off",
     area: "config",
     reportedBy: ["run"],

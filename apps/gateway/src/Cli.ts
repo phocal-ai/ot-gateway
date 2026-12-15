@@ -76,6 +76,9 @@ import {
   simulateModbus
 } from "./SimulateModbus.ts"
 import { makeDebugRecording } from "./DebugRecording.ts"
+import { analyzeFolder, DebugFailed, formatAnalysis } from "./DebugAnalyze.ts"
+import { addNote, exportRecording, formatExport, pickRecording } from "./DebugExport.ts"
+import { replayBacnet } from "./SimulateReplay.ts"
 import {
   DEFAULT_DEBUG_HOURS,
   type DebugOptions,
@@ -549,7 +552,7 @@ const runConfigured = Effect.fn("runConfigured")(function* (
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
   const startedAt = Date.now()
   // Debug mode records next to the config, in a folder of its own for each run.
-  const recordings = join(dirname(resolve(path ?? DEFAULT_CONFIG)), "debug")
+  const recordings = recordingsOf(path ?? DEFAULT_CONFIG)
   const running = Effect.scoped(
     Effect.gen(function* () {
       const host = yield* liveHostSources
@@ -3617,6 +3620,118 @@ const probeCommand = Command.make(
   ])
 )
 
+/** Where `run --debug` puts its recordings for `config`: debug/ next to it. */
+const recordingsOf = (config: string) => join(dirname(resolve(config)), "debug")
+
+const recordingArgument = Argument.String("recording").pipe(
+  Argument.withDescription("A recording's folder (default: the newest in debug/ next to the config)"),
+  Argument.optional,
+  Argument.map(Option.getOrUndefined)
+)
+
+const debugAnalyzeCommand = Command.make(
+  "analyze",
+  { recording: recordingArgument, config: configFileFlag, json: jsonFlag },
+  ({ recording, config, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const analysis = yield* analyzeFolder(folder)
+      yield* json ? printJson(analysis) : Console.log(formatAnalysis(analysis))
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "What a debug recording says went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes. --json: findings [{severity, title, detail, evidence}], requests, cycles, devices, notes, counts"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway debug analyze", description: "The newest recording next to ./ot-gateway.json" },
+    { command: "ot-gateway debug analyze debug/2026-12-15-062059 --json", description: "One recording, for an agent" }
+  ])
+)
+
+const debugExportCommand = Command.make(
+  "export",
+  {
+    recording: recordingArgument,
+    config: configFileFlag,
+    output: Flag.String("output").pipe(
+      Flag.withDescription("Where the shared copy goes (default: the recording's folder with -shared)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ recording, config, output, json }) =>
+    Effect.gen(function* () {
+      const folder = yield* pickRecording(recordingsOf(config), recording)
+      const report = yield* exportRecording(folder, output)
+      yield* json ? printJson({ ok: report.leftovers.length === 0, ...report }) : Console.log(formatExport(report))
+      if (report.leftovers.length > 0) {
+        return yield* new DebugFailed({
+          message: `the shared copy in ${report.shared} still holds ${report.leftovers.length} of the site's names or addresses`,
+          code: "debug-export-leftovers",
+          hint: "replace them by hand in the copy, or leave that file out, before it leaves this machine"
+        })
+      }
+    }).pipe(
+      // The report was printed whole; the failure only sets the exit code.
+      Effect.catchTag("DebugFailed", (error) =>
+        error.code === "debug-export-leftovers" ? Effect.sync(() => (process.exitCode = 1)) : Effect.fail(error)
+      ),
+      jsonFailure(json, { recording: recording ?? null })
+    )
+).pipe(
+  Command.withDescription(
+    "A copy of a debug recording that can leave the building: the config's names, every IPv4 address and the text in BACnet answers replaced, the key back kept in the recording (export-map.json). Exit 1 when a name is left in it. --json: shared, map, names, addresses, strings, files, leftovers"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway debug export", description: "The newest recording, as <folder>-shared beside it" },
+    {
+      command: "ot-gateway debug export debug/2026-12-15-062059 --output ~/Desktop/field-test",
+      description: "One recording, to a folder of your choice"
+    }
+  ])
+)
+
+const debugNoteCommand = Command.make(
+  "note",
+  {
+    text: Argument.String("text").pipe(
+      Argument.withDescription("What you did or saw, in quotes"),
+      Argument.variadic({ min: 1 })
+    ),
+    config: configFileFlag,
+    recording: Flag.String("recording").pipe(
+      Flag.withDescription("The recording's folder (default: the newest in debug/ next to the config)"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    json: jsonFlag
+  },
+  ({ text, config, recording, json }) =>
+    Effect.gen(function* () {
+      const note = yield* addNote(recordingsOf(config), text.join(" "), recording)
+      yield* json ? printJson(note) : Console.log(`Noted at ${note.t} in ${note.folder}`)
+    }).pipe(jsonFailure(json, { recording: recording ?? null }))
+).pipe(
+  Command.withDescription(
+    "Write down what you did or saw during a field test, with the time, into the running recording, so the analysis lines it up with what the gateway saw. --json: folder, t, text"
+  ),
+  Command.withExamples([
+    {
+      command: 'ot-gateway debug note "unplugged the router to the 2nd floor"',
+      description: "Into the newest recording"
+    },
+    { command: 'ot-gateway debug note "AHU display shows 21.5 supply temp"', description: "A value to compare" }
+  ])
+)
+
+const debugCommand = Command.make("debug").pipe(
+  Command.withDescription(
+    "The recordings of run --debug: analyze what went wrong, note what you did, export a copy that can leave the building"
+  ),
+  Command.withSubcommands([debugAnalyzeCommand, debugNoteCommand, debugExportCommand])
+)
+
 const simulateBacnetCommand = Command.make(
   "bacnet",
   {
@@ -3659,9 +3774,16 @@ const simulateBacnetCommand = Command.make(
         "Also be a BBMD that takes foreign devices, to try discover --bbmd and bacnet.foreignDevice from another subnet"
       ),
       Flag.withDefault(false)
+    ),
+    replay: Flag.String("replay").pipe(
+      Flag.withDescription(
+        "Answer as the devices of a debug recording (run --debug), or its shared copy: every request with the answer recorded for it"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     )
   },
-  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd }) =>
+  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
       if ((network === undefined) !== (mac === undefined)) {
         return yield* new SimulateError({
@@ -3681,6 +3803,23 @@ const simulateBacnetCommand = Command.make(
         return yield* new SimulateError({
           message: `--listen takes an IPv4 address (BACnet/IP is IPv4 only), not ${listen}`
         })
+      }
+      if (replay !== undefined) {
+        // The recording says which devices answer and how: flags that shape the simulated room have no say.
+        const unused = [
+          instance === 1001 ? undefined : "--instance",
+          readPropertyOnly ? "--read-property-only" : undefined,
+          network === undefined ? undefined : "--network and --mac",
+          bbmd ? "--bbmd" : undefined
+        ].filter((flag) => flag !== undefined)
+        if (unused.length > 0) {
+          return yield* new SimulateError({
+            message: `--replay answers as the recorded devices: ${unused.join(", ")} ${unused.length === 1 ? "does" : "do"} not apply to it (only --port and --listen do)`
+          })
+        }
+        return yield* replayBacnet({ folder: replay, port, listen }).pipe(
+          Effect.mapError((error) => new SimulateError({ message: error.message }))
+        )
       }
       return yield* simulateBacnet({
         instance,
@@ -3718,6 +3857,10 @@ const simulateBacnetCommand = Command.make(
     {
       command: "ot-gateway simulate bacnet --bbmd",
       description: "Also a BBMD that takes foreign devices: find it from another subnet with discover --bbmd <ip>"
+    },
+    {
+      command: "ot-gateway simulate bacnet --replay debug/2026-12-15-062059 --port 47810",
+      description: "The building's devices again, from a field test's recording, to run a bug again at a desk"
     }
   ])
 )
@@ -4447,6 +4590,7 @@ export const cli = Command.make("ot-gateway").pipe(
     explainCommand,
     supportCommand,
     reportCommand,
+    debugCommand,
     simulate,
     guideCommand,
     mcpCommand
@@ -4490,6 +4634,7 @@ const subcommands = new Set([
   "explain",
   "support",
   "report",
+  "debug",
   "simulate",
   "guide",
   "mcp"

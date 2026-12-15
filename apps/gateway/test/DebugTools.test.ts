@@ -1,0 +1,423 @@
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { describe, expect, it } from "@effect/vitest"
+import {
+  ConfirmedService,
+  decodeFrame,
+  decodeReadPropertyAck,
+  encodeForwardedNpdu,
+  encodeFrame,
+  encodeIAm,
+  encodeReadProperty,
+  encodeReadPropertyAck,
+  encodeWhoIs,
+  UnconfirmedService
+} from "@ot-gateway/bacnet"
+import type { DatagramRecord } from "@ot-gateway/core"
+import { Effect, Result } from "effect"
+import * as NetAddress from "effect/net/NetAddress"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { analyze, analyzeFolder, parseLines } from "../src/DebugAnalyze.ts"
+import {
+  addNote,
+  exportRecording,
+  makeAddressMap,
+  makeNameReplacer,
+  namesOf,
+  pickRecording,
+  sharePayload
+} from "../src/DebugExport.ts"
+import { apduLayout, frameLayout, toHex } from "../src/DebugFrames.ts"
+import { frameLine, pcapHeader, pcapRecord } from "../src/DebugRecording.ts"
+import { makeReplayer, replayIndex, requestKey } from "../src/SimulateReplay.ts"
+
+const gateway = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.10", 47_808)
+const device = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.20", 47_808)
+const object = { objectType: 0, instance: 1 }
+
+const request = (invokeId: number) =>
+  encodeFrame({
+    _tag: "ConfirmedRequest",
+    invokeId,
+    service: ConfirmedService.ReadProperty,
+    maxApdu: 1476,
+    segmentedResponseAccepted: false,
+    body: encodeReadProperty({ object, property: 77 })
+  })
+
+const answer = (invokeId: number, name: string) =>
+  encodeFrame({
+    _tag: "ComplexAck",
+    invokeId,
+    service: ConfirmedService.ReadProperty,
+    body: encodeReadPropertyAck({ object, property: 77, values: [{ type: "character-string", value: name }] })
+  })
+
+const iAm = encodeFrame(
+  {
+    _tag: "UnconfirmedRequest",
+    service: UnconfirmedService.IAm,
+    body: encodeIAm({ device: { objectType: 8, instance: 1001 }, maxApdu: 1476, segmentation: 3, vendorId: 7 })
+  },
+  { broadcast: true }
+)
+
+const record = (direction: "in" | "out", payload: Uint8Array): DatagramRecord => ({
+  direction,
+  payload,
+  peer: device,
+  local: gateway
+})
+
+const ackName = (payload: Uint8Array) => {
+  const frame = decodeFrame(payload)
+  if (Result.isFailure(frame) || frame.success?.apdu._tag !== "ComplexAck") return undefined
+  const ack = decodeReadPropertyAck(frame.success.apdu.body)
+  if (Result.isFailure(ack)) return undefined
+  const [value] = ack.success.values
+  return value?.type === "character-string" ? value.value : undefined
+}
+
+const span = (outcome: string, ms: number, extra: Record<string, unknown> = {}) => ({
+  name: "BACnet.request",
+  ms,
+  outcome: outcome === "ok" ? "ok" : "failed",
+  attributes: {
+    "bacnet.peer": "192.168.1.20:47808",
+    "bacnet.service": "ReadProperty",
+    "bacnet.outcome": outcome,
+    ...extra
+  }
+})
+
+const line = (direction: "in" | "out", payload: Uint8Array) => ({
+  direction,
+  peer: "192.168.1.20:47808",
+  hex: toHex(payload)
+})
+
+const snapshot = (rss: number, heap: number, p99: number, max: number) => ({
+  metrics: [
+    { id: "ot_gateway_process_memory_bytes", attributes: { kind: "rss" }, state: { value: rss } },
+    { id: "ot_gateway_process_memory_bytes", attributes: { kind: "heap" }, state: { value: heap } },
+    { id: "ot_gateway_event_loop_lag_seconds", attributes: { quantile: "p99" }, state: { value: p99 } },
+    { id: "ot_gateway_event_loop_lag_seconds", attributes: { quantile: "max" }, state: { value: max } }
+  ]
+})
+
+const behind = (mac: number) => ({ network: 2001, address: Uint8Array.of(mac) })
+
+const routedAsk = (mac: number) =>
+  encodeFrame(
+    {
+      _tag: "ConfirmedRequest",
+      invokeId: 7,
+      service: ConfirmedService.ReadProperty,
+      maxApdu: 1476,
+      segmentedResponseAccepted: false,
+      body: encodeReadProperty({ object, property: 77 })
+    },
+    { destination: behind(mac) }
+  )
+
+const routedReply = (mac: number, name: string) =>
+  encodeFrame(
+    {
+      _tag: "ComplexAck",
+      invokeId: 7,
+      service: ConfirmedService.ReadProperty,
+      body: encodeReadPropertyAck({ object, property: 77, values: [{ type: "character-string", value: name }] })
+    },
+    { source: behind(mac) }
+  )
+
+describe("frame layout", () => {
+  it("finds the APDU and the invoke ID of a request, and the tags of an answer", () => {
+    const bytes = request(7)
+    const layout = frameLayout(bytes)
+    expect(layout?.npdu).toBe(4)
+    const apdu = layout?.apdu === undefined ? undefined : apduLayout(bytes, layout.apdu)
+    expect(apdu?.kind).toBe("ConfirmedRequest")
+    expect(apdu?.invokeId === undefined ? undefined : bytes[apdu.invokeId]).toBe(7)
+  })
+
+  it("finds the origin's address in a Forwarded-NPDU", () => {
+    const forwarded = encodeForwardedNpdu({ ip: Uint8Array.of(192, 168, 7, 9), port: 47_808 }, request(1).subarray(4))
+    expect(frameLayout(forwarded)?.addresses).toEqual([4])
+    expect(frameLayout(forwarded)?.npdu).toBe(10)
+  })
+})
+
+describe("the shared copy", () => {
+  it("blanks a character string in an answer, keeping its length, so the codec still reads it", () => {
+    const shared = sharePayload(answer(7, "Boiler room 3"), makeAddressMap())
+    expect(shared.strings).toBe(1)
+    expect(ackName(shared.payload)).toBe("*************")
+    expect(new TextDecoder().decode(shared.payload)).not.toContain("Boiler")
+  })
+
+  it("moves each /24 to its own 198.18.x and keeps the last byte, broadcast, masks and loopback", () => {
+    const addresses = makeAddressMap()
+    expect(addresses.text("192.168.1.20 and 192.168.1.255, 192.168.2.5")).toBe(
+      "198.18.0.20 and 198.18.0.255, 198.18.1.5"
+    )
+    expect(addresses.text("mask 255.255.255.0 on 0.0.0.0 and 127.0.0.1")).toBe(
+      "mask 255.255.255.0 on 0.0.0.0 and 127.0.0.1"
+    )
+    expect(addresses.text("version 1.2.3")).toBe("version 1.2.3")
+    const forwarded = encodeForwardedNpdu({ ip: Uint8Array.of(192, 168, 1, 30), port: 47_808 }, iAm.subarray(4))
+    expect(Array.from(sharePayload(forwarded, addresses).payload.subarray(4, 8))).toEqual([198, 18, 0, 30])
+  })
+
+  it("never maps a /24 onto one of the site's own", () => {
+    const addresses = makeAddressMap()
+    expect(addresses.text("198.18.0.7 then 10.1.1.1")).toBe("198.18.0.7 then 198.18.1.1")
+  })
+
+  it("blanks text under a context tag (Who-Has' object name) and the whole of a segment", () => {
+    const whoHas = encodeFrame({
+      _tag: "UnconfirmedRequest",
+      service: 7,
+      body: Uint8Array.of(0x3d, 0x07, 0x00, ...new TextEncoder().encode("Boiler"))
+    })
+    const shared = sharePayload(whoHas, makeAddressMap())
+    expect(shared.strings).toBe(1)
+    expect(new TextDecoder().decode(shared.payload)).toContain("******")
+    const segment = encodeFrame({
+      _tag: "ComplexAck",
+      invokeId: 3,
+      service: ConfirmedService.ReadProperty,
+      segment: { sequenceNumber: 1, moreFollows: false, windowSize: 1 },
+      body: new TextEncoder().encode("ler room 3")
+    })
+    expect(new TextDecoder().decode(sharePayload(segment, makeAddressMap()).payload)).not.toContain("room")
+  })
+
+  it("replaces the config's names as whole words only, never inside the gateway's own words", () => {
+    const names = namesOf({
+      site: "acme-tower",
+      devices: [{ id: "ahu-3", name: "Air handler 3", points: [{ id: "device", name: "Supply air temp" }] }]
+    })
+    expect([...names.values()]).toEqual(["site-1", "device-1", "name-1", "point-1", "name-2"])
+    const replace = makeNameReplacer(names)
+    expect(replace("v1/acme-tower/b/ahu-3/device: Supply air temp from ahu-3")).toBe(
+      "v1/site-1/b/device-1/point-1: name-2 from device-1"
+    )
+    expect(replace("ot_gateway.device ahu-30 not-ahu-3")).toBe("ot_gateway.device ahu-30 not-ahu-3")
+  })
+
+  it.effect("writes a copy with no name, address or BACnet text of the site, and the key beside the recording", () =>
+    Effect.gen(function* () {
+      const folder = join(mkdtempSync(join(tmpdir(), "debug-export-")), "2026-12-15-062059")
+      mkdirSync(folder)
+      const config = {
+        site: "acme-tower",
+        building: "north-wing",
+        devices: [{ id: "ahu-3", protocol: "bacnet-ip", address: "192.168.1.20", points: [{ id: "supply-temp" }] }]
+      }
+      writeFileSync(
+        join(folder, "manifest.json"),
+        JSON.stringify({
+          version: "0.9.0",
+          host: { hostname: "field-laptop" },
+          configPath: "/Users/someone/site/ot-gateway.json",
+          networks: [{ name: "en7", address: "192.168.1.10", netmask: "255.255.255.0" }],
+          config
+        })
+      )
+      const at = Date.parse("2026-12-15T06:21:00Z")
+      writeFileSync(
+        join(folder, "frames.ndjson"),
+        [
+          record("out", request(7)),
+          record("in", answer(7, "Boiler room 3")),
+          record(
+            "in",
+            encodeFrame(
+              { _tag: "SimpleAck", invokeId: 9, service: ConfirmedService.WriteProperty },
+              { source: { network: 5, address: Uint8Array.of(192, 168, 1, 40, 0, 0) } }
+            )
+          )
+        ]
+          .map((each) => `${JSON.stringify(frameLine(each, at))}\n`)
+          .join("")
+      )
+      writeFileSync(
+        join(folder, "log.ndjson"),
+        `${JSON.stringify({
+          t: "2026-12-15T07:21:00.000+01:00",
+          level: "WARN",
+          message: "device ahu-3 at 192.168.1.20 did not answer; AHU-3 is the air handler",
+          annotations: { device: "ahu-3", folder: "/Users/someone/site/debug/2026-12-15-062059" }
+        })}\n`
+      )
+      const packets = [pcapHeader(), pcapRecord(record("in", answer(7, "Boiler room 3")), at) ?? new Uint8Array(0)]
+      writeFileSync(join(folder, "bacnet.pcap"), Buffer.concat(packets))
+
+      const report = yield* exportRecording(folder)
+      expect(report.leftovers).toEqual([])
+      expect(report.files.toSorted()).toEqual(["bacnet.pcap", "frames.ndjson", "log.ndjson", "manifest.json"])
+      const shared = readdirSync(report.shared).map((file) =>
+        readFileSync(join(report.shared, file)).toString("latin1")
+      )
+      for (const text of shared) {
+        for (const original of [
+          "acme-tower",
+          "north-wing",
+          "ahu-3",
+          "192.168.1",
+          "field-laptop",
+          "someone",
+          "Boiler",
+          "c0a80128",
+          "AHU-3"
+        ]) {
+          expect(text).not.toContain(original)
+        }
+      }
+      const pcap = readFileSync(join(report.shared, "bacnet.pcap"))
+      expect(Array.from(pcap.subarray(24 + 16 + 12, 24 + 16 + 20))).toEqual([198, 18, 0, 20, 198, 18, 0, 10])
+      const frames = parseLines(readFileSync(join(report.shared, "frames.ndjson"), "utf8"))
+      expect(frames[0]?.["peer"]).toBe("198.18.0.20:47808")
+      expect(frames[2]?.["sourceAddress"]).toBe("c61200280000")
+      const key = JSON.parse(readFileSync(join(folder, "export-map.json"), "utf8")) as unknown
+      expect(key).toMatchObject({ names: { "device-1": "ahu-3", "site-1": "acme-tower" } })
+      expect(key).toMatchObject({ addresses: { "198.18.0.20": "192.168.1.20" } })
+
+      const again = yield* exportRecording(folder).pipe(Effect.flip)
+      expect(again).toMatchObject({ code: "debug-export-exists" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})
+
+describe("analyze", () => {
+  it("names failing and slow requests, unreadable datagrams and resends, worst first", () => {
+    const resend = { t: "2026-12-15T06:21:00.000Z", direction: "out", peer: "p", apdu: "ConfirmedRequest", invokeId: 1 }
+    const analysis = analyze({
+      folder: "f",
+      manifest: { startedAt: "s", endedAt: "e" },
+      frames: [
+        { ...resend, hex: "aa" },
+        { ...resend, t: "2026-12-15T06:21:03.000Z", hex: "aa" },
+        { direction: "in", peer: "p", unreadable: "BVLC length 9 but 7 bytes", hex: "810a0009" }
+      ],
+      log: [],
+      spans: [
+        span("ok", 20),
+        span("timeout", 3000),
+        span("error", 30, { "bacnet.error_class": "object", "bacnet.error_code": "unknown-object" })
+      ],
+      metrics: [],
+      notes: [{ t: "07:30", text: "unplugged the router" }]
+    })
+    expect(analysis.findings.map((finding) => finding.severity)).toEqual(["problem", "problem", "warning"])
+    const titles = analysis.findings.map((finding) => finding.title)
+    expect(titles).toContain("ReadProperty to 192.168.1.20:47808: 2 of 3 failed")
+    expect(titles).toContain("1 datagrams the gateway could not read")
+    expect(titles).toContain("1 requests sent again on the same invoke ID")
+    expect(analysis.findings[0]?.severity).toBe("problem")
+    // A timeout's 3 s wait is not the device being slow.
+    expect(titles.some((title) => title.includes("is slow"))).toBe(false)
+    expect(analysis.requests[0]).toMatchObject({ count: 3, slowestMs: 30 })
+    expect(analysis.notes).toEqual([{ t: "07:30", text: "unplugged the router" }])
+  })
+
+  it("reads memory and lag from their own series, and the next poll on a wrapped invoke ID is not a resend", () => {
+    const sent = { direction: "out", peer: "p", apdu: "ConfirmedRequest", invokeId: 1, hex: "aa" }
+    const analysis = analyze({
+      folder: "f",
+      manifest: { endedAt: "e" },
+      frames: [
+        { ...sent, t: "2026-12-15T06:21:00.000Z" },
+        { direction: "in", peer: "p", apdu: "ComplexAck", invokeId: 1, hex: "bb" },
+        { ...sent, t: "2026-12-15T06:21:02.000Z" }
+      ],
+      log: [],
+      spans: [],
+      metrics: Array.from({ length: 40 }, () => snapshot(100 * 1024 * 1024, 90 * 1024 * 1024, 0.3, 0.3)),
+      notes: []
+    })
+    expect(analysis.findings).toEqual([])
+    expect(analysis.counts.resent).toBe(0)
+  })
+
+  it.effect("reads a folder, and notes go into the newest recording", () =>
+    Effect.gen(function* () {
+      const parent = mkdtempSync(join(tmpdir(), "debug-analyze-"))
+      for (const name of ["2026-12-14-180000", "2026-12-15-062059", "2026-12-15-062059-2"]) {
+        mkdirSync(join(parent, name))
+        writeFileSync(join(parent, name, "manifest.json"), `{\n  "startedAt": "${name}"\n}\n`)
+      }
+      const newest = yield* pickRecording(parent, undefined)
+      expect(newest).toBe(join(parent, "2026-12-15-062059-2"))
+      const note = yield* addNote(parent, "AHU display shows 21.5")
+      expect(note.folder).toBe(newest)
+      const analysis = yield* analyzeFolder(newest)
+      expect(analysis.startedAt).toBe("2026-12-15-062059-2")
+      expect(analysis.notes.map((each) => each.text)).toEqual(["AHU display shows 21.5"])
+      const empty = yield* pickRecording(join(parent, "none"), undefined).pipe(Effect.flip)
+      expect(empty.code).toBe("debug-recording-missing")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})
+
+describe("replay", () => {
+  const index = replayIndex([
+    line("out", request(7)),
+    line("in", answer(7, "first")),
+    line("out", request(8)),
+    line("in", answer(8, "second")),
+    line("in", iAm)
+  ])
+
+  it("answers a request with its recorded answers in turn, on the request's invoke ID", () => {
+    const replayer = makeReplayer(index)
+    const [one] = replayer.answer(request(42))
+    const [two] = replayer.answer(request(43))
+    const [three] = replayer.answer(request(44))
+    expect([one, two, three].map((reply) => (reply === undefined ? undefined : ackName(reply)))).toEqual([
+      "first",
+      "second",
+      "first"
+    ])
+    const frame = one === undefined ? undefined : decodeFrame(one)
+    expect(frame !== undefined && Result.isSuccess(frame) ? frame.success?.apdu : undefined).toMatchObject({
+      _tag: "ComplexAck",
+      invokeId: 42
+    })
+  })
+
+  it("answers Who-Is with the recorded I-Am, and a request it never saw with nothing", () => {
+    const replayer = makeReplayer(index)
+    const whoIs = encodeFrame({ _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs({}) })
+    expect(replayer.answer(whoIs).map((reply) => toHex(reply.subarray(4)))).toEqual([toHex(iAm.subarray(4))])
+    const other = encodeFrame({
+      _tag: "ConfirmedRequest",
+      invokeId: 1,
+      service: ConfirmedService.ReadProperty,
+      maxApdu: 1476,
+      segmentedResponseAccepted: false,
+      body: encodeReadProperty({ object: { objectType: 0, instance: 2 }, property: 85 })
+    })
+    expect(replayer.answer(other)).toEqual([])
+    expect(replayer.unanswered()).toBe(1)
+  })
+
+  it("tells two devices behind one router apart when they had the same invoke ID open", () => {
+    const routed = makeReplayer(
+      replayIndex([
+        line("out", routedAsk(12)),
+        line("out", routedAsk(13)),
+        line("in", routedReply(13, "B")),
+        line("in", routedReply(12, "A"))
+      ])
+    )
+    expect(routed.answer(routedAsk(12)).map(ackName)).toEqual(["A"])
+    expect(routed.answer(routedAsk(13)).map(ackName)).toEqual(["B"])
+  })
+
+  it("matches a request whatever its invoke ID", () => {
+    expect(requestKey(request(1))).toBe(requestKey(request(200)))
+  })
+})
