@@ -49,7 +49,7 @@ const devices: ReadonlyArray<Device> = [
     id: "heat-pump",
     protocol: "BACnet/IP",
     line: "read every 30 s · no data since 10:37:12 (4 min)",
-    failing: "timeout",
+    failing: "no reply",
     points: [
       { id: "flow-temp", name: "Flow temperature", value: 35.2, decimals: 2, unit: "°C" },
       { id: "return-temp", name: "Return temperature", value: 30.1, decimals: 2, unit: "°C" }
@@ -85,25 +85,23 @@ const useLiveValues = () => {
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
     const live = devices.filter((device) => device.failing === undefined)
+    // The count lives here, not in a state updater, so React may run updaters twice (StrictMode) without a counter
+    // stepping twice.
+    let next = 0
     const timer = setInterval(() => {
-      setTick((previous) => {
-        const next = previous + 1
-        const device = live[next % live.length]
-        if (device === undefined) return next
-        const point = device.points[Math.floor(next / live.length) % device.points.length]
-        if (point === undefined) return next
-        const key = `${device.id}/${point.id}`
-        const range = wander[point.id] ?? 0
-        setValues((current) => ({
-          ...current,
-          [key]:
-            point.id === "energy" || point.id === "energy-today"
-              ? (current[key] ?? point.value) + (point.id === "energy" ? 1 : 0.01)
-              : point.value + (Math.random() * 2 - 1) * range
-        }))
-        setChanged(key)
-        return next
-      })
+      next += 1
+      setTick(next)
+      const device = live[next % live.length]
+      if (device === undefined) return
+      const point = device.points[Math.floor(next / live.length) % device.points.length]
+      if (point === undefined) return
+      const key = `${device.id}/${point.id}`
+      const range = wander[point.id] ?? 0
+      const value =
+        point.id === "energy" || point.id === "energy-today" ? undefined : point.value + (Math.random() * 2 - 1) * range
+      const step = point.id === "energy" ? 1 : 0.01
+      setValues((current) => ({ ...current, [key]: value ?? (current[key] ?? point.value) + step }))
+      setChanged(key)
     }, TICK_MS)
     return () => clearInterval(timer)
   }, [])
@@ -180,7 +178,7 @@ export const StatusMock = () => {
           <div className="min-w-0">
             <p className="text-sm font-semibold">OT Gateway</p>
             <p className="text-fd-muted-foreground truncate text-[0.7rem]">
-              site-1 / building-a · gateway main · version 0.31.0 · up 12 days
+              site-1 / building-a · gateway main · version v0.31.0 · up 12 days
             </p>
           </div>
           <span className="flex shrink-0 items-center gap-1.5">
@@ -206,7 +204,7 @@ export const StatusMock = () => {
           <Overview label="Broker" note="to mqtts://broker.example.com" value="connected" />
           <Overview bad label="Devices" note="devices answering, 1 failing" value="2/3" />
           <Overview label="Buffer" note="values go straight to the broker" value="Nothing waiting" />
-          <Overview label="Machine" note="212 MB memory · 48 °C" value="ok" />
+          <Overview label="Machine" note="CPU 4 % · 212 MB memory · 48 °C" value="ok" />
         </div>
 
         <Card className="mt-2 md:mt-3">
@@ -266,7 +264,7 @@ export const StatusMock = () => {
         <Card className="mt-2 md:mt-3">
           <div className="flex items-center justify-between border-b px-3 py-2">
             <span className="text-[0.8rem] font-semibold">Recent events</span>
-            <span className="text-fd-muted-foreground text-[0.7rem]">Show all</span>
+            <span className="text-fd-muted-foreground text-[0.7rem]">Show all (12)</span>
           </div>
           <ul className="space-y-1 px-3 py-2">
             {events.map(([time, tone, text]) => (
