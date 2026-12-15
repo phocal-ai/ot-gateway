@@ -75,6 +75,7 @@ import {
   pointsListTarget,
   simulateModbus
 } from "./SimulateModbus.ts"
+import { makeDebugRecording } from "./DebugRecording.ts"
 import {
   DEFAULT_DEBUG_HOURS,
   type DebugOptions,
@@ -546,9 +547,13 @@ const runConfigured = Effect.fn("runConfigured")(function* (
   const ui = terminalUi()
   const pageUrl = config.status === undefined ? undefined : statusUrlOf(config.status)
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
+  const startedAt = Date.now()
+  // Debug mode records next to the config, in a folder of its own for each run.
+  const recordings = join(dirname(resolve(path ?? DEFAULT_CONFIG)), "debug")
   const running = Effect.scoped(
-    Effect.flatMap(liveHostSources, (host) =>
-      runGateway(config, {
+    Effect.gen(function* () {
+      const host = yield* liveHostSources
+      const gateway = runGateway(config, {
         host,
         version,
         ...(configFile === undefined ? {} : { configFile }),
@@ -556,11 +561,21 @@ const runConfigured = Effect.fn("runConfigured")(function* (
         ...(path === undefined ? {} : { deployFile: join(dirname(resolve(path)), DEPLOY_FILE) }),
         ...(human ? { watch: runView(ui, config, pageUrl) } : {})
       })
-    )
+      if (debug === undefined) return yield* gateway
+      const recording = yield* makeDebugRecording({
+        parent: recordings,
+        config,
+        configPath: path,
+        version,
+        hours: debug.hours,
+        env: process.env
+      })
+      return yield* recording === undefined ? gateway : recording.record(gateway)
+    })
   ).pipe(Effect.provide(telemetryLayer(config, version)))
   // The person's logger replaces the one on stderr, outside telemetry's, which adds to it; the ring adds to both.
   const shown = human ? running.pipe(Effect.provide(Logger.layer([humanLogger(ui)]))) : running
-  return yield* debug === undefined ? shown : shown.pipe(withDebugMode(debug, process.env, Date.now()))
+  return yield* debug === undefined ? shown : shown.pipe(withDebugMode(debug, process.env, startedAt, recordings))
 })
 
 const DEFAULT_CONFIG = defaultConfigPath

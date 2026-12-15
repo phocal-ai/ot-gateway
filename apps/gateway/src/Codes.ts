@@ -166,6 +166,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: "Add --debug, and give --debug-hours more than 0 and at most 72.",
     next: "ot-gateway run --debug"
   },
+  {
+    code: "debug-recording-off",
+    area: "config",
+    reportedBy: ["run"],
+    meaning:
+      "run --debug could not make its recording folder (debug/ next to the config, read-only under systemd), so debug mode runs without a recording.",
+    fix: "Run ot-gateway run --debug from a folder the gateway may write to, with the config copied there.",
+    next: "ot-gateway run --debug"
+  },
 
   // The broker
   {
