@@ -5,7 +5,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseLines } from "../src/DebugAnalyze.ts"
@@ -61,6 +61,17 @@ describe("trimFrames", () => {
     expect(kept.some((line) => "t" in line || "bytes" in line)).toBe(false)
     // Trimmed once, it stays as it is.
     expect(trimFrames(kept)).toEqual(kept)
+  })
+
+  it("keeps each device's own answers when two devices were asked the same request", () => {
+    const other = "198.18.0.21:47808"
+    const frames = Array.from({ length: 6 }, (_, id) => [request(id), answer(id)]).flat()
+    const theirs = Array.from({ length: 2 }, (_, id) => [
+      { ...request(id + 10), peer: other },
+      { ...answer(id + 10), peer: other }
+    ]).flat()
+    const kept = trimFrames([...frames, ...theirs])
+    expect(kept.filter((line) => line["peer"] === other && line["direction"] === "in")).toHaveLength(2)
   })
 
   it("keeps a datagram the codec could not read, for the codec check", () => {
@@ -135,6 +146,15 @@ const recording = (shared: boolean) => {
     join(folder, "frames.ndjson"),
     [request(1), answer(1), iAm].map((line) => `${JSON.stringify(line)}\n`).join("")
   )
+  // The key `debug export` leaves in the recording beside its shared copy.
+  if (shared) {
+    const original = folder.replace(/-shared$/, "")
+    mkdirSync(original)
+    writeFileSync(
+      join(original, "export-map.json"),
+      JSON.stringify({ names: { "site-1": "plaza", "device-1": "boiler" }, addresses: { "198.18.0.20": "10.4.0.20" } })
+    )
+  }
   return { parent, folder }
 }
 
@@ -151,6 +171,35 @@ describe("makeFixture", () => {
       // Not over an earlier one.
       const again = yield* Effect.flip(makeFixture(folder, { output }))
       expect(again).toMatchObject({ code: "debug-fixture-exists" })
+      // Written elsewhere, it says where it has to go before the test sees it.
+      expect(report.next).toContain("into apps/gateway/test/recordings/")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("writes nothing without the key to check the fixture against, and takes one named with --key", () =>
+    Effect.gen(function* () {
+      const { parent, folder } = recording(true)
+      // A copy exported somewhere else: no recording beside it.
+      const moved = join(parent, "elsewhere")
+      renameSync(folder, moved)
+      const output = join(parent, "fixture")
+      const refused = yield* Effect.flip(makeFixture(moved, { output }))
+      expect(refused).toMatchObject({ code: "debug-fixture-no-key" })
+      expect(existsSync(output)).toBe(false)
+      const key = join(folder.replace(/-shared$/, ""), "export-map.json")
+      expect(yield* makeFixture(moved, { output, key })).toMatchObject({ devices: 1, leftovers: [] })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("writes nothing for a copy with no answer to replay", () =>
+    Effect.gen(function* () {
+      const { parent, folder } = recording(true)
+      writeFileSync(join(folder, "frames.ndjson"), `${JSON.stringify(request(1))}\n`)
+      const refused = yield* Effect.flip(makeFixture(folder, { output: join(parent, "fixture") }))
+      expect(refused).toMatchObject({ code: "debug-fixture-empty" })
+      rmSync(join(folder, "frames.ndjson"))
+      const missing = yield* Effect.flip(makeFixture(folder, { output: join(parent, "fixture") }))
+      expect(missing).toMatchObject({ code: "debug-fixture-empty" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -166,10 +215,11 @@ describe("makeFixture", () => {
   it.effect("removes a fixture that still holds a name the recording's key names, and says so", () =>
     Effect.gen(function* () {
       const { parent, folder } = recording(true)
-      const original = folder.replace(/-shared$/, "")
-      mkdirSync(original)
       // The copy kept one name the key says is the site's own.
-      writeFileSync(join(original, "export-map.json"), JSON.stringify({ names: { "site-1": "site-1" }, addresses: {} }))
+      writeFileSync(
+        join(folder.replace(/-shared$/, ""), "export-map.json"),
+        JSON.stringify({ names: { "site-1": "site-1" }, addresses: {} })
+      )
       const output = join(parent, "fixture")
       const refused = yield* Effect.flip(makeFixture(folder, { output }))
       expect(refused).toMatchObject({ code: "debug-fixture-leftovers" })

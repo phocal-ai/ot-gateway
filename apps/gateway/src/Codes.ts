@@ -219,6 +219,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway debug fixture <recording> --output <folder>"
   },
   {
+    code: "debug-fixture-no-key",
+    area: "config",
+    reportedBy: ["debug fixture"],
+    meaning:
+      "The recording's key to the site's names (export-map.json) is not beside the shared copy, so the fixture could not be checked for them and was not written.",
+    fix: "Name the recording's export-map.json with --key; debug export writes it into the recording.",
+    next: "ot-gateway debug fixture <shared copy> --key <recording>/export-map.json"
+  },
+  {
     code: "debug-fixture-exists",
     area: "config",
     reportedBy: ["debug fixture"],
@@ -230,8 +239,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "debug-fixture-empty",
     area: "config",
     reportedBy: ["debug fixture"],
-    meaning: "The recording's config has no BACnet device, so there is nothing to replay.",
-    fix: "Record a run with at least one BACnet device.",
+    meaning:
+      "The recording's config has no BACnet device, or its shared copy holds no answer from one, so there is nothing to replay.",
+    fix: "Record a run with at least one BACnet device that answers, and export it again.",
     next: "ot-gateway run --debug"
   },
   {

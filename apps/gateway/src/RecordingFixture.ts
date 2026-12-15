@@ -30,8 +30,12 @@ export const ANSWERS_PER_REQUEST = 4
 export const OTHER_FRAMES = 50
 /** A fixture lives in the repository: one larger than this is trimmed too little to be a test. */
 export const MAX_FIXTURE_BYTES = 2 * 1024 * 1024
-/** Where the replay answers in the test: the address every BACnet device of a fixture is pointed at. */
-export const REPLAY_HOST = "10.0.2.1"
+/**
+ * Where the replay answers in the test: the address every BACnet device of a fixture is pointed at. The last /24 of
+ * 198.18.0.0/15 (RFC 2544), which `debug export` would hand out only to a site with 512 subnets, so it is never one
+ * of a site's addresses nor a placeholder of one.
+ */
+export const REPLAY_HOST = "198.19.255.254"
 
 /** The fields of a frames.ndjson line that are what the codec read (`frameSummary`), not where or when. */
 const SUMMARY_KEYS = [
@@ -94,8 +98,9 @@ export const trimFrames = (
         others.push(line)
         continue
       }
-      const count = sent.get(key) ?? 0
-      sent.set(key, count + 1)
+      // Per device: two devices asked the same object in the same bytes each keep their own answers.
+      const count = sent.get(`${peer} ${key}`) ?? 0
+      sent.set(`${peer} ${key}`, count + 1)
       kept.set(id, count < ANSWERS_PER_REQUEST)
       if (count < ANSWERS_PER_REQUEST) out.push(line)
       continue
@@ -238,7 +243,7 @@ export const fixtureName = (name: string) =>
 /** Write the fixture of the recording in `folder` (or its shared copy) to `output`. */
 export const makeFixture = Effect.fn("makeFixture")(function* (
   folder: string,
-  options: { readonly output?: string; readonly name?: string; readonly cwd?: string }
+  options: { readonly output?: string; readonly name?: string; readonly cwd?: string; readonly key?: string }
 ) {
   const fs = yield* FileSystem.FileSystem
   const { folder: shared, manifest } = yield* sharedCopyOf(folder)
@@ -277,11 +282,45 @@ export const makeFixture = Effect.fn("makeFixture")(function* (
     })
   }
   const recorded = parseLines(
-    yield* fs
-      .readFileString(join(shared, "frames.ndjson"))
-      .pipe(Effect.catchTag("PlatformError", () => Effect.succeed("")))
+    yield* fs.readFileString(join(shared, "frames.ndjson")).pipe(
+      Effect.catchTag("PlatformError", () =>
+        Effect.fail(
+          new DebugFailed({
+            message: `${shared} has no readable frames.ndjson: there is nothing to replay`,
+            code: "debug-fixture-empty",
+            hint: "make the shared copy again with ot-gateway debug export <recording>"
+          })
+        )
+      )
+    )
   )
   const frames = trimFrames(recorded)
+  if (!frames.some((line) => line["direction"] === "in" && line["invokeId"] !== undefined)) {
+    return yield* new DebugFailed({
+      message: `${shared} holds no answer to a request of the gateway: there is nothing to replay`,
+      code: "debug-fixture-empty",
+      hint: "record a run in which the devices answered: ot-gateway run --debug"
+    })
+  }
+
+  // The key back to the site's names: every one of them is looked for in the fixture, so without it nothing is written.
+  const keyPath = options.key ?? join(shared.replace(/[/\\]+$/, "").replace(/-shared$/, ""), "export-map.json")
+  const key = yield* fs.readFileString(keyPath).pipe(
+    Effect.catchTag("PlatformError", () =>
+      Effect.fail(
+        new DebugFailed({
+          message: `no key to the site's names at ${keyPath}, so the fixture cannot be checked for them: nothing was written`,
+          code: "debug-fixture-no-key",
+          hint: "name the recording's export-map.json with --key (debug export writes it into the recording)"
+        })
+      )
+    )
+  )
+  const map = parseLines(key.replaceAll("\n", " "))[0] ?? {}
+  const originals = [
+    ...Object.values(typeof map["names"] === "object" && map["names"] !== null ? map["names"] : {}),
+    ...Object.values(typeof map["addresses"] === "object" && map["addresses"] !== null ? map["addresses"] : {})
+  ].filter((value): value is string => typeof value === "string")
   const framesText = frames.map((line) => `${JSON.stringify(line)}\n`).join("")
   const manifestText = `${JSON.stringify(
     {
@@ -306,23 +345,13 @@ export const makeFixture = Effect.fn("makeFixture")(function* (
   yield* fs.writeFileString(join(target, "manifest.json"), manifestText)
   yield* fs.writeFileString(join(target, "frames.ndjson"), framesText)
 
-  // The key back to the site's names stays with the recording; when it is here, none of them may be in the fixture.
-  const original = shared.replace(/-shared$/, "")
-  const key = yield* fs
-    .readFileString(join(original, "export-map.json"))
-    .pipe(Effect.catchTag("PlatformError", () => Effect.succeed("")))
-  const map = parseLines(key.replaceAll("\n", " "))[0] ?? {}
-  const originals = [
-    ...Object.values(typeof map["names"] === "object" && map["names"] !== null ? map["names"] : {}),
-    ...Object.values(typeof map["addresses"] === "object" && map["addresses"] !== null ? map["addresses"] : {})
-  ].filter((value): value is string => typeof value === "string")
   const leftovers = yield* findLeftovers(target, ["manifest.json", "frames.ndjson"], originals)
   if (leftovers.length > 0) {
     yield* fs.remove(target, { recursive: true })
     return yield* new DebugFailed({
-      message: `the fixture held ${leftovers.length} of the site's names or addresses (${leftovers.slice(0, 5).join(", ")}), so it was not kept`,
+      message: `the fixture held ${leftovers.length} of the site's names or addresses, so it was not kept`,
       code: "debug-fixture-leftovers",
-      hint: "export the recording again with ot-gateway debug export, and check the copy before it goes"
+      hint: "ot-gateway debug export --json on the recording names them: export it again, and check the copy before it goes"
     })
   }
 
@@ -337,7 +366,10 @@ export const makeFixture = Effect.fn("makeFixture")(function* (
     frames: { recorded: recorded.length, kept: frames.length },
     bytes,
     leftovers,
-    next: "pnpm --filter @ot-gateway/gateway exec vitest run test/Recordings.test.ts"
+    next:
+      options.output === undefined
+        ? "pnpm --filter @ot-gateway/gateway exec vitest run test/Recordings.test.ts"
+        : `move ${target} into apps/gateway/test/recordings/ of a checkout, then run pnpm --filter @ot-gateway/gateway exec vitest run test/Recordings.test.ts there`
   }
   return report
 })
@@ -349,6 +381,6 @@ export const formatFixture = (report: FixtureReport) =>
     `  from ${report.from}: ${report.devices} BACnet devices, ${report.points} points, ${report.frames.kept} of ${report.frames.recorded} datagrams kept (${Math.round(report.bytes / 1024)} KB)`,
     "",
     "Next, in the checkout:",
-    `  ${report.next}   # replays it and writes expected.json`,
+    `  ${report.next}   (replays it and writes expected.json)`,
     "  Read expected.json: what read made of each point against the recorded devices. Then commit the folder."
   ].join("\n")

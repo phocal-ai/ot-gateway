@@ -15,8 +15,10 @@
 # Branch names, commit messages, the lines a commit adds and pull request text may not
 # contain a name the run saw (a site, building, device or gateway in Grafana; in a session
 # review also every name and address of the recording's key): they are in the file
-# $FIELD_REVIEW_NAMES, one per line, and this hook refuses a branch, commit, push
-# or pull request until that file exists (R8.1, R8.2: the repository is public).
+# $FIELD_REVIEW_NAMES (and, for a session, $FIELD_REVIEW_KEY_NAMES, which the agent cannot
+# write), one per line, and this hook refuses a branch, commit, push or pull request until
+# one of them exists (R8.1, R8.2: the repository is public). A commit's files and added lines
+# are checked too, and a commit whose staged diff cannot be read is refused.
 #
 # Arguments are plain words or single-quoted strings ('\'' for an apostrophe).
 # scripts/test-field-review.sh tests it.
@@ -93,21 +95,35 @@ done
 for pattern in "${publishes[@]}"; do
   if [[ $command =~ $pattern ]]; then
     names=${FIELD_REVIEW_NAMES:-}
-    [ -n "$names" ] && [ -s "$names" ] ||
-      deny "List the site, building, device and gateway names this week's data showed in ${names:-the names file}, one per line (SKILL.md, section 1), before a commit, push or pull request."
-    lower=$(printf '%s' "$command" | tr '[:upper:]' '[:lower:]')
-    # A commit also carries the lines it adds: a test written from a recording must not hold a name either.
-    if [[ $command =~ ^git\ +commit ]]; then
-      staged=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv -U0 2>/dev/null | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)
-      lower+=$'\n'$(printf '%s' "$staged" | tr '[:upper:]' '[:lower:]')
+    # A session review's key names come from the recording, in a file the agent cannot write.
+    key_names=${FIELD_REVIEW_KEY_NAMES:-}
+    if [ -n "$key_names" ]; then
+      [ -s "$key_names" ] || deny "The names of the recording's key are missing ($key_names): nothing is published."
+    else
+      [ -n "$names" ] && [ -s "$names" ] ||
+        deny "List the site, building, device and gateway names this week's data showed in ${names:-the names file}, one per line (SKILL.md, section 1), before a commit, push or pull request."
     fi
-    while IFS= read -r name || [ -n "$name" ]; do
-      name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-      [ "${#name}" -ge 3 ] || continue
-      case $lower in
-        *"$name"*) deny "This names something from a site (one of the names in $names), in the command or in the lines a commit adds. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
-      esac
-    done <"$names"
+    lower=$(printf '%s' "$command" | tr '[:upper:]' '[:lower:]')
+    # A commit also carries the files it adds or renames and the lines it adds: a test written from a recording must
+    # not hold a name either. A diff that cannot be read is not passed.
+    if [[ $command =~ ^git\ +commit ]]; then
+      files=$(git -C "$cwd" diff --cached --name-status --no-color -M 2>/dev/null) ||
+        deny "Could not read what this commit stages (git diff --cached failed)."
+      diff=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv -U0 2>/dev/null) ||
+        deny "Could not read what this commit stages (git diff --cached failed)."
+      staged=$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)
+      lower+=$'\n'$(printf '%s\n%s' "$files" "$staged" | tr '[:upper:]' '[:lower:]')
+    fi
+    for file in "$names" "$key_names"; do
+      [ -n "$file" ] && [ -f "$file" ] || continue
+      while IFS= read -r name || [ -n "$name" ]; do
+        name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ "${#name}" -ge 3 ] || continue
+        case $lower in
+          *"$name"*) deny "This names something from a site (one of the names in $file), in the command, the files a commit adds or the lines it adds. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
+        esac
+      done <"$file"
+    done
     exit 0
   fi
 done

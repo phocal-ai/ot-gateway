@@ -14,6 +14,7 @@
         "protocol": "bacnet-ip",
         "id": "device-3",
         "deviceInstance": 2001,
+        "address": "198.19.255.254",
         "cov": true,
         "pollIntervalMs": 10000,
         "points": [
@@ -28,7 +29,13 @@
             },
             "semantics": {
               "brick": "Leaving_Hot_Water_Temperature_Sensor",
-              "haystack": ["leaving", "hot", "water", "temp", "sensor"]
+              "haystack": [
+                "leaving",
+                "hot",
+                "water",
+                "temp",
+                "sensor"
+              ]
             },
             "objectType": "analog-input",
             "instance": 1,
@@ -46,7 +53,13 @@
             },
             "semantics": {
               "brick": "Entering_Hot_Water_Temperature_Sensor",
-              "haystack": ["entering", "hot", "water", "temp", "sensor"]
+              "haystack": [
+                "entering",
+                "hot",
+                "water",
+                "temp",
+                "sensor"
+              ]
             },
             "objectType": "analog-input",
             "instance": 2,
@@ -62,7 +75,11 @@
             },
             "semantics": {
               "brick": "Run_Status",
-              "haystack": ["compressor", "run", "sensor"]
+              "haystack": [
+                "compressor",
+                "run",
+                "sensor"
+              ]
             },
             "objectType": "binary-input",
             "instance": 1,
@@ -86,8 +103,7 @@
             "property": "present-value",
             "priority": 8
           }
-        ],
-        "address": "10.0.2.1"
+        ]
       }
     ]
   }

@@ -265,11 +265,12 @@ prepare() {
   (cd "$worktree" && pnpm install --frozen-lockfile --silent)
 }
 
-# review <prompt> <minutes> <names file> [<folder the agent may read>...]: Claude Code with the
-# skill as its prompt, in the worktree, until it ends or the limit; then the notification.
+# review <prompt> <minutes> <names file> <key names file or ""> [<folder the agent may read>...]:
+# Claude Code with the skill as its prompt, in the worktree, until it ends or the limit; then
+# the notification.
 review() {
-  local prompt=$1 minutes=$2 names=$3
-  shift 3
+  local prompt=$1 minutes=$2 names=$3 key_names=$4
+  shift 4
   local out="$work_dir/output.txt" status=0
   local tools="Read,Write,Edit,Glob,Grep,Bash,Skill,Agent,TodoWrite"
   local allowed=(
@@ -305,7 +306,7 @@ review() {
   set -m
   (
     cd "$worktree" &&
-      FIELD_REVIEW_REPORT_DIR="$reports" FIELD_REVIEW_NAMES="$names" \
+      FIELD_REVIEW_REPORT_DIR="$reports" FIELD_REVIEW_NAMES="$names" FIELD_REVIEW_KEY_NAMES="$key_names" \
         GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
         exec claude -p "$prompt" \
         "${mcp[@]}" \
@@ -366,7 +367,7 @@ run() {
   rm -f "$names"
   local prompt
   prompt="$(printf 'Follow these instructions, the field-review skill, with the window of the last 7 days.\n\n'; skill_body)"
-  review "$prompt" "${FIELD_REVIEW_MINUTES:-90}" "$names"
+  review "$prompt" "${FIELD_REVIEW_MINUTES:-90}" "$names" ""
   echo "== field-review done"
 }
 
@@ -380,7 +381,7 @@ recording_of() {
   fi
   if [ -f "$target" ]; then parent="$(dirname "$target")/debug"; else parent="$target/debug"; fi
   [ -d "$parent" ] || die "no debug recording at $target: name a recording's folder, or the config whose debug/ holds them"
-  newest=$(find "$parent" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?$' | sort | tail -1 || true)
+  newest=$(find "$parent" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]+)?$' | sort -V | tail -1 || true)
   [ -n "$newest" ] || die "no debug recording in $parent yet: ot-gateway run --debug first"
   (cd "$parent/$newest" && pwd)
 }
@@ -438,15 +439,17 @@ session() {
     die "debug analyze could not read $shared ($dir/analysis.err)"
 
   # The site's names and addresses, from the key: the guard refuses a branch, commit, push or
-  # pull request (and the lines a commit adds) that holds one. The site, the building, the
-  # host and the devices; not the points, whose ids are often plain words (power, setpoint)
-  # that code uses too. The agent adds what Grafana shows.
-  local names="$dir/names.txt"
+  # pull request (and the files and lines a commit adds) that holds one. Everything but the
+  # points' ids, which are often plain words (power, setpoint) that code uses too; their names
+  # and descriptions stay in. The file is outside what the agent may write; what Grafana
+  # shows, the agent adds to names.txt next to the report.
+  local key_names="$work_dir/key-names.txt" names="$dir/names.txt"
+  rm -f "$names"
   [ -f "$recording/export-map.json" ] ||
     die "no export-map.json in $recording to list the site's names from: ot-gateway debug export $recording"
-  jq -r '(.names // {} | to_entries[] | select(.key | test("^(site|building|host|device)")) | .value), (.addresses // {} | to_entries[] | .value)' \
-    "$recording/export-map.json" >"$names"
-  [ -s "$names" ] || die "the export-map.json of $recording names nothing: ot-gateway debug export $recording again"
+  jq -r '(.names // {} | to_entries[] | select(.key | test("^point-") | not) | .value), (.addresses // {} | to_entries[] | .value)' \
+    "$recording/export-map.json" >"$key_names"
+  [ -s "$key_names" ] || die "the export-map.json of $recording names nothing: ot-gateway debug export $recording again"
 
   local started ended source
   started=$(jq -r '.startedAt // empty' "$recording/manifest.json")
@@ -462,7 +465,7 @@ session() {
     printf -- '- Grafana: %s\n\n' "$source"
     skill_body
   )"
-  review "$prompt" "$session_minutes" "$names" "$shared"
+  review "$prompt" "$session_minutes" "$names" "$key_names" "$shared"
   echo "== field-review session done: $dir/report.md"
 }
 

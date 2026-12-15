@@ -3814,14 +3814,22 @@ const debugFixtureCommand = Command.make(
       Flag.optional,
       Flag.map(Option.getOrUndefined)
     ),
+    key: Flag.String("key").pipe(
+      Flag.withDescription(
+        "The recording's export-map.json, when the shared copy is not beside its recording (default: <recording>/export-map.json)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
     json: jsonFlag
   },
-  ({ recording, config, name, output, json }) =>
+  ({ recording, config, name, output, key, json }) =>
     Effect.gen(function* () {
       const folder = yield* pickRecording(recordingsOf(config), recording)
       const report = yield* makeFixture(folder, {
         ...(name === undefined ? {} : { name }),
-        ...(output === undefined ? {} : { output })
+        ...(output === undefined ? {} : { output }),
+        ...(key === undefined ? {} : { key })
       })
       yield* json ? printJson(report) : Console.log(formatFixture(report))
     }).pipe(jsonFailure(json, { recording: recording ?? null }))
@@ -4565,7 +4573,7 @@ const startBackgroundCommand = Command.make(
           code: "debug-flags",
           message: problem,
           missing: [],
-          hint: "ot-gateway start --debug"
+          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${hours === undefined ? "" : ` --debug-hours ${hours}`}`
         })
       }
       const context = yield* deployContext

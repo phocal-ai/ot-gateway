@@ -10,7 +10,7 @@
     {
       "device": "device-3",
       "protocol": "bacnet-ip",
-      "target": "device 2001 at 10.0.2.1",
+      "target": "device 2001 at 198.19.255.254",
       "ok": true,
       "points": [
         {

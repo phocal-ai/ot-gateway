@@ -319,7 +319,7 @@ export const startBackground = Effect.fn("startBackground")(function* (target: s
               code: "gateway-exited",
               message: `the gateway exited with code ${code} before every point had a value`,
               hint: "Run it in the foreground once: it prints why it stopped",
-              next: `${options.cli} run${argument}`
+              next: `${options.cli} run${argument}${debugFlags.length === 0 ? "" : ` --debug --debug-hours ${options.debugHours}`}`
             })
           )
         )

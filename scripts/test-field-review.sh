@@ -18,10 +18,13 @@ fail() {
 }
 
 names="$work/names.txt"
+# The worktree the agent commits in: a repository with nothing staged.
+clean="$work/clean"
+git init --quiet "$clean"
 decision() {
   local output
-  output=$(jq -n --arg command "$1" '{ tool_name: "Bash", tool_input: { command: $command } }' |
-    FIELD_REVIEW_NAMES="$names" "$guard")
+  output=$(jq -n --arg command "$1" --arg cwd "$clean" '{ tool_name: "Bash", cwd: $cwd, tool_input: { command: $command } }' |
+    FIELD_REVIEW_NAMES="$names" FIELD_REVIEW_KEY_NAMES="${key_names:-}" "$guard")
   if [ -z "$output" ]; then echo pass; else jq -r '.hookSpecificOutput.permissionDecision' <<<"$output"; fi
 }
 passes() { [ "$(decision "$1")" = pass ] || fail "guard denied: $1"; }
@@ -106,6 +109,28 @@ staged_decision() {
 printf '// seen on the AHU-3 controller\n' >"$repo/leak.ts"
 git -C "$repo" add leak.ts
 [ "$(staged_decision "git commit -m 'Add a test'")" = deny ] || fail "guard let through a commit whose staged lines name a device"
+git -C "$repo" rm --quiet --cached leak.ts
+mkdir -p "$repo/recordings/north-wing"
+printf '{}\n' >"$repo/recordings/north-wing/manifest.json"
+git -C "$repo" add recordings
+[ "$(staged_decision "git commit -m 'Add a fixture'")" = deny ] || fail "guard let through a commit whose file names name a building"
+# A diff that cannot be read is not passed.
+clean_before=$clean
+clean="$work/not-a-repo"
+mkdir -p "$clean"
+[ "$(decision "git commit -m 'Add a test'")" = deny ] || fail "guard let through a commit it could not read the staged diff of"
+clean=$clean_before
+
+# A session review: the recording's key names, in a file the agent cannot write, are enough to publish and are refused.
+rm -f "$names"
+key_names="$work/key-names.txt"
+printf 'Boiler Room 2\n198.18.0.40\n' >"$key_names"
+[ "$(decision "git commit -m 'Fix the abort'")" = pass ] || fail "guard refused a session commit with the key names alone"
+[ "$(decision "gh pr create --base dev --title 'Fix' --body 'Seen in boiler room 2'")" = deny ] || fail "guard let through a key name"
+: >"$key_names"
+[ "$(decision "git commit -m 'Fix the abort'")" = deny ] || fail "guard published with an empty key names file"
+key_names=""
+printf 'Example Plaza\nnorth-wing\nahu-3\ngw-basement\nab\n' >"$names"
 
 # The runner
 runner="$root/scripts/field-review.sh"
