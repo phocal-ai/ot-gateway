@@ -529,9 +529,10 @@ export const humanRun = (verbose: boolean, stdoutIsTTY: boolean | undefined, std
 
 /**
  * The gateway for `config`, with host monitoring and telemetry, until it is stopped. With the file it came from,
- * the status page can edit it.
+ * the status page can edit it. Untraced: a span here would open before telemetry is provided, so it would never be
+ * exported, and the gateway's start-up trace would have no root.
  */
-const runConfigured = Effect.fn("runConfigured")(function* (
+const runConfigured = Effect.fnUntraced(function* (
   loaded: GatewayConfig,
   path?: string,
   human = false,
