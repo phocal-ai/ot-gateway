@@ -188,6 +188,10 @@ export const frameStats = (frames: ReadonlyArray<Readonly<Record<string, unknown
     if (frame["apdu"] === "Reject") rejects++
     if (frame["apdu"] === "Abort") aborts++
     if (frame["segment"] !== undefined) segmented++
+    // An answer closes the invoke ID: the same bytes on it later are the next poll (IDs wrap at 256), not a resend.
+    if (frame["direction"] === "in" && frame["invokeId"] !== undefined && frame["apdu"] !== "ConfirmedRequest") {
+      lastSent.delete(`${text(frame["peer"])} ${text(frame["invokeId"])}`)
+    }
     if (frame["direction"] === "out" && frame["apdu"] === "ConfirmedRequest") {
       const key = `${text(frame["peer"])} ${text(frame["invokeId"])}`
       const at = Date.parse(text(frame["t"]))
@@ -231,17 +235,18 @@ export const answeredWhoIs = (lines: ReadonlyArray<Readonly<Record<string, unkno
   return [...devices.values()]
 }
 
-/** A gauge's value in a metrics line, summed over its series (the process has one). */
-const gauge = (line: Readonly<Record<string, unknown>> | undefined, id: string) => {
+/**
+ * A gauge's value in a metrics line: the series whose attribute `key` is `value` (memory has `kind` rss and heap, the
+ * event loop's lag `quantile` p99 and max, and their sum means nothing).
+ */
+const gauge = (line: Readonly<Record<string, unknown>> | undefined, id: string, key: string, value: string) => {
   const listed: unknown = line?.["metrics"]
   const metrics: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
-  const values = metrics.flatMap((metric) => {
+  for (const metric of metrics) {
     const entry = record(metric)
-    if (entry["id"] !== id) return []
-    const value = number(record(entry["state"])["value"])
-    return value === undefined ? [] : [value]
-  })
-  return values.length === 0 ? undefined : values.reduce((sum, value) => sum + value, 0)
+    if (entry["id"] === id && record(entry["attributes"])[key] === value) return number(record(entry["state"])["value"])
+  }
+  return undefined
 }
 
 const MB = 1024 * 1024
@@ -341,8 +346,8 @@ export const analyze = (files: {
       evidence: `log.ndjson: message "${group.message}"`
     })
   }
-  const firstMemory = gauge(files.metrics[0], "ot_gateway_process_memory_bytes")
-  const lastMemory = gauge(files.metrics.at(-1), "ot_gateway_process_memory_bytes")
+  const firstMemory = gauge(files.metrics[0], "ot_gateway_process_memory_bytes", "kind", "rss")
+  const lastMemory = gauge(files.metrics.at(-1), "ot_gateway_process_memory_bytes", "kind", "rss")
   if (
     firstMemory !== undefined &&
     lastMemory !== undefined &&
@@ -351,12 +356,15 @@ export const analyze = (files: {
   ) {
     findings.push({
       severity: "warning",
-      title: `memory grew from ${Math.round(firstMemory / MB)} MB to ${Math.round(lastMemory / MB)} MB`,
+      title: `memory (RSS) grew from ${Math.round(firstMemory / MB)} MB to ${Math.round(lastMemory / MB)} MB`,
       detail: "half again over the recording; a leak shows as a steady climb, not a step",
       evidence: "metrics.ndjson: ot_gateway_process_memory_bytes over time"
     })
   }
-  const lag = Math.max(0, ...files.metrics.map((line) => gauge(line, "ot_gateway_event_loop_lag_seconds") ?? 0))
+  const lag = Math.max(
+    0,
+    ...files.metrics.map((line) => gauge(line, "ot_gateway_event_loop_lag_seconds", "quantile", "max") ?? 0)
+  )
   if (lag >= 0.5) {
     findings.push({
       severity: lag >= 2 ? "problem" : "warning",
@@ -452,8 +460,21 @@ export const formatAnalysis = (analysis: Analysis) => {
 /** Read a recording's files (each may be missing) and analyze them. */
 export const analyzeFolder = Effect.fn("analyzeFolder")(function* (folder: string) {
   const fs = yield* FileSystem.FileSystem
+  // A file the recording never wrote is empty; one that cannot be read must not pass for a recording with no problems.
   const read = (file: string) =>
-    fs.readFileString(join(folder, file)).pipe(Effect.catchTag("PlatformError", () => Effect.succeed("")))
+    fs.readFileString(join(folder, file)).pipe(
+      Effect.catchTag("PlatformError", (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed("")
+          : Effect.fail(
+              new DebugFailed({
+                message: `could not read ${join(folder, file)}: ${error.message}`,
+                code: "debug-recording-missing",
+                hint: "check the file's permissions; a file over 500 MB is more than one recording writes"
+              })
+            )
+      )
+    )
   const manifest = yield* readManifest(folder)
   return analyze({
     folder,

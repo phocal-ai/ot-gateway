@@ -9,6 +9,18 @@
  *   APDU   clause 20.1: the fixed header of each PDU type, then the service's tagged values (clause 20.2)
  */
 
+/** A datagram as hex. */
+export const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+
+/** Hex back to bytes; `undefined` for text that is not an even run of hex digits. */
+export const fromHex = (text: string): Uint8Array | undefined => {
+  if (text.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(text)) return undefined
+  const bytes = new Uint8Array(text.length / 2)
+  for (let index = 0; index < bytes.length; index++)
+    bytes[index] = Number.parseInt(text.slice(index * 2, index * 2 + 2), 16)
+  return bytes
+}
+
 /** BVLC functions (Annex J.2) whose payload is a list of 10-byte entries that start with an IPv4 address. */
 const ADDRESS_TABLES = new Set([0x01, 0x03, 0x07])
 const FORWARDED_NPDU = 0x04
@@ -24,6 +36,10 @@ export interface FrameLayout {
   readonly npdu: number | undefined
   /** Where the APDU starts, when there is one. */
   readonly apdu: number | undefined
+  /** The NPDU's destination (DNET and DADR) as hex, for a device behind a router: `undefined` on the local network. */
+  readonly destination: string | undefined
+  /** The NPDU's source (SNET and SADR) as hex, for an answer from a device behind a router. */
+  readonly source: string | undefined
 }
 
 /** The layout of a BACnet/IP datagram, or `undefined` when it is not one (too short, not type 0x81). */
@@ -33,25 +49,35 @@ export const frameLayout = (payload: Uint8Array): FrameLayout | undefined => {
   const addresses: Array<number> = []
   if (ADDRESS_TABLES.has(fn)) for (let at = 4; at + 4 <= payload.length; at += 10) addresses.push(at)
   if (fn === DELETE_FDT_ENTRY && payload.length >= 8) addresses.push(4)
-  if (!NPDU_FUNCTIONS.has(fn)) return { bvlcFunction: fn, addresses, npdu: undefined, apdu: undefined }
+  const none = { npdu: undefined, apdu: undefined, destination: undefined, source: undefined }
+  if (!NPDU_FUNCTIONS.has(fn)) return { bvlcFunction: fn, addresses, ...none }
   if (fn === FORWARDED_NPDU) addresses.push(4)
   const npdu = fn === FORWARDED_NPDU ? 10 : 4
-  if (payload.length < npdu + 2) return { bvlcFunction: fn, addresses, npdu: undefined, apdu: undefined }
+  if (payload.length < npdu + 2) return { bvlcFunction: fn, addresses, ...none }
   const control = payload[npdu + 1] ?? 0
   let at = npdu + 2
   // A 6-byte MAC on a remote network is a BACnet/IP address and port (Annex J.1.2): its first four bytes move too.
   const remote = () => {
+    const start = at
     at += 2
     const length = payload[at] ?? 0
     at += 1
     if (length === 6 && at + 4 <= payload.length) addresses.push(at)
     at += length
+    return toHex(payload.subarray(start, Math.min(at, payload.length)))
   }
-  if ((control & 0x20) !== 0) remote()
-  if ((control & 0x08) !== 0) remote()
+  const destination = (control & 0x20) !== 0 ? remote() : undefined
+  const source = (control & 0x08) !== 0 ? remote() : undefined
   if ((control & 0x20) !== 0) at += 1
   const apdu = (control & 0x80) !== 0 || at >= payload.length ? undefined : at
-  return { bvlcFunction: fn, addresses: addresses.filter((offset) => offset + 4 <= payload.length), npdu, apdu }
+  return {
+    bvlcFunction: fn,
+    addresses: addresses.filter((offset) => offset + 4 <= payload.length),
+    npdu,
+    apdu,
+    destination,
+    source
+  }
 }
 
 export type ApduKind =
@@ -119,12 +145,35 @@ const CHARACTER_STRING = 7
 const BLANK = 0x2a
 
 /**
- * `payload` with the text of every application-tagged character string from `at` on replaced by `*` (clause 20.2.9:
- * names, descriptions, locations, a vendor's name). Lengths stay, so the codec reads the copy as it read the original.
- * Where the tags cannot be followed (a segment cut mid-tag, a malformed answer) everything after is blanked, as text
- * might hide there. Returns how many strings and bytes it blanked.
+ * Whether a context-tagged value reads as a character string (clause 20.2.9): a character set this codec knows
+ * first, then printable text. Services carry text under context tags of their own (Who-Has' object name, a
+ * ReinitializeDevice password, an event's message text), so these are blanked too.
  */
-export const blankCharacterStrings = (payload: Uint8Array, from: number) => {
+const looksLikeText = (payload: Uint8Array, from: number, length: number) => {
+  if (length < 3 || from + length > payload.length) return false
+  const charset = payload[from] ?? 0xff
+  if (charset !== 0 && charset !== 4 && charset !== 5) return false
+  let printable = 0
+  for (let index = from + 1; index < from + length; index++) {
+    const byte = payload[index] ?? 0
+    if (byte >= 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) printable++
+    else if (charset === 0) return false
+  }
+  return printable >= (length - 1) / 2
+}
+
+/**
+ * `payload` with the text of every character string from `from` on replaced by `*` (clause 20.2.9: names,
+ * descriptions, locations, a vendor's name): application tag 7, and context-tagged values that read as text. Lengths
+ * stay, so the codec reads the copy as it read the original. Where the tags cannot be followed (a malformed answer)
+ * everything after is blanked, as text might hide there; so is everything in a segment (`segmented`), whose values may
+ * start mid-string. Returns how many strings it blanked.
+ */
+export const blankCharacterStrings = (payload: Uint8Array, from: number, segmented = false) => {
+  if (segmented) {
+    payload.fill(BLANK, from)
+    return { strings: 1, cut: true }
+  }
   let strings = 0
   let at = from
   const blank = (start: number, end: number) => payload.fill(BLANK, start, Math.min(end, payload.length))
@@ -155,23 +204,11 @@ export const blankCharacterStrings = (payload: Uint8Array, from: number) => {
       blank(start, payload.length)
       return { strings: strings + 1, cut: true }
     }
-    if (!context && number === CHARACTER_STRING && length > 1) {
+    if ((!context && number === CHARACTER_STRING && length > 1) || (context && looksLikeText(payload, at, length))) {
       blank(at + 1, at + length)
       strings++
     }
     at += length
   }
   return { strings, cut: false }
-}
-
-/** A datagram as hex. */
-export const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
-
-/** Hex back to bytes; `undefined` for text that is not an even run of hex digits. */
-export const fromHex = (text: string): Uint8Array | undefined => {
-  if (text.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(text)) return undefined
-  const bytes = new Uint8Array(text.length / 2)
-  for (let index = 0; index < bytes.length; index++)
-    bytes[index] = Number.parseInt(text.slice(index * 2, index * 2 + 2), 16)
-  return bytes
 }

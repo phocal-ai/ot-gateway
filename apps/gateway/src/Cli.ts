@@ -3785,11 +3785,6 @@ const simulateBacnetCommand = Command.make(
   },
   ({ instance, port, listen, readPropertyOnly, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
-      if (replay !== undefined) {
-        return yield* replayBacnet({ folder: replay, port, listen }).pipe(
-          Effect.mapError((error) => new SimulateError({ message: error.message }))
-        )
-      }
       if ((network === undefined) !== (mac === undefined)) {
         return yield* new SimulateError({
           message: "--network and --mac go together: a device behind a router has both (--network 2001 --mac 12)"
@@ -3808,6 +3803,23 @@ const simulateBacnetCommand = Command.make(
         return yield* new SimulateError({
           message: `--listen takes an IPv4 address (BACnet/IP is IPv4 only), not ${listen}`
         })
+      }
+      if (replay !== undefined) {
+        // The recording says which devices answer and how: flags that shape the simulated room have no say.
+        const unused = [
+          instance === 1001 ? undefined : "--instance",
+          readPropertyOnly ? "--read-property-only" : undefined,
+          network === undefined ? undefined : "--network and --mac",
+          bbmd ? "--bbmd" : undefined
+        ].filter((flag) => flag !== undefined)
+        if (unused.length > 0) {
+          return yield* new SimulateError({
+            message: `--replay answers as the recorded devices: ${unused.join(", ")} ${unused.length === 1 ? "does" : "do"} not apply to it (only --port and --listen do)`
+          })
+        }
+        return yield* replayBacnet({ folder: replay, port, listen }).pipe(
+          Effect.mapError((error) => new SimulateError({ message: error.message }))
+        )
       }
       return yield* simulateBacnet({
         instance,

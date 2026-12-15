@@ -6,19 +6,22 @@
  *
  * What the copy changes, in every file:
  *
- *   names      the site, the building, every device's and point's id and name from the config: `site-1`,
- *              `device-2`, `point-7`, `name-3` (whole words only, in values, never in a record's keys)
- *   addresses  every IPv4 address, to 10.x.y.z with its last byte kept: one /24 of the site becomes one /24 of the
- *              copy, so which devices share a subnet still shows (0.0.0.0, broadcast, loopback, link-local and
- *              masks stay); in bacnet.pcap and in the hex of frames.ndjson too, where a BVLC or NPDU carries one
- *   text       every character string in a BACnet answer (object names, descriptions, locations, a vendor's name),
- *              as `*` of the same length, so the frames still decode
- *   host       the machine's name, and a home folder in a path (`/Users/<user>`)
+ *   names      the site, the building, the broker's host, every device's and point's id, name and MAC from the
+ *              config: `site-1`, `device-2`, `point-7`, `name-3` (whole words in any case, in values, never in a
+ *              record's keys)
+ *   addresses  every IPv4 address, to 198.18.0.0/15 (RFC 2544) with its last byte kept: one /24 of the site
+ *              becomes one /24 of the copy, so which devices share a subnet still shows (0.0.0.0, broadcast,
+ *              loopback, link-local and masks stay); in bacnet.pcap, in the hex of frames.ndjson and in a routed
+ *              device's MAC too, where a BVLC or NPDU carries one
+ *   text       every character string in a BACnet frame (object names, descriptions, locations, a vendor's name,
+ *              text under a service's own context tag), as `*` of the same length, so the frames still decode; a
+ *              segment of a segmented answer whole
+ *   host       the machine's name and IPv6 addresses, and a home folder in a path (`/Users/<user>`)
  *   secrets    what the recording redacted already (the config's, a URL's login), once more
  *
  * What it cannot know stays: a value a device sent as text in a log line, a name typed into a note. Read the copy
- * before it goes; the command ends by looking for every name and address it replaced in what it wrote, and fails
- * when one is left.
+ * before it goes; the command ends by looking for every name and address it replaced in what it wrote (any case,
+ * keys too, and the pcap's headers), and fails when one is left.
  */
 import { Effect, FileSystem } from "effect"
 import { basename, join } from "node:path"
@@ -35,20 +38,26 @@ const keepsAddress = (octets: ReadonlyArray<number>) => {
   return a === 0 || a === 255 || a === 127 || (a === 169 && b === 254) || octets.every((octet) => octet === 255)
 }
 
+/** The `at`th /24 of 198.18.0.0/15. */
+const benchmarkPrefix = (at: number) => `198.${18 + ((at >> 8) & 1)}.${at & 0xff}`
+
 /**
- * A consistent pseudonym for each IPv4 address: each /24 the site uses becomes the next 10.x.y, its last byte kept,
+ * A consistent pseudonym for each IPv4 address: each /24 the site uses becomes the next 198.18.x (RFC 2544's range), its last byte kept,
  * so the copy shows which devices share a subnet and which are the broadcast address.
  */
 export const makeAddressMap = () => {
   const prefixes = new Map<string, string>()
   const used = new Map<string, string>()
+  let next = 0
   const map = (octets: ReadonlyArray<number>): ReadonlyArray<number> => {
     if (octets.length !== 4 || octets.some((octet) => octet > 255) || keepsAddress(octets)) return octets
     const prefix = octets.slice(0, 3).join(".")
     let mapped = prefixes.get(prefix)
     if (mapped === undefined) {
-      const index = prefixes.size + 1
-      mapped = `10.${index >> 8}.${index & 0xff}`
+      // RFC 2544's benchmarking range (198.18.0.0/15), which no building network uses, so a placeholder is never an
+      // address of the site; and never one of the site's own prefixes even so.
+      do mapped = benchmarkPrefix(next++)
+      while (prefixes.has(mapped) && next < 512)
       prefixes.set(prefix, mapped)
     }
     const result = [...mapped.split(".").map(Number), octets[3] ?? 0]
@@ -73,32 +82,58 @@ export const sharePayload = (payload: Uint8Array, addresses: AddressMap) => {
   for (const at of layout.addresses) copy.set(addresses.map(Array.from(copy.subarray(at, at + 4))), at)
   const apdu = layout.apdu === undefined ? undefined : apduLayout(copy, layout.apdu)
   if (apdu?.tags === undefined) return { payload: copy, strings: 0 }
-  return { payload: copy, strings: blankCharacterStrings(copy, apdu.tags).strings }
+  return { payload: copy, strings: blankCharacterStrings(copy, apdu.tags, apdu.segmented).strings }
 }
 
-/** pcap with every packet's IPv4 addresses (and its checksum) and payload as `sharePayload` makes them. */
+/**
+ * The pcap of a recording made shareable, in place (it can be hundreds of MB: no second copy): each IPv4/UDP packet's
+ * addresses moved (with its header checksum, and its UDP checksum set to 0, which IPv4 allows), its payload as
+ * `sharePayload` makes it; any other packet, which the recorder never writes, zeroed whole.
+ */
 export const sharePcap = (pcap: Uint8Array, addresses: AddressMap) => {
-  const copy = Uint8Array.from(pcap)
-  const view = new DataView(copy.buffer)
+  const view = new DataView(pcap.buffer, pcap.byteOffset, pcap.byteLength)
   let at = 24
-  while (at + 16 <= copy.length) {
+  while (at + 16 <= pcap.length) {
     const length = view.getUint32(at + 8, true)
     const packet = at + 16
-    if (packet + length > copy.length) {
-      copy.fill(0, at)
-      return copy.subarray(0, at)
+    if (packet + length > pcap.length) {
+      // A record cut short (the recording stopped mid-write): left out.
+      return pcap.subarray(0, at)
     }
-    if (length >= 28 && copy[packet] === 0x45) {
-      copy.set(addresses.map(Array.from(copy.subarray(packet + 12, packet + 16))), packet + 12)
-      copy.set(addresses.map(Array.from(copy.subarray(packet + 16, packet + 20))), packet + 16)
+    const header = ((pcap[packet] ?? 0) & 0x0f) * 4
+    const ipv4Udp = (pcap[packet] ?? 0) >> 4 === 4 && header >= 20 && pcap[packet + 9] === 17
+    if (ipv4Udp && length >= header + 8) {
+      pcap.set(addresses.map(Array.from(pcap.subarray(packet + 12, packet + 16))), packet + 12)
+      pcap.set(addresses.map(Array.from(pcap.subarray(packet + 16, packet + 20))), packet + 16)
       view.setUint16(packet + 10, 0)
-      view.setUint16(packet + 10, ipChecksum(copy.subarray(packet, packet + 20)))
-      const payload = copy.subarray(packet + 28, packet + length)
-      copy.set(sharePayload(payload, addresses).payload, packet + 28)
+      view.setUint16(packet + 10, ipChecksum(pcap.subarray(packet, packet + header)))
+      view.setUint16(packet + header + 6, 0)
+      const payload = pcap.subarray(packet + header + 8, packet + length)
+      payload.set(sharePayload(payload, addresses).payload)
+    } else {
+      pcap.fill(0, packet, packet + length)
     }
     at = packet + length
   }
-  return copy
+  return pcap
+}
+
+/** The site's addresses still in a shared pcap's IP headers: none, unless something went wrong. */
+const pcapLeftovers = (pcap: Uint8Array, originals: ReadonlySet<string>) => {
+  const view = new DataView(pcap.buffer, pcap.byteOffset, pcap.byteLength)
+  const found = new Set<string>()
+  for (let at = 24; at + 16 <= pcap.length;) {
+    const length = view.getUint32(at + 8, true)
+    const packet = at + 16
+    if (packet + 20 <= pcap.length) {
+      for (const offset of [12, 16]) {
+        const address = Array.from(pcap.subarray(packet + offset, packet + offset + 4)).join(".")
+        if (originals.has(address)) found.add(`${address} (bacnet.pcap)`)
+      }
+    }
+    at = packet + length
+  }
+  return found
 }
 
 const ipChecksum = (bytes: Uint8Array) => {
@@ -115,11 +150,22 @@ const NAMED: Readonly<Record<string, string>> = {
   name: "name",
   description: "name",
   location: "name",
-  objectName: "name"
+  objectName: "name",
+  mac: "mac"
 }
 
 /** A term worth replacing: long enough not to hit ordinary words by chance, and not a number. */
-const worthReplacing = (term: string) => term.length >= 3 && !/^[\d.:]+$/.test(term)
+const worthReplacing = (term: string) => term.length >= 3 && !/^[\d.]+$/.test(term)
+
+/** The host name of a URL, when it names a machine of the site: not an address, not this machine. */
+const urlHost = (url: string) => {
+  try {
+    const host = new URL(url).hostname
+    return host === "localhost" || /^[\d.]+$/.test(host) || host.startsWith("[") ? undefined : host
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * The site's own names in a (redacted) config, each with its placeholder: the site and the building, every device's
@@ -141,6 +187,7 @@ export const namesOf = (config: unknown) => {
     if (typeof value !== "object" || value === null) return
     for (const [key, item] of Object.entries(value)) {
       if (key === "id" && kind !== undefined) add(item, kind)
+      if (key === "url" && typeof item === "string") add(urlHost(item), "host")
       const named = NAMED[key]
       if (named !== undefined) add(item, named)
       walk(item, key === "devices" ? "device" : key === "points" ? "point" : kind)
@@ -156,8 +203,9 @@ const escape = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 export const makeNameReplacer = (names: ReadonlyMap<string, string>) => {
   if (names.size === 0) return (text: string) => text
   const terms = [...names.keys()].toSorted((a, b) => b.length - a.length).map(escape)
-  const pattern = new RegExp(`(?<![A-Za-z0-9_.-])(${terms.join("|")})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "g")
-  return (text: string) => text.replace(pattern, (term) => names.get(term) ?? term)
+  const byLower = new Map([...names].map(([term, placeholder]) => [term.toLowerCase(), placeholder]))
+  const pattern = new RegExp(`(?<![A-Za-z0-9_.-])(${terms.join("|")})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "gi")
+  return (text: string) => text.replace(pattern, (term) => byLower.get(term.toLowerCase()) ?? term)
 }
 
 const HOME = /(\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)([^/\\\s"']+)/g
@@ -168,6 +216,18 @@ const mapStrings = (value: unknown, text: (value: string) => string, key?: strin
   if (Array.isArray(value)) return value.map((item) => mapStrings(item, text))
   if (typeof value !== "object" || value === null) return value
   return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, mapStrings(item, text, name)]))
+}
+
+/**
+ * A routed device's MAC as frames.ndjson holds it (hex): a BACnet/IP one (6 bytes: address and port, Annex J.1.2)
+ * with its address moved, any other as it is (an MS/TP station number says nothing about the site).
+ */
+const shareMac = (mac: string, addresses: AddressMap) => {
+  const bytes = fromHex(mac)
+  if (bytes === undefined) return "<mac>"
+  if (bytes.length !== 6) return mac
+  bytes.set(addresses.map(Array.from(bytes.subarray(0, 4))), 0)
+  return toHex(bytes)
 }
 
 export interface ExportReport {
@@ -214,6 +274,16 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
     {
       ...manifest,
       ...(typeof manifest["configPath"] === "string" ? { configPath: basename(manifest["configPath"]) } : {}),
+      // IPv6 addresses say where the machine was (a prefix is often global): left out, the interface's name kept.
+      ...(Array.isArray(manifest["networks"])
+        ? {
+            networks: manifest["networks"].map((network: unknown) =>
+              typeof network === "object" && network !== null && "family" in network && network.family === "IPv6"
+                ? { ...network, address: "<ipv6>", netmask: "<ipv6>" }
+                : network
+            )
+          }
+        : {}),
       shared: {
         exportedAt: localIsoTime(Date.now()),
         note: "A shared copy (debug export): names, addresses and BACnet text replaced; the key stays with the recording."
@@ -238,7 +308,12 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
               return { hex: toHex(copy.payload) }
             })()
       const mapped = Object.fromEntries(
-        Object.entries(line).map(([name, item]) => [name, mapStrings(item, text, name)])
+        Object.entries(line).map(([name, item]) => [
+          name,
+          name === "sourceAddress" && typeof item === "string"
+            ? shareMac(item, addresses)
+            : mapStrings(item, text, name)
+        ])
       )
       return `${JSON.stringify({ ...mapped, ...hex })}\n`
     })
@@ -247,8 +322,9 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   }
 
   const pcap = yield* fs.readFile(join(folder, "bacnet.pcap")).pipe(Effect.option)
-  if (pcap._tag === "Some") {
-    yield* fs.writeFile(join(shared, "bacnet.pcap"), sharePcap(pcap.value, addresses))
+  const sharedPcap = pcap._tag === "Some" ? sharePcap(pcap.value, addresses) : undefined
+  if (sharedPcap !== undefined) {
+    yield* fs.writeFile(join(shared, "bacnet.pcap"), sharedPcap)
     files.push("bacnet.pcap")
   }
 
@@ -262,7 +338,10 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   }
   yield* fs.writeFileString(map, `${JSON.stringify(key, null, 2)}\n`)
 
-  const leftovers = yield* findLeftovers(shared, files, [...names.keys(), ...addresses.used().keys()])
+  const leftovers = [
+    ...(yield* findLeftovers(shared, files, [...names.keys(), ...addresses.used().keys()])),
+    ...(sharedPcap === undefined ? [] : pcapLeftovers(sharedPcap, new Set(addresses.used().keys())))
+  ]
   return {
     folder,
     shared,
@@ -275,7 +354,11 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   } satisfies ExportReport
 })
 
-/** The originals still in the copy's text files (bacnet.pcap is checked through frames.ndjson, which holds the same). */
+/**
+ * The originals still in the copy's text files, read whole (keys too) and without regard to case, so a name the
+ * replacer did not take (a key, another spelling) is found. bacnet.pcap's headers are checked by `pcapLeftovers`; its
+ * payloads are the frames' hex, which is in frames.ndjson.
+ */
 const findLeftovers = Effect.fn("findLeftovers")(function* (
   shared: string,
   files: ReadonlyArray<string>,
@@ -283,12 +366,30 @@ const findLeftovers = Effect.fn("findLeftovers")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem
   const found = new Set<string>()
+  const patterns = originals.map(
+    (original) => [original, new RegExp(`(?<![A-Za-z0-9_])${escape(original)}(?![A-Za-z0-9_])`, "i")] as const
+  )
   for (const file of files) {
     if (file === "bacnet.pcap") continue
     const content = yield* fs.readFileString(join(shared, file))
-    for (const original of originals) {
-      const pattern = new RegExp(`(?<![A-Za-z0-9_.-])${escape(original)}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`)
-      if (pattern.test(content)) found.add(`${original} (${file})`)
+    // A name that is also one of the recording's own keys (a point called `value`) is looked for in the values only.
+    const keys = new Set<string>()
+    const values: Array<string> = []
+    const collect = (value: unknown) => {
+      if (typeof value === "string") values.push(value)
+      else if (Array.isArray(value)) for (const item of value) collect(item)
+      else if (typeof value === "object" && value !== null) {
+        for (const [key, item] of Object.entries(value)) {
+          keys.add(key.toLowerCase())
+          collect(item)
+        }
+      }
+    }
+    const parsed = file === "manifest.json" ? parseLines(content.replaceAll("\n", " ")) : parseLines(content)
+    for (const line of parsed) collect(line)
+    const valueText = values.join("\n")
+    for (const [original, pattern] of patterns) {
+      if (pattern.test(keys.has(original.toLowerCase()) ? valueText : content)) found.add(`${original} (${file})`)
     }
   }
   return [...found]

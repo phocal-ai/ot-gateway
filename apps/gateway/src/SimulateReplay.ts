@@ -35,6 +35,11 @@ export interface ReplayIndex {
   readonly iAms: ReadonlyArray<Uint8Array>
   /** Answers left out because they came in segments. */
   readonly segmented: number
+  /**
+   * Requests that more than one device was asked in the same bytes (the same object of two devices on one network):
+   * the replay cannot tell them apart and hands out their answers in turn.
+   */
+  readonly shared: number
 }
 
 /**
@@ -67,6 +72,7 @@ export const replayIndex = (frames: ReadonlyArray<Readonly<Record<string, unknow
   const answers = new Map<string, Array<Uint8Array>>()
   const iAms = new Map<string, Uint8Array>()
   const asked = new Map<string, string>()
+  const askedOf = new Map<string, Set<string>>()
   let segmented = 0
   for (const frame of frames) {
     const bytes = typeof frame["hex"] === "string" ? fromHex(frame["hex"]) : undefined
@@ -74,11 +80,17 @@ export const replayIndex = (frames: ReadonlyArray<Readonly<Record<string, unknow
     if (bytes === undefined || layout?.apdu === undefined) continue
     const apdu = apduLayout(bytes, layout.apdu)
     if (apdu === undefined) continue
-    const peer = typeof frame["peer"] === "string" ? frame["peer"] : ""
+    // A device behind a router shares the router's address: its network and MAC tell it apart, as the client does.
+    const remote = frame["direction"] === "out" ? layout.destination : layout.source
+    const peer = `${typeof frame["peer"] === "string" ? frame["peer"] : ""} ${remote ?? ""}`
     const invokeId = apdu.invokeId === undefined ? undefined : bytes[apdu.invokeId]
     if (frame["direction"] === "out") {
       const key = requestKey(bytes)
-      if (key !== undefined) asked.set(`${peer} ${invokeId}`, key)
+      if (key !== undefined) {
+        asked.set(`${peer} ${invokeId}`, key)
+        const peers = askedOf.get(key) ?? new Set()
+        askedOf.set(key, peers.add(peer))
+      }
       continue
     }
     if (apdu.kind === "UnconfirmedRequest" && apdu.service !== undefined && bytes[apdu.service] === I_AM) {
@@ -101,7 +113,8 @@ export const replayIndex = (frames: ReadonlyArray<Readonly<Record<string, unknow
     if (list === undefined) answers.set(key, [answer])
     else list.push(answer)
   }
-  return { answers, iAms: [...iAms.values()], segmented }
+  const shared = [...askedOf.values()].filter((peers) => peers.size > 1).length
+  return { answers, iAms: [...iAms.values()], segmented, shared }
 }
 
 /** What the replay sends back to `request`, and moves on to the next recorded answer: `[]` when it has none. */
@@ -212,6 +225,11 @@ export const replayBacnet = Effect.fn("replayBacnet")(function* (
   yield* Console.log(
     [
       `Replaying ${options.folder} on UDP ${options.listen}:${options.port}: ${index.answers.size} requests with ${answered} recorded answers, ${index.iAms.length} I-Am${index.segmented > 0 ? `, ${index.segmented} segmented answers left out` : ""}.`,
+      ...(index.shared > 0
+        ? [
+            `${index.shared} requests went in the same bytes to more than one device (the same object on two devices): their answers come in turn, whichever device is asked.`
+          ]
+        : []),
       "Point the config's BACnet devices here, then run the gateway (another port for its own BACnet socket):",
       ...bacnetDevices(manifest).map((id) => `  ot-gateway config set devices.${id}.address ${target}`),
       ...(typeof manifest["shared"] === "object"
