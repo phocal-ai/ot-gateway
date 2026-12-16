@@ -231,8 +231,8 @@ cat >"$work/curl-bin/curl" <<'STUB'
 #!/usr/bin/env bash
 [ "${CURL_FAILS:-}" != 1 ] || exit 22
 printf '%s\n' "$*" >>"$CURL_LOG"
+[ "${NO_GATEWAYS:-}" != 1 ] || { echo '{"status":"success","data":[]}' && exit 0; }
 case "$*" in
-  *"/label/"*) [ "${NO_GATEWAYS:-}" != 1 ] || { echo '{"status":"success","data":[]}' && exit 0; } ;;&
   *"/label/site/values") echo '{"status":"success","data":["Example Plaza"]}' ;;
   *"/label/building/values") echo '{"status":"success","data":["north-wing"]}' ;;
   *"/label/device/values") echo "${DEVICE_ANSWER:-{\"status\":\"success\",\"data\":[\"ahu-3\",\"meter-1\"]\}}" ;;

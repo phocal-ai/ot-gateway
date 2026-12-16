@@ -17,7 +17,7 @@
  *              text under a service's own context tag), as `*` of the same length, so the frames still decode; a
  *              segment of a segmented answer whole
  *   host       the machine's name and IPv6 addresses, and in a path under a home folder the user's name and
- *              every folder but the last two (`/Users/user/…/data/history.sqlite`)
+ *              every folder but the last (`/Users/user/…/data/history.sqlite`)
  *   secrets    what the recording redacted already (the config's, a URL's login), once more
  *
  * What it cannot know stays: a value a device sent as text in a log line, a name typed into a note. Read the copy
@@ -209,29 +209,49 @@ export const makeNameReplacer = (names: ReadonlyMap<string, string>) => {
   return (text: string) => text.replace(pattern, (term) => byLower.get(term.toLowerCase()) ?? term)
 }
 
-const HOME_START = String.raw`(\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)`
-const HOME = new RegExp(String.raw`${HOME_START}[^/\\\s"']+((?:[/\\]+[^/\\\s"']+)*)`, "g")
-/** A string that is one path under a home folder from its first character on: its folders may hold spaces. */
-const HOME_WHOLE = new RegExp(String.raw`^${HOME_START}[^/\\]+((?:[/\\]+[^/\\]+)*)[/\\]*$`)
+/** A home folder with its user's name: `/Users/<name>`, `/home/<name>`, `C:\Users\<name>`. */
+const NAMED_HOME = String.raw`(?:\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)`
+/** One without a name in it: root's, and `~`, as the recording's own log lines write a folder under home. */
+const BARE_HOME = String.raw`(?:\/root|~)(?=[/\\])`
+const PART = String.raw`[^/\\\s"']+`
+const HOME_PARTS = new RegExp(String.raw`^(${NAMED_HOME})[^/\\]+(.*)$|^(\/root|~)([/\\].*)$`, "s")
+/** A path under a home folder in a sentence: it ends at the first space or quote. */
+const HOME_IN_TEXT = new RegExp(
+  String.raw`${NAMED_HOME}${PART}(?:[/\\]+${PART})*|(?<![\w.~/\\-])${BARE_HOME}(?:[/\\]+${PART})+`,
+  "g"
+)
+/** One in quotes: it ends at the closing quote, so its folders may hold spaces. */
+const HOME_QUOTED = new RegExp(String.raw`(["'])((?:${NAMED_HOME}|${BARE_HOME})[^"']*)\1`, "g")
+const HOME_STARTS = new RegExp(String.raw`${NAMED_HOME}|(?:\/root|~)[/\\]`, "g")
 
 /**
- * A path under a home folder as the copy keeps it: the user's name replaced, and of the folders below only the
- * last two (`/Users/user/…/data/history.sqlite`), since the ones between are where a person keeps a customer's
- * or a site's name.
+ * A path under a home folder as the copy keeps it: the user's name replaced, the first folder below never kept, and
+ * of the rest only the last two parts (`/Users/user/…/data/history.sqlite`), since the folders between are where a
+ * person keeps a customer's or a site's name.
  */
-const sharePath = (prefix: string, rest: string) => {
+const sharePath = (path: string) => {
+  const match = HOME_PARTS.exec(path)
+  if (match === null) return path
+  const home = match[1] === undefined ? (match[3] ?? "") : `${match[1]}user`
+  const rest = match[2] ?? match[4] ?? ""
   const parts = rest.split(/[/\\]+/).filter((part) => part !== "")
-  if (parts.length <= 2) return `${prefix}user${rest}`
+  if (parts.length === 0) return home
   const separator = /[/\\]+/.exec(rest)?.[0] ?? "/"
-  return `${prefix}user${separator}…${separator}${parts.slice(-2).join(separator)}`
+  const kept = parts.length > 2 ? parts.slice(-2) : parts.slice(1)
+  return [home, "…", ...kept.filter((part) => part !== "…")].join(separator)
 }
 
-/** Every home folder path in `value` through `sharePath`. */
+/**
+ * Every home folder path in `value` through `sharePath`. A string that is one path and nothing else may hold
+ * spaces in its folders, and so may a path in quotes; one that stands bare in a sentence ends at its first space,
+ * so a folder name after that space stays: read the copy.
+ */
 export const shareHomePaths = (value: string) => {
-  const whole = value.includes("://") ? null : HOME_WHOLE.exec(value)
-  return whole === null
-    ? value.replace(HOME, (_match, prefix: string, rest: string) => sharePath(prefix, rest))
-    : sharePath(whole[1] ?? "", whole[2] ?? "")
+  const one = HOME_PARTS.test(value) && !/: |["']/.test(value) && (value.match(HOME_STARTS) ?? []).length === 1
+  if (one) return sharePath(value)
+  return value
+    .replace(HOME_QUOTED, (_match, quote: string, path: string) => `${quote}${sharePath(path)}${quote}`)
+    .replace(HOME_IN_TEXT, (path) => sharePath(path))
 }
 
 /** Every string in `value` through `text`; keys stay as they are, and so does a frame's `hex`, which has its own. */

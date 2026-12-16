@@ -321,7 +321,7 @@ describe("scanModbus", () => {
       expect(control.requests).toBeLessThanOrEqual(2)
       yield* TestClock.adjust("11 seconds")
       const report = yield* Fiber.join(fiber)
-      // Each unit's holding register 0, then once what the one device behind all six says it is.
+      // Each unit's holding register 0, then once what the first of six that answer alike says it is.
       expect(control.requests).toBe(7)
       expect(report.rate).toBe(2)
     }).pipe(Effect.scoped)
@@ -601,7 +601,7 @@ describe("units recognized by a profile", () => {
         [7, "demo-room", "ot-gateway-demo-room"]
       ])
       expect(report.hosts[0]?.timedOut).toBe(false)
-      // One device that answers every unit id is asked once, and every unit kept says what it said.
+      // Units that answer alike may be one device that ignores the unit id: asked once, the first one recognized.
       const asked = yield* rawDevice(network, "10.0.0.76", [
         [DeviceIdObject.VendorName, "ot-gateway"],
         [DeviceIdObject.ProductCode, "demo-room"]
@@ -609,11 +609,7 @@ describe("units recognized by a profile", () => {
       const alike = yield* scanned(network, request("10.0.0.76", { unitIds: [1, 2, 3] }))
       expect(asked.identification).toBe(1)
       expect(alike.hosts[0]?.anyUnitId).toBe(true)
-      expect(foundUnits(alike).map((unit) => unit.identity?.productCode)).toEqual([
-        "demo-room",
-        "demo-room",
-        "demo-room"
-      ])
+      expect(foundUnits(alike).map((unit) => unit.identity?.productCode)).toEqual(["demo-room", undefined, undefined])
     }).pipe(Effect.scoped)
   )
 

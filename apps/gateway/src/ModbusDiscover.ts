@@ -347,14 +347,21 @@ const printableId = (text: string | undefined) => (text === undefined ? undefine
 /**
  * What a unit that answered says it is: one Read Device Identification request. Any failure, an exception or a
  * timeout, and an answer without a vendor name and product code, mean it says nothing; the scan goes on as before.
- * `unanswered` is the request that got no answer at all (a timeout, a lost connection), which a refusal is not.
+ * `unanswered` is the request that got no answer from the unit at all (a timeout, a lost connection, a gateway
+ * saying it reached nothing), which a unit's own refusal is not.
  */
 const identify = (client: ModbusClient, slot: Effect.Effect<void>) =>
   Effect.gen(function* () {
     yield* slot
     const answer = yield* Effect.result(client.readDeviceIdentification())
     if (Result.isFailure(answer)) {
-      const unanswered = answer.failure._tag === "ModbusTimeout" || answer.failure._tag === "ModbusConnectionError"
+      const error = answer.failure
+      const unanswered =
+        error._tag === "ModbusTimeout" ||
+        error._tag === "ModbusConnectionError" ||
+        (error._tag === "ModbusException" &&
+          (error.exceptionCode === ExceptionCode.GatewayPathUnavailable ||
+            error.exceptionCode === ExceptionCode.GatewayTargetFailedToRespond))
       return unanswered ? ("unanswered" as const) : undefined
     }
     // Strings any device on the LAN may send: printable before they reach a terminal, a points list or the JSON.
@@ -464,17 +471,17 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
   }
   // Unit ids named: each unit found is asked what it is once every unit id was asked, so the question costs no
   // unit its turn. The first one left unanswered ends it: a serial line that does not carry the identification
-  // would take a timeout for every unit behind it. A refusal (an exception) is an answer, and the next is asked.
+  // would take a timeout for every unit behind it. A unit's refusal (an exception) is an answer, and the next is
+  // asked.
   if (!auto) {
-    // One device that answers every unit id says what it is once.
+    // Units that all answered alike may be one device that ignores the unit id: only the first is asked, and only
+    // it is recognized, so --save all never saves one device once for every unit id, nor gives different meters
+    // that read alike the first one's register map.
     const one = hostOf(target, progress).host.anyUnitId
     for (const [index, unit] of progress.units.entries()) {
       const identity = yield* identify(link.unit(unit.unitId), slot)
       if (identity === "unanswered") break
-      if (identity !== undefined) {
-        if (one) progress.units.forEach((each, at) => (progress.units[at] = { ...each, identity }))
-        else progress.units[index] = { ...unit, identity }
-      }
+      if (identity !== undefined) progress.units[index] = { ...unit, identity }
       if (one) break
     }
   }

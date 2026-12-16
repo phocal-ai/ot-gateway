@@ -297,20 +297,37 @@ describe("the shared copy", () => {
 })
 
 describe("shareHomePaths", () => {
-  it("keeps of a path under a home folder its last two parts, wherever it stands", () => {
+  it("keeps of a path under a home folder its last two parts, and never the first folder", () => {
     expect(shareHomePaths("/home/pi/customers/acme/site/data/history.sqlite")).toBe("/home/user/…/data/history.sqlite")
-    expect(
-      shareHomePaths("opened /Users/anna/acme/ot-gateway.json and /Users/anna/acme/site/debug/x: both there")
-    ).toBe("opened /Users/user/acme/ot-gateway.json and /Users/user/…/debug/x: both there")
-    // A string that is one path may hold spaces in its folders; one in a sentence ends at the first.
-    expect(shareHomePaths("/Users/anna/My Clients/Acme Tower/site/ot-gateway.json")).toBe(
-      "/Users/user/…/site/ot-gateway.json"
-    )
+    expect(shareHomePaths("/Users/anna/Acme Tower/ot-gateway.json")).toBe("/Users/user/…/ot-gateway.json")
+    expect(shareHomePaths("/Users/anna/Acme Tower")).toBe("/Users/user/…")
+    expect(shareHomePaths("/Users/anna")).toBe("/Users/user")
+    expect(shareHomePaths("/root/acme/site/debug")).toBe("/root/…/site/debug")
+    expect(shareHomePaths("~/Clients/Big Bank/debug/2026-12-15")).toBe("~/…/debug/2026-12-15")
     expect(shareHomePaths("C:\\Users\\anna\\Acme\\site\\data\\buffer.sqlite")).toBe(
       "C:\\Users\\user\\…\\data\\buffer.sqlite"
     )
-    expect(shareHomePaths("/Users/anna")).toBe("/Users/user")
     expect(shareHomePaths("/var/lib/ot-gateway/history.sqlite")).toBe("/var/lib/ot-gateway/history.sqlite")
+    expect(shareHomePaths("about ~5 s, a~/b and https://example.com/~/x/y/z")).toBe(
+      "about ~5 s, a~/b and https://example.com/~/x/y/z"
+    )
+  })
+
+  it("takes a sentence's paths one by one, and what follows a path stays", () => {
+    expect(shareHomePaths("/Users/anna/Library/logs/a.log and /Users/anna/acme/b")).toBe(
+      "/Users/user/…/logs/a.log and /Users/user/…/b"
+    )
+    expect(shareHomePaths("/Users/anna/acme/config/ot-gateway.json: devices/0/points/3 has no register")).toBe(
+      "/Users/user/…/config/ot-gateway.json: devices/0/points/3 has no register"
+    )
+    // In quotes a path runs to the closing quote, spaces and all.
+    expect(shareHomePaths("open '/Users/anna/My Clients/Acme Tower/site/ot-gateway.json' failed")).toBe(
+      "open '/Users/user/…/site/ot-gateway.json' failed"
+    )
+    // Twice is once.
+    const once = shareHomePaths("read /home/pi/acme/site/data/x.sqlite and ~/acme/y")
+    expect(once).toBe("read /home/user/…/data/x.sqlite and ~/…/y")
+    expect(shareHomePaths(once)).toBe(once)
   })
 })
 

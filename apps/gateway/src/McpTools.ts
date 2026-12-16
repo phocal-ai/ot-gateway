@@ -328,7 +328,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       'Run one ot-gateway command that reads and changes nothing, as the setup guide writes it after `otg`, and get its --json result: args ["status"], ["discover", "--address", "192.168.1.20"], ["read", "meter/power"].',
       `The commands: ${readCommands.map((words) => words.join(" ")).join(", ")}.`,
       "Commands that write a file, change the config, send or start something are tools of their own (init, import, discover_save, config_set, write, start, up and the rest), and their flags (--output, --save, --points-list, --publish, --force) are refused here.",
-      "watch needs --seconds (1 to 300) or --until-values (which stops after 300 s here; a point that sends every 15 minutes is not waited for and comes back under later, not missing), and events or logs take --seconds up to 300. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
+      "watch needs --seconds (1 to 300) or --until-values (which stops after 300 s here; a point that sends every 15 minutes is not waited for and comes back under later, not missing; code values-not-due when every point is such a one: check status), and events or logs take --seconds up to 300. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
     ].join(" "),
     input: {
       args: Schema.Array(Schema.String).annotate({

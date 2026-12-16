@@ -248,22 +248,21 @@ export const pointArrivals = (config: GatewayConfig, filter: string, withinMs?: 
     device.points.filter((point) => dueInTime(device.due.get(point))).map((point) => `${device.id}/${point}`)
   )
   const pending = new Set(awaited)
-  const slowest = (counts: (due: number) => boolean) =>
-    expected.reduce<number | undefined>(
-      (soFar, device) =>
-        [...device.due.values()].reduce<number | undefined>(
-          (max, due) => (due === undefined || !counts(due) ? max : Math.max(max ?? 0, due)),
-          soFar
-        ),
-      undefined
-    )
   return {
     /** Whether the filter covers any configured point at all; a watch of other topics has nothing to report. */
     expects: expected.some((device) => device.points.length > 0),
-    /** The longest a covered point that sends on a timer can take, or undefined when none does. */
-    slowestDueMs: slowest(() => true),
-    /** The same among the points due within `PROMPT_DUE_MS`, or undefined when every timed point takes longer. */
-    promptDueMs: slowest((due) => due <= PROMPT_DUE_MS),
+    /**
+     * The longest a covered point that sends on a timer within `PROMPT_DUE_MS` can take, or undefined when none
+     * does: every point sends on change only, or less often than that.
+     */
+    promptDueMs: expected.reduce<number | undefined>(
+      (soFar, device) =>
+        [...device.due.values()].reduce<number | undefined>(
+          (max, due) => (due === undefined || due > PROMPT_DUE_MS ? max : Math.max(max ?? 0, due)),
+          soFar
+        ),
+      undefined
+    ),
     /** Records a message; true once every point due on a timer within the watch has sent a value. */
     record: (message: Pick<InboundMessage, "topic" | "payload" | "retain">) => {
       if (message.retain || message.payload === "") return false
@@ -354,10 +353,10 @@ export const formatSummary = (summary: WatchSummary) => {
 /**
  * How long `--until-values` waits without `--seconds`: the slowest point due within `PROMPT_DUE_MS` and half a
  * minute more, at least a minute. A point sent less often than that is not waited for (it is `later` in the
- * summary), unless every timed point is: then the slowest of them, so the watch still sees a value arrive.
+ * summary); `--seconds` as long as its interval waits for it.
  */
-export const untilValuesSeconds = (slowestDueMs: number | undefined, promptDueMs?: number) =>
-  Math.max(60, Math.ceil((promptDueMs ?? slowestDueMs ?? 0) / 1000) + 30)
+export const untilValuesSeconds = (promptDueMs: number | undefined) =>
+  Math.max(60, Math.ceil((promptDueMs ?? 0) / 1000) + 30)
 
 export interface WatchOptions {
   /** A topic filter instead of the config's topic prefix (`#` for everything on the broker). */
@@ -396,8 +395,7 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
   let messages = 0
   const untilValues = options.untilValues === true
   const every = pointArrivals(config, filter)
-  const seconds =
-    options.seconds ?? (untilValues ? untilValuesSeconds(every.slowestDueMs, every.promptDueMs) : undefined)
+  const seconds = options.seconds ?? (untilValues ? untilValuesSeconds(every.promptDueMs) : undefined)
   // A point whose next value is due only after the watch ends is not waited for, and not missing at its end. One
   // due within PROMPT_DUE_MS always is: a short --seconds still names the once-a-minute point that did not come.
   const arrivals =
@@ -496,8 +494,16 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
   // Points that send only on change may stay quiet, but not every one of them: then nothing shows the gateway works.
   const nothing = summary !== undefined && summary.arrived === 0
   if (untilValues && summary !== undefined && (summary.missing > 0 || nothing)) {
-    const silent = (device: DeviceArrivals) =>
-      nothing ? [...device.missing, ...device.onChange, ...device.later] : device.missing
+    const silent = (device: DeviceArrivals) => (nothing ? [...device.missing, ...device.onChange] : device.missing)
+    const missing = summary.devices.flatMap((device) => silent(device).map((point) => `${device.id}/${point}`))
+    // Nothing came and nothing was due: no point failed, and nothing shows the gateway works either.
+    if (missing.length === 0) {
+      return yield* new WatchError({
+        message: `no point's value was due within ${seconds} s: ${plural(summary.later, "point")} sent less often than the watch lasted`,
+        code: "values-not-due",
+        hint: "ot-gateway status shows whether the gateway reads them and their last value; --seconds as long as their interval waits for the first one sent"
+      })
+    }
     const missingLine = nothing
       ? `no point sent a value within ${seconds} s`
       : `${count(summary.missing)} of ${plural(summary.points, "point")} sent no value within ${seconds} s`
@@ -505,7 +511,7 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
     return yield* new WatchError({
       message: check && offContract > 0 ? `${missingLine}; and ${offLine}` : missingLine,
       code: "values-missing",
-      missing: summary.devices.flatMap((device) => silent(device).map((point) => `${device.id}/${point}`)),
+      missing,
       hint: "ot-gateway status says why a device fails (it must be running: ot-gateway run, or docker compose up -d); a point that never changes and publishes on change only sends its first value at start"
     })
   }
@@ -527,12 +533,13 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
 }, Effect.scoped)
 
 /**
- * A `watch --until-values` that has nothing to wait for, or whose points did not all send a value in time; or a
+ * A `watch --until-values` that has nothing to wait for, whose points did not all send a value in time, or that
+ * saw no value because none was due (the summary's `later` names the points); or a
  * `watch --check` that saw a message off the contract, or no message to check at all.
  */
 export class WatchError extends Schema.TaggedError<WatchError>()("WatchError", {
   message: Schema.String,
-  code: Schema.Literals(["nothing-to-wait-for", "values-missing", "off-contract", "nothing-checked"]),
+  code: Schema.Literals(["nothing-to-wait-for", "values-missing", "values-not-due", "off-contract", "nothing-checked"]),
   missing: Schema.optionalKey(Schema.Array(Schema.String)),
   hint: Schema.optionalKey(Schema.String)
 }) {}
