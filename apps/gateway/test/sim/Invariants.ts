@@ -225,7 +225,12 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
     // (the broker cut off before its acknowledgement while the disk was full) still reached the broker, and the
     // stepped-back clock read the same value again later. That later acceptance is its only place in the order,
     // not where it first arrived, so it is skipped.
-    if (steppedBackBetween(message.at, firstAcceptedAt.get(key) ?? 0)) continue
+    // The step may also come before the arrival: the publish was stamped before it, stayed unanswered through the
+    // full disk, and reached the broker after it. So the search starts where that full disk did.
+    const fullSince = diskFull
+      .filter((fault) => fault.at <= message.at && message.at <= fault.at + fault.durationMs + storeBackoffMillis)
+      .reduce((earliest, fault) => Math.min(earliest, fault.at), message.at)
+    if (steppedBackBetween(fullSince, firstAcceptedAt.get(key) ?? 0)) continue
     seen.add(key)
     const index = acceptedOrder.get(message.topic)?.get(message.payload)
     if (index === undefined) continue
