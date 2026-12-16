@@ -6,17 +6,15 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## v0.33.0 (2026-12-16)
 
-The docs move to [ot-gateway.com/docs](https://ot-gateway.com/docs), and follow-ups from the first field tests: a shorter first `watch`, a Modbus scan that saves one device per address, and telemetry fixed for Effect 4.2. The config and the MQTT contract are the same as in v0.32.1.
+The docs move to [ot-gateway.com/docs](https://ot-gateway.com/docs), and follow-ups from the first field tests: a shorter first `watch`, a Modbus scan that saves one device per address, and Effect 4.2. The config and the MQTT contract are the same as in v0.32.1.
 
 What an existing setup notices:
 
-- **`watch --until-values` no longer waits out a long interval.** A point due only after the watch ends, and more than two minutes away, is `later` in the summary: neither waited for nor missing. A watch that saw nothing because nothing was due fails with the new code `values-not-due` and names no point as missing. The setup guide bounds its first watch at 90 s and checks a point on a long interval with `status`.
+- **`watch --until-values` no longer waits out a long interval.** A point sent less often than the watch lasts, and less often than every two minutes, is `later` in the summary of any watch that ends by itself: neither waited for nor missing. A watch that saw nothing because nothing was due fails with the new code `values-not-due` and names no point as missing. The setup guide's first watch no longer waits for such a point: it takes it as fine when `status` shows its device ok and a value for it.
 - **`discover modbus --save all` saves one device per address whose unit ids all answer alike**, the first one, and names the others with the command that saves them by id (`leftOut` with `alike` in `--json`). With `--unit-ids`, each unit found is asked what it is (FC 43) after the scan, and the asking stops at the first unit that answers nothing.
 - **`debug export` and `report draft` keep less of a path** under a home folder: its last two parts, never the first folder under the home.
-
-Fixed:
-
-- Telemetry with `OTEL_TRACES_SAMPLER` set: Effect 4.2 sampled traces a second time, which dropped most failed cycles and could stop the start on a sampler value the gateway takes. The gateway samples once again, at the cycle.
+- **`debug analyze --json`**: each finding carries `kind` and `subject`, the same in every release whatever its wording.
+- **Effect 4.2.1.** Telemetry with `OTEL_TRACES_SAMPLER` set behaves as before: the gateway still samples once, at the cycle.
 
 Docs site: served at https://ot-gateway.com/docs, with search at `/docs/search.json` and the sitemap at `/docs/sitemap.xml`. Links in the README, the plugin and the setup guide name ot-gateway.com; the MQTT contract's schema `$id`s keep ot-gateway.vercel.app, which still serves them.
 

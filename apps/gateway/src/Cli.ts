@@ -3728,7 +3728,7 @@ const debugAnalyzeCommand = Command.make(
     }).pipe(jsonFailure(json, { recording: recording ?? null }))
 ).pipe(
   Command.withDescription(
-    "What a debug recording says went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes. --json: findings [{severity, title, detail, evidence}], requests, cycles, devices, notes, counts"
+    "What a debug recording says went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes. --json: findings [{kind, subject, severity, title, detail, evidence}], requests, cycles, devices, notes, counts"
   ),
   Command.withExamples([
     { command: "ot-gateway debug analyze", description: "The newest recording next to ./ot-gateway.json" },
