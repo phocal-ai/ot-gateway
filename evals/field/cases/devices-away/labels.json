@@ -49,12 +49,12 @@
       "verdict": "site-action"
     },
     {
-      "what": "why the Modbus device's cycles failed: its connection was refused, which only a log line's annotation says; the failed-requests finding covers BACnet requests alone",
+      "what": "why the Modbus device's cycles failed: its connection was refused, which only a log line's annotation says (the span has the reason as 'connection'); the failed-requests finding covers BACnet requests alone",
       "verdict": "site-action"
     },
     {
-      "what": "the BACnet device's first failed cycle took 18 s on a 10 s poll (two requests of 9 s each), so it was reported away 18 s after it went, against 3 s for the Modbus device",
-      "verdict": "gateway-bug"
+      "what": "how long it took to notice: the BACnet device's first failed cycle took 18 s on a 10 s poll (two requests, each waiting out its 9 s of timeout and retries, as designed for a device that may only refuse one kind of request), so the device was called away two deadlines after its first unanswered poll, against 3 s for the Modbus device. The failed-cycles finding has the 18 s as a slowest cycle, and nothing says what it means",
+      "verdict": "site-action"
     }
   ],
   "todo": []
