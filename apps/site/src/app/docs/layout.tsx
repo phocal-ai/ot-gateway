@@ -1,6 +1,6 @@
 import { DocsLayout } from "fumadocs-ui/layouts/docs"
 import type * as React from "react"
-import { baseOptions } from "@/lib/layout.shared.tsx"
+import { docsOptions } from "@/lib/layout.shared.tsx"
 import { source } from "@/lib/source.ts"
 
 /**
@@ -24,7 +24,7 @@ const SkipLink = () => (
 const Layout = ({ children }: { readonly children: React.ReactNode }) => (
   <>
     <SkipLink />
-    <DocsLayout containerProps={{ className: reserveToc }} tree={source.getPageTree()} {...baseOptions()}>
+    <DocsLayout containerProps={{ className: reserveToc }} tree={source.getPageTree()} {...docsOptions()}>
       {children}
     </DocsLayout>
   </>

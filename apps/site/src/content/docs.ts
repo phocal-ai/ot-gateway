@@ -28,9 +28,10 @@ export const pages: ReadonlyArray<PageSource> = [
   {
     source: "docs/getting-started.md",
     slug: "",
+    title: "Quickstart",
     description:
       "From nothing to a gateway that reads your own devices: the demo in a minute, then your site with an agent, the CLI or the browser.",
-    group: "Start here"
+    group: "Getting started"
   },
   {
     source: "docs/how-it-works.md",
@@ -88,7 +89,7 @@ export const pages: ReadonlyArray<PageSource> = [
     slug: "operations",
     description:
       "Install, change, upgrade, back up and watch a gateway on any Linux machine with Docker, or with systemd.",
-    group: "Run it"
+    group: "Running it"
   },
   {
     source: "docs/fleet.md",
