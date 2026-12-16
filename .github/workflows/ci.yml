@@ -110,6 +110,7 @@ jobs:
       - run: scripts/test-agent-ledger.sh
       # The field eval: debug analyze on the recorded cases finds no less, and says no more noise, than its baseline.
       - run: evals/field/test.sh
+      - run: evals/setup/test.sh
       - run: apps/site/scripts/test-ignore-build.sh
       # Through turbo, so on a push to dev the export comes from the remote cache when the page and the
       # packages it reads did not change. A pull request has no remote cache and builds it.

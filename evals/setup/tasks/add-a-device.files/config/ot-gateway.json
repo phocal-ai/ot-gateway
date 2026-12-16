@@ -1,0 +1,57 @@
+{
+  "site": "eval-site",
+  "building": "plant-room",
+  "mqtt": {
+    "url": "mqtt://localhost:1883",
+    "clientId": "ot-gateway-eval-site-plant-room"
+  },
+  "buffer": {
+    "path": "./ot-gateway-buffer.sqlite"
+  },
+  "history": {
+    "path": "./ot-gateway-history.sqlite"
+  },
+  "status": {},
+  "devices": [
+    {
+      "protocol": "bacnet-ip",
+      "id": "heat-pump",
+      "deviceInstance": 2001,
+      "address": "127.0.0.1:47809",
+      "pollIntervalMs": 10000,
+      "points": [
+        {
+          "id": "flow-temperature",
+          "name": "Flow temperature",
+          "unit": "unit:DEG_C",
+          "publish": {
+            "mode": "aggregate",
+            "intervalMs": 60000
+          },
+          "objectType": "analog-input",
+          "instance": 1
+        },
+        {
+          "id": "return-temperature",
+          "name": "Return temperature",
+          "unit": "unit:DEG_C",
+          "publish": {
+            "mode": "aggregate",
+            "intervalMs": 60000
+          },
+          "objectType": "analog-input",
+          "instance": 2
+        },
+        {
+          "id": "compressor-running",
+          "name": "Compressor running",
+          "publish": {
+            "mode": "change"
+          },
+          "objectType": "binary-input",
+          "instance": 1
+        }
+      ]
+    }
+  ]
+}

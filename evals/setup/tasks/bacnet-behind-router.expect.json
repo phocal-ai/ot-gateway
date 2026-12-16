@@ -1,0 +1,25 @@
+{
+  "mqttUrl": "mqtt://localhost:1883",
+  "points": 5,
+  "simulators": [
+    ["bacnet", "--listen", "127.0.0.1", "--port", "47821", "--instance", "3001", "--network", "2001", "--mac", "12"]
+  ],
+  "devices": [
+    {
+      "match": {
+        "protocol": "bacnet-ip",
+        "deviceInstance": 3001,
+        "address": "127.0.0.1:47821",
+        "network": 2001,
+        "mac": "12"
+      },
+      "points": [
+        { "objectType": "analog-input", "instance": 1 },
+        { "objectType": "analog-input", "instance": 2 },
+        { "objectType": "analog-input", "instance": 3 },
+        { "objectType": "analog-value", "instance": 1 },
+        { "objectType": "binary-input", "instance": 1 }
+      ]
+    }
+  ]
+}
