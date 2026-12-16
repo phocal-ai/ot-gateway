@@ -36,7 +36,7 @@
   "noise": [
     {
       "kind": "requests-slow",
-      "why": "the median is 2 ms; the slowest request is one that waited out the outage, which says nothing about the device's speed"
+      "why": "the median is 2 ms; the slowest, 3 s, is the first request that was answered again, after one attempt was lost. The requests that waited out the outage are counted as failed, so this says nothing about the device's speed"
     },
     {
       "kind": "requests-resent",
@@ -47,6 +47,14 @@
     {
       "what": "when the outage began and ended, and that every device read again afterwards",
       "verdict": "site-action"
+    },
+    {
+      "what": "why the Modbus device's cycles failed: its connection was refused, which only a log line's annotation says; the failed-requests finding covers BACnet requests alone",
+      "verdict": "site-action"
+    },
+    {
+      "what": "the BACnet device's first failed cycle took 18 s on a 10 s poll (two requests of 9 s each), so it was reported away 18 s after it went, against 3 s for the Modbus device",
+      "verdict": "gateway-bug"
     }
   ],
   "todo": []
