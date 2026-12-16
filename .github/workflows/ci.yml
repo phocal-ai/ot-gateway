@@ -77,7 +77,9 @@ jobs:
             elif [ "$LABELED" = true ] || grep -qxE "$list|\.github/workflows/ci\.yml" <<< "$changed"; then
               macos=$all_macos
             else
-              macos=$(jq -r --arg changed "$changed" '
+              # Through a file: a large diff (a subtree pull) is too long for one argument.
+              printf '%s' "$changed" > "$RUNNER_TEMP/changed"
+              macos=$(jq -r --rawfile changed "$RUNNER_TEMP/changed" '
                 ($changed | split("\n")) as $files
                 | [.files | to_entries[] | select((.key | IN($files[])) or any(.value[]; IN($files[]))) | .value[]]
                 | unique[]' "$list")

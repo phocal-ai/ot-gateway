@@ -324,8 +324,24 @@ export const otlpHttpClient = Layer.effect(
   })
 ).pipe(Layer.provide(FetchHttpClient.layer))
 
+/**
+ * Keeps `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` away from Effect's
+ * Otlp layer. Since Effect 4.2 that layer samples by them too, which would drop
+ * the failed cycles `keepFailedCycles` marks as sampled and stop the gateway on
+ * a value `traceSampleRatio` tolerates. The gateway samples once, at the cycle.
+ */
+const samplerKeys: ReadonlySet<string> = new Set(["OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG"])
+export const withoutTraceSampler = ConfigProvider.layer(
+  Effect.gen(function* () {
+    const current = yield* ConfigProvider.ConfigProvider
+    return ConfigProvider.make((path) =>
+      path.length === 1 && samplerKeys.has(String(path[0])) ? Effect.succeed(undefined) : current.load(path)
+    )
+  })
+)
+
 /** `version` is the build (`readVersion`), exported as `service.version`. */
-export const telemetryLayer = (config: GatewayConfig, version: string) =>
+export const telemetryLayer = (config: Pick<GatewayConfig, "site" | "building">, version: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const envAttributes = yield* Config.String("OTEL_RESOURCE_ATTRIBUTES").pipe(Config.withDefault(""))
@@ -341,7 +357,7 @@ export const telemetryLayer = (config: GatewayConfig, version: string) =>
             ...(envAttributes.includes("service.instance.id=") ? {} : { "service.instance.id": hostname() })
           }
         }
-      })
+      }).pipe(Layer.provide(withoutTraceSampler))
     })
   ).pipe(
     Layer.provide(OtlpSerialization.layerProtobuf),

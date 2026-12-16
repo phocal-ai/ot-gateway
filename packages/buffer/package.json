@@ -12,12 +12,12 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@effect/sql-sqlite-node": "4.1.7",
+    "@effect/sql-sqlite-node": "4.2.1",
     "@ot-gateway/core": "workspace:*",
-    "effect": "4.1.7"
+    "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.1.7",
+    "@effect/platform-node": "4.2.1",
     "@ot-gateway/mqtt": "workspace:*"
   }
 }
