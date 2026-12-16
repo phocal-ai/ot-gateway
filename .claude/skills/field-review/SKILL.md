@@ -77,7 +77,11 @@ The report is private and names the sites: write it to `$FIELD_REVIEW_REPORT_DIR
 
 ## 8. Fix gateway bugs and noise
 
-At most two pull requests per run, the clearest findings first. For each one:
+At most two pull requests per run, the clearest findings first.
+
+When the run names a ledger (`scripts/agent-ledger.sh`: what became of the pull requests earlier reviews opened), read it first. A finding whose fix is still open gets no second pull request: say in the report that it waits on that one. A fix that was closed without a merge is not proposed again unless this week's evidence answers what the maintainer said; say which. Put the ledger's line for this loop (opened, merged, closed, merge rate) in the report under **Gateway bugs**.
+
+For each one:
 
 1. Reproduce it without the site, in a test: the in-memory simulator (`packages/simulator`) or a unit test that fails before the fix (REVIEW.md: a bug fix comes with a test that fails without it). Never start a simulator or gateway process on the machine's network. If it cannot be reproduced, it stays in the report as a finding with what was tried; no pull request.
 2. Branch off `origin/dev` as `field-review/<short-topic>-<YYYYMMDD>`, fix it following `CLAUDE.md`, `RULES.md` and `REVIEW.md`, and check it with `pnpm check`. The fix never changes those three files, `AGENTS.md`, `tools/rules/`, `size-budget.json`, `.github/` or `.claude/`: the rules that judge a change are a person's to change, and the weekly run refuses a commit that does. When a finding needs one changed, say what and why in the report.

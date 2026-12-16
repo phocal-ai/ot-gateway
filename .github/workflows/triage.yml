@@ -152,6 +152,12 @@ jobs:
             mkdir -p .routine/artifacts
             echo "The artifacts were over 50 MB and are left out." > .routine/artifacts/README.txt
           fi
+          # What became of the triage's earlier fixes (merged, or closed and why), so one a
+          # maintainer turned down is not proposed again. A commit from before the script has none.
+          if [ -x scripts/agent-ledger.sh ]; then
+            scripts/agent-ledger.sh --loop triage --days 90 --repo "$REPO" > .routine/ledger.md ||
+              echo "The ledger could not be read in this run." > .routine/ledger.md
+          fi
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.run.outputs.ready == 'true'
