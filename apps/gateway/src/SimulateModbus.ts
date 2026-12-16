@@ -252,11 +252,8 @@ export const modbusStartBanner = (options: SimulateModbusOptions, place: BannerP
       : "Find and read it from another machine on this network:",
     `  npx ot-gateway discover modbus ${at}${options.unitId === 1 ? "" : ` --unit-ids ${options.unitId}`}`,
     `  npx ot-gateway probe ${at} 0 --table input${unitFlag}     (the room temperature)`,
-    // discover asks only unit 1 what it is (a unit id named is not asked), so another unit id names its profile.
     `Into a gateway's config, as discover saves a BACnet device (in a folder ot-gateway init wrote):`,
-    options.unitId === 1
-      ? `  npx ot-gateway discover modbus ${at} --save all`
-      : `  npx ot-gateway discover modbus ${at} --unit-ids ${options.unitId} --profile ${DEMO_ROOM_PROFILE} --save all`,
+    `  npx ot-gateway discover modbus ${at}${options.unitId === 1 ? "" : ` --unit-ids ${options.unitId}`} --save all`,
     `Or its points list, to import (Modbus has no names on the wire):`,
     `  npx ot-gateway simulate modbus --points-list ${at}${unitFlag} --output points.csv`,
     `Writes are printed here. Stop with Ctrl+C.`

@@ -60,6 +60,11 @@ The name says what the case shows (`router-drops-broadcasts`), never where it is
 
 - **expected:** a finding the analysis should give. `verdict` is `site-action` (something for the people on site) or `gateway-bug` (the gateway did something wrong with what the site gave it), the same sorting as the field review's. Leave `subject` out to match any finding of the kind; a label with a subject wins over one without. A finding may not be both expected and noise, and no label may be there twice: `run.sh` refuses such a case.
 - **noise:** a finding that is true and tells the reader nothing new, or that points away from the cause.
+
+Two calls that come up in every outage, decided once so each case labels them alike:
+
+- Two log findings that restate one event (a device that "stopped answering" and its "device read failed"; a connection "lost" and its "connect failed") are both **expected** as long as they carry the only times of the outage. The analysis saying when it began and ended in one finding is written as a `missed` entry; when it does, the second line of each pair becomes noise.
+- A warning that only follows from the outage and adds no time or cause the others lack ("health publish failed" while the broker is away) is **noise**.
 - **missed:** something you saw, or needed to know, that no finding says. Each one counts against recall until the analysis has a finding for it, which then moves to `expected`.
 
 A hard case is one a person can say why it is hard ("two devices share an instance number"), not one picked because today's analysis fails it: cases picked that way measure one version's blind spots.

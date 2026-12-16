@@ -300,7 +300,9 @@ TEXT
 # The site, building, device and gateway names Grafana holds for the window (a desk's
 # gateways apart, whose demo names are ordinary words in the code), one per line, into the
 # file named: the guard reads them from a file the agent cannot write. Fails
-# (and writes nothing) when Grafana does not answer; the agent's own list is then all there is.
+# (and writes nothing) when Grafana does not answer, with 1; the agent's own list is then all
+# there is. With 2 when Grafana answered and no gateway outside a desk reported in the window:
+# there is no name yet, which is not a Grafana that cannot be asked.
 grafana_names() {
   local file=$1 days=$2 label values url=${GRAFANA_MCP_URL%/} tmp="$1.tmp"
   : >"$tmp"
@@ -320,7 +322,7 @@ grafana_names() {
   done
   [ -s "$tmp" ] || {
     rm -f "$tmp"
-    return 1
+    return 2
   }
   mv "$tmp" "$file"
 }
@@ -471,7 +473,12 @@ run() {
   prepare
   local names="$reports/names.txt" key_names="$work_dir/grafana-names.txt"
   rm -f "$names" "$key_names"
-  if ! grafana_names "$key_names" "$days"; then
+  local listed=0
+  grafana_names "$key_names" "$days" || listed=$?
+  if [ "$listed" -eq 2 ]; then
+    echo "field-review: Grafana lists no gateway outside a desk in the last $days days; the guard has the agent's own list alone"
+    key_names=""
+  elif [ "$listed" -ne 0 ]; then
     echo "field-review: could not list the sites' names from Grafana; the guard has the agent's own list alone"
     key_names=""
   fi
@@ -606,7 +613,14 @@ case ${1:-} in
     load_grafana_env
     [ -n "${GRAFANA_MCP_URL:-}" ] && [ -n "${GRAFANA_MCP_READ_TOKEN:-}" ] || die "GRAFANA_MCP_URL and GRAFANA_MCP_READ_TOKEN are not set (~/.config/grafana-mcp/env)"
     mkdir -p "$work_dir"
-    grafana_names "$work_dir/names-check.txt" 7 || die "Grafana did not list the names: the weekly review would rely on the agent's own list"
+    listed=0
+    grafana_names "$work_dir/names-check.txt" 7 || listed=$?
+    if [ "$listed" -eq 2 ]; then
+      # Grafana can be asked, which is what this checks: there is only nothing to list yet.
+      echo "field-review: Grafana answered, and no gateway outside a desk (the dev, local, test and ci environments) reported in the last 7 days: no names to keep out yet" >&2
+      exit 0
+    fi
+    [ "$listed" -eq 0 ] || die "Grafana did not list the names: the weekly review would rely on the agent's own list"
     cat "$work_dir/names-check.txt"
     rm -f "$work_dir/names-check.txt"
     ;;

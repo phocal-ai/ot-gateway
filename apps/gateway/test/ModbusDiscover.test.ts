@@ -321,8 +321,8 @@ describe("scanModbus", () => {
       expect(control.requests).toBeLessThanOrEqual(2)
       yield* TestClock.adjust("11 seconds")
       const report = yield* Fiber.join(fiber)
-      // Each unit's holding register 0; with unit ids named, never the demo room's marker.
-      expect(control.requests).toBe(6)
+      // Each unit's holding register 0, then once what the first of six that answer alike says it is.
+      expect(control.requests).toBe(7)
       expect(report.rate).toBe(2)
     }).pipe(Effect.scoped)
   )
@@ -581,23 +581,62 @@ describe("units recognized by a profile", () => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("is never asked for behind a gateway or with unit ids named: all 30 meters still found", () =>
+  it.effect("is asked of units named by their ids after the last unit id, and recognizes each", () =>
     Effect.gen(function* () {
       const network = makeMemoryNetwork()
-      // Every unit answers its holding register and never the identification, as meters on a serial bus may not.
-      const asked = yield* rawDevice(network, "10.0.0.70", "silent")
-      const report = yield* scanned(network, request("10.0.0.70", { unitIds: Result.getOrThrow(parseUnitIds("1-30")) }))
-      expect(foundUnits(report).map((unit) => unit.unitId)).toEqual(Array.from({ length: 30 }, (_, index) => index + 1))
-      expect(asked.identification).toBe(0)
+      // A Modbus gateway with the demo room at unit 7, a meter that says nothing of itself at 3, nothing at 5.
+      yield* serveModbus(
+        yield* network.listen("10.0.0.75", 502),
+        new Map([
+          [3, holdingUnit(3)],
+          [7, makeModbusRoomBank()]
+        ]),
+        makeSimulatorControl()
+      ).pipe(Effect.forkScoped)
+      const report = yield* scanned(network, request("10.0.0.75", { unitIds: [3, 5, 7], profiles: yield* library }))
+      expect(
+        foundUnits(report).map((unit) => [unit.unitId, unit.identity?.productCode, unit.profile?.profile.id])
+      ).toEqual([
+        [3, undefined, undefined],
+        [7, "demo-room", "ot-gateway-demo-room"]
+      ])
       expect(report.hosts[0]?.timedOut).toBe(false)
-      // A Modbus gateway that answers unit 1 with 0B is not asked either.
-      const gateway = makeSimulatorControl()
-      yield* serveModbus(yield* network.listen("10.0.0.71", 502), new Map([[2, makeModbusRoomBank()]]), gateway).pipe(
-        Effect.forkScoped
-      )
-      const behind = yield* scanned(network, request("10.0.0.71"))
-      expect(behind.hosts[0]).toMatchObject({ gateway: true, units: [] })
+      // Units that answer alike may be one device that ignores the unit id: asked once, the first one recognized.
+      const asked = yield* rawDevice(network, "10.0.0.76", [
+        [DeviceIdObject.VendorName, "ot-gateway"],
+        [DeviceIdObject.ProductCode, "demo-room"]
+      ])
+      const alike = yield* scanned(network, request("10.0.0.76", { unitIds: [1, 2, 3] }))
+      expect(asked.identification).toBe(1)
+      expect(alike.hosts[0]?.anyUnitId).toBe(true)
+      expect(foundUnits(alike).map((unit) => unit.identity?.productCode)).toEqual(["demo-room", undefined, undefined])
     }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "stops asking at the first unit that gives no answer, and never asks behind a gateway unasked: all 30 meters still found",
+    () =>
+      Effect.gen(function* () {
+        const network = makeMemoryNetwork()
+        // Every unit answers its holding register and never the identification, as meters on a serial bus may not.
+        const asked = yield* rawDevice(network, "10.0.0.70", "silent")
+        const report = yield* scanned(
+          network,
+          request("10.0.0.70", { unitIds: Result.getOrThrow(parseUnitIds("1-30")) })
+        )
+        expect(foundUnits(report).map((unit) => unit.unitId)).toEqual(
+          Array.from({ length: 30 }, (_, index) => index + 1)
+        )
+        expect(asked.identification).toBe(1)
+        expect(report.hosts[0]?.timedOut).toBe(false)
+        // A Modbus gateway that answers unit 1 with 0B is not asked either.
+        const gateway = makeSimulatorControl()
+        yield* serveModbus(yield* network.listen("10.0.0.71", 502), new Map([[2, makeModbusRoomBank()]]), gateway).pipe(
+          Effect.forkScoped
+        )
+        const behind = yield* scanned(network, request("10.0.0.71"))
+        expect(behind.hosts[0]).toMatchObject({ gateway: true, units: [] })
+      }).pipe(Effect.scoped)
   )
 
   it.effect("keeps a unit found when the address runs out of time during the identification", () =>

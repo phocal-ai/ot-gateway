@@ -18,7 +18,8 @@ import {
   staleReason,
   untilValuesSeconds,
   watch,
-  watchFilter
+  watchFilter,
+  watchSummary
 } from "../src/Watch.ts"
 
 const configFor = (port: number) =>
@@ -91,7 +92,7 @@ describe("watch", () => {
 })
 
 /** A meter read every 5 s, one point on change only and one with a heartbeat; a BACnet device asked by COV. */
-const buildingFor = (port: number) =>
+const buildingFor = (port: number, quarterHour = false) =>
   parseConfig(
     JSON.stringify({
       site: "s",
@@ -112,8 +113,21 @@ const buildingFor = (port: number) =>
               min: 0,
               max: 10,
               periodSeconds: 60,
-              publish: { mode: "change", maxSilenceMs: 120_000 }
-            }
+              publish: { mode: "change", maxSilenceMs: 60_000 }
+            },
+            ...(quarterHour
+              ? [
+                  {
+                    id: "demand",
+                    name: "Demand",
+                    waveform: "sine",
+                    min: 0,
+                    max: 10,
+                    periodSeconds: 60,
+                    publish: { mode: "aggregate", intervalMs: 900_000 }
+                  }
+                ]
+              : [])
           ]
         },
         {
@@ -136,8 +150,8 @@ describe("watch: which points sent a value", () => {
       const config = yield* buildingFor(1883)
       const arrivals = pointArrivals(config, watchFilter(config))
       // The heartbeat goes out with the first read after maxSilenceMs: up to a poll later.
-      expect(arrivals.slowestDueMs).toBe(125_000)
-      expect(untilValuesSeconds(arrivals.slowestDueMs)).toBe(155)
+      expect(arrivals.promptDueMs).toBe(65_000)
+      expect(untilValuesSeconds(arrivals.promptDueMs)).toBe(95)
       expect(untilValuesSeconds(undefined)).toBe(60)
       // Retained (an older run's), $meta, unknown points and empty payloads are not values.
       expect(arrivals.record(value("v1/s/b/meter/power", true))).toBe(false)
@@ -146,11 +160,38 @@ describe("watch: which points sent a value", () => {
       expect(arrivals.record({ topic: "v1/s/b/meter/power", payload: "", retain: false })).toBe(false)
       expect(arrivals.record(value("v1/s/b/meter/power"))).toBe(false)
       expect(arrivals.devices()).toEqual([
-        { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"] },
-        { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"] }
+        { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"], later: [] },
+        { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"], later: [] }
       ])
       // The last point on a timer: done, though the ones on change only stay quiet.
       expect(arrivals.record(value("v1/s/b/meter/energy"))).toBe(true)
+    })
+  )
+
+  it.effect("does not wait for a point due only after the watch ends, and never calls it missing", () =>
+    Effect.gen(function* () {
+      const config = yield* buildingFor(1883, true)
+      const every = pointArrivals(config, watchFilter(config))
+      // A quarter of an hour and a poll: the watch waits for the once-a-minute points, not for this one.
+      expect(every.promptDueMs).toBe(65_000)
+      expect(untilValuesSeconds(every.promptDueMs)).toBe(95)
+      const arrivals = pointArrivals(config, watchFilter(config), 95_000)
+      expect(arrivals.record(value("v1/s/b/meter/power"))).toBe(false)
+      expect(arrivals.record(value("v1/s/b/meter/energy"))).toBe(true)
+      expect(arrivals.devices()[0]).toEqual({
+        id: "meter",
+        arrived: ["power", "energy"],
+        missing: [],
+        onChange: ["tripped"],
+        later: ["demand"]
+      })
+      const summary = watchSummary(arrivals.devices(), 12, 2)
+      expect(summary).toMatchObject({ points: 5, arrived: 2, missing: 0, later: 1 })
+      expect(formatSummary(summary)).toBe(
+        "-- 2 of 5 points sent a value in 12 s (2 messages); on change only, unchanged so far: meter: tripped; heat-pump: flow; sent less often than the watch lasted, not due yet: meter: demand"
+      )
+      // A watch long enough for it (--seconds) waits for it.
+      expect(pointArrivals(config, watchFilter(config), 905_000).devices()[0]?.missing).toContain("demand")
     })
   )
 
@@ -158,7 +199,7 @@ describe("watch: which points sent a value", () => {
     Effect.gen(function* () {
       const config = yield* buildingFor(1883)
       const arrivals = pointArrivals(config, "v1/s/b/heat-pump/#")
-      expect(arrivals.slowestDueMs).toBeUndefined()
+      expect(arrivals.promptDueMs).toBeUndefined()
       expect(arrivals.record({ topic: "v1/s/b/heat-pump/flow", payload: "21", retain: false })).toBe(true)
       expect(pointArrivals(config, "other/#").expects).toBe(false)
     })
@@ -173,9 +214,10 @@ describe("watch: which points sent a value", () => {
         points: 4,
         arrived: 1,
         missing: 1,
+        later: 0,
         devices: [
-          { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"] },
-          { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"] }
+          { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"], later: [] },
+          { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"], later: [] }
         ]
       })
     ).toBe(
@@ -218,6 +260,14 @@ describe("watch --until-values", () => {
       expect(quiet).toMatchObject({ missing: ["heat-pump/flow"] })
       const failed = yield* Effect.flip(watch(config, { untilValues: true, topic: "other/#", seconds: 1 }))
       expect(failed).toMatchObject({ code: "nothing-to-wait-for" })
+      // Only a 15-minute value under the filter, and a watch far shorter: nothing failed, and nothing is shown.
+      const slow = yield* buildingFor(port, true)
+      const notDue = yield* Effect.flip(watch(slow, { untilValues: true, topic: "v1/s/b/meter/demand", seconds: 1 }))
+      expect(notDue).toMatchObject({
+        code: "values-not-due",
+        message: "no point's value was due within 1 s: 1 point sent less often than the watch lasted"
+      })
+      expect(notDue).not.toHaveProperty("missing")
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
 })
