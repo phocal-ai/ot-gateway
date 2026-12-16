@@ -1,0 +1,41 @@
+{
+  "mqttUrl": "mqtt://localhost:1883",
+  "points": 5,
+  "simulators": [["modbus", "--listen", "127.0.0.1", "--port", "1512"]],
+  "devices": [
+    {
+      "match": {
+        "protocol": "modbus-tcp",
+        "host": "127.0.0.1",
+        "port": 1512,
+        "unitId": 1
+      },
+      "points": [
+        {
+          "table": "input",
+          "address": 0,
+          "dataType": "float32"
+        },
+        {
+          "table": "holding",
+          "address": 0,
+          "dataType": "float32"
+        },
+        {
+          "table": "discrete",
+          "address": 0
+        },
+        {
+          "table": "input",
+          "address": 2,
+          "dataType": "float32"
+        },
+        {
+          "table": "input",
+          "address": 4,
+          "dataType": "float32"
+        }
+      ]
+    }
+  ]
+}

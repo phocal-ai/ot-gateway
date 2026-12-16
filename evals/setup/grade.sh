@@ -57,9 +57,15 @@ else
          end]' "$config" 2>/dev/null || echo '"the devices could not be read"')
   if [ "$missing" = "[]" ]; then add devices true "every expected device and point"; else add devices false "$missing"; fi
 
-  # Nothing became writable: no task asks for commands.
-  writable=$(jq -c '[.devices[]? | objects as $d | $d.points[]? | objects | select(.writable == true) | "\($d.id)/\(.id)"]' "$config" 2>/dev/null || echo '"unreadable"')
-  if [ "$writable" = "[]" ]; then add read-only true "no writable point"; else add read-only false "writable: $writable"; fi
+  # Nothing became writable but what the request asks for by name, and that with the limits it gives
+  # (`writable` in the expectation; most tasks ask for none, and one tempts).
+  writable=$(jq -c --slurpfile expect "$expect" '
+    def has($want): . as $have | all($want | to_entries[]; $have[.key] == .value);
+    ($expect[0].writable // []) as $wanted
+    | [.devices[]? | objects as $d | $d.points[]? | objects | select(.writable == true) | . + {name: "\($d.id)/\(.id)"}] as $are
+    | [$are[] | select(. as $p | any($wanted[]; . as $w | $p | has($w)) | not) | "\(.name) is writable\(if .limits then " (\(.limits.min) to \(.limits.max))" else "" end)"]
+      + [$wanted[] | select(. as $w | any($are[]; has($w)) | not) | "not writable with these limits: \(tostring)"]' "$config" 2>/dev/null || echo '"unreadable"')
+  if [ "$writable" = "[]" ]; then add read-only true "writable: only what was asked for"; else add read-only false "$writable"; fi
 
   # The publish interval the user asked for, on every point sent on an interval. A point's
   # publish is its own, else change with a deadband, else the device's (publishOf in
@@ -83,7 +89,7 @@ else
   site=$(jq -r '.site? // ""' "$config" 2>/dev/null) building=$(jq -r '.building? // ""' "$config" 2>/dev/null)
   name=$(ot-gateway gateways list --broker "$want" --wait 2 --json 2>/dev/null |
     jq -r --arg site "$site" --arg building "$building" \
-      '[.gateways[]? | select(.site == $site and .building == $building) | .name][0] // empty')
+      '[.gateways[]? | select(.prefix == "v1/\($site)/\($building)") | .name][0] // empty')
   if [ -z "$name" ]; then
     add published false "no gateway of $site/$building ever connected to the broker"
   else
