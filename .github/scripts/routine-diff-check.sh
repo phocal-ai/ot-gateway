@@ -10,6 +10,9 @@
 #   .gitmodules: workflows, agent settings, the reference subtrees, the root
 #   installer and git's own behaviour stay human-reviewed changes (the deps job pulls
 #   repos/effect itself, before it applies the patch, so that pull is not in here);
+# - touches REVIEW.md, RULES.md, CLAUDE.md, AGENTS.md, size-budget.json or tools/rules/
+#   (its package.json apart, which a dependency update changes): the rules that judge a
+#   change are not changed by the agent they judge;
 # - adds a symlink or a submodule;
 # - changes more than 400 files or 20 MB.
 # scripts/test-routines.sh tests it.
@@ -29,6 +32,10 @@ while IFS= read -r -d '' path; do
   case $path in
     .github/* | .claude/* | repos/* | packaging/install.sh | .gitattributes | */.gitattributes | .gitmodules)
       refuse "the change touches $path, which a routine may not change"
+      ;;
+    tools/rules/package.json) ;;
+    REVIEW.md | RULES.md | CLAUDE.md | AGENTS.md | size-budget.json | tools/rules/*)
+      refuse "the change touches $path: the rules that judge a change are changed by a person"
       ;;
   esac
 done < <(git diff --cached --name-only --no-renames -z)

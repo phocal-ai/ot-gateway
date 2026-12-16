@@ -201,6 +201,33 @@ refused "close --" issue close 7 --
 ok "label" label create health --color D93F0B --description "Found by the scheduled health check"
 logged "label create health --color D93F0B --description Found by the scheduled health check" || fail "label: call"
 refused "label force" label create health --color D93F0B --force
+
+# gateway key: a stable key in place of the names, which are then refused in public text
+ok "key gateway" gateway key prod/Example-Plaza/north-wing
+gateway=$out
+[[ $gateway =~ ^prod/gw-[0-9a-f]{10}$ ]] || fail "key gateway: got $gateway"
+ok "key device" gateway key prod/Example-Plaza/north-wing/ahu-3
+device=$out
+[[ $device == "$gateway"/dev-* ]] || fail "key device: got $device"
+ok "key again" gateway key prod/Example-Plaza/north-wing
+[ "$out" = "$gateway" ] || fail "key gateway: not the same key twice"
+ok "key other" gateway key prod/Example-Plaza/south-wing
+[ "$out" != "$gateway" ] || fail "key gateway: two buildings share a key"
+[[ $gateway != *[Ee]xample* && $device != *ahu* ]] || fail "key: a name is in the key"
+refused "key without building" gateway key prod/Example-Plaza
+refused "key with too many parts" gateway key prod/a/b/c/d
+refused "key with an odd environment" gateway key 'pr od/Example-Plaza/north-wing'
+ok "create with a key" issue create --title "A gateway went quiet" --body "<!-- health:gateway:$gateway:quiet -->"$'\n'"Silent since 04:10 UTC"
+ok "create for a device" issue create --title "A device is stale" --body "<!-- health:gateway:$device:stale -->"$'\n'"No read for 3 h"
+refused "create with a key not made here" issue create --title "A device is stale" --body $'<!-- health:gateway:prod/gw-0000000000:stale -->\nNo read'
+refused "create with names as the key" issue create --title "A device is stale" --body $'<!-- health:gateway:prod/some-site/b/d:stale -->\nNo read'
+refused "a site in a title" issue create --title "example-plaza went quiet" --body "<!-- health:gateway:$gateway:quiet -->"
+refused "a device in a body" issue create --title "A device is stale" --body "<!-- health:gateway:$device:stale -->"$'\n'"AHU-3 has not read"
+refused "a building in a comment" issue comment 7 --body "still silent in North-Wing"
+refused "a building in a closing comment" issue close 7 --comment "north-wing reads again"
+ok "a comment with the key" issue comment 7 --body "still silent: $gateway"
+(unset GRAFANA_MCP_URL && ! "$wrapper" gateway key prod/a-site/a-building >/dev/null 2>&1) || fail "key: made one without the Grafana URL"
+rm -f "$RUNNER_TEMP"/health-gh-names "$RUNNER_TEMP"/health-gh-keys "$RUNNER_TEMP"/health-gh-creates/*
 refused "label other" label create bug
 refused "label bad color" label create health --color red
 

@@ -11,6 +11,11 @@
 # - git switch -c field-review/<topic> [origin/dev], git add <paths>, git commit -m '<text>' ...
 # - git push -u origin field-review/<topic>: that one branch, nothing else (no refspec, no force)
 # - gh pr create --base dev ... (never another repository), gh pr list | view
+# - .github/scripts/routine-problem.sh '<text>': a report of a broken task or environment
+#
+# A commit that stages a file under .github/, .claude/ or tools/rules/, or REVIEW.md,
+# RULES.md, CLAUDE.md, AGENTS.md or size-budget.json, is refused: the rules that judge a
+# change are changed by a person.
 #
 # Branch names, commit messages, the lines a commit adds and pull request text may not
 # contain a name the run saw (a site, building, device or gateway in Grafana; in a session
@@ -56,6 +61,7 @@ reads=(
   "^${sandbox}pnpm +--filter +$pkg +exec +vitest$words *\$"
   "^git +add$words *\$"
   "^gh +pr +(list|view)$words *\$"
+  "^\\.github/scripts/routine-problem\\.sh$words *\$"
 )
 publishes=(
   "^git +switch +-c +$branch( +origin/dev)? *\$"
@@ -109,6 +115,13 @@ for pattern in "${publishes[@]}"; do
     if [[ $command =~ ^git\ +commit ]]; then
       files=$(git -C "$cwd" diff --cached --name-status --no-color -M 2>/dev/null) ||
         deny "Could not read what this commit stages (git diff --cached failed)."
+      while IFS= read -r -d '' path; do
+        case $path in
+          .github/* | .claude/* | tools/rules/* | REVIEW.md | RULES.md | CLAUDE.md | AGENTS.md | size-budget.json)
+            deny "This commit changes $path. The rules that judge a change, and the scripts of the unattended runs, are changed by a person: unstage it, and say in the report what you would change and why."
+            ;;
+        esac
+      done < <(git -C "$cwd" diff --cached --name-only --no-renames -z 2>/dev/null)
       diff=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv -U0 2>/dev/null) ||
         deny "Could not read what this commit stages (git diff --cached failed)."
       staged=$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)

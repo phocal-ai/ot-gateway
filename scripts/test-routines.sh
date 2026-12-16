@@ -162,6 +162,12 @@ echo '* filter=x' >"$repo/.gitattributes" && git -C "$repo" add -A
 check "git attributes" 1
 echo '* filter=x' >"$repo/packages/core/.gitattributes" && git -C "$repo" add -A
 check "nested git attributes" 1
+for path in REVIEW.md RULES.md CLAUDE.md AGENTS.md size-budget.json tools/rules/src/Check.ts tools/rules/test-sleeps.json; do
+  mkdir -p "$repo/$(dirname "$path")" && echo 'looser' >"$repo/$path" && git -C "$repo" add -A
+  check "a rule file ($path)" 1
+done
+mkdir -p "$repo/tools/rules" && echo '{"dependencies":{}}' >"$repo/tools/rules/package.json" && git -C "$repo" add -A
+check "the rule checks' own manifest" 0
 ln -s /etc/passwd "$repo/packages/core/link" && git -C "$repo" add -A
 check "a symlink" 1
 git -C "$repo" mv packages/core/package.json .github/package.json

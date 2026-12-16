@@ -8,6 +8,7 @@
 #   issue comment N --body BODY
 #   issue close   N [--comment BODY]
 #   label create  health [--color RRGGBB] [--description TEXT]
+#   gateway key   ENVIRONMENT/SITE/BUILDING[/DEVICE]
 #
 # Scope, so the job's reach follows from code rather than from the prompt:
 # - Every issue it lists, views, comments on or closes carries the `health` label.
@@ -18,6 +19,11 @@
 #   marker, and a run creates at most 5 (counted under $RUNNER_TEMP).
 # - Text it writes must not contain the value of a credential or of the Grafana URL
 #   from the job's environment. Values are compared, never printed.
+# - Nor a site's, building's or device's name (R8.2: the repository is public). `gateway
+#   key` turns the names into a key (an HMAC under the Grafana URL, so the same names give
+#   the same key on every run and only someone with the Grafana settings can check a
+#   guess) and remembers them under $RUNNER_TEMP; text that holds a remembered name is
+#   refused, and so is a new issue for a gateway whose key this run did not make.
 #
 # Anything else exits 2 with a short message. scripts/test-health-gh.sh tests it.
 set -euo pipefail
@@ -41,7 +47,8 @@ refuse() {
 usage() {
   refuse "allowed: issue list [--state S] [--limit N] [--json FIELDS] | issue view N |" \
     "issue create --title T --body B | issue comment N --body B | issue close N [--comment B] |" \
-    "label create health [--color RRGGBB] [--description D]"
+    "label create health [--color RRGGBB] [--description D] |" \
+    "gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE]"
 }
 
 require_number() {
@@ -81,6 +88,57 @@ require_public() {
       [ -z "$host" ] || [[ $text != *"$host"* ]] || refuse "the text contains the Grafana host name; leave it out"
     fi
   done
+  local names="${RUNNER_TEMP:?RUNNER_TEMP is not set}/health-gh-names" lower
+  [ -f "$names" ] || return 0
+  lower=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]')
+  while IFS= read -r name; do
+    [[ $lower != *"$name"* ]] ||
+      refuse "the text names a site, building or device; write its key from 'gateway key' instead (the repository is public)"
+  done <"$names"
+}
+
+# hmac TEXT: the first 10 hex digits of its HMAC-SHA256 under the Grafana URL.
+hmac() {
+  printf '%s' "$1" | openssl dgst -sha256 -hmac "${GRAFANA_MCP_URL:?}" -r | cut -c1-10
+}
+
+# gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE]: prints ENVIRONMENT/gw-<hex>[/dev-<hex>] and
+# remembers the names (3 characters or more, lower case) for require_public. The
+# environment is public: it is a kind of place (prod, field-test), not a place.
+gateway_key() {
+  [ $# -eq 1 ] || refuse "usage: gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE]"
+  [ -n "${GRAFANA_MCP_URL:-}" ] || refuse "GRAFANA_MCP_URL is not set; the keys are made with it"
+  local environment site building device="" rest name
+  IFS=/ read -r environment site building device rest <<<"$1"
+  [ -n "$site" ] && [ -n "$building" ] && [ -z "$rest" ] ||
+    refuse "usage: gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE] (an empty environment is written 'none')"
+  [[ ${environment:-none} =~ ^[A-Za-z0-9_.-]{1,40}$ ]] || refuse "the environment is letters, digits, '_', '.' and '-'"
+  local dir="${RUNNER_TEMP:?RUNNER_TEMP is not set}"
+  for name in "$site" "$building" "$device"; do
+    name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+    [ "${#name}" -ge 3 ] || continue
+    grep -qxF -- "$name" "$dir/health-gh-names" 2>/dev/null || printf '%s\n' "$name" >>"$dir/health-gh-names"
+  done
+  local key
+  key="${environment:-none}/gw-$(hmac "$site/$building")"
+  [ -z "$device" ] || key+="/dev-$(hmac "$site/$building/$device")"
+  printf '%s\n' "$key" >>"$dir/health-gh-keys"
+  echo "$key"
+}
+
+# A new gateway issue carries a key that `gateway key` printed in this run, so its names
+# are among the remembered ones.
+require_known_key() {
+  local marker=$1 key
+  case $marker in
+    "<!-- health:gateway:"*) ;;
+    *) return 0 ;;
+  esac
+  key=${marker#"<!-- health:gateway:"}
+  key=${key%" -->"*}
+  key=${key%:*}
+  grep -qxF -- "$key" "${RUNNER_TEMP:?RUNNER_TEMP is not set}/health-gh-keys" 2>/dev/null ||
+    refuse "the marker's gateway key is not one 'gateway key' printed in this run; get it from there"
 }
 
 has_label() {
@@ -192,6 +250,7 @@ issue_create() {
     "<!-- health:"*) ;;
     *) refuse "the body's first line must be the <!-- health:<key> --> marker" ;;
   esac
+  require_known_key "${body%%$'\n'*}"
   require_public "$title"
   require_public "$body"
   reserve_create
@@ -278,5 +337,6 @@ case $command in
   "issue comment") issue_comment "$@" ;;
   "issue close") issue_close "$@" ;;
   "label create") label_create "$@" ;;
+  "gateway key") gateway_key "$@" ;;
   *) usage ;;
 esac

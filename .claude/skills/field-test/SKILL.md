@@ -14,6 +14,7 @@ Find out first which phase the person is in, from what they say or from what is 
 3. Check the laptop answers: `ot-gateway doctor network` lists its interfaces; on site it shows which one is the building's and which devices answer Who-Is.
 4. Try the whole loop once at home with `ot-gateway simulate bacnet` on another port or machine: `run --debug`, a note, `debug analyze`, `debug export`. A failure here costs nothing.
 5. Disk: the recording stops at 500 MB or half the free space. Make sure a few GB are free.
+6. Telemetry is optional. When the session should also show in Grafana (`ot-gateway telemetry grafana` in the site's folder), add `OTEL_RESOURCE_ATTRIBUTES=deployment.environment=field-test` to its `ot-gateway.env`: the daily health check then reports the session's failing devices and does not report the laptop as an outage when it leaves. A laptop that carries the `dev` environment of a checkout is left out of the daily check.
 
 ## On site
 
