@@ -212,7 +212,7 @@ export const makeNameReplacer = (names: ReadonlyMap<string, string>) => {
 /** A home folder with its user's name: `/Users/<name>`, `/home/<name>`, `C:\Users\<name>`. */
 const NAMED_HOME = String.raw`(?:\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)`
 /** One without a name in it: root's, and `~`, as the recording's own log lines write a folder under home. */
-const BARE_HOME = String.raw`(?:\/root|~)(?=[/\\])`
+const BARE_HOME = String.raw`(?:\/root|~)(?=[/\\][A-Za-z._])`
 const PART = String.raw`[^/\\\s"']+`
 const HOME_PARTS = new RegExp(String.raw`^(${NAMED_HOME})[^/\\]+(.*)$|^(\/root|~)([/\\].*)$`, "s")
 /** A path under a home folder in a sentence: it ends at the first space or quote. */
@@ -222,14 +222,13 @@ const HOME_IN_TEXT = new RegExp(
 )
 /** One in quotes: it ends at the closing quote, so its folders may hold spaces. */
 const HOME_QUOTED = new RegExp(String.raw`(["'])((?:${NAMED_HOME}|${BARE_HOME})[^"']*)\1`, "g")
-const HOME_STARTS = new RegExp(String.raw`${NAMED_HOME}|(?:\/root|~)[/\\]`, "g")
 
 /**
  * A path under a home folder as the copy keeps it: the user's name replaced, the first folder below never kept, and
  * of the rest only the last two parts (`/Users/user/…/data/history.sqlite`), since the folders between are where a
- * person keeps a customer's or a site's name.
+ * person keeps a customer's or a site's name. With `cut`, nothing below the home is kept.
  */
-const sharePath = (path: string) => {
+const sharePath = (path: string, cut = false) => {
   const match = HOME_PARTS.exec(path)
   if (match === null) return path
   const home = match[1] === undefined ? (match[3] ?? "") : `${match[1]}user`
@@ -237,27 +236,36 @@ const sharePath = (path: string) => {
   const parts = rest.split(/[/\\]+/).filter((part) => part !== "")
   if (parts.length === 0) return home
   const separator = /[/\\]+/.exec(rest)?.[0] ?? "/"
-  const kept = parts.length > 2 ? parts.slice(-2) : parts.slice(1)
+  const kept = cut ? [] : parts.length > 2 ? parts.slice(-2) : parts.slice(1)
   return [home, "…", ...kept.filter((part) => part !== "…")].join(separator)
 }
 
+/** A key whose value is a path and nothing else: `folder`, `configPath`, `buffer.path`, `cwd`. */
+const PATH_KEY = /path|folder|dir|file|cwd|recording/i
+
 /**
- * Every home folder path in `value` through `sharePath`. A string that is one path and nothing else may hold
- * spaces in its folders, and so may a path in quotes; one that stands bare in a sentence ends at its first space,
- * so a folder name after that space stays: read the copy.
+ * Every home folder path in `value` through `sharePath`. Under a key that names a path (`PATH_KEY`) the whole
+ * string is one, so its folders may hold spaces; so may a path in quotes. One that stands bare in a sentence ends
+ * at its first space: when a separator follows that space the path may go on there, so nothing below its home is
+ * kept, and a folder name after the space stays: read the copy.
  */
-export const shareHomePaths = (value: string) => {
-  const one = HOME_PARTS.test(value) && !/: |["']/.test(value) && (value.match(HOME_STARTS) ?? []).length === 1
-  if (one) return sharePath(value)
+export const shareHomePaths = (value: string, key?: string) => {
+  if (key !== undefined && PATH_KEY.test(key) && HOME_PARTS.test(value)) return sharePath(value)
   return value
     .replace(HOME_QUOTED, (_match, quote: string, path: string) => `${quote}${sharePath(path)}${quote}`)
-    .replace(HOME_IN_TEXT, (path) => sharePath(path))
+    .replace(HOME_IN_TEXT, (found: string, offset: number) => {
+      // What ends a sentence or a clause is not the path's: `…/ot-gateway.json: no such file`, `(in ~/site).`
+      const path = found.replace(/[:;,.)]+$/, "")
+      const after = value.slice(offset + found.length)
+      const goesOn = path === found && /^ [^"']*[/\\]/.test(after)
+      return `${sharePath(path, goesOn)}${found.slice(path.length)}`
+    })
 }
 
 /** Every string in `value` through `text`; keys stay as they are, and so does a frame's `hex`, which has its own. */
-const mapStrings = (value: unknown, text: (value: string) => string, key?: string): unknown => {
-  if (typeof value === "string") return key === "hex" ? value : text(value)
-  if (Array.isArray(value)) return value.map((item) => mapStrings(item, text))
+const mapStrings = (value: unknown, text: (value: string, key?: string) => string, key?: string): unknown => {
+  if (typeof value === "string") return key === "hex" ? value : text(value, key)
+  if (Array.isArray(value)) return value.map((item) => mapStrings(item, text, key))
   if (typeof value !== "object" || value === null) return value
   return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, mapStrings(item, text, name)]))
 }
@@ -307,7 +315,7 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   if (typeof hostName === "string" && worthReplacing(hostName)) names.set(hostName, "host")
   const replaceNames = makeNameReplacer(names)
   const addresses = makeAddressMap()
-  const text = (value: string) => shareHomePaths(redactText(addresses.text(replaceNames(value)), []))
+  const text = (value: string, key?: string) => shareHomePaths(redactText(addresses.text(replaceNames(value)), []), key)
 
   yield* fs.makeDirectory(shared, { recursive: true })
   let strings = 0

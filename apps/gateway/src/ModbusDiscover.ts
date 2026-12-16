@@ -760,7 +760,7 @@ const hostHint = (host: ScannedHost, report: ModbusScanReport) => {
     return `the scan's time for this address ran out${host.units.length > 0 ? " with the units above found" : ""}: scan it alone, with fewer unit ids at a time`
   }
   if (host.anyUnitId) {
-    return "every unit id asked answered alike: one device that ignores the unit id answers on any, so keep one of its rows; meters behind a gateway can answer alike too"
+    return "every unit id asked answered alike: one device that ignores the unit id answers on any, so keep one of its rows (only the first was asked what it is); meters behind a gateway can answer alike too"
   }
   if (host.units.length > 0) return undefined
   if (host.gateway) {
