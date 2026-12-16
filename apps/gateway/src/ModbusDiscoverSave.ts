@@ -29,6 +29,11 @@ export interface ModbusDraft {
   readonly known: boolean
   /** The config's id of the device that reads this unit already, when one does. */
   readonly configured: string | undefined
+  /**
+   * A later unit of an address whose unit ids all answered alike: maybe the first one's device again, which ignores
+   * the unit id. `all` leaves it out; its id saves it, for meters behind a gateway that do read alike.
+   */
+  readonly alike: boolean
 }
 
 /** The network of `address` with `prefix` bits, as `a.b.c.d/prefix`. */
@@ -80,6 +85,7 @@ export const modbusDrafts = Effect.fn("modbusDrafts")(function* (
 ) {
   const units = foundUnits(report)
   const ids = draftIds(units)
+  const alike = new Set(report.hosts.flatMap((host) => (host.anyUnitId ? host.units.slice(1) : [])))
   const drafts: Array<ModbusDraft> = []
   for (const [index, unit] of units.entries()) {
     // A unit that refused both reads and has no profile has no register to read yet.
@@ -90,7 +96,8 @@ export const modbusDrafts = Effect.fn("modbusDrafts")(function* (
       unit,
       device: { ...device, id: ids[index] ?? device.id },
       known: unit.profile !== undefined,
-      configured: configuredId(config, unit)
+      configured: configuredId(config, unit),
+      alike: alike.has(unit)
     })
   }
   return drafts
@@ -104,8 +111,9 @@ export interface ModbusSelection {
 }
 
 /**
- * The drafts `selection` names: `all` (every unit whose points are known), or device ids separated by commas, as
- * the scan lists them. A name that matches no draft fails, so nothing is saved by a typo.
+ * The drafts `selection` names: `all` (every unit whose points are known, and of an address whose unit ids all
+ * answered alike the first only), or device ids separated by commas, as the scan lists them. A name that matches
+ * no draft fails, so nothing is saved by a typo.
  */
 export const selectModbusDrafts = (
   drafts: ReadonlyArray<ModbusDraft>,
@@ -119,9 +127,9 @@ export const selectModbusDrafts = (
   const fresh = drafts.filter((draft) => draft.configured === undefined)
   if (wanted.length === 1 && wanted[0] === "all") {
     return Result.succeed({
-      picked: fresh.filter((draft) => draft.known),
+      picked: fresh.filter((draft) => draft.known && !draft.alike),
       unchanged: drafts.flatMap((draft) => (draft.configured === undefined ? [] : [draft.configured])),
-      leftOut: fresh.filter((draft) => !draft.known)
+      leftOut: fresh.filter((draft) => !draft.known || draft.alike)
     })
   }
   const picked: Array<ModbusDraft> = []

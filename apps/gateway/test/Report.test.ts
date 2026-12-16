@@ -114,11 +114,11 @@ describe("publicText", () => {
 
   it("replaces secrets, the broker login, e-mail addresses and home folders", () => {
     const { text, replaced } = publicText(
-      "login acme-gateway with s3cret-pw, ask j.huber@acme-corp.example; /home/lukas/site/ot-gateway.json, /Users/anna/x and C:\\Users\\Anna\\x",
+      "login acme-gateway with s3cret-pw, ask j.huber@acme-corp.example; /home/lukas/clients/big-bank/data/buffer.sqlite, /Users/anna/x and C:\\Users\\Anna\\x",
       options
     )
     expect(text).toBe(
-      "login broker-login with [redacted], ask email; ~/site/ot-gateway.json, /Users/user/x and C:\\Users\\user\\x"
+      "login broker-login with [redacted], ask email; ~/…/data/buffer.sqlite, /Users/user/… and C:\\Users\\user\\…"
     )
     expect(replaced).toMatchObject({ secret: 1, login: 1, email: 1, home: 3 })
   })
