@@ -492,13 +492,13 @@ fi
 
 ## With an AI agent
 
-An agent follows the same eight steps, and reads this page better as Markdown: every docs page is also served with `.md` added to its URL, and [`/llms.txt`](https://ot-gateway.vercel.app/llms.txt) indexes them.
+An agent follows the same eight steps, and reads this page better as Markdown: every docs page is also served with `.md` added to its URL, and [`/llms.txt`](https://ot-gateway.com/llms.txt) indexes them.
 
 With any agent that can run commands, paste:
 
 ```text
 Set up an OT Gateway for my site with npx ot-gateway, without asking me anything you can find out.
-Read https://ot-gateway.vercel.app/docs/headless.md and follow its eight steps: learn the points list
+Read https://ot-gateway.com/docs/headless.md and follow its eight steps: learn the points list
 from `points schema --json`, translate my list into it, check it with `import --dry-run --json` until
 it is clean, write the folder with `init --json`, then `check`, `broker`, `up --json` and
 `watch --until-values --json`. Read each command's JSON and its exit code, and follow `hint` when a command fails.

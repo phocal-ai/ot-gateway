@@ -7,7 +7,7 @@
 import { Check, Copy } from "lucide-react"
 import type * as React from "react"
 import { useId, useState } from "react"
-import { useCopy } from "@/components/home/copy-command.tsx"
+import { useCopy } from "@/components/copy.tsx"
 import type { ExplorePrompt as Prompt } from "@/content/explore.ts"
 import { tabAfterKey } from "@/lib/tabs.ts"
 

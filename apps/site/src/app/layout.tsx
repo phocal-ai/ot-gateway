@@ -5,7 +5,7 @@ import { site } from "@/lib/site.ts"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  metadataBase: new URL(site.url),
+  metadataBase: new URL(site.publicUrl),
   title: { default: site.title, template: `%s | ${site.title}` },
   description: site.description,
   // The image is src/app/opengraph-image.png, which Next adds to every page (scripts/social-image.html is its source).
