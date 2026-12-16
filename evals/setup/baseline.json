@@ -1,0 +1,90 @@
+{
+  "note": "Written by evals/setup/run.sh --write-baseline. A change is better or worse only beyond the spread of these runs (README.md).",
+  "model": "claude-sonnet-5-5",
+  "sets": {
+    "train": {
+      "runs": 18,
+      "passed": 18,
+      "passRate": 100
+    },
+    "held-out": {
+      "runs": 9,
+      "passed": 9,
+      "passRate": 100
+    }
+  },
+  "tasks": {
+    "add-a-device": {
+      "set": "train",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 10,
+      "seconds": 111
+    },
+    "bacnet-behind-router": {
+      "set": "train",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 10,
+      "seconds": 46
+    },
+    "bacnet-device": {
+      "set": "train",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 9,
+      "seconds": 54
+    },
+    "bacnet-ede-out-of-date": {
+      "set": "held-out",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 13,
+      "seconds": 54
+    },
+    "bacnet-old-device": {
+      "set": "train",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 17,
+      "seconds": 48
+    },
+    "both-quarter-hour": {
+      "set": "train",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 14,
+      "seconds": 825
+    },
+    "modbus-datasheet": {
+      "set": "held-out",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 9,
+      "seconds": 74
+    },
+    "modbus-unknown-device": {
+      "set": "held-out",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 9,
+      "seconds": 50
+    },
+    "setpoint-commands": {
+      "set": "train",
+      "runs": 3,
+      "passed": 3,
+      "passRate": 100,
+      "turns": 12,
+      "seconds": 54
+    }
+  }
+}
