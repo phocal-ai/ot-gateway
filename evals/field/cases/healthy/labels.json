@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "source": "simulator",
+  "what": "The bench's three simulated devices and its broker for a minute and a quarter, nothing done to them. Every finding here would be noise.",
+  "expected": [],
+  "noise": [],
+  "missed": [],
+  "todo": []
+}

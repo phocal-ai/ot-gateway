@@ -1,0 +1,69 @@
+# Field eval
+
+How well `ot-gateway debug analyze` reads a recording of a field test, against what a person said about that recording. It measures the analysis (`apps/gateway/src/DebugAnalyze.ts`), so run it before and after changing that, and compare. A field-test session is where its cases come from: each session leaves a recording, and the person who was there knows what really happened.
+
+A case is a folder: the shared copy of a `run --debug` recording (`recording/`, what `debug export` wrote, without the pcap) and `labels.json`, a person's verdict on it. `run.sh` runs the analysis on each case and compares its findings with the labels, by a script, never by a model.
+
+| Number      | What it says                                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Recall      | Of what a person expected a finding for, or saw and found no finding for, the share the analysis found                       |
+| Noise share | Of the warnings and problems the analysis gave, the share a person called noise: true, but it says nothing the others do not |
+| No verdict  | Findings no label covers. The case needs a look: a new kind of finding, or a change in the analysis, gets a person's verdict |
+
+A finding is matched by its `kind` (`requests-failed`, `cycles-failed`, `log`, …: `FindingKind` in `DebugAnalyze.ts`) and, when the label names one, its `subject` (the device, the peer and service, the log level and message), never by its wording, so rewording a finding changes no score. Findings of severity `info` are not counted.
+
+## Run it
+
+```bash
+evals/field/run.sh                 # every case: the table, then each case
+evals/field/run.sh --set train     # or held-out
+evals/field/run.sh --json
+evals/field/run.sh --check         # the public cases against baseline.json; CI runs this
+evals/field/run.sh --write-baseline
+```
+
+It reads the public cases in `evals/field/cases/` and, when the folder is there, the private ones in `plans/field-cases/` (git-ignored; `FIELD_CASES_DIR` names another folder). `--check` and `--write-baseline` read the public ones only, so CI and a laptop with a building's cases agree. `--check` fails when recall is below the baseline or the noise share above it, when a set has fewer cases than the baseline, or when a public case has open verdicts or labels that cannot be read: a change to the analysis that finds less, or says more that a person called noise, does not merge unnoticed. A change that makes it better ends with `--write-baseline` in the same pull request.
+
+## Train and held-out
+
+A third of the cases is held out, by the checksum of the case's name: nobody picks which, and a case never moves. Try a change to the analysis on the train cases, where you may read every label; then look at held-out once. When train gets better and held-out does not, the change learned these recordings, not recordings: drop it. With few cases the held-out set is small or empty (a row of 0 cases in `run.sh`'s table); it fills as sessions come in.
+
+## A case from a session
+
+After a field-test session (`/field-test`, "After"), on the laptop with the recording:
+
+```bash
+ot-gateway debug export <recording>                                      # the shared copy, <recording>-shared
+evals/field/new-case.sh <recording>-shared <name>                                # a building: plans/field-cases/<name>/, private
+evals/field/new-case.sh <recording>-shared <name> --public --source simulator    # a simulated one: evals/field/cases/<name>/
+```
+
+The name says what the case shows (`router-drops-broadcasts`), never where it is from. A case is private unless `--public` says otherwise, and a building's stays so: its shared copy has the config's names and addresses replaced, but a note or a text value can still say whose building it is. It becomes public only when its owner agreed and someone has read every file of it, as a recording that becomes a test fixture does (`debug fixture`).
+
+## Labels
+
+`new-case.sh` writes `labels.json` with every finding under `todo`. The person who was on site gives each a verdict, and `run.sh` leaves the case out until `todo` is empty (`--check`, and so CI, refuses a public case that still has some):
+
+```json
+{
+  "format": 1,
+  "source": "building",
+  "what": "What happened, in a sentence: what was done to the network, what a controller's display showed.",
+  "expected": [
+    { "kind": "cycles-failed", "subject": "device-2", "verdict": "site-action", "why": "its cable was pulled" }
+  ],
+  "noise": [{ "kind": "requests-resent", "why": "the retries to the device that was away" }],
+  "missed": [{ "what": "the router restarted at 10:40 and no finding says so", "verdict": "site-action" }],
+  "todo": []
+}
+```
+
+- **expected:** a finding the analysis should give. `verdict` is `site-action` (something for the people on site) or `gateway-bug` (the gateway did something wrong with what the site gave it), the same sorting as the field review's. Leave `subject` out to match any finding of the kind; a label with a subject wins over one without. A finding may not be both expected and noise, and no label may be there twice: `run.sh` refuses such a case.
+- **noise:** a finding that is true and tells the reader nothing new, or that points away from the cause.
+- **missed:** something you saw, or needed to know, that no finding says. Each one counts against recall until the analysis has a finding for it, which then moves to `expected`.
+
+A hard case is one a person can say why it is hard ("two devices share an instance number"), not one picked because today's analysis fails it: cases picked that way measure one version's blind spots.
+
+## What is here now
+
+Three cases recorded from the verify bench (`.claude/skills/verify/scripts/control.sh launch` with `VERIFY_GATEWAY_ARGS=--debug`, then `stop` and `start` of a part): nothing done, the devices away for 50 seconds, the broker away for 45. Their labels follow from what was done to the bench. They are a floor for the analysis, not a picture of a building; the cases that matter come from the sessions.

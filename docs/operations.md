@@ -804,7 +804,7 @@ Four commands work on the recordings, the newest in `debug/` next to the config 
 
 ```bash
 ot-gateway debug note "unplugged the router to the 2nd floor"   # what you did or saw, with the time, into the running recording
-ot-gateway debug analyze                  # what went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes (--json)
+ot-gateway debug analyze                  # what went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes (--json: each finding with its kind and subject, the same in every release whatever its wording)
 ot-gateway debug export                   # a copy that can leave the building, as <folder>-shared beside it (--output <folder>)
 ot-gateway debug fixture --name rpm-abort-on-one-object   # in a checkout: the shared copy as a regression test in apps/gateway/test/recordings/
 ot-gateway simulate bacnet --replay debug/2026-12-15-062059 --port 47810   # the recorded devices again, at a desk

@@ -314,6 +314,14 @@ describe("analyze", () => {
     expect(analysis.findings.map((finding) => finding.severity)).toEqual(["problem", "problem", "warning"])
     const titles = analysis.findings.map((finding) => finding.title)
     expect(titles).toContain("ReadProperty to 192.168.1.20:47808: 2 of 3 failed")
+    // The kind and subject say what a finding is about whatever its wording: the field eval matches on them.
+    expect(analysis.findings.map((finding) => [finding.kind, finding.subject])).toEqual(
+      expect.arrayContaining([
+        ["requests-failed", "192.168.1.20:47808 ReadProperty"],
+        ["unreadable-datagrams", ""],
+        ["requests-resent", ""]
+      ])
+    )
     expect(titles).toContain("1 datagrams the gateway could not read")
     expect(titles).toContain("1 requests sent again on the same invoke ID")
     expect(analysis.findings[0]?.severity).toBe("problem")
