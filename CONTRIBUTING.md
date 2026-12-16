@@ -11,6 +11,10 @@ pnpm check
 
 You need Node.js 24 or newer (the version in `.nvmrc`) and pnpm 10. The npm package and a systemd install still run on Node.js 22.18 or newer.
 
+`pnpm demo` runs everything in one process. To work on the gateway itself, run the bench and the gateway as two processes: `pnpm bench` in one terminal (the broker and the simulated devices, printing every message) and `pnpm gateway` in another (the gateway with `examples/gateway.json`, after building the status page; Turborepo replays that build from its cache unless the page changed). Point `mqtt.url` at your own broker to publish there instead; the gateway keeps polling while the broker is down and reconnects on its own. Stop the bench for a few seconds and start it again: the values read in between arrive from the buffer. `pnpm check` runs the format check, lint, typecheck and every test (about 30 s).
+
+OT Gateway runs TypeScript directly on Node's built-in type stripping, so there is no build step during development.
+
 ## Ground rules
 
 - Read [docs/VISION.md](docs/VISION.md) and [CLAUDE.md](CLAUDE.md). CLAUDE.md lists the coding rules for humans and AI agents alike.
