@@ -93,6 +93,25 @@ mkdir -p "$work/raw" && jq 'del(.shared)' "$recording/manifest.json" >"$work/raw
 if "$root/evals/field/new-case.sh" "$work/raw" a-name >/dev/null 2>&1; then fail "new-case took a recording that is not a shared copy"; fi
 if "$root/evals/field/new-case.sh" "$recording" healthy --public >/dev/null 2>&1; then fail "new-case overwrote a case"; fi
 
+# The chaos loop's rules on recordings whose fault is known: the labels of the fault pass, the
+# labels of a round where nothing was broken do not, and a quiet recording passes those.
+chaos="$root/evals/field/chaos.sh"
+rounds="$work/rounds"
+mkdir -p "$rounds/devices" "$rounds/broker" "$rounds/quiet"
+cp -R "$root/evals/field/cases/devices-away/recording" "$rounds/devices/recording"
+cp -R "$root/evals/field/cases/broker-away/recording" "$rounds/broker/recording"
+cp -R "$root/evals/field/cases/healthy/recording" "$rounds/quiet/recording"
+"$chaos" --labels devices >"$rounds/devices/labels.json"
+"$chaos" --labels broker >"$rounds/broker/labels.json"
+"$chaos" --labels >"$rounds/quiet/labels.json"
+"$chaos" --grade "$rounds" >/dev/null 2>&1 || fail "chaos: a fault's own labels do not pass its recording"
+"$chaos" --labels >"$rounds/devices/labels.json"
+if "$chaos" --grade "$rounds" >/dev/null 2>&1; then fail "chaos: an outage passes as a round where nothing was broken"; fi
+"$chaos" --labels devices >"$rounds/devices/labels.json"
+"$chaos" --labels devices >"$rounds/quiet/labels.json"
+if "$chaos" --grade "$rounds" >/dev/null 2>&1; then fail "chaos: a fault that does not show passes"; fi
+if "$chaos" --labels router >/dev/null 2>&1; then fail "chaos took a fault it does not know"; fi
+
 for args in "--set nope" "--nope"; do
   # shellcheck disable=SC2086
   if "$root/evals/field/run.sh" $args >/dev/null 2>&1; then fail "run.sh took $args"; fi

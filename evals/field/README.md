@@ -67,3 +67,19 @@ A hard case is one a person can say why it is hard ("two devices share an instan
 ## What is here now
 
 Three cases recorded from the verify bench (`.claude/skills/verify/scripts/control.sh launch` with `VERIFY_GATEWAY_ARGS=--debug`, then `stop` and `start` of a part): nothing done, the devices away for 50 seconds, the broker away for 45. Their labels follow from what was done to the bench. They are a floor for the analysis, not a picture of a building; the cases that matter come from the sessions.
+
+## The chaos loop
+
+A person's cases are few. `chaos.sh` makes its own: it breaks the verify bench in ways a seed chooses (the devices away, the broker away, one after the other, for 30 to 60 seconds), records each round with `run --debug`, and labels the round from what it did, so nobody has to say what happened. Three rules, and a round that breaks one fails the run:
+
+- a round where nothing was broken has no finding;
+- every fault shows in the findings it must show in;
+- nothing else is said: a finding that is neither expected nor known noise is new, and is either a bug the fault brought out or a line the analysis should not print.
+
+```bash
+evals/field/chaos.sh --rounds 5            # a new seed
+evals/field/chaos.sh --seed 4711 --rounds 5 --keep /tmp/rounds   # the same rounds again, each kept as a case
+evals/field/chaos.sh --grade /tmp/rounds   # the rules on rounds kept before, after a change to the analysis
+```
+
+The `Soak` workflow runs it every night with a new seed. A failure names the seed, and its rounds are in the run's `chaos` artifact. When a fault is taught to the script (a new entry in `labels_of`), say what it must show as and what it is known to show as beside that; a known noise line there is a debt, and the place to pay it is `DebugAnalyze.ts`, after which the line leaves the list. A round that found a real bug becomes a public case with `new-case.sh --public --source simulator`, so the fix stays measured.
