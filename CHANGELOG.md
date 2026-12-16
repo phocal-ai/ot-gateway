@@ -4,6 +4,16 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
 
+## v0.32.1 (2026-12-16)
+
+Shorter docs for a first-time user. The gateway, the config and the MQTT contract are the same as in v0.32.0, so an existing setup notices nothing.
+
+Docs:
+
+- The README is about 800 words: what the gateway does, the demo, setup with an agent or the CLI, and where to read next. The full command list is `ot-gateway --help`, config and topic details are in [Configuration](docs/configuration.md) and the [MQTT contract](docs/mqtt-contract.md), and the command guard's rules are in [Security](docs/security.md), "How a command is written".
+- "What the gateway needs from you" and "Your first building" are one page, [Your first building](docs/first-building.md), with every points list column. `/docs/inputs` on the docs site redirects to it.
+- Docs site: the sidebar starts with Getting started (Quickstart, How it works, Your first building, FAQ); the two-machine demos, agents, the setup guide and headless setup are under Guides.
+
 ## v0.32.0 (2026-12-15)
 
 Field tests and telemetry: `run --debug` records a session in a building on the laptop, recordings turn into analyses and regression tests, and a normal run can send light telemetry to Grafana for weeks.
