@@ -142,14 +142,14 @@ done
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet -m base
 mkdir -p "$repo/tools/rules"
 sleeps() { printf '%s\n' "$1" >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -f tools/rules/test-sleeps.json; }
-sleeps '{"a.test.ts":2,"b.test.ts":1}'
+sleeps '{"total":3,"files":{"a.test.ts":2,"b.test.ts":1}}'
 [ "$(staged_decision "git commit -m 'Fix the retry'")" = deny ] || fail "guard let through a new sleep baseline"
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet -m baseline
-sleeps '{"a.test.ts":1}'
+sleeps '{"total":1,"files":{"a.test.ts":1}}'
 [ "$(staged_decision "git commit -m 'Wait on a signal'")" = pass ] || fail "guard denied a lowered sleep baseline"
-sleeps '{"a.test.ts":3,"b.test.ts":1}'
+sleeps '{"total":4,"files":{"a.test.ts":3,"b.test.ts":1}}'
 [ "$(staged_decision "git commit -m 'Wait longer'")" = deny ] || fail "guard let through a raised sleep count"
-sleeps '{"a.test.ts":2,"b.test.ts":1,"c.test.ts":1}'
+sleeps '{"total":4,"files":{"a.test.ts":2,"b.test.ts":1,"c.test.ts":1}}'
 [ "$(staged_decision "git commit -m 'A new test'")" = deny ] || fail "guard let through a new file's sleeps"
 git -C "$repo" restore --staged tools/rules/test-sleeps.json
 # A diff that cannot be read is not passed.
@@ -197,6 +197,8 @@ echo $(($(date +%s) - 3 * 86400)) >"$state/bookmark"
 [ "$(weekly_dry window)" = "7 days" ] || fail "a review 3 days after the last reads less than 7 days"
 echo $(($(date +%s) - 7 * 86400 - 300)) >"$state/bookmark"
 [ "$(weekly_dry window)" = "7 days" ] || fail "a weekly review five minutes late reads more than 7 days"
+echo $(($(date +%s) - 7 * 86400 - 11 * 3600)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "8 days" ] || fail "a weekly review eleven hours late leaves hours unread"
 echo $(($(date +%s) - 10 * 86400 + 3600)) >"$state/bookmark"
 [ "$(weekly_dry window)" = "10 days" ] || fail "a review 10 days after the last does not read 10 days"
 echo $(($(date +%s) - 30 * 86400)) >"$state/bookmark"

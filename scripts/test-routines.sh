@@ -169,14 +169,18 @@ done
 mkdir -p "$repo/tools/rules" && echo '{"dependencies":{}}' >"$repo/tools/rules/package.json" && git -C "$repo" add -A
 check "the rule checks' own manifest" 0
 # The sleep baseline may go down (a sleep taken out of a test), never up.
-mkdir -p "$repo/tools/rules" && echo '{"a.test.ts":2,"b.test.ts":1}' >"$repo/tools/rules/test-sleeps.json"
+mkdir -p "$repo/tools/rules" && echo '{"total":3,"files":{"a.test.ts":2,"b.test.ts":1}}' >"$repo/tools/rules/test-sleeps.json"
 git -C "$repo" add -A && git -C "$repo" commit -qm baseline
-echo '{"a.test.ts":1}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
+echo '{"total":1,"files":{"a.test.ts":1}}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
 check "a lowered sleep baseline" 0
-echo '{"a.test.ts":3,"b.test.ts":1}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
+echo '{"total":4,"files":{"a.test.ts":3,"b.test.ts":1}}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
 check "a raised sleep count" 1
-echo '{"a.test.ts":2,"b.test.ts":1,"c.test.ts":1}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
+echo '{"total":4,"files":{"a.test.ts":2,"b.test.ts":1,"c.test.ts":1}}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
 check "a new file's sleeps" 1
+echo '{}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
+check "an empty sleep baseline" 1
+echo '{"total":3,"files":{"a.test.ts":1,"b.test.ts":1}}' >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -A
+check "a lowered file with the old total" 0
 ln -s /etc/passwd "$repo/packages/core/link" && git -C "$repo" add -A
 check "a symlink" 1
 git -C "$repo" mv packages/core/package.json .github/package.json

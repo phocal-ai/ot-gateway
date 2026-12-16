@@ -107,14 +107,15 @@ if [[ $command =~ $problem ]]; then
   exit 0
 fi
 
-# only_lowers_sleeps <repo dir>: the staged tools/rules/test-sleeps.json only lowers counts
+# only_lowers_sleeps <repo dir>: the staged tools/rules/test-sleeps.json ({ total, files }) only lowers counts
 # or drops files against HEAD, which is what removing a sleep from a test does (R9.3).
 only_lowers_sleeps() {
   local old new
   old=$(git -C "$1" show HEAD:tools/rules/test-sleeps.json 2>/dev/null) || return 1
   new=$(git -C "$1" show :tools/rules/test-sleeps.json 2>/dev/null) || return 1
   jq -en --argjson old "$old" --argjson new "$new" \
-    '$new | type == "object" and all(to_entries[]; (.value | type == "number") and .value <= ($old[.key] // 0))' >/dev/null 2>&1
+    '($new | type == "object") and ($new.total | type == "number") and $new.total <= $old.total and ($new.files | type == "object")
+      and all($new.files | to_entries[]; (.value | type == "number") and .value >= 0 and .value <= ($old.files[.key] // 0))' >/dev/null 2>&1
 }
 
 for pattern in "${reads[@]}"; do

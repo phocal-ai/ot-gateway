@@ -36,7 +36,10 @@ readonly max_creates=5
 readonly jq_bot='
   def issue_by_bot: .author.login == "app/github-actions" and (.author.is_bot | . == null or . == true);
   def comment_by_bot: .author.login == "github-actions";'
-readonly private_vars="CLAUDE_CODE_OAUTH_TOKEN GRAFANA_MCP_READ_TOKEN GRAFANA_MCP_URL GH_TOKEN"
+readonly private_vars="CLAUDE_CODE_OAUTH_TOKEN GRAFANA_MCP_READ_TOKEN GRAFANA_MCP_URL GH_TOKEN HEALTH_KEY_SECRET"
+# Words this script and the health prompt need themselves: a gateway or device named one of
+# them is not checked, or no marker, key or report could be written.
+readonly own_words=" gateway device health none quiet stale slow read_failed publish_failed budget series dpm logs traces overage "
 readonly list_fields=" number title body state url createdAt updatedAt closedAt labels "
 readonly hidden="(not shown: not written by github-actions[bot])"
 
@@ -96,8 +99,8 @@ require_public() {
 # workflow lists them from Grafana before the agent starts, and `gateway key` adds the
 # ones it is given. Text for the public must hold none of them as a word of its own
 # (`main` does not refuse "remaining"); the keys this script makes are taken out first,
-# so a device called `dev` does not refuse its own key. Names under 3 characters and
-# plain numbers are too common to check. The refusal does not say which name: its text
+# so a device called `dev` does not refuse its own key. Names under 3 characters, plain
+# numbers and the words of the markers themselves (own_words) are not checked. The refusal does not say which name: its text
 # is public too. routine-problem.sh and the workflow's report step use the same check
 # (health-gh.sh names-check).
 names_file() { echo "${HEALTH_NAMES:-${RUNNER_TEMP:?RUNNER_TEMP is not set}/health-gh-names}"; }
@@ -108,7 +111,7 @@ holds_name() {
   [ -f "$names" ] || return 1
   text=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/(gw|dev)-[0-9a-f]{10}//g')
   while IFS= read -r name || [ -n "$name" ]; do
-    [ "${#name}" -ge 3 ] && ! [[ $name =~ ^[0-9]+$ ]] || continue
+    [ "${#name}" -ge 3 ] && ! [[ $name =~ ^[0-9]+$ ]] && [[ $own_words != *" $name "* ]] || continue
     # Every character that means something in a regular expression, escaped.
     escaped=$(printf '%s' "$name" | sed -E 's/[][\\.^$*+?(){}|/]/\\&/g')
     if [[ $text =~ (^|[^a-z0-9])$escaped([^a-z0-9]|$) ]]; then return 0; fi

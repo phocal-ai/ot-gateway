@@ -332,8 +332,9 @@ weekly_window() {
   now=$(date +%s)
   bookmark=$(cat "$state_dir/bookmark" 2>/dev/null || true)
   if [[ $bookmark =~ ^[0-9]+$ ]] && [ "$bookmark" -le "$now" ]; then
-    # To the nearest day: a weekly run a few minutes late still reads 7 days, not 8.
-    since=$(((now - bookmark + 43200) / 86400))
+    # Whole days, rounded up, so no hour goes unread; a weekly run up to a quarter of an
+    # hour late still reads 7 days, not 8.
+    since=$(((now - bookmark + 86400 - 900) / 86400))
     days=$since
     [ "$days" -ge 7 ] || days=7
     [ "$days" -le 14 ] || days=14

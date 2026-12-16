@@ -260,6 +260,8 @@ printf 'the gateway prod/gw-0123456789 went quiet\n' >"$work/report.md"
 problem="$root/.github/scripts/routine-problem.sh"
 if ROUTINE_PROBLEMS="$work/problems.md" "$problem" 'The main building has no data' >/dev/null 2>&1; then fail "a problem report named a building"; fi
 ROUTINE_PROBLEMS="$work/problems.md" "$problem" 'The stale query answers 400' >/dev/null 2>&1 || fail "a problem report without a name was refused"
+printf 'gateway\nstale\nhealth\n' >"$RUNNER_TEMP/health-gh-names"
+ok "names that are the markers' own words" issue comment 7 --body "the gateway is stale; health check"
 rm -f "$RUNNER_TEMP"/health-gh-names "$RUNNER_TEMP"/health-gh-keys "$RUNNER_TEMP"/health-gh-creates/* "$RUNNER_TEMP"/problem-text
 refused "label other" label create bug
 refused "label bad color" label create health --color red
