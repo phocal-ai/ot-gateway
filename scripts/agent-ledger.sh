@@ -16,6 +16,7 @@
 # Needs gh (signed in, or GH_TOKEN) and jq. Reads only. Comments are quoted only from the
 # repository's owner, members and collaborators, since anyone can comment on a public
 # pull request and an agent reads this; a quote is one line of at most 300 characters.
+# Pull requests from forks are left out for the same reason: their titles are a stranger's.
 # scripts/test-agent-ledger.sh tests it against a stub gh.
 set -euo pipefail
 
@@ -76,7 +77,7 @@ prefix_of() {
 readonly jq_why='
   [.[] | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")) | .body // ""]
   | last // ""
-  | gsub("\r"; "") | split("\n---\n")[0] | gsub("\\s+"; " ") | sub("^ "; "") | .[0:300] | sub(" $"; "")'
+  | gsub("\r"; "") | (split("\n---\n")[0] // "") | gsub("\\s+"; " ") | sub("^ "; "") | .[0:300] | sub(" $"; "")'
 
 # Every pull request created in the window, newest first, until a page is older.
 : >"$work/pulls.ndjson"
@@ -94,16 +95,20 @@ done
 for loop in triage field-review deps; do
   wanted "$loop" || continue
   prefix=$(prefix_of "$loop")
-  jq -r --arg prefix "$prefix" 'select(.head.ref | startswith($prefix)) | .number' "$work/pulls.ndjson" |
+  # From this repository's own branches only: a fork can name its branch anything, and its
+  # title would reach the agents that read this.
+  jq -r --arg prefix "$prefix" --arg repo "$repo" \
+    'select((.head.ref | startswith($prefix)) and .head.repo.full_name == $repo) | .number' "$work/pulls.ndjson" |
     while read -r number; do
       gh api "repos/$repo/pulls/$number" >"$work/pull.json"
       why=""
       if [ "$(jq -r '.state == "closed" and .merged_at == null' "$work/pull.json")" = true ]; then
         why=$(gh api "repos/$repo/issues/$number/comments?per_page=100" | jq -r "$jq_why")
       fi
-      # A later pull request titled Revert "..." that names this one undoes it.
-      reverted=$(jq -s --argjson number "$number" \
-        '[.[] | select((.title | startswith("Revert")) and ((.title + " " + (.body // "")) | test("#\($number)\\b")))] | length > 0' \
+      # A merged pull request of this repository whose body says "Reverts #N" (as GitHub's
+      # revert button writes it) undoes it; an open or outside one claims nothing.
+      reverted=$(jq -s --argjson number "$number" --arg repo "$repo" \
+        '[.[] | select(.merged_at != null and .head.repo.full_name == $repo and ((.body // "") | test("Reverts [^ ]*#\($number)\\b")))] | length > 0' \
         "$work/pulls.ndjson")
       jq -c --arg loop "$loop" --arg why "$why" --argjson reverted "$reverted" '{
         loop: $loop, kind: "pull request", number, title, url: .html_url,

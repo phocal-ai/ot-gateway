@@ -150,7 +150,7 @@ status() {
     echo "agent    not installed (scripts/field-review.sh install)"
   fi
   local newest
-  newest=$(ls -1 "$reports"/*.md 2>/dev/null | tail -1 || true)
+  newest=$(ls -1 "$reports"/[0-9]*.md 2>/dev/null | tail -1 || true)
   echo "report   ${newest:-none yet}"
   if [ -f "$log" ]; then
     echo "log      $log"
