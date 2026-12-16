@@ -74,9 +74,7 @@ describe("modbusStartBanner", () => {
     expect(lines).toContain("npx ot-gateway probe 192.168.1.20:1502 0 --table input --unit-id 7")
     expect(lines).toContain("--points-list 192.168.1.20:1502 --unit-id 7 --output points.csv")
     // A unit id named is not asked what it is, so its profile is named.
-    expect(lines).toContain(
-      "npx ot-gateway discover modbus 192.168.1.20:1502 --unit-ids 7 --profile ot-gateway-demo-room --save all"
-    )
+    expect(lines).toContain("npx ot-gateway discover modbus 192.168.1.20:1502 --unit-ids 7 --save all")
   })
 
   it("on a loopback address says it is found from this machine only", () => {

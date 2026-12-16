@@ -26,6 +26,7 @@ import {
   makeNameReplacer,
   namesOf,
   pickRecording,
+  shareHomePaths,
   sharePayload
 } from "../src/DebugExport.ts"
 import { apduLayout, frameLayout, toHex } from "../src/DebugFrames.ts"
@@ -249,7 +250,7 @@ describe("the shared copy", () => {
           t: "2026-12-15T07:21:00.000+01:00",
           level: "WARN",
           message: "device ahu-3 at 192.168.1.20 did not answer; AHU-3 is the air handler",
-          annotations: { device: "ahu-3", folder: "/Users/someone/site/debug/2026-12-15-062059" }
+          annotations: { device: "ahu-3", folder: "/Users/someone/Clients/Big Bank/debug/2026-12-15-062059" }
         })}\n`
       )
       const packets = [pcapHeader(), pcapRecord(record("in", answer(7, "Boiler room 3")), at) ?? new Uint8Array(0)]
@@ -269,6 +270,8 @@ describe("the shared copy", () => {
           "192.168.1",
           "field-laptop",
           "someone",
+          "Clients",
+          "Big Bank",
           "Boiler",
           "c0a80128",
           "AHU-3"
@@ -281,6 +284,8 @@ describe("the shared copy", () => {
       const frames = parseLines(readFileSync(join(report.shared, "frames.ndjson"), "utf8"))
       expect(frames[0]?.["peer"]).toBe("198.18.0.20:47808")
       expect(frames[2]?.["sourceAddress"]).toBe("c61200280000")
+      const log = parseLines(readFileSync(join(report.shared, "log.ndjson"), "utf8"))
+      expect(log[0]?.["annotations"]).toMatchObject({ folder: "/Users/user/…/debug/2026-12-15-062059" })
       const key = JSON.parse(readFileSync(join(folder, "export-map.json"), "utf8")) as unknown
       expect(key).toMatchObject({ names: { "device-1": "ahu-3", "site-1": "acme-tower" } })
       expect(key).toMatchObject({ addresses: { "198.18.0.20": "192.168.1.20" } })
@@ -289,6 +294,24 @@ describe("the shared copy", () => {
       expect(again).toMatchObject({ code: "debug-export-exists" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
+})
+
+describe("shareHomePaths", () => {
+  it("keeps of a path under a home folder its last two parts, wherever it stands", () => {
+    expect(shareHomePaths("/home/pi/customers/acme/site/data/history.sqlite")).toBe("/home/user/…/data/history.sqlite")
+    expect(
+      shareHomePaths("opened /Users/anna/acme/ot-gateway.json and /Users/anna/acme/site/debug/x: both there")
+    ).toBe("opened /Users/user/acme/ot-gateway.json and /Users/user/…/debug/x: both there")
+    // A string that is one path may hold spaces in its folders; one in a sentence ends at the first.
+    expect(shareHomePaths("/Users/anna/My Clients/Acme Tower/site/ot-gateway.json")).toBe(
+      "/Users/user/…/site/ot-gateway.json"
+    )
+    expect(shareHomePaths("C:\\Users\\anna\\Acme\\site\\data\\buffer.sqlite")).toBe(
+      "C:\\Users\\user\\…\\data\\buffer.sqlite"
+    )
+    expect(shareHomePaths("/Users/anna")).toBe("/Users/user")
+    expect(shareHomePaths("/var/lib/ot-gateway/history.sqlite")).toBe("/var/lib/ot-gateway/history.sqlite")
+  })
 })
 
 describe("analyze", () => {

@@ -333,14 +333,21 @@ This is the test that the setup is done. It subscribes at your broker, prints ev
   "points": 4,
   "arrived": 4,
   "missing": 0,
+  "later": 0,
   "devices": [
-    { "id": "energy-meter", "arrived": ["active-power", "energy"], "missing": [], "onChange": [] },
-    { "id": "heat-pump", "arrived": ["flow-temperature", "compressor-running"], "missing": [], "onChange": [] }
+    { "id": "energy-meter", "arrived": ["active-power", "energy"], "missing": [], "onChange": [], "later": [] },
+    {
+      "id": "heat-pump",
+      "arrived": ["flow-temperature", "compressor-running"],
+      "missing": [],
+      "onChange": [],
+      "later": []
+    }
   ]
 }
 ```
 
-When a point stays silent it waits for the slowest poll interval plus 30 seconds (at least 60 seconds, or `--seconds N`), then exits with 1. After the summary line comes one more line, the failure, that names the points (spread out here to read). Once the watch has started, every line it prints is one JSON object, to the end, so `tail -n 1` is the outcome:
+When a point stays silent it waits for the slowest point due within two minutes plus 30 seconds (at least 60 seconds, or `--seconds N`), then exits with 1. After the summary line comes one more line, the failure, that names the points (spread out here to read). Once the watch has started, every line it prints is one JSON object, to the end, so `tail -n 1` is the outcome:
 
 ```json
 {
@@ -352,7 +359,7 @@ When a point stays silent it waits for the slowest poll interval plus 30 seconds
 }
 ```
 
-A point that publishes only on change and has not changed since the watch began is listed under `onChange`, not under `missing`: it is not a failure, as long as at least one point sent a value. When nothing arrived at all, the watch fails and names those points too, since nothing shows that the gateway works.
+A point that publishes only on change and has not changed since the watch began is listed under `onChange`, not under `missing`: it is not a failure, as long as at least one point sent a value. A point sent less often than the watch lasts and than every two minutes (a 15-minute value) is not waited for either: it is listed under `later`, since its first value goes out when its window closes on the clock, and `status --json` shows the value the gateway read for it meanwhile. Only when every timed point is that slow does the watch wait for the slowest. When nothing arrived at all, the watch fails and names those points too, since nothing shows that the gateway works.
 
 What the messages look like (topics, the value payload, the retained `$meta` and health messages) is the [MQTT contract](mqtt-contract.md), with a JSON Schema for each message. The CLI prints it, with no config and no broker:
 

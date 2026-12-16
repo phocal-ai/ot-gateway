@@ -16,7 +16,8 @@
  *   text       every character string in a BACnet frame (object names, descriptions, locations, a vendor's name,
  *              text under a service's own context tag), as `*` of the same length, so the frames still decode; a
  *              segment of a segmented answer whole
- *   host       the machine's name and IPv6 addresses, and a home folder in a path (`/Users/<user>`)
+ *   host       the machine's name and IPv6 addresses, and in a path under a home folder the user's name and
+ *              every folder but the last two (`/Users/user/…/data/history.sqlite`)
  *   secrets    what the recording redacted already (the config's, a URL's login), once more
  *
  * What it cannot know stays: a value a device sent as text in a log line, a name typed into a note. Read the copy
@@ -208,7 +209,30 @@ export const makeNameReplacer = (names: ReadonlyMap<string, string>) => {
   return (text: string) => text.replace(pattern, (term) => byLower.get(term.toLowerCase()) ?? term)
 }
 
-const HOME = /(\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)([^/\\\s"']+)/g
+const HOME_START = String.raw`(\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)`
+const HOME = new RegExp(String.raw`${HOME_START}[^/\\\s"']+((?:[/\\]+[^/\\\s"']+)*)`, "g")
+/** A string that is one path under a home folder from its first character on: its folders may hold spaces. */
+const HOME_WHOLE = new RegExp(String.raw`^${HOME_START}[^/\\]+((?:[/\\]+[^/\\]+)*)[/\\]*$`)
+
+/**
+ * A path under a home folder as the copy keeps it: the user's name replaced, and of the folders below only the
+ * last two (`/Users/user/…/data/history.sqlite`), since the ones between are where a person keeps a customer's
+ * or a site's name.
+ */
+const sharePath = (prefix: string, rest: string) => {
+  const parts = rest.split(/[/\\]+/).filter((part) => part !== "")
+  if (parts.length <= 2) return `${prefix}user${rest}`
+  const separator = /[/\\]+/.exec(rest)?.[0] ?? "/"
+  return `${prefix}user${separator}…${separator}${parts.slice(-2).join(separator)}`
+}
+
+/** Every home folder path in `value` through `sharePath`. */
+export const shareHomePaths = (value: string) => {
+  const whole = value.includes("://") ? null : HOME_WHOLE.exec(value)
+  return whole === null
+    ? value.replace(HOME, (_match, prefix: string, rest: string) => sharePath(prefix, rest))
+    : sharePath(whole[1] ?? "", whole[2] ?? "")
+}
 
 /** Every string in `value` through `text`; keys stay as they are, and so does a frame's `hex`, which has its own. */
 const mapStrings = (value: unknown, text: (value: string) => string, key?: string): unknown => {
@@ -263,8 +287,7 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   if (typeof hostName === "string" && worthReplacing(hostName)) names.set(hostName, "host")
   const replaceNames = makeNameReplacer(names)
   const addresses = makeAddressMap()
-  const text = (value: string) =>
-    redactText(addresses.text(replaceNames(value)), []).replace(HOME, (_match, prefix: string) => `${prefix}user`)
+  const text = (value: string) => shareHomePaths(redactText(addresses.text(replaceNames(value)), []))
 
   yield* fs.makeDirectory(shared, { recursive: true })
   let strings = 0

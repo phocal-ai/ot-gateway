@@ -232,6 +232,7 @@ cat >"$work/curl-bin/curl" <<'STUB'
 [ "${CURL_FAILS:-}" != 1 ] || exit 22
 printf '%s\n' "$*" >>"$CURL_LOG"
 case "$*" in
+  *"/label/"*) [ "${NO_GATEWAYS:-}" != 1 ] || { echo '{"status":"success","data":[]}' && exit 0; } ;;&
   *"/label/site/values") echo '{"status":"success","data":["Example Plaza"]}' ;;
   *"/label/building/values") echo '{"status":"success","data":["north-wing"]}' ;;
   *"/label/device/values") echo "${DEVICE_ANSWER:-{\"status\":\"success\",\"data\":[\"ahu-3\",\"meter-1\"]\}}" ;;
@@ -248,6 +249,11 @@ grep -q 'https://example-stack.grafana.net/api/datasources/proxy/uid/grafanaclou
 grep -q 'deployment_environment!~"dev|' "$work/curl.log" || fail "names did not leave out a desk's gateways"
 if CURL_FAILS=1 grafana_names >/dev/null; then fail "names passed although Grafana did not answer"; fi
 if DEVICE_ANSWER='<html>sign in</html>' grafana_names >/dev/null; then fail "names passed on an answer that is not Prometheus'"; fi
+# A Grafana that answers and has no field gateway yet is asked fine: no names, and it says so.
+none=$(PATH="$work/curl-bin:$PATH" HOME="$work/home" XDG_CACHE_HOME="$work/cache" CURL_LOG="$work/curl.log" NO_GATEWAYS=1 \
+  GRAFANA_MCP_URL="https://example-stack.grafana.net/" GRAFANA_MCP_READ_TOKEN="glsa_test" "$runner" names 2>&1) ||
+  fail "names failed although Grafana answered and only has no field gateway yet"
+[[ $none == *"no gateway outside a desk"* ]] || fail "names did not say that no field gateway reported: $none"
 
 # The sandbox runs pnpm only, and without the tokens.
 if "$root/scripts/field-review-sandbox.sh" node -e 1 >/dev/null 2>&1; then fail "the sandbox ran something other than pnpm"; fi

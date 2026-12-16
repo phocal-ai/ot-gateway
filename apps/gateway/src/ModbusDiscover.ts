@@ -347,12 +347,16 @@ const printableId = (text: string | undefined) => (text === undefined ? undefine
 /**
  * What a unit that answered says it is: one Read Device Identification request. Any failure, an exception or a
  * timeout, and an answer without a vendor name and product code, mean it says nothing; the scan goes on as before.
+ * `unanswered` is the request that got no answer at all (a timeout, a lost connection), which a refusal is not.
  */
 const identify = (client: ModbusClient, slot: Effect.Effect<void>) =>
   Effect.gen(function* () {
     yield* slot
     const answer = yield* Effect.result(client.readDeviceIdentification())
-    if (Result.isFailure(answer)) return undefined
+    if (Result.isFailure(answer)) {
+      const unanswered = answer.failure._tag === "ModbusTimeout" || answer.failure._tag === "ModbusConnectionError"
+      return unanswered ? ("unanswered" as const) : undefined
+    }
     // Strings any device on the LAN may send: printable before they reach a terminal, a points list or the JSON.
     const vendorName = printableId(answer.success.objects.get(DeviceIdObject.VendorName))
     const productCode = printableId(answer.success.objects.get(DeviceIdObject.ProductCode))
@@ -447,26 +451,44 @@ const scanTarget = Effect.fn("scanModbusTarget")(function* (
     if (answer._tag === "Found") {
       // Kept before it is asked what it is, so an address that runs out of time during that request still has it.
       const index = progress.units.push(answer.unit) - 1
-      // Only where it costs nothing found or still to ask: the scan's last request to a device that is no gateway.
+      // Here only where it costs nothing found or still to ask: the scan's last request to a device that is no
+      // gateway. With unit ids named, the units found are asked after the last unit id (below).
       if (auto && !progress.gateway) {
         const identity = yield* identify(client, slot)
-        if (identity !== undefined) progress.units[index] = { ...answer.unit, identity }
+        if (identity !== undefined && identity !== "unanswered") progress.units[index] = { ...answer.unit, identity }
       }
       if (auto) break
     }
     // A gateway answers for unit 1: 255 and 0 are not where its devices are.
     if (auto && progress.gateway) break
   }
+  // Unit ids named: each unit found is asked what it is once every unit id was asked, so the question costs no
+  // unit its turn. The first one left unanswered ends it: a serial line that does not carry the identification
+  // would take a timeout for every unit behind it. A refusal (an exception) is an answer, and the next is asked.
+  if (!auto) {
+    // One device that answers every unit id says what it is once.
+    const one = hostOf(target, progress).host.anyUnitId
+    for (const [index, unit] of progress.units.entries()) {
+      const identity = yield* identify(link.unit(unit.unitId), slot)
+      if (identity === "unanswered") break
+      if (identity !== undefined) {
+        if (one) progress.units.forEach((each, at) => (progress.units[at] = { ...each, identity }))
+        else progress.units[index] = { ...unit, identity }
+      }
+      if (one) break
+    }
+  }
   return hostOf(target, progress)
 }, Effect.scoped)
 
 /**
  * The longest one address may take: each request's slot is the scan's to give, so only the connection and the
- * answers count, two requests per unit id at most, with the gap between them, and the identification once when no
- * unit ids were named.
+ * answers count, two requests per unit id at most, with the gap between them, and the identification: once when no
+ * unit ids were named, otherwise once for each unit that may be found.
  */
 const hostDeadline = (request: ModbusScanRequest, options: ModbusScanOptions) => {
-  const asks = unitOrder(request.unitIds).length * 2 + (request.unitIds === undefined ? 1 : 0)
+  const units = unitOrder(request.unitIds).length
+  const asks = units * 2 + (request.unitIds === undefined ? 1 : units)
   const perAsk = Duration.sum(
     Duration.fromInputUnsafe(options.requestTimeout ?? "1 second"),
     Duration.fromInputUnsafe(REQUEST_GAP)

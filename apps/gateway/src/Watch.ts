@@ -188,14 +188,17 @@ export const formatContractSummary = (summary: ContractSummary) =>
   `-- ${plural(summary.checked, "message")} checked against the MQTT contract ${summary.version}: ${summary.off === 0 ? "all on it" : `${summary.off} off it`}`
 
 /**
- * What arrived for one device's points: the configured points that sent a value, the ones that did not, and the
- * ones that did not but send only when their value changes (`onChange`), which a quiet building leaves silent.
+ * What arrived for one device's points: the configured points that sent a value, the ones that did not, the ones
+ * that did not but send only when their value changes (`onChange`), which a quiet building leaves silent, and the
+ * ones that did not because their next value was due only after the watch ended (`later`: a 15-minute value in a
+ * watch of a minute and a half).
  */
 export interface DeviceArrivals {
   readonly id: string
   readonly arrived: ReadonlyArray<string>
   readonly missing: ReadonlyArray<string>
   readonly onChange: ReadonlyArray<string>
+  readonly later: ReadonlyArray<string>
 }
 
 /**
@@ -215,10 +218,19 @@ export const valueDueMs = (device: Device, point: Device["points"][number]): num
 }
 
 /**
- * The configured points a watch looks for: every point whose topic its filter covers. A value is a live message
- * (not retained: that may be an older run's) with a payload, on `{prefix}/device/point`.
+ * A point due within this long is waited for by every watch that ends by itself, and sets how long
+ * `--until-values` waits without `--seconds`: values sent once a minute, not ones sent once in 15 minutes, which
+ * would hold the answer about every other point back that long.
  */
-export const pointArrivals = (config: GatewayConfig, filter: string) => {
+export const PROMPT_DUE_MS = 120_000
+
+/**
+ * The configured points a watch looks for: every point whose topic its filter covers. A value is a live message
+ * (not retained: that may be an older run's) with a payload, on `{prefix}/device/point`. A point whose value is
+ * due later than `withinMs` (how long the watch lasts, `PROMPT_DUE_MS` at least) is not waited for and never
+ * missing: it is `later`.
+ */
+export const pointArrivals = (config: GatewayConfig, filter: string, withinMs?: number) => {
   const expected = config.devices.map((device) => {
     const covered = device.points.filter((point) =>
       topicMatches(filter, pointTopic({ prefix: topicPrefixOf(config), device: device.id, point: point.id }))
@@ -230,23 +242,29 @@ export const pointArrivals = (config: GatewayConfig, filter: string) => {
     }
   })
   const arrived = new Map(expected.map((device) => [device.id, new Set<string>()]))
+  const dueInTime = (due: number | undefined): due is number =>
+    due !== undefined && (withinMs === undefined || due <= withinMs)
   const awaited = expected.flatMap((device) =>
-    device.points.filter((point) => device.due.get(point) !== undefined).map((point) => `${device.id}/${point}`)
+    device.points.filter((point) => dueInTime(device.due.get(point))).map((point) => `${device.id}/${point}`)
   )
   const pending = new Set(awaited)
+  const slowest = (counts: (due: number) => boolean) =>
+    expected.reduce<number | undefined>(
+      (soFar, device) =>
+        [...device.due.values()].reduce<number | undefined>(
+          (max, due) => (due === undefined || !counts(due) ? max : Math.max(max ?? 0, due)),
+          soFar
+        ),
+      undefined
+    )
   return {
     /** Whether the filter covers any configured point at all; a watch of other topics has nothing to report. */
     expects: expected.some((device) => device.points.length > 0),
     /** The longest a covered point that sends on a timer can take, or undefined when none does. */
-    slowestDueMs: expected.reduce<number | undefined>(
-      (slowest, device) =>
-        [...device.due.values()].reduce<number | undefined>(
-          (max, due) => (due === undefined ? max : Math.max(max ?? 0, due)),
-          slowest
-        ),
-      undefined
-    ),
-    /** Records a message; true once every point that sends on a timer has sent a value, and some point has. */
+    slowestDueMs: slowest(() => true),
+    /** The same among the points due within `PROMPT_DUE_MS`, or undefined when every timed point takes longer. */
+    promptDueMs: slowest((due) => due <= PROMPT_DUE_MS),
+    /** Records a message; true once every point due on a timer within the watch has sent a value. */
     record: (message: Pick<InboundMessage, "topic" | "payload" | "retain">) => {
       if (message.retain || message.payload === "") return false
       const [device, point, ...rest] = levelsUnder(topicPrefixOf(config), message.topic) ?? []
@@ -268,8 +286,9 @@ export const pointArrivals = (config: GatewayConfig, filter: string) => {
           return {
             id: device.id,
             arrived: device.points.filter((point) => points.has(point)),
-            missing: silent.filter((point) => device.due.get(point) !== undefined),
-            onChange: silent.filter((point) => device.due.get(point) === undefined)
+            missing: silent.filter((point) => dueInTime(device.due.get(point))),
+            onChange: silent.filter((point) => device.due.get(point) === undefined),
+            later: silent.filter((point) => device.due.get(point) !== undefined && !dueInTime(device.due.get(point)))
           }
         })
   }
@@ -283,6 +302,8 @@ export interface WatchSummary {
   readonly points: number
   readonly arrived: number
   readonly missing: number
+  /** Points whose next value was due only after the watch ended: neither arrived nor missing. */
+  readonly later: number
   readonly devices: ReadonlyArray<DeviceArrivals>
 }
 
@@ -295,8 +316,9 @@ export const watchSummary = (
     devices.reduce((sum, device) => sum + pick(device).length, 0)
   const arrived = total((device) => device.arrived)
   const missing = total((device) => device.missing)
-  const points = arrived + missing + total((device) => device.onChange)
-  return { event: "summary", seconds, messages, points, arrived, missing, devices }
+  const later = total((device) => device.later)
+  const points = arrived + missing + later + total((device) => device.onChange)
+  return { event: "summary", seconds, messages, points, arrived, missing, later, devices }
 }
 
 /**
@@ -311,7 +333,8 @@ export const formatSummary = (summary: WatchSummary) => {
       .map((device) => {
         const picked = pick(device)
         const every =
-          picked.length > 1 && picked.length === device.arrived.length + device.missing.length + device.onChange.length
+          picked.length > 1 &&
+          picked.length === device.arrived.length + device.missing.length + device.onChange.length + device.later.length
         return every ? `${device.id}: all ${count(picked.length)}` : `${device.id}: ${named(picked, 3)}`
       })
     const { shown, more } = firstOf(entries)
@@ -319,19 +342,22 @@ export const formatSummary = (summary: WatchSummary) => {
   }
   const missing = list((device) => device.missing)
   const quiet = list((device) => device.onChange)
+  const later = list((device) => device.later)
   return [
     `-- ${count(summary.arrived)} of ${plural(summary.points, "point")} sent a value in ${summary.seconds} s (${plural(summary.messages, "message")})`,
     ...(missing === "" ? [] : [`none from ${missing}`]),
-    ...(quiet === "" ? [] : [`on change only, unchanged so far: ${quiet}`])
+    ...(quiet === "" ? [] : [`on change only, unchanged so far: ${quiet}`]),
+    ...(later === "" ? [] : [`sent less often than the watch lasted, not due yet: ${later}`])
   ].join("; ")
 }
 
 /**
- * How long `--until-values` waits without `--seconds`: the slowest point that sends on a timer and half a minute
- * more, at least a minute, so a device read every five minutes is not called missing after one.
+ * How long `--until-values` waits without `--seconds`: the slowest point due within `PROMPT_DUE_MS` and half a
+ * minute more, at least a minute. A point sent less often than that is not waited for (it is `later` in the
+ * summary), unless every timed point is: then the slowest of them, so the watch still sees a value arrive.
  */
-export const untilValuesSeconds = (slowestDueMs: number | undefined) =>
-  Math.max(60, Math.ceil((slowestDueMs ?? 0) / 1000) + 30)
+export const untilValuesSeconds = (slowestDueMs: number | undefined, promptDueMs?: number) =>
+  Math.max(60, Math.ceil((promptDueMs ?? slowestDueMs ?? 0) / 1000) + 30)
 
 export interface WatchOptions {
   /** A topic filter instead of the config's topic prefix (`#` for everything on the broker). */
@@ -368,9 +394,15 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
   let away: { readonly since: number; readonly at: Date; readonly error: string } | undefined
   let hinted = false
   let messages = 0
-  const arrivals = pointArrivals(config, filter)
-  const allArrived = yield* Deferred.make<void>()
   const untilValues = options.untilValues === true
+  const every = pointArrivals(config, filter)
+  const seconds =
+    options.seconds ?? (untilValues ? untilValuesSeconds(every.slowestDueMs, every.promptDueMs) : undefined)
+  // A point whose next value is due only after the watch ends is not waited for, and not missing at its end. One
+  // due within PROMPT_DUE_MS always is: a short --seconds still names the once-a-minute point that did not come.
+  const arrivals =
+    seconds === undefined ? every : pointArrivals(config, filter, Math.max(seconds * 1000, PROMPT_DUE_MS))
+  const allArrived = yield* Deferred.make<void>()
   const check = options.check === true
   let checked = 0
   let offContract = 0
@@ -381,7 +413,6 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
       code: "nothing-to-wait-for"
     })
   }
-  const seconds = options.seconds ?? (untilValues ? untilValuesSeconds(arrivals.slowestDueMs) : undefined)
   const say = (record: BrokerRecord, at: Date) =>
     json ? printResult(brokerRecordLine(record, at)) : Console.log(formatBrokerRecord(record, at))
   const client = yield* brokerClient(config.mqtt, "watch", {
@@ -465,7 +496,8 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
   // Points that send only on change may stay quiet, but not every one of them: then nothing shows the gateway works.
   const nothing = summary !== undefined && summary.arrived === 0
   if (untilValues && summary !== undefined && (summary.missing > 0 || nothing)) {
-    const silent = (device: DeviceArrivals) => (nothing ? [...device.missing, ...device.onChange] : device.missing)
+    const silent = (device: DeviceArrivals) =>
+      nothing ? [...device.missing, ...device.onChange, ...device.later] : device.missing
     const missingLine = nothing
       ? `no point sent a value within ${seconds} s`
       : `${count(summary.missing)} of ${plural(summary.points, "point")} sent no value within ${seconds} s`

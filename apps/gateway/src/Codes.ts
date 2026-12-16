@@ -1116,7 +1116,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "values-missing",
     area: "watch",
     reportedBy: ["watch", "up", "restart", "upgrade"],
-    meaning: "watch --until-values ended before every point of the config sent a value; missing lists them.",
+    meaning: "watch --until-values ended before every point due within the watch sent a value; missing lists them.",
     fix: "ot-gateway status says why a device fails; the gateway must be running. A point that publishes on change only sends its first value at start.",
     next: "ot-gateway status"
   },
