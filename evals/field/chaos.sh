@@ -39,14 +39,17 @@ while [ $# -gt 0 ]; do
 done
 
 # What each fault must show as, and what it is known to show as beside that. A label
-# with a kind alone takes every finding of that kind, whatever device it names.
+# with a kind alone takes every finding of that kind (a request's subject carries a port
+# that changes with every run); the failed cycles name the bench's two devices on the
+# network, so a third device failing, the one inside the gateway, is said and not expected.
 labels_of() {
   local expected='[]' noise='[]' fault
   for fault in "$@"; do
     case $fault in
       devices)
         expected=$(jq -c '. + [
-          { kind: "requests-failed" }, { kind: "cycles-failed" },
+          { kind: "requests-failed" },
+          { kind: "cycles-failed", subject: "energy-meter" }, { kind: "cycles-failed", subject: "heat-pump" },
           { kind: "log", subject: "WARN BACnet device stopped answering" },
           { kind: "log", subject: "WARN device read failed" }]' <<<"$expected")
         noise=$(jq -c '. + [{ kind: "requests-slow" }, { kind: "requests-resent" }]' <<<"$noise")
@@ -70,15 +73,23 @@ if $labels; then
 fi
 
 work=$(mktemp -d)
-launched=false
+launched=false id="" round=0
 finish() {
-  ! $launched || "$control" cleanup >/dev/null 2>&1 || true
+  if $launched; then
+    # What the round that did not end left: its logs beside the rounds kept, then the bench stopped.
+    [ -z "$keep" ] || [ ! -d "$root/.verify/$id/logs" ] || cp -R "$root/.verify/$id/logs" "$cases/round-$round-logs" 2>/dev/null || true
+    "$control" cleanup >/dev/null 2>&1 || true
+  fi
   rm -rf "$work"
 }
 trap finish EXIT
 # Graded as the field eval grades a person's cases, on these rounds alone.
 grade_rounds() {
-  local cases=$1 expect=$2 again=$3 result broken graded
+  local cases=$1 expect=$2 again=$3 result broken graded round
+  # A round without its labels, or no round at all, must not read as a pass.
+  for round in "$cases"/*/; do
+    [ -f "$round/labels.json" ] && [ -d "$round/recording" ] || die "$round is not a round: it needs recording/ and labels.json"
+  done
   mkdir -p "$work/none"
   result=$(FIELD_PUBLIC_DIR="$cases" FIELD_CASES_DIR="$work/none" "$root/evals/field/run.sh" --json)
   jq -r '
@@ -88,6 +99,7 @@ grade_rounds() {
       + (if (.unlabelled | length) > 0 then "\n    said, and neither expected nor known noise: " + (.unlabelled | map("\(.kind): \(.title)") | join("; ")) else "" end)' <<<"$result" >&2
   broken=$(jq '[.cases[] | select((.notFound | length) > 0 or (.unlabelled | length) > 0)] | length' <<<"$result")
   graded=$(jq '.cases | length' <<<"$result")
+  [ "$graded" != 0 ] || die "no round in $cases"
   [ -z "$expect" ] || [ "$graded" = "$expect" ] || die "$graded of $expect rounds were graded"
   if [ "$broken" != 0 ]; then
     echo "chaos: $broken of $graded round(s) broke a rule$again" >&2
@@ -102,10 +114,12 @@ fi
 
 cases=${keep:-$work/cases}
 mkdir -p "$cases"
+[ -z "$(ls -A "$cases")" ] || die "$cases is not empty: --keep takes a new folder, so no earlier round is graded as this run's"
 cases=$(cd "$cases" && pwd)
 
 RANDOM=$seed
-between() { echo $(($1 + RANDOM % ($2 - $1 + 1))); }
+# Sets $drawn, in this shell: a subshell would seed RANDOM anew, and the seed would not give the same rounds.
+between() { drawn=$(($1 + RANDOM % ($2 - $1 + 1))); }
 scenarios=("" "devices" "broker" "devices broker" "broker devices")
 echo "chaos: seed $seed, $rounds round(s)"
 for round in $(seq "$rounds"); do
@@ -113,17 +127,18 @@ for round in $(seq "$rounds"); do
   if [ "$round" = 1 ]; then faults=""; else faults=${scenarios[$((1 + RANDOM % 4))]}; fi
   id="chaos-$seed-$round"
   plan=""
-  VERIFY_GATEWAY_ARGS=--debug "$control" launch "$id" >/dev/null
+  # Before the launch: one that fails halfway has started processes too.
   launched=true
-  sleep "$(between 20 35)"
+  VERIFY_GATEWAY_ARGS=--debug "$control" launch "$id" >/dev/null
+  between 20 35 && sleep "$drawn"
   for fault in $faults; do
-    away=$(between 30 60)
+    between 30 60 && away=$drawn
     plan="$plan $fault away ${away}s,"
     "$control" stop "$fault" >/dev/null
     sleep "$away"
     "$control" start "$fault" >/dev/null
     # Long enough to reconnect, rediscover and read again before the next fault or the end.
-    sleep "$(between 35 50)"
+    between 35 50 && sleep "$drawn"
   done
   [ -n "$faults" ] || sleep 30
   "$control" cleanup >/dev/null

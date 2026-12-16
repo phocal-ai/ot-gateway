@@ -78,7 +78,7 @@ A person's cases are few. `chaos.sh` makes its own: it breaks the verify bench i
 
 ```bash
 evals/field/chaos.sh --rounds 5            # a new seed
-evals/field/chaos.sh --seed 4711 --rounds 5 --keep /tmp/rounds   # the same rounds again, each kept as a case
+evals/field/chaos.sh --seed 4711 --rounds 5 --keep /tmp/rounds   # the same rounds again, each kept as a case (a new or empty folder)
 evals/field/chaos.sh --grade /tmp/rounds   # the rules on rounds kept before, after a change to the analysis
 ```
 

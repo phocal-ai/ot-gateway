@@ -59,7 +59,8 @@ jobs:
 
   # The chaos loop (evals/field/chaos.sh): the bench broken by a new seed every night, each round recorded with
   # run --debug, and debug analyze held to what was broken: a quiet round has no finding, every fault shows,
-  # nothing else is said. About 15 minutes; a failure names its seed, and triage reads it like any failed run.
+  # nothing else is said. About 15 minutes; a failure names its seed and uploads its rounds (and the logs of a
+  # round that did not end), and triage reads it like any failed run (.github/prompts/triage.md).
   chaos:
     runs-on: ubuntu-latest
     timeout-minutes: 40
