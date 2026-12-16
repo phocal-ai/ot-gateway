@@ -27,6 +27,10 @@
     {
       "what": "whether a value was lost while the broker was away: how many the outbox held and that all were delivered",
       "verdict": "site-action"
+    },
+    {
+      "what": "when the broker went and when it was back: the reconnect after 50 s and 7 failed dials is an info line, and the two warnings carry one time each, half a second apart",
+      "verdict": "site-action"
     }
   ],
   "todo": []
