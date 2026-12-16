@@ -10,7 +10,7 @@ A case is a folder: the shared copy of a `run --debug` recording (`recording/`, 
 | Noise share | Of the warnings and problems the analysis gave, the share a person called noise: true, but it says nothing the others do not |
 | No verdict  | Findings no label covers. The case needs a look: a new kind of finding, or a change in the analysis, gets a person's verdict |
 
-A finding is matched by its `kind` (`requests-failed`, `cycles-failed`, `log`, …: `FindingKind` in `DebugAnalyze.ts`) and, when the label names one, its `subject` (the device, the peer and service, the log message), never by its wording, so rewording a finding changes no score. Findings of severity `info` are not counted.
+A finding is matched by its `kind` (`requests-failed`, `cycles-failed`, `log`, …: `FindingKind` in `DebugAnalyze.ts`) and, when the label names one, its `subject` (the device, the peer and service, the log level and message), never by its wording, so rewording a finding changes no score. Findings of severity `info` are not counted.
 
 ## Run it
 
@@ -22,7 +22,7 @@ evals/field/run.sh --check         # the public cases against baseline.json; CI 
 evals/field/run.sh --write-baseline
 ```
 
-It reads the public cases in `evals/field/cases/` and, when the folder is there, the private ones in `plans/field-cases/` (git-ignored; `FIELD_CASES_DIR` names another folder). `--check` and `--write-baseline` read the public ones only, so CI and a laptop with a building's cases agree. `--check` fails when recall is below the baseline or the noise share above it: a change to the analysis that finds less, or says more that a person called noise, does not merge unnoticed. A change that makes it better ends with `--write-baseline` in the same pull request.
+It reads the public cases in `evals/field/cases/` and, when the folder is there, the private ones in `plans/field-cases/` (git-ignored; `FIELD_CASES_DIR` names another folder). `--check` and `--write-baseline` read the public ones only, so CI and a laptop with a building's cases agree. `--check` fails when recall is below the baseline or the noise share above it, when a set has fewer cases than the baseline, or when a public case has open verdicts or labels that cannot be read: a change to the analysis that finds less, or says more that a person called noise, does not merge unnoticed. A change that makes it better ends with `--write-baseline` in the same pull request.
 
 ## Train and held-out
 
@@ -34,11 +34,11 @@ After a field-test session (`/field-test`, "After"), on the laptop with the reco
 
 ```bash
 ot-gateway debug export <recording>                                      # the shared copy, <recording>-shared
-evals/field/new-case.sh <recording>-shared <name> --private              # a building: plans/field-cases/<name>/
-evals/field/new-case.sh <recording>-shared <name> --source simulator     # a simulated one: evals/field/cases/<name>/
+evals/field/new-case.sh <recording>-shared <name>                                # a building: plans/field-cases/<name>/, private
+evals/field/new-case.sh <recording>-shared <name> --public --source simulator    # a simulated one: evals/field/cases/<name>/
 ```
 
-The name says what the case shows (`router-drops-broadcasts`), never where it is from. A building's case is private: its shared copy has the config's names and addresses replaced, but a note or a text value can still say whose building it is. It becomes public only when its owner agreed and someone has read every file of it, as a recording that becomes a test fixture does (`debug fixture`).
+The name says what the case shows (`router-drops-broadcasts`), never where it is from. A case is private unless `--public` says otherwise, and a building's stays so: its shared copy has the config's names and addresses replaced, but a note or a text value can still say whose building it is. It becomes public only when its owner agreed and someone has read every file of it, as a recording that becomes a test fixture does (`debug fixture`).
 
 ## Labels
 
@@ -58,7 +58,7 @@ The name says what the case shows (`router-drops-broadcasts`), never where it is
 }
 ```
 
-- **expected:** a finding the analysis should give. `verdict` is `site-action` (something for the people on site) or `gateway-bug` (the gateway did something wrong with what the site gave it), the same sorting as the field review's. Leave `subject` out to match any finding of the kind.
+- **expected:** a finding the analysis should give. `verdict` is `site-action` (something for the people on site) or `gateway-bug` (the gateway did something wrong with what the site gave it), the same sorting as the field review's. Leave `subject` out to match any finding of the kind; a label with a subject wins over one without. A finding may not be both expected and noise, and no label may be there twice: `run.sh` refuses such a case.
 - **noise:** a finding that is true and tells the reader nothing new, or that points away from the cause.
 - **missed:** something you saw, or needed to know, that no finding says. Each one counts against recall until the analysis has a finding for it, which then moves to `expected`.
 

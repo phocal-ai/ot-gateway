@@ -51,7 +51,7 @@ export type FindingKind =
 export interface Finding {
   readonly severity: Severity
   readonly kind: FindingKind
-  /** Which one of its kind: the peer and service, the device, the log message; empty for the recording as a whole. */
+  /** Which one of its kind: the peer and service, the device, the log level and message; empty for the recording as a whole. */
   readonly subject: string
   readonly title: string
   readonly detail: string
@@ -378,7 +378,8 @@ export const analyze = (files: {
     findings.push({
       severity: group.level === "WARN" ? "warning" : "problem",
       kind: "log",
-      subject: group.message,
+      // With the level: the same message at two levels is two groups, and so two findings.
+      subject: `${group.level} ${group.message}`,
       title: `${group.count}× ${group.message}`,
       detail: `${group.level}, first ${group.first}, last ${group.last}`,
       evidence: `log.ndjson: message "${group.message}"`

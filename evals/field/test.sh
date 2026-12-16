@@ -16,7 +16,9 @@ fail() {
 
 # The committed cases are no worse than the committed baseline, and each has its verdicts.
 "$root/evals/field/run.sh" --check >/dev/null || fail "the public cases are worse than baseline.json"
-result=$("$root/evals/field/run.sh" --json)
+# The reference reads the public cases alone, whatever this machine keeps in plans/field-cases/.
+mkdir -p "$work/none"
+result=$(FIELD_CASES_DIR="$work/none" "$root/evals/field/run.sh" --json)
 [ "$(jq '[.cases[] | select(.name == "healthy") | .findings] | add' <<<"$result")" = 0 ] || fail "the healthy case has findings"
 [ "$(jq '[.cases[].unlabelled | length] | add' <<<"$result")" = 0 ] || fail "a public case has a finding without a verdict"
 
@@ -34,6 +36,25 @@ jq '.todo = [] | .noise = [] | .expected += [{ kind: "memory-growth", verdict: "
 copy=$(with_private --json | jq '.cases[] | select(.name == "copy-of-devices-away")')
 [ "$(jq '.unlabelled | length' <<<"$copy")" = 2 ] || fail "findings without a label are not listed: $(jq -c '.unlabelled' <<<"$copy")"
 [ "$(jq -c '.notFound' <<<"$copy")" = '[{"kind":"memory-growth","subject":null}]' ] || fail "an expected finding that is missing is not listed"
+# A label with a subject wins over one of the kind alone; a label twice, or under both lists, is refused.
+jq '.expected = [{ kind: "cycles-failed", subject: "device-2", verdict: "site-action" }] | .noise = [{ kind: "cycles-failed" }]' "$labels" >"$labels.new" && mv "$labels.new" "$labels"
+copy=$(with_private --json | jq '.cases[] | select(.name == "copy-of-devices-away")')
+[ "$(jq -c '[(.found | length), (.noise | length)]' <<<"$copy")" = "[1,1]" ] || fail "a label with a subject does not win over one without: $(jq -c '[.found, .noise]' <<<"$copy")"
+jq '.noise = [{ kind: "cycles-failed", subject: "device-2" }]' "$labels" >"$labels.new" && mv "$labels.new" "$labels"
+if with_private --json >/dev/null 2>&1; then fail "a finding both expected and noise is graded"; fi
+jq '.noise = [] | .expected += .expected' "$labels" >"$labels.new" && mv "$labels.new" "$labels"
+if with_private --json >/dev/null 2>&1; then fail "a label twice is graded"; fi
+echo 'not json' >"$labels"
+if with_private --json >/dev/null 2>&1; then fail "labels that cannot be read are skipped"; fi
+cp "$root/evals/field/cases/devices-away/labels.json" "$labels"
+# A relative FIELD_CASES_DIR is read from where the caller stands.
+(cd "$work" && FIELD_CASES_DIR=private "$root/evals/field/run.sh" --json >/dev/null) || fail "a relative FIELD_CASES_DIR is not read"
+# --check and --write-baseline measure both sets.
+for args in "--set train --check" "--set held-out --write-baseline"; do
+  # shellcheck disable=SC2086
+  if "$root/evals/field/run.sh" $args >/dev/null 2>&1; then fail "run.sh took $args"; fi
+done
+
 # The split is by name, the same every time.
 [ "$(with_private --set train --json | jq '.cases | length')" -le "$(with_private --json | jq '.cases | length')" ] || fail "--set train reads more than all"
 [ "$(($(with_private --set train --json | jq '.cases | length') + $(with_private --set held-out --json | jq '.cases | length')))" = "$(with_private --json | jq '.cases | length')" ] || fail "train and held-out are not all cases"
@@ -46,7 +67,7 @@ for args in "$work/nowhere a-name" "$recording Bad_Name" "$recording"; do
 done
 mkdir -p "$work/raw" && jq 'del(.shared)' "$recording/manifest.json" >"$work/raw/manifest.json"
 if "$root/evals/field/new-case.sh" "$work/raw" a-name >/dev/null 2>&1; then fail "new-case took a recording that is not a shared copy"; fi
-if "$root/evals/field/new-case.sh" "$recording" healthy >/dev/null 2>&1; then fail "new-case overwrote a case"; fi
+if "$root/evals/field/new-case.sh" "$recording" healthy --public >/dev/null 2>&1; then fail "new-case overwrote a case"; fi
 
 for args in "--set nope" "--nope"; do
   # shellcheck disable=SC2086

@@ -2,12 +2,13 @@
 # A field-test session as a case of the field eval (evals/field/README.md): the shared copy
 # of its debug recording, and a labels.json for a person to fill in.
 #
-#   evals/field/new-case.sh <shared copy> <name> [--private] [--source building|simulator]
+#   evals/field/new-case.sh <shared copy> <name> [--public] [--source building|simulator]
 #
 # <shared copy> is what `ot-gateway debug export` wrote (<recording>-shared): never the
-# recording itself, which holds the site's names. --private writes to plans/field-cases/
-# (git-ignored) instead of evals/field/cases/, which is public: a building's case is
-# private unless its owner agreed and you have read every file of it.
+# recording itself, which holds the site's names. The case goes to plans/field-cases/
+# (git-ignored): private, as a building's case is. --public writes to evals/field/cases/
+# instead, which is committed: for a simulated session, or a building whose owner agreed
+# and whose every file you have read.
 #
 # The labels start with every finding of `debug analyze` under "todo". Give each a verdict
 # by moving it to "expected" (with "verdict": "site-action" or "gateway-bug") or to "noise",
@@ -21,23 +22,24 @@ die() {
   exit 2
 }
 
-shared="" name="" private=false source=building
+shared="" name="" private=true source=building
 while [ $# -gt 0 ]; do
   case $1 in
+    --public) private=false && shift ;;
     --private) private=true && shift ;;
     --source)
       [ $# -ge 2 ] && { [ "$2" = building ] || [ "$2" = simulator ]; } || die "--source is building or simulator"
       source=$2
       shift 2
       ;;
-    -*) die "takes <shared copy> <name>, --private and --source, not $1" ;;
+    -*) die "takes <shared copy> <name>, --public and --source, not $1" ;;
     *)
       if [ -z "$shared" ]; then shared=$1; elif [ -z "$name" ]; then name=$1; else die "takes one shared copy and one name"; fi
       shift
       ;;
   esac
 done
-[ -n "$shared" ] && [ -n "$name" ] || die "usage: new-case.sh <shared copy> <name> [--private] [--source building|simulator]"
+[ -n "$shared" ] && [ -n "$name" ] || die "usage: new-case.sh <shared copy> <name> [--public] [--source building|simulator]"
 [[ $name =~ ^[a-z0-9][a-z0-9-]{1,60}$ ]] || die "the name is lower-case letters, digits and '-': what the case shows, never where it is from"
 [ -f "$shared/manifest.json" ] || die "$shared is not a debug recording: it has no manifest.json"
 jq -e '.shared != null' "$shared/manifest.json" >/dev/null ||

@@ -38,10 +38,15 @@ set_of() {
   if [ $(($(printf '%s' "$1" | cksum | cut -d' ' -f1) % 3)) = 0 ]; then echo held-out; else echo train; fi
 }
 
+if $check || $write; then
+  [ "$set_name" = all ] || die "--check and --write-baseline read both sets; leave --set out"
+fi
+
 dirs=("$root/evals/field/cases")
 if ! $check && ! $write; then
   private=${FIELD_CASES_DIR:-$root/plans/field-cases}
-  [ ! -d "$private" ] || dirs+=("$private")
+  # An absolute path: the analysis runs from the repository root.
+  [ ! -d "$private" ] || dirs+=("$(cd "$private" && pwd)")
 fi
 
 work=$(mktemp -d)
@@ -49,28 +54,50 @@ trap 'rm -rf "$work"' EXIT
 : >"$work/cases.ndjson"
 for dir in "${dirs[@]}"; do
   for case_dir in "$dir"/*/; do
-    [ -f "$case_dir/labels.json" ] || continue
     name=$(basename "$case_dir")
+    if [ ! -f "$case_dir/labels.json" ]; then
+      # A gap in a measured set must not read as a pass.
+      ! $check || die "$name has no labels.json"
+      continue
+    fi
+    jq -e 'type == "object"' "$case_dir/labels.json" >/dev/null 2>&1 || die "$name: labels.json cannot be read"
+    # No label twice, and none both expected and noise: either would count a finding twice.
+    jq -e '
+      def key: [.kind, (.subject // null)];
+      ((.expected // []) | map(key)) as $e | ((.noise // []) | map(key)) as $n
+      | ($e | length) == ($e | unique | length) and ($n | length) == ($n | unique | length) and (($e - ($e - $n)) | length) == 0
+    ' "$case_dir/labels.json" >/dev/null || die "$name: labels.json has a label twice, or one under both expected and noise"
     in_set=$(set_of "$name")
     [ "$set_name" = all ] || [ "$set_name" = "$in_set" ] || continue
     if [ "$(jq '.todo // [] | length' "$case_dir/labels.json")" != 0 ]; then
+      ! $check || die "$name has findings without a verdict (todo in its labels.json)"
       echo "field eval: $name is left out: $(jq '.todo | length' "$case_dir/labels.json") finding(s) in its labels.json wait for a verdict" >&2
       continue
     fi
     analysis=$(cd "$root" && node apps/gateway/src/main.ts debug analyze "$case_dir/recording" --json) ||
       die "debug analyze could not read $case_dir/recording"
-    # A label matches a finding of its kind, and of its subject when it names one.
+    # A label matches a finding of its kind, and of its subject when it names one. A finding
+    # belongs to the label that names its subject before one that names only its kind, so it
+    # is expected or noise, never both.
     jq -c --arg name "$name" --arg set "$in_set" --argjson labels "$(cat "$case_dir/labels.json")" '
-      def matches($label): .kind == $label.kind and (($label.subject // null) == null or .subject == $label.subject);
-      [.findings[] | select(.severity != "info")] as $findings
-      | ($labels.expected // []) as $expected | ($labels.noise // []) as $noise
-      | {
+      def exact($label): .kind == $label.kind and ($label.subject // null) != null and .subject == $label.subject;
+      def loose($label): .kind == $label.kind and ($label.subject // null) == null;
+      ($labels.expected // []) as $expected | ($labels.noise // []) as $noise
+      | [.findings[] | select(.severity != "info") | . as $f
+          | . + { verdict: (
+              if any($expected[]; . as $l | $f | exact($l)) then "expected"
+              elif any($noise[]; . as $l | $f | exact($l)) then "noise"
+              elif any($expected[]; . as $l | $f | loose($l)) then "expected"
+              elif any($noise[]; . as $l | $f | loose($l)) then "noise"
+              else "none" end) }] as $findings
+      | def found($label): any($findings[]; .verdict == "expected" and (exact($label) or loose($label)));
+        {
           name: $name, set: $set, source: ($labels.source // "building"),
-          found: [$expected[] | . as $label | select(any($findings[]; matches($label))) | { kind, subject }],
-          notFound: [$expected[] | . as $label | select(any($findings[]; matches($label)) | not) | { kind, subject }],
+          found: [$expected[] | select(found(.)) | { kind, subject }],
+          notFound: [$expected[] | select(found(.) | not) | { kind, subject }],
           missed: [($labels.missed // [])[] | .what],
-          noise: [$findings[] | select(. as $f | any($noise[]; . as $label | $f | matches($label))) | { kind, subject }],
-          unlabelled: [$findings[] | select(. as $f | any(($expected + $noise)[]; . as $label | $f | matches($label)) | not) | { kind, subject, title }],
+          noise: [$findings[] | select(.verdict == "noise") | { kind, subject }],
+          unlabelled: [$findings[] | select(.verdict == "none") | { kind, subject, title }],
           findings: ($findings | length)
         }' <<<"$analysis" >>"$work/cases.ndjson"
   done
@@ -120,9 +147,10 @@ if $check; then
   jq -e --argjson base "$(cat "$baseline")" '
     [.sets | to_entries[] | .key as $set | .value as $now | $base.sets[$set] as $was
       | select($was != null and (
+          $now.cases < $was.cases or
           ($was.recall != null and ($now.recall // -1) < $was.recall) or
           ($was.noiseShare != null and ($now.noiseShare // 0) > $was.noiseShare)))
-      | "\($set): recall \($now.recall) % (baseline \($was.recall) %), noise \($now.noiseShare) % (baseline \($was.noiseShare) %)"]
+      | "\($set): \($now.cases) cases (baseline \($was.cases)), recall \($now.recall) % (baseline \($was.recall) %), noise \($now.noiseShare) % (baseline \($was.noiseShare) %)"]
     | if length == 0 then true else (.[] | "field eval: worse than the baseline: \(.)" | halt_error(1)) end' "$work/result.json" >/dev/null
   echo "✓ field eval: no worse than the baseline"
 fi

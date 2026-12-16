@@ -3,7 +3,11 @@
   "source": "simulator",
   "what": "Half a minute in, the bench's simulated devices were stopped for 50 seconds, as a pulled switch cable does, then started again; the gateway read them again within the next half minute.",
   "expected": [
-    { "kind": "requests-failed", "verdict": "site-action", "why": "the requests of those 50 seconds got no answer" },
+    {
+      "kind": "requests-failed",
+      "verdict": "site-action",
+      "why": "the requests of those 50 seconds got no answer"
+    },
     {
       "kind": "cycles-failed",
       "subject": "device-2",
@@ -18,13 +22,13 @@
     },
     {
       "kind": "log",
-      "subject": "BACnet device stopped answering",
+      "subject": "WARN BACnet device stopped answering",
       "verdict": "site-action",
       "why": "the gateway's own account of the outage"
     },
     {
       "kind": "log",
-      "subject": "device read failed",
+      "subject": "WARN device read failed",
       "verdict": "site-action",
       "why": "the gateway's own account of the outage"
     }
@@ -40,7 +44,10 @@
     }
   ],
   "missed": [
-    { "what": "when the outage began and ended, and that every device read again afterwards", "verdict": "site-action" }
+    {
+      "what": "when the outage began and ended, and that every device read again afterwards",
+      "verdict": "site-action"
+    }
   ],
   "todo": []
 }
