@@ -13,7 +13,8 @@
 # The labels start with every finding of `debug analyze` under "todo". Give each a verdict
 # by moving it to "expected" (with "verdict": "site-action" or "gateway-bug") or to "noise",
 # add to "missed" what you saw on site that no finding says, and write "what" (what happened,
-# in a sentence). run.sh leaves a case out until "todo" is empty.
+# in a sentence). run.sh leaves a case out until "todo" is empty, and --check (so CI) refuses a
+# public one that still has some.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,7 +27,6 @@ shared="" name="" private=true source=building
 while [ $# -gt 0 ]; do
   case $1 in
     --public) private=false && shift ;;
-    --private) private=true && shift ;;
     --source)
       [ $# -ge 2 ] && { [ "$2" = building ] || [ "$2" = simulator ]; } || die "--source is building or simulator"
       source=$2

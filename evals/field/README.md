@@ -26,7 +26,7 @@ It reads the public cases in `evals/field/cases/` and, when the folder is there,
 
 ## Train and held-out
 
-A third of the cases is held out, by the checksum of the case's name: nobody picks which, and a case never moves. Try a change to the analysis on the train cases, where you may read every label; then look at held-out once. When train gets better and held-out does not, the change learned these recordings, not recordings: drop it. With few cases the held-out set is small or empty, and `run.sh` says so; it fills as sessions come in.
+A third of the cases is held out, by the checksum of the case's name: nobody picks which, and a case never moves. Try a change to the analysis on the train cases, where you may read every label; then look at held-out once. When train gets better and held-out does not, the change learned these recordings, not recordings: drop it. With few cases the held-out set is small or empty (a row of 0 cases in `run.sh`'s table); it fills as sessions come in.
 
 ## A case from a session
 
@@ -42,7 +42,7 @@ The name says what the case shows (`router-drops-broadcasts`), never where it is
 
 ## Labels
 
-`new-case.sh` writes `labels.json` with every finding under `todo`. The person who was on site gives each a verdict, and `run.sh` leaves the case out until `todo` is empty:
+`new-case.sh` writes `labels.json` with every finding under `todo`. The person who was on site gives each a verdict, and `run.sh` leaves the case out until `todo` is empty (`--check`, and so CI, refuses a public case that still has some):
 
 ```json
 {

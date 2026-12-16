@@ -8,6 +8,7 @@
 # $FIELD_CASES_DIR/* (private: a building's). --check and --write-baseline read the
 # public ones only and compare with or write evals/field/baseline.json: a change that
 # finds less of what a person expected, or says more that a person called noise, fails.
+# The tests point FIELD_PUBLIC_DIR and FIELD_BASELINE at copies.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -38,11 +39,12 @@ set_of() {
   if [ $(($(printf '%s' "$1" | cksum | cut -d' ' -f1) % 3)) = 0 ]; then echo held-out; else echo train; fi
 }
 
+! $check || ! $write || die "--check compares with the baseline and --write-baseline replaces it: one of them"
 if $check || $write; then
   [ "$set_name" = all ] || die "--check and --write-baseline read both sets; leave --set out"
 fi
 
-dirs=("$root/evals/field/cases")
+dirs=("${FIELD_PUBLIC_DIR:-$root/evals/field/cases}")
 if ! $check && ! $write; then
   private=${FIELD_CASES_DIR:-$root/plans/field-cases}
   # An absolute path: the analysis runs from the repository root.
@@ -52,15 +54,24 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 : >"$work/cases.ndjson"
+seen=""
 for dir in "${dirs[@]}"; do
   for case_dir in "$dir"/*/; do
+    [ -d "$case_dir" ] || continue
     name=$(basename "$case_dir")
+    # A name is one case: twice, it would be graded twice.
+    case " $seen " in *" $name "*) die "$name is a case twice (public and private)" ;; esac
+    seen="$seen $name"
     if [ ! -f "$case_dir/labels.json" ]; then
       # A gap in a measured set must not read as a pass.
       ! $check || die "$name has no labels.json"
       continue
     fi
-    jq -e 'type == "object"' "$case_dir/labels.json" >/dev/null 2>&1 || die "$name: labels.json cannot be read"
+    jq -e '
+      def labels: . == null or (type == "array" and all(.[]; type == "object" and (.kind | type) == "string"));
+      type == "object" and (.expected | labels) and (.noise | labels)
+        and (.todo == null or (.todo | type) == "array") and (.missed == null or (.missed | type) == "array")
+    ' "$case_dir/labels.json" >/dev/null 2>&1 || die "$name: labels.json cannot be read (expected and noise are lists of {kind, subject})"
     # No label twice, and none both expected and noise: either would count a finding twice.
     jq -e '
       def key: [.kind, (.subject // null)];
@@ -120,7 +131,7 @@ jq -s '
   { sets: { train: (map(select(.set == "train")) | score), "held-out": (map(select(.set == "held-out")) | score) }, cases: . }
 ' "$work/cases.ndjson" >"$work/result.json"
 
-baseline="$root/evals/field/baseline.json"
+baseline=${FIELD_BASELINE:-$root/evals/field/baseline.json}
 if $write; then
   jq '{ note: "Written by evals/field/run.sh --write-baseline from the public cases; --check fails below these.", sets: (.sets | map_values({ cases, recall, noiseShare })) }' "$work/result.json" >"$baseline"
   echo "✓ $baseline"
@@ -151,6 +162,6 @@ if $check; then
           ($was.recall != null and ($now.recall // -1) < $was.recall) or
           ($was.noiseShare != null and ($now.noiseShare // 0) > $was.noiseShare)))
       | "\($set): \($now.cases) cases (baseline \($was.cases)), recall \($now.recall) % (baseline \($was.recall) %), noise \($now.noiseShare) % (baseline \($was.noiseShare) %)"]
-    | if length == 0 then true else (.[] | "field eval: worse than the baseline: \(.)" | halt_error(1)) end' "$work/result.json" >/dev/null
+    | if length == 0 then true else (map("field eval: worse than the baseline: \(.)\n") | join("") | halt_error(1)) end' "$work/result.json" >/dev/null
   echo "✓ field eval: no worse than the baseline"
 fi

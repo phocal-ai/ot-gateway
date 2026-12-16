@@ -55,6 +55,30 @@ for args in "--set train --check" "--set held-out --write-baseline"; do
   if "$root/evals/field/run.sh" $args >/dev/null 2>&1; then fail "run.sh took $args"; fi
 done
 
+# --check refuses what would read as a pass: a case without labels, one with an open todo,
+# labels of the wrong shape, fewer cases than the baseline, and a name that is a case twice.
+public="$work/public"
+mkdir -p "$public"
+cp -R "$root/evals/field/cases/healthy" "$public/healthy"
+jq '.sets.train.cases = 1 | .sets.train.recall = null | .sets.train.noiseShare = null | .sets["held-out"].cases = 0' "$root/evals/field/baseline.json" >"$work/baseline.json"
+checked() { FIELD_PUBLIC_DIR="$public" FIELD_BASELINE="$work/baseline.json" "$root/evals/field/run.sh" --check >/dev/null 2>&1; }
+refused() {
+  if checked; then fail "--check passed with $1"; fi
+  cp "$root/evals/field/cases/healthy/labels.json" "$public/healthy/labels.json"
+}
+checked || fail "--check fails on a copy of a public case"
+jq '.todo = [{ kind: "log", subject: "x", title: "x" }]' "$public/healthy/labels.json" >"$work/l.json" && cp "$work/l.json" "$public/healthy/labels.json"
+refused "an open todo"
+jq '.expected = {}' "$public/healthy/labels.json" >"$work/l.json" && cp "$work/l.json" "$public/healthy/labels.json"
+refused "labels of the wrong shape"
+rm "$public/healthy/labels.json"
+refused "a case without labels"
+jq '.sets.train.cases = 2' "$work/baseline.json" >"$work/b.json" && cp "$work/b.json" "$work/baseline.json"
+refused "fewer cases than the baseline"
+mkdir -p "$work/twice" && cp -R "$root/evals/field/cases/healthy" "$work/twice/healthy"
+if FIELD_CASES_DIR="$work/twice" "$root/evals/field/run.sh" --json >/dev/null 2>&1; then fail "a case twice is graded twice"; fi
+if "$root/evals/field/run.sh" --check --write-baseline >/dev/null 2>&1; then fail "run.sh took --check with --write-baseline"; fi
+
 # The split is by name, the same every time.
 [ "$(with_private --set train --json | jq '.cases | length')" -le "$(with_private --json | jq '.cases | length')" ] || fail "--set train reads more than all"
 [ "$(($(with_private --set train --json | jq '.cases | length') + $(with_private --set held-out --json | jq '.cases | length')))" = "$(with_private --json | jq '.cases | length')" ] || fail "train and held-out are not all cases"
