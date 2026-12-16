@@ -13,7 +13,8 @@ import {
   telemetryLine,
   traceSampleRatio,
   tracesExported,
-  withBudgetDefaults
+  withBudgetDefaults,
+  withoutTraceSampler
 } from "../src/Telemetry.ts"
 
 const withEnv = (env: Record<string, string>) => Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env)))
@@ -282,4 +283,25 @@ describe("telemetryLine", () => {
       )
     ).toBe("Telemetry: sending metrics every minute to m.example; logs from info up to l.example")
   })
+})
+
+describe("withoutTraceSampler", () => {
+  it.effect("hides the sampler variables from Effect's Otlp layer and passes every other one", () =>
+    Effect.gen(function* () {
+      const env = {
+        OTEL_TRACES_SAMPLER: "Always_On",
+        OTEL_TRACES_SAMPLER_ARG: "10",
+        OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318"
+      }
+      const read = Effect.all([
+        Config.String("OTEL_TRACES_SAMPLER").pipe(Config.withDefault("unset")),
+        Config.String("OTEL_TRACES_SAMPLER_ARG").pipe(Config.withDefault("unset")),
+        Config.String("OTEL_EXPORTER_OTLP_ENDPOINT")
+      ])
+      const layer = withoutTraceSampler.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))))
+      expect(yield* read.pipe(Effect.provide(layer))).toEqual(["unset", "unset", "http://collector:4318"])
+      // The gateway's own sampling still reads them.
+      expect(yield* traceSampleRatio.pipe(withEnv(env))).toBe(1)
+    })
+  )
 })
