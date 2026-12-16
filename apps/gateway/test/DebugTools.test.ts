@@ -309,6 +309,13 @@ describe("shareHomePaths", () => {
     )
     expect(shareHomePaths("/var/lib/ot-gateway/history.sqlite")).toBe("/var/lib/ot-gateway/history.sqlite")
     expect(shareHomePaths("about ~5 s, took ~/2 s, a~/b")).toBe("about ~5 s, took ~/2 s, a~/b")
+    // A file in the home folder itself stays, and so does a stack frame's file: URL, shortened.
+    expect(shareHomePaths("~/ot-gateway.json: no such file")).toBe("~/ot-gateway.json: no such file")
+    expect(shareHomePaths("at file://~/code/acme/dist/main.mjs:1:2")).toBe("at file://~/…/dist/main.mjs:1:2")
+    expect(shareHomePaths("at file:///home/anna/code/acme/dist/main.mjs:1:2")).toBe(
+      "at file:///home/user/…/dist/main.mjs:1:2"
+    )
+    expect(shareHomePaths("see https://example.com/~/x/y/z")).toBe("see https://example.com/~/x/y/z")
   })
 
   it("takes the whole value under a key that names a path, spaces and all", () => {
