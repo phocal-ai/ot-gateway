@@ -35,6 +35,8 @@ A third of the tasks is held out, by the checksum of the task's name: nobody pic
 
 `baseline.json` is the pass rate of every task on dev, written by `run.sh --write-baseline` from a full run of three or more runs a task; every later summary shows it beside its own. Write it again when the tasks change, in a pull request of its own.
 
+The first baseline (nine tasks, three runs each) passes every run. So on these tasks a change to the guide shows in the turns and seconds a passing run takes, which the summary prints beside the baseline's, and the pass rate only says that nothing broke. What moves the pass rate is the next task that fails: add it when a real setup goes wrong (`/retro`).
+
 ## Without a model
 
 `evals/setup/test.sh` (in CI) runs the tasks that have a fixed answer with `reference.sh` in the agent's place: the right commands must pass every check, and a wrong answer must fail the one it breaks. A new task gets its answer there first, so a task that cannot be solved, or a check that cannot pass, is found before a model is blamed for it.

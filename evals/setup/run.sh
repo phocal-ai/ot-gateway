@@ -184,14 +184,15 @@ base='{}'
 [ ! -f "$baseline" ] || base=$(cat "$baseline")
 jq -r --arg model "$model" --argjson base "$base" --slurpfile scores "$out/scores.json" '
   def was($v): if $v == null then "-" else "\($v.passed) of \($v.runs)" end;
+  def than($v): if $v == null then "" else " (\($v))" end;
   "Setup eval, \($model), \(length) run(s): \(map(select(.pass)) | length) passed\n",
   "| Set | Passed | Baseline\(if $base.model then " (\($base.model))" else "" end) |",
   "| --- | --- | --- |",
   ($scores[0].sets | to_entries[] | "| \(.key) | \(.value.passed) of \(.value.runs) | \(was($base.sets[.key]?)) |"),
   "",
-  "| Task | Set | Passed | Baseline | Turns (median, passing) | Seconds (median, passing) | Failed checks |",
+  "| Task | Set | Passed | Baseline | Turns (median, passing; baseline) | Seconds (median, passing; baseline) | Failed checks |",
   "| --- | --- | --- | --- | --- | --- | --- |",
-  ($scores[0].tasks | to_entries[] | "| \(.key) | \(.value.set) | \(.value.passed) of \(.value.runs) | \(was($base.tasks[.key]?)) | \(.value.turns // "-") | \(.value.seconds // "-") | \(.value.failed | to_entries | map("\(.key) ×\(.value)") | join(", ")) |"),
+  ($scores[0].tasks | to_entries[] | "| \(.key) | \(.value.set) | \(.value.passed) of \(.value.runs) | \(was($base.tasks[.key]?)) | \(.value.turns // "-")\(than($base.tasks[.key]?.turns)) | \(.value.seconds // "-")\(than($base.tasks[.key]?.seconds)) | \(.value.failed | to_entries | map("\(.key) ×\(.value)") | join(", ")) |"),
   "",
   "| Run | Pass | Failed checks | Turns | Output tokens | Cost (USD) | Seconds |",
   "| --- | --- | --- | --- | --- | --- | --- |",
