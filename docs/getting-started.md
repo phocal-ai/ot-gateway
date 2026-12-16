@@ -22,7 +22,7 @@ npm i -g ot-gateway             # or install it once, then: ot-gateway <command>
 
 On a machine with Docker and no Node.js, such as a Raspberry Pi, a short script runs the same command from the container image. [Operations](operations.md#docker-compose-recommended) has its one-line install.
 
-`ot-gateway --help` lists every command. The [README](../README.md#3-your-own-building) has the full table.
+`ot-gateway --help` lists every command.
 
 ## 1. See it work
 
@@ -51,7 +51,7 @@ The gateway reads every device every 10 seconds. It sends states such as the bre
 
 ## 2. Look around
 
-Open the status page at <http://localhost:8080> while the demo runs. It has four tabs, and each answers one question:
+Open the status page at <http://localhost:8080> while the demo runs. It has five tabs, and each answers one question:
 
 ```mermaid
 %% site: status-page-tabs
@@ -59,6 +59,7 @@ flowchart LR
   status["<b>Status</b><br/>Is everything working?<br/>alarms, broker, devices, what broke lately"]
   points["<b>Points</b><br/>What is this value now?<br/>every point live, with its history"]
   messages["<b>Messages</b><br/>What reaches the broker?<br/>the latest message on each topic"]
+  logs["<b>Logs</b><br/>What did the gateway say?<br/>warnings and errors, searchable, to copy"]
   settings["<b>Settings</b><br/>What do I want to change?<br/>add, find or upload devices, test, save"]
 ```
 
@@ -93,7 +94,7 @@ npx ot-gateway read         # reads every point once and prints the values
 npx ot-gateway run          # starts the gateway in this terminal
 ```
 
-`discover` finds BACnet/IP devices and their points with a broadcast. Modbus devices carry no names, so their points come from a points list that you import with `ot-gateway import points.csv`, or from a device profile. [Your first building](first-building.md) walks through each step, and [What the gateway needs from you](inputs.md) shows the points list in its smallest form.
+`discover` finds BACnet/IP devices and their points with a broadcast. Modbus devices carry no names, so their points come from a points list that you import with `ot-gateway import points.csv`, or from a device profile. [Your first building](first-building.md) walks through each step.
 
 ### In the browser
 

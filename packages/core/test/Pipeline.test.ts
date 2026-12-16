@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, Layer, Metric, Queue, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  DebugMode,
+  monotonicMillis,
   DriverError,
   makeHealthRegistry,
   makeMemoryPublisher,
@@ -873,8 +875,8 @@ const recordingTracer = () => {
   return { sampled, tracer } as const
 }
 
-/** Run ten cycles and return whether each was sampled. */
-const runCycles = (traceSampleRatio: number | undefined) =>
+/** Run ten cycles and return whether each was sampled; `debugFor` ms of debug mode from the start. */
+const runCycles = (traceSampleRatio: number | undefined, debugFor?: number) =>
   Effect.gen(function* () {
     const { layer } = yield* makeMemoryPublisher
     const { sampled, tracer } = recordingTracer()
@@ -884,9 +886,11 @@ const runCycles = (traceSampleRatio: number | undefined) =>
       pollIntervalMs: 1000,
       ...(traceSampleRatio === undefined ? {} : { traceSampleRatio })
     }
+    const until = debugFor === undefined ? undefined : (yield* monotonicMillis) + debugFor
     const fiber = yield* runDevice(ctx, scriptedDriver([200], "sampling")).pipe(
       Effect.provide(layer),
       Effect.withTracer(tracer),
+      Effect.provideService(DebugMode, { until, readOnly: false }),
       Effect.forkChild
     )
     yield* TestClock.adjust("9 seconds")
@@ -900,6 +904,13 @@ describe("runDevice trace sampling", () => {
       const sampled = yield* runCycles(undefined)
       expect(sampled).toHaveLength(10)
       expect(sampled.every((value) => value)).toBe(true)
+    })
+  )
+
+  it.effect("samples every cycle in debug mode at ratio 0, and none once debug mode ended", () =>
+    Effect.gen(function* () {
+      const sampled = yield* runCycles(0, 4500)
+      expect(sampled).toEqual([true, true, true, true, true, false, false, false, false, false])
     })
   )
 

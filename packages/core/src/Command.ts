@@ -12,7 +12,9 @@
  *   type (true or false for a binary point, a whole number from 1 for a
  *   multi-state one, a finite number otherwise; `null` releases a BACnet
  *   point's priority slot and nothing else);
- * - a number lies within the point's `limits`, in engineering units.
+ * - a number lies within the point's `limits`, in engineering units;
+ * - the gateway is not in read-only debug mode (`DebugMode`), which refuses
+ *   every command as `not-writable`.
  *
  * The value is then unscaled into device units and written once, with a
  * deadline: never retried, so a command never happens twice or late. Every
@@ -26,6 +28,7 @@
  */
 import { Clock, Duration, Effect, Metric, Schema, type Scope } from "effect"
 import type { Device } from "./Config.ts"
+import { DebugMode, READ_ONLY_MESSAGE } from "./Debug.ts"
 import type { Driver, WriteValue } from "./Driver.ts"
 import type { DriverError } from "./Errors.ts"
 import { monotonicMillis } from "./Monotonic.ts"
@@ -216,6 +219,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     const point = device?.points.find((candidate) => candidate.id === pointId)
     if (device === undefined || point === undefined) return rejected("unknown-point", "no such device or point")
     if (!point.writable) return rejected("not-writable", "the point is not writable in the gateway's config")
+    if ((yield* DebugMode).readOnly) return rejected("not-writable", READ_ONLY_MESSAGE)
     // After the two above, so a retained command on an unknown point is one of theirs, summarised with them.
     if (command.retain) return rejected("retained", "a retained command is never applied: publish it live")
     const payload = decodePayload(command.payload)
@@ -281,9 +285,10 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
   /**
    * Check, write, answer, log and count one command. Never fails: a command's problems are its result. `decided`
    * is told the outcome as soon as there is one, before it is logged and published: a sender in this process (the
-   * status page's test write) does not wait for the broker to learn it.
+   * status page's test write) does not wait for the broker to learn it. A trace of its own: the subscription it
+   * comes from lasts as long as the gateway, and a trace that long is never seen whole.
    */
-  const handle = Effect.fn("Command")(function* (
+  const handle = Effect.fn("Command", { root: true })(function* (
     command: InboundCommand,
     decided?: (outcome: CommandOutcome) => Effect.Effect<void>
   ) {

@@ -1,0 +1,25 @@
+{"t":"2026-12-16T08:34:48.174+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"create_history","migration_id":"1"}}
+{"t":"2026-12-16T08:34:48.176+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"minutes_first_last","migration_id":"2"}}
+{"t":"2026-12-16T08:34:48.178+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"minutes_close","migration_id":"3"}}
+{"t":"2026-12-16T08:34:48.179+00:00","level":"DEBUG","message":"Migrations complete","annotations":{"latest_migration_name":"minutes_close","latest_migration_id":"3"}}
+{"t":"2026-12-16T08:34:48.194+00:00","level":"INFO","message":"MQTT publisher started","annotations":{"broker":"127.0.0.1:38035","tls":false}}
+{"t":"2026-12-16T08:34:48.219+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"create_outbox","migration_id":"1"}}
+{"t":"2026-12-16T08:34:48.221+00:00","level":"DEBUG","message":"Migrations complete","annotations":{"latest_migration_name":"create_outbox","latest_migration_id":"1"}}
+{"t":"2026-12-16T08:34:48.225+00:00","level":"INFO","message":"connected to MQTT broker","annotations":{"keepAlive":30}}
+{"t":"2026-12-16T08:34:48.236+00:00","level":"INFO","message":"OT Gateway starting: v1/site-1/building-1, 3 devices","annotations":{"health":"v1/site-1/building-1/$gateway/main/health"}}
+{"t":"2026-12-16T08:34:48.284+00:00","level":"INFO","message":"status page","annotations":{"url":"http://127.0.0.1:36715/","web":"/home/user/ot-gateway/apps/web/out"}}
+{"t":"2026-12-16T08:34:48.317+00:00","level":"DEBUG","message":"BACnet device answered Who-Is","annotations":{"device":"device-3","instance":2001,"peer":"127.0.0.1:50777","vendorId":0,"maxApdu":1476,"segmentation":3}}
+{"t":"2026-12-16T08:34:48.318+00:00","level":"INFO","message":"found BACnet device","annotations":{"device":"device-3","instance":2001,"address":"127.0.0.1:50777","maxApdu":1476}}
+{"t":"2026-12-16T08:35:14.431+00:00","level":"WARN","message":"MQTT connection lost","annotations":{"error":"connection closed by the peer"}}
+{"t":"2026-12-16T08:35:14.936+00:00","level":"WARN","message":"MQTT connect failed, retrying","annotations":{"error":"could not connect: connection refused by 127.0.0.1:38035"}}
+{"t":"2026-12-16T08:35:16.934+00:00","level":"DEBUG","message":"MQTT dial failed again"}
+{"t":"2026-12-16T08:35:20.515+00:00","level":"DEBUG","message":"MQTT dial failed again"}
+{"t":"2026-12-16T08:35:25.878+00:00","level":"DEBUG","message":"MQTT dial failed again"}
+{"t":"2026-12-16T08:35:37.011+00:00","level":"DEBUG","message":"MQTT dial failed again"}
+{"t":"2026-12-16T08:35:46.245+00:00","level":"DEBUG","message":"MQTT dial failed again"}
+{"t":"2026-12-16T08:35:48.240+00:00","level":"WARN","message":"health publish failed","annotations":{"error":"not connected to the broker"}}
+{"t":"2026-12-16T08:35:55.611+00:00","level":"DEBUG","message":"MQTT dial failed again"}
+{"t":"2026-12-16T08:36:04.841+00:00","level":"INFO","message":"connected to MQTT broker","annotations":{"keepAlive":30,"failedDials":7}}
+{"t":"2026-12-16T08:36:04.889+00:00","level":"INFO","message":"replayed retained messages","annotations":{"count":9,"failed":0}}
+{"t":"2026-12-16T08:36:05.022+00:00","level":"INFO","message":"buffer drained"}
+{"t":"2026-12-16T08:36:30.725+00:00","level":"INFO","message":"OT Gateway stopping: closing the connections, the outbox and the history"}

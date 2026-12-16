@@ -19,6 +19,7 @@ import {
   type GatewayConfig,
   monotonicMillis,
   pointTopic,
+  READ_ONLY_MESSAGE,
   topicPrefixOf,
   valueRejection,
   writeKind,
@@ -182,6 +183,9 @@ export const refusedByDevice = (reason: string, message: string) =>
 export const outcomeHint = (reason: string, target: string, topic: string, message = "") => {
   if (refusedByDevice(reason, message)) {
     return `the device answered with an error and changed nothing: it does not take this value on ${target} (not writable there, a type it does not accept, or no priority array to release); ot-gateway logs --level warn shows the details (topic ${topic})`
+  }
+  if (reason === "not-writable" && message === READ_ONLY_MESSAGE) {
+    return "the running gateway is in read-only debug mode: start it again with --allow-commands next to --debug, or without --debug"
   }
   switch (reason) {
     case "unknown-point":

@@ -42,8 +42,9 @@ const Page = async ({ params }: Props) => {
       </div>
       {/* Running text at about 70 characters a line; tables, code and figures keep the column's full width. */}
       <DocsBody className="[&>blockquote]:max-w-[70ch] [&>ol]:max-w-[70ch] [&>p]:max-w-[70ch] [&>ul]:max-w-[70ch]">
-        <ExplorePrompt prompts={prompts} />
         <Body components={{ ...defaultMdxComponents, ...headings, Diagram }} />
+        {/* After the page, not above it: the reader meets the content first, as on other docs sites. */}
+        <ExplorePrompt prompts={prompts} />
       </DocsBody>
     </DocsPage>
   )

@@ -5,7 +5,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import { describe, expect, it } from "@effect/vitest"
-import { type GatewayConfig, parseConfig } from "@ot-gateway/core"
+import { type GatewayConfig, parseConfig, READ_ONLY_MESSAGE } from "@ot-gateway/core"
 import { type BrokerControl, type InboundMessage, makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Effect, Fiber } from "effect"
 import { brokerClient, firstDialOf } from "../src/Broker.ts"
@@ -182,6 +182,9 @@ describe("findPoint and parseValue", () => {
   it("says what to do after each of the gateway's reasons", () => {
     expect(outcomeHint("timeout", "room/setpoint", "v1/s/b/room/setpoint")).toContain("may have applied it")
     expect(outcomeHint("device-unavailable", "room/setpoint", "v1/s/b/room/setpoint")).toContain("ot-gateway status")
+    expect(outcomeHint("not-writable", "room/setpoint", "v1/s/b/room/setpoint", READ_ONLY_MESSAGE)).toContain(
+      "--allow-commands"
+    )
     expect(outcomeHint("not-writable", "room/setpoint", "v1/s/b/room/setpoint")).toContain("config differs")
   })
 })

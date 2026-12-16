@@ -234,7 +234,11 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["profiles", "show"],
   ["profiles", "get"],
   ["profiles", "schema"],
-  ["secret", "list"]
+  ["secret", "list"],
+  // What a run --debug recording says went wrong; it reads the folder only.
+  ["debug", "analyze"],
+  // One log line to where the gateway's telemetry already goes, as broker sends its round trip.
+  ["telemetry", "test"]
 ]
 
 /**
@@ -324,7 +328,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       'Run one ot-gateway command that reads and changes nothing, as the setup guide writes it after `otg`, and get its --json result: args ["status"], ["discover", "--address", "192.168.1.20"], ["read", "meter/power"].',
       `The commands: ${readCommands.map((words) => words.join(" ")).join(", ")}.`,
       "Commands that write a file, change the config, send or start something are tools of their own (init, import, discover_save, config_set, write, start, up and the rest), and their flags (--output, --save, --points-list, --publish, --force) are refused here.",
-      "watch needs --seconds (1 to 300) or --until-values (which stops after 300 s here, so a point that sends every 15 minutes may not arrive in time), and events or logs take --seconds up to 300. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
+      "watch needs --seconds (1 to 300) or --until-values (which stops after 300 s here; a point that sends every 15 minutes is not waited for and comes back under later, not missing; code values-not-due when every point is such a one: check status), and events or logs take --seconds up to 300. Times come back as Unix ms with a <key>Local twin in the gateway's time zone: tell the user the local one."
     ].join(" "),
     input: {
       args: Schema.Array(Schema.String).annotate({
@@ -378,7 +382,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "discover_save",
     title: "Save discovered devices",
     description:
-      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default) or Modbus TCP (protocol modbus). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units that need one, and a unit named by id without one is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
+      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default) or Modbus TCP (protocol modbus). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units all did not save: the ones that need a profile (known false), and the later units of an address whose unit ids all answered alike (alike true: maybe one device that ignores the unit id; when they are meters of their own, save them by id). A unit named by id without a profile is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
     input: {
       save: text("all, or device ids (or BACnet instances) separated by commas: boiler,ahu-1 or 1001,1002"),
       protocol: Schema.optionalKey(
@@ -811,10 +815,49 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "start",
     title: "Start the gateway in the background",
     description:
-      "Start the gateway of the config's folder as a background process on this machine and wait until every point has a value: the way on macOS, where Docker Desktop reaches no device on the LAN. It runs until stop, a crash or a reboot. Returns pid, url and values; isError with code (already-running, gateway-exited, device-failing, values-missing), hint and next when values do not flow",
-    input: { config: configArgument, timeout: Schema.optionalKey(waitSeconds) },
+      "Start the gateway of the config's folder as a background process on this machine and wait until every point has a value: the way on macOS, where Docker Desktop reaches no device on the LAN. It runs until stop, a crash or a reboot. debug: true starts it in debug mode for a field test (every BACnet request traced and recorded to debug/ next to the config, commands refused, for debugHours, 8 by default). Returns pid, url, values and debug; isError with code (already-running, gateway-exited, device-failing, values-missing), hint and next when values do not flow",
+    input: {
+      config: configArgument,
+      timeout: Schema.optionalKey(waitSeconds),
+      debug: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Run in debug mode for a field test (run --debug), recording to debug/"
+        })
+      ),
+      debugHours: Schema.optionalKey(count("With debug: how many hours debug mode lasts (default 8)", 1, 72))
+    },
     annotations: deploys,
-    argv: ({ config, timeout }) => ["start", config, flag("timeout", timeout)]
+    argv: ({ config, timeout, debug, debugHours }) => [
+      "start",
+      config,
+      flag("timeout", timeout),
+      flag("debug", debug),
+      flag("debug-hours", debugHours)
+    ]
+  }),
+  defineTool({
+    name: "debug_note",
+    title: "Note what happened during a field test",
+    description:
+      "Write what the user did or saw on site (a cable pulled, a value read off a controller's display), with this machine's time, into the newest run --debug recording next to the config, so debug analyze lines it up with what the gateway saw. Returns folder, t and text",
+    input: {
+      note: Schema.String.check(notAFlag).annotate({ description: "The note, in the user's words" }),
+      config: configArgument
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    argv: ({ note, config }) => ["debug", "note", note, flag("config", config)]
+  }),
+  defineTool({
+    name: "debug_export",
+    title: "Make a debug recording shareable",
+    description:
+      "Write a copy of a run --debug recording (the newest next to the config unless recording names one) beside it as <folder>-shared, with the site's names, every IPv4 address and the text of BACnet answers replaced; the key back stays in the recording. Read the copy before it leaves the machine. Returns shared, map, names, addresses, strings, files and leftovers (names still in it: not ready to share)",
+    input: {
+      recording: optionalText("The recording's folder (default: the newest in debug/ next to the config)"),
+      config: configArgument
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    argv: ({ recording, config }) => ["debug", "export", recording, flag("config", config)]
   }),
   defineTool({
     name: "stop",

@@ -114,7 +114,7 @@ ot-gateway profiles list --json          # Modbus models whose registers a row c
 
 `points template --json` and `points from-ede <file> --json` give the list as `csv` inside a JSON result, and `import - --text='<the list>'` (and `points from-ede - --text=…`) takes a list as text in place of a file, for an agent that cannot write files. `OT_GATEWAY_JSON` leaves `points template` and `points from-ede` as they are, so a list redirected into a file stays a list.
 
-A row with a `host` is Modbus TCP, a row with a `device_instance` is BACnet/IP, and one list can hold both. Rows with the same `device` are one device. [What the gateway needs from you](inputs.md) explains every field.
+A row with a `host` is Modbus TCP, a row with a `device_instance` is BACnet/IP, and one list can hold both. Rows with the same `device` are one device. [Your first building](first-building.md#3-add-your-modbus-devices) explains the columns.
 
 ## 2. Write the list
 
@@ -333,14 +333,21 @@ This is the test that the setup is done. It subscribes at your broker, prints ev
   "points": 4,
   "arrived": 4,
   "missing": 0,
+  "later": 0,
   "devices": [
-    { "id": "energy-meter", "arrived": ["active-power", "energy"], "missing": [], "onChange": [] },
-    { "id": "heat-pump", "arrived": ["flow-temperature", "compressor-running"], "missing": [], "onChange": [] }
+    { "id": "energy-meter", "arrived": ["active-power", "energy"], "missing": [], "onChange": [], "later": [] },
+    {
+      "id": "heat-pump",
+      "arrived": ["flow-temperature", "compressor-running"],
+      "missing": [],
+      "onChange": [],
+      "later": []
+    }
   ]
 }
 ```
 
-When a point stays silent it waits for the slowest poll interval plus 30 seconds (at least 60 seconds, or `--seconds N`), then exits with 1. After the summary line comes one more line, the failure, that names the points (spread out here to read). Once the watch has started, every line it prints is one JSON object, to the end, so `tail -n 1` is the outcome:
+When a point stays silent it waits for the slowest point due within two minutes plus 30 seconds (at least 60 seconds, or `--seconds N`), then exits with 1. After the summary line comes one more line, the failure, that names the points (spread out here to read). Once the watch has started, every line it prints is one JSON object, to the end, so `tail -n 1` is the outcome:
 
 ```json
 {
@@ -352,7 +359,7 @@ When a point stays silent it waits for the slowest poll interval plus 30 seconds
 }
 ```
 
-A point that publishes only on change and has not changed since the watch began is listed under `onChange`, not under `missing`: it is not a failure, as long as at least one point sent a value. When nothing arrived at all, the watch fails and names those points too, since nothing shows that the gateway works.
+A point that publishes only on change and has not changed since the watch began is listed under `onChange`, not under `missing`: it is not a failure, as long as at least one point sent a value. A point sent less often than the watch lasts and than every two minutes (a 15-minute value) is not waited for either: it is listed under `later`, since its first value goes out when its window closes on the clock, and `status --json` shows the value the gateway read for it meanwhile; `--seconds` as long as its interval waits for it. When nothing arrived and every point is such a one, the watch fails with `values-not-due`, and `missing` is left out: no point failed, but nothing showed that the gateway works, so read `status --json`. When nothing arrived at all and some points send only on change, the watch fails and names those under `missing` too, since nothing shows that the gateway works.
 
 What the messages look like (topics, the value payload, the retained `$meta` and health messages) is the [MQTT contract](mqtt-contract.md), with a JSON Schema for each message. The CLI prints it, with no config and no broker:
 
@@ -424,20 +431,21 @@ flowchart TD
   s -- "ok: true, some points arrived" --> pt["the missing points are read, but nothing<br/>was published in time: check their rows,<br/>then history and messages"]
 ```
 
-| What you see                                                   | Where                      | What it means                                                         | Next                                                                    |
-| -------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `code: missing-answers`, exit code 2                           | `init`                     | no terminal and not enough flags                                      | run the command in `hint`                                               |
-| `code: usage`, exit code 2                                     | any command                | an unknown flag or a missing argument                                 | `hint` names the `--help` to read                                       |
-| `code: no-config`                                              | any command with a config  | no `config/ot-gateway.json` here                                      | `cd` into the folder, or name the config                                |
-| `issues[]` with `line`                                         | `import`, `init --points`  | mistakes in the points list                                           | fix those rows, run it again                                            |
-| `code: invalid-config`                                         | `check`                    | mistakes in `ot-gateway.json`                                         | fix each `path`, run it again                                           |
-| `code: password-unset` (`run` logs `MQTT_PASSWORD is not set`) | `broker`, `watch`, `run`   | the config names a password variable that has no value                | put it in `ot-gateway.env`                                              |
-| `code: broker-…`, or `ok: false` with `warnings`               | `broker`, `watch`          | the broker cannot be reached, refuses, or does not return the message | step 6's table                                                          |
-| `code: values-missing`                                         | `watch --until-values`     | some points sent nothing in time                                      | `ot-gateway status --json`                                              |
-| `code: off-contract`                                           | `watch --check`            | a message under the topic prefix is not what the contract says        | its `contract.issues[]`; `ot-gateway contract <message>`                |
-| `code: nothing-checked`                                        | `watch --check`            | no message under the topic prefix arrived to check                    | `ot-gateway status --json`                                              |
-| `code: gateway-unreachable`                                    | `status`, `events`, `logs` | no gateway answers on the status port                                 | `ot-gateway up`; `docker compose logs gateway` when it does not stay up |
-| a device `failing`                                             | `status`                   | the device does not answer as configured                              | follow its `hints.checks`, then [Troubleshooting](troubleshooting.md)   |
+| What you see                                                   | Where                      | What it means                                                             | Next                                                                    |
+| -------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `code: missing-answers`, exit code 2                           | `init`                     | no terminal and not enough flags                                          | run the command in `hint`                                               |
+| `code: usage`, exit code 2                                     | any command                | an unknown flag or a missing argument                                     | `hint` names the `--help` to read                                       |
+| `code: no-config`                                              | any command with a config  | no `config/ot-gateway.json` here                                          | `cd` into the folder, or name the config                                |
+| `issues[]` with `line`                                         | `import`, `init --points`  | mistakes in the points list                                               | fix those rows, run it again                                            |
+| `code: invalid-config`                                         | `check`                    | mistakes in `ot-gateway.json`                                             | fix each `path`, run it again                                           |
+| `code: password-unset` (`run` logs `MQTT_PASSWORD is not set`) | `broker`, `watch`, `run`   | the config names a password variable that has no value                    | put it in `ot-gateway.env`                                              |
+| `code: broker-…`, or `ok: false` with `warnings`               | `broker`, `watch`          | the broker cannot be reached, refuses, or does not return the message     | step 6's table                                                          |
+| `code: values-not-due`                                         | `watch --until-values`     | nothing arrived, and every point is sent less often than the watch lasted | `ot-gateway status --json`                                              |
+| `code: values-missing`                                         | `watch --until-values`     | some points sent nothing in time                                          | `ot-gateway status --json`                                              |
+| `code: off-contract`                                           | `watch --check`            | a message under the topic prefix is not what the contract says            | its `contract.issues[]`; `ot-gateway contract <message>`                |
+| `code: nothing-checked`                                        | `watch --check`            | no message under the topic prefix arrived to check                        | `ot-gateway status --json`                                              |
+| `code: gateway-unreachable`                                    | `status`, `events`, `logs` | no gateway answers on the status port                                     | `ot-gateway up`; `docker compose logs gateway` when it does not stay up |
+| a device `failing`                                             | `status`                   | the device does not answer as configured                                  | follow its `hints.checks`, then [Troubleshooting](troubleshooting.md)   |
 
 Two cases are worth knowing before they cost you time:
 

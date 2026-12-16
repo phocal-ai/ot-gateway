@@ -1,6 +1,6 @@
 # @ot-gateway/gateway
 
-The ready-to-run OT Gateway and its command line, `ot-gateway`: every command from `demo` and `init` to `up`, `doctor` and `mcp` lives here (`src/Cli.ts`; the README's command table and `ot-gateway --help` list them).
+The ready-to-run OT Gateway and its command line, `ot-gateway`: every command from `demo` and `init` to `up`, `doctor` and `mcp` lives here (`src/Cli.ts`; `ot-gateway --help` lists them).
 
 - `pnpm gateway` from the repo root runs the gateway with `examples/gateway.json`; `pnpm bench` runs the test broker and simulated devices for it
 - `pnpm ot-gateway <command>` runs the CLI from the checkout; `pnpm demo` is `ot-gateway demo`

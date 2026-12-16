@@ -17,6 +17,7 @@
     "apps/site/out/**",
     "apps/site/.source/**",
     "apps/site/content/**",
-    "apps/site/next-env.d.ts"
+    "apps/site/next-env.d.ts",
+    "apps/gateway/test/recordings/**"
   ]
 }

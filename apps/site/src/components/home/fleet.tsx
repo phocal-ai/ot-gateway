@@ -23,8 +23,8 @@ const Window = ({ title, children }: { readonly title: string; readonly children
 
 const lines: ReadonlyArray<readonly [string, "good" | "warn" | "bad", string]> = [
   ["v1/site-1/building-a/main", "good", "online      3 devices: 3 ok"],
-  ["site-1/building-b/main", "warn", "online      2 devices: 1 ok, 1 failing"],
-  ["site-2/plant/main", "bad", "offline     connection-lost"]
+  ["v1/site-1/building-b/main", "warn", "online      2 devices: 1 ok, 1 failing"],
+  ["v1/site-2/plant/main", "bad", "offline     connection-lost"]
 ]
 
 const width = Math.max(...lines.map(([name]) => name.length))
@@ -57,7 +57,7 @@ export const Fleet = () => (
       <p>
         <span className="text-[var(--series-1)]">&gt;</span> Which of our gateways need attention?
       </p>
-      <p className="text-fd-muted-foreground mt-2">otg gateways list · otg gateways status site-1/building-b/main</p>
+      <p className="text-fd-muted-foreground mt-2">otg gateways list · otg gateways status v1/site-1/building-b/main</p>
       <p className="mt-2 font-sans text-sm">
         Two of three. On building-b, the heat pump has timed out since 10:41: it connects and does not answer. The plant
         gateway went offline with connection-lost, so its machine or network went away.

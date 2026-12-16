@@ -28,9 +28,10 @@ export const pages: ReadonlyArray<PageSource> = [
   {
     source: "docs/getting-started.md",
     slug: "",
+    title: "Quickstart",
     description:
       "From nothing to a gateway that reads your own devices: the demo in a minute, then your site with an agent, the CLI or the browser.",
-    group: "Start here"
+    group: "Getting started"
   },
   {
     source: "docs/how-it-works.md",
@@ -39,15 +40,10 @@ export const pages: ReadonlyArray<PageSource> = [
       "What the gateway does, with one example building: from an energy meter, a PV inverter and a heat pump to your software."
   },
   {
-    source: "docs/inputs.md",
-    slug: "inputs",
-    description:
-      "The three things you give the gateway, each in its smallest form, and what one row of the points list becomes on your broker."
-  },
-  {
     source: "docs/first-building.md",
     slug: "first-building",
-    description: "From your list of points to values arriving on your broker, in five steps."
+    description:
+      "What the gateway needs from you and how to give it: from your devices to values arriving on your broker, in five steps."
   },
   {
     source: "docs/faq.md",
@@ -59,7 +55,8 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/try-bacnet.md",
     slug: "try-bacnet",
     description:
-      "A simulated BACnet device on one machine, the gateway on another: discover it, read it and write a setpoint."
+      "A simulated BACnet device on one machine, the gateway on another: discover it, read it and write a setpoint.",
+    group: "Guides"
   },
   {
     source: "docs/try-modbus.md",
@@ -92,7 +89,7 @@ export const pages: ReadonlyArray<PageSource> = [
     slug: "operations",
     description:
       "Install, change, upgrade, back up and watch a gateway on any Linux machine with Docker, or with systemd.",
-    group: "Run it"
+    group: "Running it"
   },
   {
     source: "docs/fleet.md",

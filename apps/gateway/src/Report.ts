@@ -42,6 +42,7 @@ import { createHash } from "node:crypto"
 import { arch, homedir, hostname, platform, release, type as osType } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { findCode } from "./Codes.ts"
+import { shareHomePaths } from "./DebugExport.ts"
 import { envFileName } from "./EnvFile.ts"
 import { latestRelease as newestRelease } from "./Deploy.ts"
 import { compareReleases, parseRelease, versionName } from "./GatewayRelease.ts"
@@ -139,6 +140,7 @@ const reserved = new Set([
   "run",
   "secret",
   "simulate",
+  "telemetry",
   "start",
   "status",
   "stop",
@@ -320,6 +322,10 @@ export const publicText = (text: string, options: PublicTextOptions = {}) => {
     }
   )
 
+  // The folders under a home folder, where a person keeps a customer's or a site's name: the last two parts stay.
+  // Not counted again: each is a home folder the two steps above counted.
+  clean = shareHomePaths(clean)
+
   // The config's names, the longest first, so an id that contains another is replaced whole.
   const machine = options.machine?.hostname ?? ""
   const identifiers = [
@@ -398,7 +404,18 @@ export const commandWords = (command: string) => {
     .filter((word) => word !== "")
   const start = words.findIndex((word) => /^(ot-gateway(@[\w.-]+)?|otg)$/.test(word))
   const rest = start < 0 ? words : words.slice(start + 1)
-  const groups = new Set(["points", "devices", "topics", "config", "gateways", "secret", "profiles", "report", "guide"])
+  const groups = new Set([
+    "points",
+    "devices",
+    "topics",
+    "config",
+    "gateways",
+    "secret",
+    "telemetry",
+    "profiles",
+    "report",
+    "guide"
+  ])
   const [first, second] = rest
   if (first === undefined || first.startsWith("-")) return ""
   return groups.has(first) && second !== undefined && /^[a-z][a-z-]*$/.test(second) ? `${first} ${second}` : first

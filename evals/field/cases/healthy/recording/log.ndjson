@@ -1,0 +1,13 @@
+{"t":"2026-12-16T08:31:09.326+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"create_history","migration_id":"1"}}
+{"t":"2026-12-16T08:31:09.328+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"minutes_first_last","migration_id":"2"}}
+{"t":"2026-12-16T08:31:09.329+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"minutes_close","migration_id":"3"}}
+{"t":"2026-12-16T08:31:09.330+00:00","level":"DEBUG","message":"Migrations complete","annotations":{"latest_migration_name":"minutes_close","latest_migration_id":"3"}}
+{"t":"2026-12-16T08:31:09.342+00:00","level":"INFO","message":"MQTT publisher started","annotations":{"broker":"127.0.0.1:39065","tls":false}}
+{"t":"2026-12-16T08:31:09.354+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"create_outbox","migration_id":"1"}}
+{"t":"2026-12-16T08:31:09.355+00:00","level":"DEBUG","message":"Migrations complete","annotations":{"latest_migration_name":"create_outbox","latest_migration_id":"1"}}
+{"t":"2026-12-16T08:31:09.357+00:00","level":"INFO","message":"connected to MQTT broker","annotations":{"keepAlive":30}}
+{"t":"2026-12-16T08:31:09.363+00:00","level":"INFO","message":"OT Gateway starting: v1/site-1/building-1, 3 devices","annotations":{"health":"v1/site-1/building-1/$gateway/main/health"}}
+{"t":"2026-12-16T08:31:09.390+00:00","level":"INFO","message":"status page","annotations":{"url":"http://127.0.0.1:43683/","web":"/home/user/ot-gateway/apps/web/out"}}
+{"t":"2026-12-16T08:31:09.449+00:00","level":"DEBUG","message":"BACnet device answered Who-Is","annotations":{"device":"device-3","instance":2001,"peer":"127.0.0.1:41595","vendorId":0,"maxApdu":1476,"segmentation":3}}
+{"t":"2026-12-16T08:31:09.450+00:00","level":"INFO","message":"found BACnet device","annotations":{"device":"device-3","instance":2001,"address":"127.0.0.1:41595","maxApdu":1476}}
+{"t":"2026-12-16T08:32:25.589+00:00","level":"INFO","message":"OT Gateway stopping: closing the connections, the outbox and the history"}

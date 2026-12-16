@@ -80,7 +80,7 @@ const Arrivals = ({ start }: { readonly start: ReadonlyArray<Line> }) => (
   </div>
 )
 
-/** What a request to the agent looks like: the devices and the broker in plain words (the README's example). */
+/** What a request to the agent looks like: the devices and the broker in plain words (the README's and docs/getting-started.md's example). */
 const agentPrompt = `Set up OT Gateway for my site with the ot-gateway MCP server: follow its setup guide.
 My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user gateway.`
 
@@ -112,11 +112,11 @@ const AgentPrompt = () => {
 const wrapperInstall =
   "mkdir -p ~/.local/bin && curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/main/packaging/ot-gateway -o ~/.local/bin/ot-gateway && chmod +x ~/.local/bin/ot-gateway && . ~/.profile"
 
-/** What `init` writes into the folder (apps/gateway/src/Init.ts); compose.yaml only on Linux. */
+/** What `init` writes into the folder (apps/gateway/src/Init.ts): the config in config/; compose.yaml only on Linux. */
 const initWrote: ReadonlyArray<Line> = [
-  ["out", "wrote site-1/ot-gateway.json"],
+  ["out", "wrote site-1/config/ot-gateway.json"],
   ["out", "wrote site-1/compose.yaml"],
-  ["out", "wrote site-1/ot-gateway.env"]
+  ["out", "wrote site-1/config/ot-gateway.env"]
 ]
 
 /** Into the folder: the devices, then the broker password when the broker needs a login. */
@@ -244,7 +244,7 @@ const paths: ReadonlyArray<Path> = [
       {
         title: "Create the folder and add devices",
         text: [
-          "init asks a few questions and writes the config, compose.yaml and ot-gateway.env. discover finds BACnet devices or scans for Modbus, and saves the points you pick; import takes a points list instead.",
+          "init asks a few questions and writes compose.yaml and, in config/, the config and ot-gateway.env. discover finds BACnet devices or scans for Modbus, and saves the points you pick; import takes a points list instead.",
           "When the broker needs a login, secret set puts its password into ot-gateway.env, never into the config."
         ],
         picture: <Terminal lines={[["$", "ot-gateway init site-1"], ...initWrote, ...addDevices]} />

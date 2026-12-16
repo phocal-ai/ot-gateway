@@ -466,10 +466,11 @@ describe("messages and watch with many devices", () => {
       points: 33,
       arrived: 3,
       missing: 30,
+      later: 0,
       devices: [
-        { id: "ok", arrived: ["a", "b", "c"], missing: [], onChange: [] },
-        ...ids("ahu", 7).map((id) => ({ id, arrived: [], missing: ["t", "h", "c", "d"], onChange: [] })),
-        { id: "fan", arrived: [], missing: ["a", "b"], onChange: [] }
+        { id: "ok", arrived: ["a", "b", "c"], missing: [], onChange: [], later: [] },
+        ...ids("ahu", 7).map((id) => ({ id, arrived: [], missing: ["t", "h", "c", "d"], onChange: [], later: [] })),
+        { id: "fan", arrived: [], missing: ["a", "b"], onChange: [], later: [] }
       ]
     }
     expect(formatSummary(summary)).toBe(

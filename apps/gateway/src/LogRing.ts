@@ -77,6 +77,8 @@ export interface GatewayLogsShape {
   readonly addSecrets: (secrets: ReadonlyArray<Redacted.Redacted | string>) => void
   /** The lines kept, oldest first, filtered by `query`. */
   readonly page: (query?: LogQuery) => Effect.Effect<LogPage>
+  /** The secrets known so far, as replaced in each line: debug mode's recording scrubs its files with them too. */
+  readonly secrets: ReadonlySet<string>
 }
 
 export class GatewayLogs extends Context.Service<GatewayLogs, GatewayLogsShape>()("@ot-gateway/gateway/GatewayLogs") {}
@@ -171,6 +173,7 @@ export const makeGatewayLogs = (limits: LogLimits = LOG_LIMITS): GatewayLogsShap
   }
 
   return {
+    secrets,
     logger: Logger.make((options) => {
       try {
         record(options)

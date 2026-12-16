@@ -3,6 +3,7 @@
   "files": {
     "apps/gateway/src/Background.ts": ["apps/gateway/test/Background.test.ts"],
     "apps/gateway/src/Cli.ts": ["apps/gateway/test/Cli.test.ts"],
+    "apps/gateway/src/DebugRecording.ts": ["apps/gateway/test/DebugRecording.test.ts"],
     "apps/gateway/src/Demo.ts": ["apps/gateway/test/DemoPorts.test.ts"],
     "apps/gateway/src/Deploy.ts": ["apps/gateway/test/Deploy.test.ts"],
     "apps/gateway/src/Doctor.ts": ["apps/gateway/test/Doctor.test.ts"],

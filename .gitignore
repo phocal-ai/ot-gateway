@@ -40,3 +40,4 @@ next-env.d.ts
 
 # Verification runs (.claude/skills/verify): logs, evidence and scratch data
 /.verify/
+examples/debug/

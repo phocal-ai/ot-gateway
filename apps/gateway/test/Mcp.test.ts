@@ -106,6 +106,16 @@ describe("mcp tools", () => {
     expect(toolNamed("discover_save").annotations.readOnlyHint).toBe(false)
     expect(argvOf("start", { timeout: 60 })).toEqual(Exit.succeed(["start", "--timeout=60"]))
     expect(argvOf("stop", {})).toEqual(Exit.succeed(["stop"]))
+    expect(argvOf("start", { debug: true, debugHours: 4 })).toEqual(
+      Exit.succeed(["start", "--debug", "--debug-hours=4"])
+    )
+    expect(argvOf("debug_note", { note: "pulled the cable to floor 2" })).toEqual(
+      Exit.succeed(["debug", "note", "pulled the cable to floor 2"])
+    )
+    expect(argvOf("debug_export", { config: "site/ot-gateway.json" })).toEqual(
+      Exit.succeed(["debug", "export", "--config=site/ot-gateway.json"])
+    )
+    expect(Exit.isFailure(argvOf("debug_note", { note: "--output=/tmp/x" }))).toBe(true)
   })
 
   it("otg runs a read-only command as it is written, a group's read-only subcommands too", () => {

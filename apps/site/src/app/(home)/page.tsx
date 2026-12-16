@@ -2,7 +2,7 @@
  * The landing page. Its claims come from docs/VISION.md and the README; keep
  * them in step with those rather than adding numbers the repo does not back.
  */
-import { Activity, MonitorCheck, RadioTower } from "lucide-react"
+import { Activity, MonitorCheck, RadioTower, ScanSearch } from "lucide-react"
 import Link from "next/link"
 import type * as React from "react"
 import { PublishChart } from "@/components/home/publish-chart.tsx"
@@ -17,12 +17,12 @@ import { site } from "@/lib/site.ts"
 
 type Icon = React.ComponentType<{ readonly className?: string; readonly "aria-hidden"?: "true" }>
 
-/** Where to look when something is wrong (docs/operations.md, observability/README.md). */
+/** Where to look when something is wrong (docs/operations.md: Status page, Telemetry, Debug mode; observability/README.md). */
 const debugging: ReadonlyArray<readonly [Icon, string, React.ReactNode]> = [
   [
     MonitorCheck,
     "Status page",
-    "On the gateway, port 8080: devices, values, messages and history, for whoever is on site."
+    "On the gateway, port 8080, or HTTPS with your certificate: devices, alarms, values, messages, logs and history, for whoever is on site."
   ],
   [
     RadioTower,
@@ -34,11 +34,22 @@ const debugging: ReadonlyArray<readonly [Icon, string, React.ReactNode]> = [
   [
     Activity,
     "OpenTelemetry",
-    "Metrics, logs and traces to Grafana or any OpenTelemetry backend, set with the standard OTEL_* variables."
+    <>
+      Metrics, logs and every failed read traced, to Grafana or any OpenTelemetry backend.{" "}
+      <code>ot-gateway telemetry grafana</code> connects a site in one command.
+    </>
+  ],
+  [
+    ScanSearch,
+    "Field tests",
+    <>
+      <code>run --debug</code> records every BACnet request on a laptop in the building, and <code>debug analyze</code>{" "}
+      says what went wrong. Replay the devices at your desk.
+    </>
   ]
 ]
 
-/** The README's "Set it up with AI" prompt for an agent without the MCP server: the guide holds the steps. */
+/** The prompt in docs/agents.md for an agent without the MCP server: the guide holds the steps. */
 const setupPrompt = `Set up OT Gateway for my site: follow ${site.publicUrl}/docs/setup-guide.md. Never write to a device unless I name the point, and keep secrets out of the config.`
 
 /** A horizontal line of the page's frame, with a small square where it meets each side rail. */
@@ -162,11 +173,11 @@ const HomePage = () => (
       </Section>
 
       <Section
-        lead="Every gateway has a status page, a health message on MQTT and OpenTelemetry: each device ok or failing with the reason, and the values as they arrive."
+        lead="Every gateway has a status page, a health message on MQTT and OpenTelemetry: each device ok or failing with the reason, what broke lately, and the values as they arrive."
         title="Debugging built in"
       >
         <StatusMock />
-        <dl className="mt-8 grid gap-6 text-sm md:grid-cols-3">
+        <dl className="mt-8 grid gap-6 text-sm md:grid-cols-2 lg:grid-cols-4">
           {debugging.map(([Icon, title, text]) => (
             <div className="flex gap-3" key={title}>
               <Icon aria-hidden="true" className="text-fd-muted-foreground mt-0.5 size-5 shrink-0" />

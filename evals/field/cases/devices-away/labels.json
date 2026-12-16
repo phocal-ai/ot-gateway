@@ -1,0 +1,61 @@
+{
+  "format": 1,
+  "source": "simulator",
+  "what": "Half a minute in, the bench's simulated devices were stopped for 50 seconds, as a pulled switch cable does, then started again; the gateway read them again within the next half minute.",
+  "expected": [
+    {
+      "kind": "requests-failed",
+      "verdict": "site-action",
+      "why": "the requests of those 50 seconds got no answer"
+    },
+    {
+      "kind": "cycles-failed",
+      "subject": "device-2",
+      "verdict": "site-action",
+      "why": "its cycles failed while it was away"
+    },
+    {
+      "kind": "cycles-failed",
+      "subject": "device-3",
+      "verdict": "site-action",
+      "why": "its cycles failed while it was away"
+    },
+    {
+      "kind": "log",
+      "subject": "WARN BACnet device stopped answering",
+      "verdict": "site-action",
+      "why": "the gateway's own account of the outage"
+    },
+    {
+      "kind": "log",
+      "subject": "WARN device read failed",
+      "verdict": "site-action",
+      "why": "the gateway's own account of the outage"
+    }
+  ],
+  "noise": [
+    {
+      "kind": "requests-slow",
+      "why": "the median is 2 ms; the slowest, 3 s, is the first request that was answered again, after one attempt was lost. The requests that waited out the outage are counted as failed, so this says nothing about the device's speed"
+    },
+    {
+      "kind": "requests-resent",
+      "why": "the resends are the retries to a device that was away, already counted as failed requests"
+    }
+  ],
+  "missed": [
+    {
+      "what": "when the outage began and ended, and that every device read again afterwards",
+      "verdict": "site-action"
+    },
+    {
+      "what": "why the Modbus device's cycles failed: its connection was refused, which only a log line's annotation says (the span has the reason as 'connection'); the failed-requests finding covers BACnet requests alone",
+      "verdict": "site-action"
+    },
+    {
+      "what": "how long it took to notice: the BACnet device's first failed cycle took 18 s on a 10 s poll (two requests, each waiting out its 9 s of timeout and retries, as designed for a device that may only refuse one kind of request), so the device was called away two deadlines after its first unanswered poll, against 3 s for the Modbus device. The failed-cycles finding has the 18 s as a slowest cycle, and nothing says what it means",
+      "verdict": "site-action"
+    }
+  ],
+  "todo": []
+}

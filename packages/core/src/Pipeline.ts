@@ -24,6 +24,7 @@ import type { HealthReason, HealthRegistry } from "./Health.ts"
 import { applyScaling, exceedsDeadband } from "./Normalize.ts"
 import type { AnyPoint, Slug } from "./Point.ts"
 import { defaultCycleTimeoutMs } from "./Config.ts"
+import { debugActive } from "./Debug.ts"
 import { type DriverError, PipelineTimeout, type PublishError } from "./Errors.ts"
 import type { HistorySink } from "./History.ts"
 import { monotonicMillis } from "./Monotonic.ts"
@@ -53,6 +54,9 @@ import {
   withMetricAttributes
 } from "./Telemetry.ts"
 import { metaTopic, pointTopic, topicPrefixOf } from "./Topic.ts"
+
+/** The root span of one polling cycle: what sampling decides on, and what the gateway keeps when it failed. */
+export const POLL_CYCLE_SPAN = "Device.pollCycle"
 
 export interface DeviceContext {
   readonly site: Slug
@@ -694,15 +698,17 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       Effect.flatMap(([duration]) => Metric.update(pollDuration, Duration.toSeconds(duration)))
     )
 
-  // Head sampling: the decision is made when the cycle starts.
+  // Head sampling: the decision is made when the cycle starts (the gateway keeps failed cycles anyway, by this name).
   const sampleRatio = ctx.traceSampleRatio ?? 1
   const tracedCycle = (tickAt: number | undefined) =>
     Effect.gen(function* () {
       const draw = yield* Random.next
+      // Debug mode traces every cycle, so each request span it opens has its cycle.
+      const sampled = (yield* debugActive) || draw < sampleRatio
       return yield* pollCycle(tickAt).pipe(
-        Effect.withSpan("Device.pollCycle", {
+        Effect.withSpan(POLL_CYCLE_SPAN, {
           root: true,
-          sampled: draw < sampleRatio,
+          sampled,
           attributes: {
             "ot_gateway.site": ctx.site,
             "ot_gateway.building": ctx.building,
