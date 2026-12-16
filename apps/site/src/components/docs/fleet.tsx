@@ -1,5 +1,5 @@
 /**
- * The diagram of "See your whole fleet" (docs/fleet.md), in the home page's design: the gateways publish retained
+ * The diagram of "See your whole fleet" (docs/fleet.md), in the landing page's design (ot-gateway.com): the gateways publish retained
  * health and $meta to the broker, and anything that reaches the broker reads the whole fleet back. It says the same
  * as the Mermaid block it stands for; keep the two in step.
  */

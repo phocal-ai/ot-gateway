@@ -1,5 +1,5 @@
 /**
- * The diagrams of "Your first building" (docs/first-building.md), in the home page's design. Each one says the
+ * The diagrams of "Your first building" (docs/first-building.md), in the landing page's design (ot-gateway.com). Each one says the
  * same as the Mermaid block it stands for; keep the two in step.
  */
 import { ArrowDown, ArrowRight, Radio, Rows3, Send } from "lucide-react"

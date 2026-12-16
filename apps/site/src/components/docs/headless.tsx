@@ -1,5 +1,5 @@
 /**
- * The diagrams of the "Headless setup" page (docs/headless.md), in the home page's design: cards, numbered steps
+ * The diagrams of the "Headless setup" page (docs/headless.md), in the landing page's design (ot-gateway.com): cards, numbered steps
  * and pipes. Each one says the same as the Mermaid block it stands for; keep the two in step.
  */
 import {

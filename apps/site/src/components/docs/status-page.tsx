@@ -1,5 +1,5 @@
 /**
- * The status page's five tabs (docs/getting-started.md, "Look around"), in the home page's design. It says the same as the Mermaid
+ * The status page's five tabs (docs/getting-started.md, "Look around"), in the landing page's design (ot-gateway.com). It says the same as the Mermaid
  * block it stands for; keep the two in step, and both in step with apps/web.
  */
 import { Activity, List, MessagesSquare, ScrollText, Settings2 } from "lucide-react"

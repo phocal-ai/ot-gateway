@@ -10,7 +10,5 @@ export const site = {
    * agents at a page's Markdown use it, also in a local build, since an agent cannot read localhost.
    */
   publicUrl: "https://ot-gateway.com",
-  /** The landing page, on ot-gateway.com; this project's own `/` redirects there (vercel.json). */
-  home: "https://ot-gateway.com",
   repository
 } as const

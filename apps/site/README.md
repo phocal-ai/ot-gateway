@@ -32,13 +32,13 @@ Next's file conventions serve them from `src/app`:
 
 ## ot-gateway.com
 
-The docs live here, next to the code they describe, and ship with each release. The landing page at https://ot-gateway.com, and later the paid platform, live in the private `phocal-ai/ot-gateway-platform`, a Vercel project of its own. That project serves these pages under its address by rewriting (proxying) to this one: `/docs/**`, `/docs.md`, `/llms.txt`, `/llms-full.txt`, `/llms.mdx/**`, `/mqtt-contract/**` and `/docs-assets/**`. Three things here make that work:
+The docs live here, next to the code they describe, and ship with each release. The landing page at https://ot-gateway.com, and later the paid platform, live in the private `phocal-ai/ot-gateway-platform`, a Vercel project of its own. That project serves these pages under its address by rewriting (proxying) to this one: `/docs/**`, `/docs.md`, `/docs.txt` (the docs index's payload for a client-side navigation), `/llms.txt`, `/llms-full.txt`, `/llms.mdx/**`, `/mqtt-contract/**` and `/docs-assets/**`. Three things here make that work:
 
 - On Vercel, `next.config.ts` sets `assetPrefix` to `/docs-assets`, so the pages load their scripts and styles from `/docs-assets/_next/...` rather than from `/_next`, which at ot-gateway.com is the landing page's. `vercel.json` maps `/docs-assets/_next` back to `/_next`.
 - `src/components/provider.tsx` renders Fumadocs' links to anything but the docs (the title's `/`, say) as plain links. Next's client-side navigation would ask this app for the landing page, which it does not have.
 - `src/lib/site.ts` names ot-gateway.com as the public address: canonical links, the sitemap and the prompts for agents use it.
 
-This project's own `/` redirects to https://ot-gateway.com (`vercel.json`). Every other URL at https://ot-gateway.vercel.app keeps working, including the MQTT contract's JSON Schemas, whose `$id`s name that address.
+The favicon, the Apple icon and the social image stay at the root (`/icon.svg`, `/apple-icon.png`, `/opengraph-image.png`), so at ot-gateway.com the landing page serves them: it keeps the same files, rendered from `scripts/social-image.html`. This project's own `/` redirects to https://ot-gateway.com (`vercel.json`). Every other URL at https://ot-gateway.vercel.app keeps working, including the MQTT contract's JSON Schemas, whose `$id`s name that address.
 
 ## Vercel
 
