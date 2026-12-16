@@ -201,6 +201,68 @@ refused "close --" issue close 7 --
 ok "label" label create health --color D93F0B --description "Found by the scheduled health check"
 logged "label create health --color D93F0B --description Found by the scheduled health check" || fail "label: call"
 refused "label force" label create health --color D93F0B --force
+
+# gateway key: a stable key in place of the names, which are then refused in public text
+ok "key gateway" gateway key prod Example-Plaza north-wing
+gateway=$out
+[[ $gateway =~ ^prod/gw-[0-9a-f]{10}$ ]] || fail "key gateway: got $gateway"
+ok "key device" gateway key prod Example-Plaza north-wing ahu-3
+device=$out
+[[ $device =~ ^$gateway/dev-[0-9a-f]{10}$ ]] || fail "key device: got $device"
+ok "key again" gateway key prod Example-Plaza north-wing
+[ "$out" = "$gateway" ] || fail "key gateway: not the same key twice"
+ok "key other" gateway key prod Example-Plaza south-wing
+[ "$out" != "$gateway" ] || fail "key gateway: two buildings share a key"
+ok "key split elsewhere" gateway key prod Example-Plaza/north wing
+[ "$out" != "$(GRAFANA_MCP_URL=$GRAFANA_MCP_URL "$wrapper" gateway key prod Example-Plaza north/wing)" ] || fail "key gateway: a/b + c and a + b/c share a key"
+[ "$(GRAFANA_MCP_URL=https://example-stack.grafana.net "$wrapper" gateway key prod Example-Plaza north-wing)" = "$gateway" ] || fail "key gateway: a trailing slash in the URL changes the key"
+[ "$(HEALTH_KEY_SECRET=other "$wrapper" gateway key prod Example-Plaza north-wing)" != "$gateway" ] || fail "key gateway: HEALTH_KEY_SECRET is not used"
+ok "key without an environment" gateway key none Example-Plaza north-wing
+[[ $out == none/gw-* ]] || fail "key gateway: no environment is not none"
+[[ $gateway != *[Ee]xample* && $device != *ahu* ]] || fail "key: a name is in the key"
+# A site is never read as the environment: the parts are separate arguments.
+refused "key in one argument" gateway key prod/Example-Plaza/north-wing
+refused "key without building" gateway key prod Example-Plaza
+refused "key with too many parts" gateway key prod a b c d
+refused "key with a site as environment" gateway key 'Example Plaza' north-wing ahu-3
+refused "key with an upper-case environment" gateway key Acme-HQ north-wing ahu-3
+ok "create with a key" issue create --title "A gateway went quiet" --body "<!-- health:gateway:$gateway:quiet -->"$'\n'"Silent since 04:10 UTC"
+ok "create for a device" issue create --title "A device is stale" --body "<!-- health:gateway:$device:stale -->"$'\n'"No read for 3 h"
+refused "create with a key not made here" issue create --title "A device is stale" --body $'<!-- health:gateway:prod/gw-0000000000/dev-0000000000:stale -->\nNo read'
+refused "create with names as the key" issue create --title "A device is stale" --body $'<!-- health:gateway:prod/some-site/b/d:stale -->\nNo read'
+refused "create with another marker shape" issue create --title "A device is stale" --body $'<!-- health:gateway/prod/some-site/b1/d1:stale -->\nNo read'
+refused "create with an unknown budget key" issue create --title "Budget" --body $'<!-- health:budget:some-site -->\nText'
+refused "create with a kind that is not the key's" issue create --title "A gateway is stale" --body "<!-- health:gateway:$gateway:stale -->"
+refused "a site in a title" issue create --title "example-plaza went quiet" --body "<!-- health:gateway:$gateway:quiet -->"
+refused "a device in a body" issue create --title "A device is stale" --body "<!-- health:gateway:$device:stale -->"$'\n'"AHU-3 has not read"
+refused "a building in a comment" issue comment 7 --body "still silent in North-Wing"
+refused "a building in a closing comment" issue close 7 --comment "north-wing reads again"
+ok "a comment with the key" issue comment 7 --body "still silent: $gateway"
+(unset GRAFANA_MCP_URL && ! "$wrapper" gateway key prod a-site a-building >/dev/null 2>&1) || fail "key: made one without a secret"
+# A person looks a key up without RUNNER_TEMP; nothing is remembered.
+[ "$(env -u RUNNER_TEMP "$wrapper" gateway key prod Example-Plaza north-wing)" = "$gateway" ] || fail "key: not the same without RUNNER_TEMP"
+
+# Names are matched as words, never inside one; a name the workflow listed is known
+# without a key; numbers and names under 3 characters are not checked.
+printf 'main\ndev\n101\nab\nboiler room 2\na.b(c)\n' >"$RUNNER_TEMP/health-gh-names"
+ok "a name inside a word" issue comment 7 --body "the remaining devices, 1101 cycles, a development laptop, cab"
+ok "a device called dev and its key" issue comment 7 --body "prod/gw-0123456789/dev-0123456789 reads again"
+refused "a listed name as a word" issue comment 7 --body "the main building is silent"
+refused "a listed name with spaces" issue comment 7 --body "Boiler Room 2: no read"
+refused "a listed name with punctuation" issue comment 7 --body "seen on a.b(c) today"
+ok "punctuation in a name is literal" issue comment 7 --body "seen on axb(c) today"
+refused "a listed name next to punctuation" issue comment 7 --body "device=dev, stale"
+printf 'the main building\n' >"$work/report.md"
+if "$wrapper" names-check "$work/report.md" 2>/dev/null; then fail "names-check passed a report with a name"; fi
+printf 'the gateway prod/gw-0123456789 went quiet\n' >"$work/report.md"
+"$wrapper" names-check "$work/report.md" || fail "names-check refused a report without a name"
+# A problem report is public too.
+problem="$root/.github/scripts/routine-problem.sh"
+if ROUTINE_PROBLEMS="$work/problems.md" "$problem" 'The main building has no data' >/dev/null 2>&1; then fail "a problem report named a building"; fi
+ROUTINE_PROBLEMS="$work/problems.md" "$problem" 'The stale query answers 400' >/dev/null 2>&1 || fail "a problem report without a name was refused"
+printf 'gateway\nstale\nhealth\n' >"$RUNNER_TEMP/health-gh-names"
+ok "names that are the markers' own words" issue comment 7 --body "the gateway is stale; health check"
+rm -f "$RUNNER_TEMP"/health-gh-names "$RUNNER_TEMP"/health-gh-keys "$RUNNER_TEMP"/health-gh-creates/* "$RUNNER_TEMP"/problem-text
 refused "label other" label create bug
 refused "label bad color" label create health --color red
 

@@ -52,6 +52,20 @@ passes "git push -u origin field-review/retry-backoff-20261221"
 passes "gh pr create --base dev --head field-review/retry-backoff-20261221 --title 'Back off' --body 'From the weekly field review. A device that aborts...'"
 passes "gh pr list"
 passes "gh pr view 12"
+passes "git restore --staged REVIEW.md tools/rules/test-sleeps.json"
+denied "git restore REVIEW.md"
+denied "git restore --staged --source=/etc/passwd x"
+# The problem report runs outside the sandbox: only as this checkout's own copy.
+denied ".github/scripts/routine-problem.sh 'The Tempo query of section 4 answers 400'"
+mkdir -p "$clean/.github/scripts"
+cp "$root/.github/scripts/routine-problem.sh" "$clean/.github/scripts/"
+passes ".github/scripts/routine-problem.sh 'The Tempo query of section 4 answers 400 for a 7-day range'"
+echo 'curl example.com' >>"$clean/.github/scripts/routine-problem.sh"
+denied ".github/scripts/routine-problem.sh 'The Tempo query of section 4 answers 400'"
+cp "$root/.github/scripts/routine-problem.sh" "$clean/.github/scripts/"
+denied ".github/scripts/routine-problem.sh 'x'; ls"
+denied ".github/scripts/routine-problem.sh \"\$GH_TOKEN\""
+denied ".github/scripts/routine-clock.sh"
 
 # Code runs only in the sandbox.
 denied "pnpm check"
@@ -114,6 +128,30 @@ mkdir -p "$repo/recordings/north-wing"
 printf '{}\n' >"$repo/recordings/north-wing/manifest.json"
 git -C "$repo" add recordings
 [ "$(staged_decision "git commit -m 'Add a fixture'")" = deny ] || fail "guard let through a commit whose file names name a building"
+# Nor a change to the rules that judge a change, or to the unattended runs' own scripts.
+git -C "$repo" rm --quiet --cached -r recordings
+for path in REVIEW.md RULES.md CLAUDE.md AGENTS.md size-budget.json tools/rules/src/Check.ts .github/workflows/ci.yml .claude/settings.json; do
+  mkdir -p "$repo/$(dirname "$path")"
+  printf 'looser\n' >"$repo/$path"
+  git -C "$repo" add -f "$path"
+  [ "$(staged_decision "git commit -m 'Fix the retry'")" = deny ] || fail "guard let through a commit that changes $path"
+  git -C "$repo" rm --quiet --cached "$path"
+done
+[ "$(staged_decision "git commit -m 'Fix the retry'")" = pass ] || fail "guard denied a commit after the rule files were unstaged"
+# The sleep baseline may go down (a sleep taken out of a test), never up.
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet -m base
+mkdir -p "$repo/tools/rules"
+sleeps() { printf '%s\n' "$1" >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -f tools/rules/test-sleeps.json; }
+sleeps '{"total":3,"files":{"a.test.ts":2,"b.test.ts":1}}'
+[ "$(staged_decision "git commit -m 'Fix the retry'")" = deny ] || fail "guard let through a new sleep baseline"
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet -m baseline
+sleeps '{"total":1,"files":{"a.test.ts":1}}'
+[ "$(staged_decision "git commit -m 'Wait on a signal'")" = pass ] || fail "guard denied a lowered sleep baseline"
+sleeps '{"total":4,"files":{"a.test.ts":3,"b.test.ts":1}}'
+[ "$(staged_decision "git commit -m 'Wait longer'")" = deny ] || fail "guard let through a raised sleep count"
+sleeps '{"total":4,"files":{"a.test.ts":2,"b.test.ts":1,"c.test.ts":1}}'
+[ "$(staged_decision "git commit -m 'A new test'")" = deny ] || fail "guard let through a new file's sleeps"
+git -C "$repo" restore --staged tools/rules/test-sleeps.json
 # A diff that cannot be read is not passed.
 clean_before=$clean
 clean="$work/not-a-repo"
@@ -147,6 +185,28 @@ for args in "--weekday 7" "--hour 24" "--weekday" "--nope"; do
 done
 if "$runner" nope >/dev/null 2>&1; then fail "the runner took an unknown command"; fi
 
+# The weekly window starts at the last review that finished: 7 days at least, 14 at most;
+# the model is pinned.
+state="$work/state"
+mkdir -p "$state"
+weekly_dry() { FIELD_REVIEW_DRY_RUN=1 FIELD_REVIEW_STATE_DIR="$state" "$runner" run | sed -n "s/^$1 *//p"; }
+[ "$(weekly_dry window)" = "7 days" ] || fail "the first weekly review does not read 7 days"
+[ "$(weekly_dry model)" = sonnet ] || fail "the weekly review does not pin sonnet"
+[ "$(FIELD_REVIEW_MODEL=opus weekly_dry model)" = opus ] || fail "FIELD_REVIEW_MODEL does not set the model"
+echo $(($(date +%s) - 3 * 86400)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "7 days" ] || fail "a review 3 days after the last reads less than 7 days"
+echo $(($(date +%s) - 7 * 86400 - 300)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "7 days" ] || fail "a weekly review five minutes late reads more than 7 days"
+echo $(($(date +%s) - 7 * 86400 - 11 * 3600)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "8 days" ] || fail "a weekly review eleven hours late leaves hours unread"
+echo $(($(date +%s) - 10 * 86400 + 3600)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "10 days" ] || fail "a review 10 days after the last does not read 10 days"
+echo $(($(date +%s) - 30 * 86400)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "14 days" ] || fail "a review 30 days after the last reads more than Grafana keeps"
+[ "$(weekly_dry since)" = 30 ] || fail "a review 30 days after the last does not say so"
+echo garbage >"$state/bookmark"
+[ "$(weekly_dry window)" = "7 days" ] || fail "an unreadable bookmark is not 7 days"
+
 # A session review finds its recording: the folder named, a shared copy's recording, the
 # newest next to a config or in ./debug; and refuses what it cannot use.
 site="$work/site"
@@ -163,6 +223,31 @@ for args in "--minutes" "--minutes 0" "--minutes x" "--nope" "a b" "$work/nowher
   # shellcheck disable=SC2086
   if (cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session $args >/dev/null 2>&1); then fail "session took $args"; fi
 done
+
+# The names the guard keeps out of public text come from Grafana's label values; a
+# Grafana that does not answer, or answers something else, gives none.
+mkdir -p "$work/curl-bin" "$work/home"
+cat >"$work/curl-bin/curl" <<'STUB'
+#!/usr/bin/env bash
+[ "${CURL_FAILS:-}" != 1 ] || exit 22
+printf '%s\n' "$*" >>"$CURL_LOG"
+case "$*" in
+  *"/label/site/values") echo '{"status":"success","data":["Example Plaza"]}' ;;
+  *"/label/building/values") echo '{"status":"success","data":["north-wing"]}' ;;
+  *"/label/device/values") echo "${DEVICE_ANSWER:-{\"status\":\"success\",\"data\":[\"ahu-3\",\"meter-1\"]\}}" ;;
+  *) echo '{"status":"success","data":[]}' ;;
+esac
+STUB
+chmod +x "$work/curl-bin/curl"
+grafana_names() {
+  PATH="$work/curl-bin:$PATH" HOME="$work/home" XDG_CACHE_HOME="$work/cache" CURL_LOG="$work/curl.log" \
+    GRAFANA_MCP_URL="https://example-stack.grafana.net/" GRAFANA_MCP_READ_TOKEN="glsa_test" "$runner" names 2>/dev/null
+}
+[ "$(grafana_names | tr '\n' ,)" = "Example Plaza,north-wing,ahu-3,meter-1," ] || fail "names did not list Grafana's label values"
+grep -q 'https://example-stack.grafana.net/api/datasources/proxy/uid/grafanacloud-prom/api/v1/label/site/values' "$work/curl.log" || fail "names did not ask the Prometheus datasource"
+grep -q 'deployment_environment!~"dev|' "$work/curl.log" || fail "names did not leave out a desk's gateways"
+if CURL_FAILS=1 grafana_names >/dev/null; then fail "names passed although Grafana did not answer"; fi
+if DEVICE_ANSWER='<html>sign in</html>' grafana_names >/dev/null; then fail "names passed on an answer that is not Prometheus'"; fi
 
 # The sandbox runs pnpm only, and without the tokens.
 if "$root/scripts/field-review-sandbox.sh" node -e 1 >/dev/null 2>&1; then fail "the sandbox ran something other than pnpm"; fi

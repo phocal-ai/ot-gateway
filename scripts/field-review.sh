@@ -13,12 +13,20 @@
 #                                      (the newest next to ./ot-gateway.json, or next to the config
 #                                      named) and that session's telemetry, if the gateway sent any
 #   scripts/field-review.sh status     the agent, the last run and the newest report
+#   scripts/field-review.sh names      the site, building, device and gateway names Grafana lists
+#                                      for the last 7 days: what the guard keeps out of public text
 #   scripts/field-review.sh uninstall  remove the agent
 #
 # Needs: claude (signed in), gh (signed in), git, pnpm, Node, and the Grafana MCP binary
 # and token of observability/README.md ("Querying from Claude"): GRAFANA_MCP_URL and
 # GRAFANA_MCP_READ_TOKEN in ~/.config/grafana-mcp/env or the environment. A session review
 # runs without them on the recording alone, and says so.
+#
+# The agent runs as FIELD_REVIEW_MODEL (sonnet unless set), is told its time limit and sees
+# the minutes used after each tool call, and reports a broken task or environment with
+# .github/scripts/routine-problem.sh into a problems file next to the report. The weekly
+# window starts at the last review that finished (a bookmark outside the agent's reach),
+# 7 days at least and 14 at most, which is what Grafana keeps.
 set -euo pipefail
 
 label=dev.ot-gateway.field-review
@@ -31,6 +39,11 @@ reports="$root/plans/field-review"
 # A fixed folder, so a run by hand and the scheduled one share the lock (launchd's TMPDIR can differ).
 work_dir="$HOME/Library/Caches/ot-gateway-field-review"
 [ "$(uname)" = Darwin ] || work_dir="${XDG_CACHE_HOME:-$HOME/.cache}/ot-gateway-field-review"
+# What a run leaves for the next one, where no cache cleaner and no agent reaches it.
+state_dir="$HOME/Library/Application Support/ot-gateway-field-review"
+[ "$(uname)" = Darwin ] || state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ot-gateway-field-review"
+state_dir=${FIELD_REVIEW_STATE_DIR:-$state_dir}
+model=${FIELD_REVIEW_MODEL:-sonnet}
 
 die() {
   echo "field-review: $1" >&2
@@ -239,9 +252,12 @@ cleanup() {
 
 settings_json() {
   # The guard comes from this checkout, not the worktree the agent edits.
-  jq -cn --arg guard "$root/scripts/field-review-guard.sh" '{
+  jq -cn --arg guard "$root/scripts/field-review-guard.sh" --arg clock "$root/.github/scripts/routine-clock.sh" '{
     permissions: { blockReadsOutsideWorkingDirectories: true },
-    hooks: { PreToolUse: [ { matcher: "Bash", hooks: [ { type: "command", command: ("\"" + $guard + "\""), timeout: 10 } ] } ] }
+    hooks: {
+      PreToolUse: [ { matcher: "Bash", hooks: [ { type: "command", command: ("\"" + $guard + "\""), timeout: 10 } ] } ],
+      PostToolUse: [ { hooks: [ { type: "command", command: ("\"" + $clock + "\""), timeout: 5 } ] } ]
+    }
   }'
 }
 
@@ -265,12 +281,75 @@ prepare() {
   (cd "$worktree" && pnpm install --frozen-lockfile --silent)
 }
 
-# review <prompt> <minutes> <names file> <key names file or ""> [<folder the agent may read>...]:
+# The end of every prompt: the run's limit and where a broken task or environment is reported
+# (as .github/scripts/routine-prompt.sh does for the routines on GitHub; these reports stay
+# on this machine).
+prompt_tail() {
+  cat <<TEXT
+
+## Time
+
+You have $1 minutes for this run. After each tool call you see how many are used. At $1 minutes the run is stopped and whatever is not yet in the report file is lost, so write the report as you go and keep time to finish it. Use the time the review needs: finishing early earns nothing, and a report that says what is left undone is better than none.
+
+## When the task or this environment looks broken
+
+When something here gets in your way and these instructions do not cover it (a file they name is missing, a command fails without saying why, the guard denies a command they ask for, they contradict the repository or themselves, a query they give no longer answers), run \`.github/scripts/routine-problem.sh '<what is broken, in one or two sentences>'\`, without an apostrophe inside the quotes. A person reads these reports after the run. Nobody answers during it: carry on with the review where you can.
+TEXT
+}
+
+# The site, building, device and gateway names Grafana holds for the window (a desk's
+# gateways apart, whose demo names are ordinary words in the code), one per line, into the
+# file named: the guard reads them from a file the agent cannot write. Fails
+# (and writes nothing) when Grafana does not answer; the agent's own list is then all there is.
+grafana_names() {
+  local file=$1 days=$2 label values url=${GRAFANA_MCP_URL%/} tmp="$1.tmp"
+  : >"$tmp"
+  for label in site building device instance; do
+    values=$(curl -fsS --max-time 20 -G \
+      -H "Authorization: Bearer $GRAFANA_MCP_READ_TOKEN" \
+      --data-urlencode 'match[]=ot_gateway_poll_cycles_total{deployment_environment!~"dev|devloop|development|local|test|ci"}' \
+      --data-urlencode "start=$(($(date +%s) - days * 86400))" --data-urlencode "end=$(date +%s)" \
+      "$url/api/datasources/proxy/uid/grafanacloud-prom/api/v1/label/$label/values" 2>/dev/null) || {
+      rm -f "$tmp"
+      return 1
+    }
+    jq -er '.data[]' <<<"$values" >>"$tmp" 2>/dev/null || [ "$(jq -r '.status // empty' <<<"$values" 2>/dev/null)" = success ] || {
+      rm -f "$tmp"
+      return 1
+    }
+  done
+  [ -s "$tmp" ] || {
+    rm -f "$tmp"
+    return 1
+  }
+  mv "$tmp" "$file"
+}
+
+# The weekly window in days: since the last review that finished (the bookmark), 7 at least
+# and 14 at most. Prints "<days> <days since the bookmark, or - without one>".
+weekly_window() {
+  local bookmark since="-" days=7 now
+  now=$(date +%s)
+  bookmark=$(cat "$state_dir/bookmark" 2>/dev/null || true)
+  if [[ $bookmark =~ ^[0-9]+$ ]] && [ "$bookmark" -le "$now" ]; then
+    # Whole days, rounded up, so no hour goes unread; a weekly run up to a quarter of an
+    # hour late still reads 7 days, not 8.
+    since=$(((now - bookmark + 86400 - 900) / 86400))
+    days=$since
+    [ "$days" -ge 7 ] || days=7
+    [ "$days" -le 14 ] || days=14
+  fi
+  echo "$days $since"
+}
+
+# review <prompt> <minutes> <names file> <key names file or ""> <problems file> [<folder the agent may read>...]:
 # Claude Code with the skill as its prompt, in the worktree, until it ends or the limit; then
 # the notification.
 review() {
-  local prompt=$1 minutes=$2 names=$3 key_names=$4
-  shift 4
+  local prompt=$1 minutes=$2 names=$3 key_names=$4 problems=$5
+  shift 5
+  rm -f "$problems"
+  prompt+=$(prompt_tail "$minutes")
   local out="$work_dir/output.txt" status=0
   local tools="Read,Write,Edit,Glob,Grep,Bash,Skill,Agent,TodoWrite"
   local allowed=(
@@ -284,6 +363,11 @@ review() {
     "Read(./.git/**)" "Read(~/.config/**)" "Read(~/.ssh/**)" "Read(~/.claude/**)"
     "Edit(./.claude/**)" "Write(./.claude/**)" "Edit(./.mcp.json*)" "Write(./.mcp.json*)"
     "Edit(./scripts/field-review*)" "Write(./scripts/field-review*)" "Edit(./.git/**)" "Write(./.git/**)"
+    # The rules that judge a change, and the routines' scripts, change in a person's pull request.
+    "Edit(./.github/**)" "Write(./.github/**)" "Edit(./tools/rules/**)" "Write(./tools/rules/**)"
+    "Edit(./REVIEW.md)" "Write(./REVIEW.md)" "Edit(./RULES.md)" "Write(./RULES.md)"
+    "Edit(./CLAUDE.md)" "Write(./CLAUDE.md)" "Edit(./AGENTS.md)" "Write(./AGENTS.md)"
+    "Edit(./size-budget.json)" "Write(./size-budget.json)"
   )
   local dirs=(--add-dir "$reports") folder
   for folder in "$@"; do
@@ -307,8 +391,9 @@ review() {
   (
     cd "$worktree" &&
       FIELD_REVIEW_REPORT_DIR="$reports" FIELD_REVIEW_NAMES="$names" FIELD_REVIEW_KEY_NAMES="$key_names" \
+        ROUTINE_STARTED="$(date +%s)" ROUTINE_MINUTES="$minutes" ROUTINE_PROBLEMS="$problems" \
         GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
-        exec claude -p "$prompt" \
+        exec claude -p "$prompt" --model "$model" \
         "${mcp[@]}" \
         --setting-sources local --settings "$(settings_json)" \
         --permission-mode dontAsk --tools "$tools" \
@@ -339,6 +424,11 @@ review() {
   watchdog_pid=""
   sleep 1
 
+  local reported=""
+  if [ -s "$problems" ]; then
+    reported=" $(grep -c '^- ' "$problems" || true) problem report(s): $problems"
+    echo "field-review:$reported"
+  fi
   if grep -q '^FIELD_REVIEW_FAILED' "$out"; then
     notified=true
     notify "$(grep '^FIELD_REVIEW_FAILED' "$out" | head -1)"
@@ -346,11 +436,11 @@ review() {
   fi
   if [ "$status" -ne 0 ]; then
     notified=true
-    notify "The review stopped (exit $status). Log: $log"
+    notify "The review stopped (exit $status). Log: $log$reported"
     die "claude exited with $status"
   fi
   notified=true
-  notify "$(tail -3 "$out" | tr '\n' ' ')"
+  notify "$(tail -3 "$out" | tr '\n' ' ')$reported"
 }
 
 # The skill's instructions, without its front matter.
@@ -359,15 +449,41 @@ skill_body() {
 }
 
 run() {
-  echo "== field-review $(date '+%Y-%m-%d %H:%M %Z')"
+  local days since started
+  read -r days since <<<"$(weekly_window)"
+  if [ "${FIELD_REVIEW_DRY_RUN:-}" = 1 ]; then
+    echo "window    $days days"
+    echo "since     $since"
+    echo "model     $model"
+    return
+  fi
+  echo "== field-review $(date '+%Y-%m-%d %H:%M %Z'): the last $days days, as $model"
   running=true
+  started=$(date +%s)
   preflight
   prepare
-  local names="$reports/names.txt"
-  rm -f "$names"
+  local names="$reports/names.txt" key_names="$work_dir/grafana-names.txt"
+  rm -f "$names" "$key_names"
+  if ! grafana_names "$key_names" "$days"; then
+    echo "field-review: could not list the sites' names from Grafana; the guard has the agent's own list alone"
+    key_names=""
+  fi
+  local previous window
+  previous=$(find "$reports" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | sort | tail -1)
+  window="the last $days days (\$W is ${days}d, and the window before it is offset ${days}d)"
+  [ "$since" = - ] || [ "$since" -le 14 ] ||
+    window+=". The last review that finished was $since days ago and Grafana keeps 14: say in the report's first line that the days before the window were never reviewed"
   local prompt
-  prompt="$(printf 'Follow these instructions, the field-review skill, with the window of the last 7 days.\n\n'; skill_body)"
-  review "$prompt" "${FIELD_REVIEW_MINUTES:-90}" "$names" ""
+  prompt="$(
+    printf 'Follow these instructions, the field-review skill, with the window of %s.\n' "$window"
+    [ -z "$previous" ] || printf 'The report before this one, to read first for what it said to look at again: %s\n' "$previous"
+    printf '\n'
+    skill_body
+  )"
+  review "$prompt" "${FIELD_REVIEW_MINUTES:-90}" "$names" "$key_names" "$reports/problems-$(date +%Y-%m-%d).md"
+  # Only a review that finished moves the bookmark, so a failed week is read again.
+  mkdir -p "$state_dir"
+  echo "$started" >"$state_dir/bookmark"
   echo "== field-review done"
 }
 
@@ -465,7 +581,7 @@ session() {
     printf -- '- Grafana: %s\n\n' "$source"
     skill_body
   )"
-  review "$prompt" "$session_minutes" "$names" "$key_names" "$shared"
+  review "$prompt" "$session_minutes" "$names" "$key_names" "$dir/problems.md" "$shared"
   echo "== field-review session done: $dir/report.md"
 }
 
@@ -475,8 +591,16 @@ case ${1:-} in
   run) run ;;
   session) shift && session "$@" ;;
   status) status ;;
+  names)
+    load_grafana_env
+    [ -n "${GRAFANA_MCP_URL:-}" ] && [ -n "${GRAFANA_MCP_READ_TOKEN:-}" ] || die "GRAFANA_MCP_URL and GRAFANA_MCP_READ_TOKEN are not set (~/.config/grafana-mcp/env)"
+    mkdir -p "$work_dir"
+    grafana_names "$work_dir/names-check.txt" 7 || die "Grafana did not list the names: the weekly review would rely on the agent's own list"
+    cat "$work_dir/names-check.txt"
+    rm -f "$work_dir/names-check.txt"
+    ;;
   *)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
