@@ -1,6 +1,6 @@
 "use client"
 /**
- * Search over the static index that `/api/search` exports at build time, so
+ * Search over the static index that `/docs/search.json` exports at build time, so
  * the site needs no server: the browser downloads the index and searches it.
  */
 import { useDocsSearch } from "fumadocs-core/search/client"
@@ -17,7 +17,7 @@ import {
   type SharedProps
 } from "fumadocs-ui/components/dialog/search"
 
-const client = staticClient({ from: "/api/search" })
+const client = staticClient({ from: "/docs/search.json" })
 
 const StaticSearchDialog = (props: SharedProps) => {
   const search = useDocsSearch({ client })

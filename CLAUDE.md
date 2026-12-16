@@ -92,7 +92,7 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 - `packages/api`: the local HTTP API's contract (`HttpApi`), shared by the gateway and the status page
 - `apps/gateway`: the runnable gateway
 - `apps/web`: the status page, Next.js and shadcn/ui as a static export (`pnpm --filter @ot-gateway/web build`) that the gateway serves; no Next server at runtime
-- `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md` and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
+- `apps/site`: the docs site, Fumadocs as a static export hosted on Vercel and served at https://ot-gateway.com/docs. The landing page at ot-gateway.com is in the private `phocal-ai/ot-gateway-platform` (`apps/site/README.md`, "ot-gateway.com"). Its docs pages are generated from `docs/*.md` and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
 - `tools/rules`: the checks behind `RULES.md`, never shipped
 - `tools/fuzz`: the codec fuzzers' shared parts: the corpus replay (`packages/*/test/corpus`, every test run) and the nightly run (`FUZZ_SECONDS`, `.github/workflows/fuzz.yml`)
 - `examples/`: sample configs

@@ -5,6 +5,7 @@
  * widens the search box in the header as the page loads.
  */
 import { RootProvider } from "fumadocs-ui/provider/next"
+import NextLink from "next/link"
 import type * as React from "react"
 import { useSyncExternalStore } from "react"
 import StaticSearchDialog from "@/components/search.tsx"
@@ -41,6 +42,37 @@ const hotKey = [
   { key: "k", display: "K" }
 ]
 
+/** Whether a path is this app's: the docs and the files around them. Everything else at ot-gateway.com is its site's. */
+const isDocs = (href: string) => /^\/(docs|llms|mqtt-contract)(?:[/.?#-]|$)/.test(href)
+
+/**
+ * Fumadocs' links (the header, the sidebar, search results): Next's client-side navigation within the docs, and a
+ * plain link to any other path, such as the landing page at `/`. At ot-gateway.com those belong to another Next app
+ * behind the same address, which a client-side navigation would ask this one for, and this one does not have.
+ */
+const ZoneLink = ({
+  href = "#",
+  prefetch,
+  onClick,
+  onMouseEnter,
+  onTouchStart,
+  ...props
+}: React.ComponentProps<"a"> & { readonly prefetch?: boolean }) => {
+  // Next's handlers may be left out but not given as undefined (exactOptionalPropertyTypes).
+  const handlers = {
+    ...(onClick && { onClick }),
+    ...(onMouseEnter && { onMouseEnter }),
+    ...(onTouchStart && { onTouchStart })
+  }
+  return isDocs(href) ? (
+    <NextLink href={href} prefetch={prefetch ?? null} {...props} {...handlers} />
+  ) : (
+    <a href={href} {...props} {...handlers} />
+  )
+}
+
 export const Provider = ({ children }: { readonly children: React.ReactNode }) => (
-  <RootProvider search={{ SearchDialog: StaticSearchDialog, hotKey }}>{children}</RootProvider>
+  <RootProvider components={{ Link: ZoneLink }} search={{ SearchDialog: StaticSearchDialog, hotKey }}>
+    {children}
+  </RootProvider>
 )

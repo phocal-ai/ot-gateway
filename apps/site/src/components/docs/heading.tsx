@@ -7,7 +7,7 @@
  */
 import { Check, Link as LinkIcon } from "lucide-react"
 import type * as React from "react"
-import { useCopy } from "@/components/home/copy-command.tsx"
+import { useCopy } from "@/components/copy.tsx"
 
 export type Level = "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
 

@@ -3,7 +3,7 @@
 OT Gateway is set up and debugged with an AI agent, and it does not care which one. Everything an agent needs ships with the `ot-gateway` command itself, so any agent gets the same steps and the same safety rules, at the version you run:
 
 - **The MCP server**, `ot-gateway mcp`: every command as a tool, and the setup guide as the `setup` prompt and the `setup_guide` tool ([As MCP tools](headless.md#as-mcp-tools)). Claude, Cursor, VS Code, Codex, Gemini CLI and most other agents speak MCP.
-- **The setup guide**: the steps from nothing to values on your broker. It is one text, and every way below reads it: the MCP server serves it, `ot-gateway guide setup` prints it, the docs site has it as the [Setup guide](../.claude/skills/setup/SKILL.md) (and as Markdown at `https://ot-gateway.vercel.app/docs/setup-guide.md`), and it is an [Agent Skill](https://agentskills.io) in the repository.
+- **The setup guide**: the steps from nothing to values on your broker. It is one text, and every way below reads it: the MCP server serves it, `ot-gateway guide setup` prints it, the docs site has it as the [Setup guide](../.claude/skills/setup/SKILL.md) (and as Markdown at `https://ot-gateway.com/docs/setup-guide.md`), and it is an [Agent Skill](https://agentskills.io) in the repository.
 
 The packages for each agent below are a few lines each that point at those two. None holds setup steps of its own, so a copied prompt or an old plugin does not go stale; only the Claude Code plugin's demo skills add demo-only steps (finding the Modbus demo room, adding a protocol to a running demo, cleaning up). The Claude Code plugin runs the release it came with (`npx -y ot-gateway@<version> mcp`), so npx never starts an older copy it has cached, and `claude plugin marketplace update ot-gateway && claude plugin update ot-gateway@ot-gateway` moves it to the latest release (then restart Claude Code).
 
@@ -19,7 +19,7 @@ My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user
 Without the MCP server, any agent that can run commands and read the web does the same from the guide's address:
 
 ```text
-Set up OT Gateway for my site: follow https://ot-gateway.vercel.app/docs/setup-guide.md
+Set up OT Gateway for my site: follow https://ot-gateway.com/docs/setup-guide.md
 My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user gateway.
 ```
 
@@ -30,7 +30,7 @@ Put what you know on the second line (the devices and how they are reached, the 
 For a demo or a first use case, this prompt runs the whole path in a few minutes, with or without the MCP server: it finds every BACnet device on the machine's networks, publishes their points to a broker on the same machine, checks that each point sends a value, then stops the test gateway and suggests how to go on.
 
 ```text
-Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
+Set up OT Gateway on this machine: follow https://ot-gateway.com/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883, and verify every point sends a value.
 ```
 
 No BACnet device at hand? `ot-gateway simulate bacnet` runs one on another machine on the LAN ([Try BACnet](try-bacnet.md)), and `ot-gateway simulate modbus` the same room as a Modbus TCP device ([Try Modbus](try-modbus.md)), and any MQTT broker on port 1883 (Mosquitto, say) does for the broker.

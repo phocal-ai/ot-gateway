@@ -11,11 +11,22 @@
     }
   },
   "cleanUrls": true,
-  "redirects": [{ "source": "/docs/inputs", "destination": "/docs/first-building", "permanent": true }],
-  "rewrites": [
+  "redirects": [
     {
       "source": "/",
-      "destination": "/index"
+      "destination": "https://ot-gateway.com/",
+      "permanent": false
+    },
+    {
+      "source": "/docs/inputs",
+      "destination": "/docs/first-building",
+      "permanent": true
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/docs-assets/_next/:path*",
+      "destination": "/_next/:path*"
     },
     {
       "source": "/docs.md",
@@ -24,6 +35,10 @@
     {
       "source": "/docs/:slug*.md",
       "destination": "/llms.mdx/docs/:slug*/content.md"
+    },
+    {
+      "source": "/api/search",
+      "destination": "/docs/search.json"
     }
   ]
 }

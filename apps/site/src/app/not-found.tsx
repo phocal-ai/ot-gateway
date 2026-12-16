@@ -24,9 +24,10 @@ const NotFound = () => (
         >
           Docs
         </Link>
-        <Link className="hover:bg-fd-accent rounded-md border px-4 py-2 text-sm font-medium" href="/">
+        {/* The landing page is ot-gateway.com's own app, so a plain link (src/components/provider.tsx). */}
+        <a className="hover:bg-fd-accent rounded-md border px-4 py-2 text-sm font-medium" href="/">
           Home page
-        </Link>
+        </a>
       </div>
     </div>
   </HomeLayout>
