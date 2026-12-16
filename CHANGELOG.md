@@ -321,7 +321,7 @@ Fixes from a full run of every user story on v0.25.1, on a Mac and a Raspberry P
 - **The MQTT contract** as versioned JSON Schemas ([docs/mqtt-contract.md](docs/mqtt-contract.md)).
 - Points lists as JSON too, with a JSON Schema (`points schema --json-schema`); every mistake in a list in one pass; `points template --protocol`.
 - `check --json` carries structured issues, an error code and what to run next; `broker` and `watch` fail with codes and hints; `watch --until-values`.
-- `status` and `events` say when the gateway is not running. Docs: [Headless setup](docs/headless.md) and [What the gateway needs from you](docs/inputs.md).
+- `status` and `events` say when the gateway is not running. Docs: [Headless setup](docs/headless.md) and [Your first building](docs/first-building.md).
 
 ## v0.14.0 (2026-11-25)
 

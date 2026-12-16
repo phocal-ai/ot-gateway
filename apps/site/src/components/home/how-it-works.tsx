@@ -80,7 +80,7 @@ const Arrivals = ({ start }: { readonly start: ReadonlyArray<Line> }) => (
   </div>
 )
 
-/** What a request to the agent looks like: the devices and the broker in plain words (the README's example). */
+/** What a request to the agent looks like: the devices and the broker in plain words (the README's and docs/getting-started.md's example). */
 const agentPrompt = `Set up OT Gateway for my site with the ot-gateway MCP server: follow its setup guide.
 My devices: BACnet/IP on this network. Broker: mqtts://broker.example:8883, user gateway.`
 
