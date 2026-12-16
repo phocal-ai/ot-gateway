@@ -674,14 +674,14 @@ ot-gateway report send ot-gateway-report-20261127-101500.md --yes   # file it
 
 An issue is public, so the text is stricter than the support bundle's. Replaced by placeholders, in everything the draft holds:
 
-| What                                                                                        | Becomes                                                    |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| the config's site, building, gateway id (unless `main`), device ids, point ids and names    | `site-1`, `building-1`, `gateway-1`, `device-1`, `point-1` |
-| IP addresses (not loopback), MAC addresses                                                  | `ip-1`, `mac-1`                                            |
-| host names: the broker's, a device's, the status page's, this machine's, and any URL's host | `host-1`, `this-machine`                                   |
-| the broker's login and client id, e-mail addresses                                          | `broker-login`, `client-id`, `email`                       |
-| the home folder in a path, and the folders below it but the last (a customer's, a site's)   | `~/…/data/buffer.sqlite`, `/home/user/…`                   |
-| secrets, as in the support bundle, and a URL's credentials                                  | `[redacted]`                                               |
+| What                                                                                                                              | Becomes                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| the config's site, building, gateway id (unless `main`), device ids, point ids and names                                          | `site-1`, `building-1`, `gateway-1`, `device-1`, `point-1`    |
+| IP addresses (not loopback), MAC addresses                                                                                        | `ip-1`, `mac-1`                                               |
+| host names: the broker's, a device's, the status page's, this machine's, and any URL's host                                       | `host-1`, `this-machine`                                      |
+| the broker's login and client id, e-mail addresses                                                                                | `broker-login`, `client-id`, `email`                          |
+| the home folder in a path, and the folders below it but the last (a customer's, a site's); a file in the home folder itself stays | `~/…/data/buffer.sqlite`, `/home/user/…`, `~/ot-gateway.json` |
+| secrets, as in the support bundle, and a URL's credentials                                                                        | `[redacted]`                                                  |
 
 What stays is what a bug is about: the protocol, register addresses and types, BACnet object types and instances, the device's vendor and model, versions. A frame's bytes (`response 00:01:00:00:00:05:01:03`) and a version with four parts (`firmware 2.1.0.14`) are left as they are, although they look like addresses. A name the config does not hold (a person, a street, a customer in a sentence) cannot be found, which is why you read the text first. A word of yours that happens to be an id in the config is replaced too: a device called `meter` turns "the meter" into "the device-1".
 

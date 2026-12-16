@@ -217,7 +217,7 @@ const PART = String.raw`[^/\\\s"']+`
 const HOME_PARTS = new RegExp(String.raw`^(${NAMED_HOME})[^/\\]+(.*)$|^(\/root|~)([/\\].*)$`, "s")
 /** A path under a home folder in a sentence: it ends at the first space or quote. */
 const HOME_IN_TEXT = new RegExp(
-  String.raw`${NAMED_HOME}${PART}(?:[/\\]+${PART})*|(?<![\w.~/\\-])${BARE_HOME}(?:[/\\]+${PART})+`,
+  String.raw`${NAMED_HOME}${PART}(?:[/\\]+${PART})*|(?<![\w.~\\-]|(?<!file:\/)\/)${BARE_HOME}(?:[/\\]+${PART})+`,
   "g"
 )
 /** One in quotes: it ends at the closing quote, so its folders may hold spaces. */
@@ -236,6 +236,9 @@ const sharePath = (path: string, cut = false) => {
   const parts = rest.split(/[/\\]+/).filter((part) => part !== "")
   if (parts.length === 0) return home
   const separator = /[/\\]+/.exec(rest)?.[0] ?? "/"
+  // A single name with an extension is a file in the home folder itself, not a folder a person named.
+  const file = parts.length === 1 && /\.[A-Za-z0-9]{1,8}$/.test(parts[0] ?? "")
+  if (file && !cut) return `${home}${rest}`
   const kept = cut ? [] : parts.length > 2 ? parts.slice(-2) : parts.slice(1)
   return [home, "…", ...kept.filter((part) => part !== "…")].join(separator)
 }

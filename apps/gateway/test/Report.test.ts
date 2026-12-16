@@ -112,6 +112,14 @@ describe("publicText", () => {
     )
   })
 
+  it("shortens a stack frame under the home folder, a file: URL too", () => {
+    const { text } = publicText(
+      "at run (file:///home/lukas/clients/big-bank/node_modules/ot-gateway/dist/main.mjs:1:2)",
+      { ...options, machine: { hostname: "laptop", home: "/home/lukas" } }
+    )
+    expect(text).toBe("at run (file://~/…/dist/main.mjs:1:2)")
+  })
+
   it("replaces secrets, the broker login, e-mail addresses and home folders", () => {
     const { text, replaced } = publicText(
       "login acme-gateway with s3cret-pw, ask j.huber@acme-corp.example; /home/lukas/clients/big-bank/data/buffer.sqlite, /Users/anna/x and C:\\Users\\Anna\\x",

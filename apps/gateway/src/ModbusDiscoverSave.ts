@@ -163,5 +163,7 @@ export const draftOverview = (draft: ModbusDraft, saved: boolean) => ({
   recognized: draft.unit.profile?.recognized ?? false,
   points: draft.device.points.length,
   known: draft.known,
+  // A later unit of an address whose unit ids all answered alike: left out by all, saved by its id.
+  alike: draft.alike,
   inConfig: saved || draft.configured !== undefined
 })
