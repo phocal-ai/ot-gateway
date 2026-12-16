@@ -341,7 +341,7 @@ export const withoutTraceSampler = ConfigProvider.layer(
 )
 
 /** `version` is the build (`readVersion`), exported as `service.version`. */
-export const telemetryLayer = (config: GatewayConfig, version: string) =>
+export const telemetryLayer = (config: Pick<GatewayConfig, "site" | "building">, version: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const envAttributes = yield* Config.String("OTEL_RESOURCE_ATTRIBUTES").pipe(Config.withDefault(""))

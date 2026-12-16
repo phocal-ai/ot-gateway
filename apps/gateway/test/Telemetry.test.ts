@@ -10,6 +10,7 @@ import {
   reportTelemetry,
   signalOf,
   telemetryExportsLayer,
+  telemetryLayer,
   telemetryLine,
   traceSampleRatio,
   tracesExported,
@@ -303,5 +304,59 @@ describe("withoutTraceSampler", () => {
       // The gateway's own sampling still reads them.
       expect(yield* traceSampleRatio.pipe(withEnv(env))).toBe(1)
     })
+  )
+})
+
+/** A collector that keeps the paths of the requests it gets. */
+const recordingCollector = Effect.acquireRelease(
+  Effect.callback<{ readonly port: number; readonly paths: Array<string>; readonly close: () => void }>((resume) => {
+    const paths: Array<string> = []
+    const server = createHttpServer((request, response) => {
+      paths.push(request.url ?? "")
+      request.resume()
+      response.end()
+    })
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : 0
+      resume(Effect.succeed({ port, paths, close: () => server.close() }))
+    })
+  }),
+  ({ close }) => Effect.sync(close)
+)
+
+const exportOneSpan = (env: Record<string, string>) =>
+  Effect.gen(function* () {
+    const collector = yield* recordingCollector
+    const layer = telemetryLayer({ site: "s", building: "b" }, "0.0.0").pipe(
+      Layer.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({
+            ...env,
+            OTEL_TRACES_EXPORTER: "otlp",
+            OTEL_METRICS_EXPORTER: "none",
+            OTEL_LOGS_EXPORTER: "none",
+            OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`
+          })
+        )
+      )
+    )
+    // A span the gateway has already decided to keep, as keepFailedCycles does for a failed cycle.
+    yield* Effect.void.pipe(
+      Effect.withSpan("Device.pollCycle", { root: true, sampled: true }),
+      Effect.scoped,
+      Effect.provide(layer)
+    )
+    return collector.paths.filter((path) => path.endsWith("/v1/traces")).length
+  })
+
+describe("telemetryLayer and the trace sampler variables", () => {
+  it.live("exports a span the gateway keeps, whatever OTEL_TRACES_SAMPLER says, and starts on loose values", () =>
+    Effect.gen(function* () {
+      // Effect's Otlp layer would drop it at ratio 0, and refuse "Always_On" and a ratio of 10.
+      expect(yield* exportOneSpan({ OTEL_TRACES_SAMPLER: "traceidratio", OTEL_TRACES_SAMPLER_ARG: "0" })).toBe(1)
+      expect(yield* exportOneSpan({ OTEL_TRACES_SAMPLER: "Always_On" })).toBe(1)
+      expect(yield* exportOneSpan({ OTEL_TRACES_SAMPLER: "traceidratio", OTEL_TRACES_SAMPLER_ARG: "10" })).toBe(1)
+    }).pipe(Effect.scoped)
   )
 })
