@@ -75,15 +75,48 @@ npx ot-gateway import points.csv --dry-run   # check the list first
 npx ot-gateway import points.csv             # add its devices to the config
 ```
 
-A mistake names its line, and nothing is written until the whole list is valid. `ot-gateway points template > points.csv` gives you a list to fill in, and `ot-gateway points schema` lists every column with its default.
+A mistake names its line, and nothing is written until the whole list is valid. After a fix in the list, `import points.csv --replace` puts its devices in place of the ones in the config. `ot-gateway points template > points.csv` gives you a list to fill in, and `ot-gateway points schema` lists every column with its default.
 
 Three things help when you don't know a device's details:
 
 - **Don't know the address?** `ot-gateway discover modbus 192.168.1.0/24` finds the Modbus devices on a range, read-only.
 - **Not sure of a register's type?** `ot-gateway probe 192.168.1.50 100` reads it once and shows the value in every type and byte order. Pick the one that matches the device's display.
-- **A common meter?** It may have a profile with its whole register map (`ot-gateway profiles list`). Then one row with `profile` and `*` as the point is enough, and `discover modbus` may recognize the device by itself.
+- **A common meter?** It may have a profile with its whole register map. See [Meters with a profile](#meters-with-a-profile) below.
 
 BACnet rows can go in the same list, with `device_instance`, `object_type` and `object_instance` instead of `host`, `register` and `type`.
+
+### Every column
+
+Most rows need only the fields above. The others have a usual value. For a Modbus row:
+
+| Field        | Default | What it is                                                                                            |
+| ------------ | ------- | ----------------------------------------------------------------------------------------------------- |
+| `table`      | holding | `holding`, `input`, `coil` or `discrete`. A coil or a discrete input is on or off and needs no `type` |
+| `port`       | 502     | the TCP port                                                                                          |
+| `unit_id`    | 1       | the Modbus unit id, for a device behind a Modbus gateway                                              |
+| `byte_order` | ABCD    | the order of the bytes in a value wider than one register (`CDAB` is common on meters)                |
+
+For a BACnet row:
+
+| Field             | Needed | What it is                                                                                                                           |
+| ----------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `device_instance` | yes    | the device's number on the BACnet network                                                                                            |
+| `object_type`     | yes    | the kind of object: `analog-input`, `binary-value`, `multi-state-input` and so on                                                    |
+| `object_instance` | yes    | the object's number within its type                                                                                                  |
+| `address`         | no     | the device's IP address (`ip` or `ip:port`), only when the gateway cannot find it by itself                                          |
+| `network`, `mac`  | no     | for a device behind a BACnet router, such as an MS/TP controller: its network number and its address there. `discover` fills them in |
+
+`ot-gateway points schema` prints every column with its allowed values.
+
+### Meters with a profile
+
+A profile is one device model's register map, written once from the vendor's manual. The [profile library](../profiles) ships with every release (`ot-gateway profiles list`, `ot-gateway profiles show <id>`). For a model in the library, one row is enough: name the profile, and `*` takes all its points.
+
+| device    | point | interval_s | host         | unit_id | profile        |
+| --------- | ----- | ---------- | ------------ | ------- | -------------- |
+| Sub meter | \*    | 15         | 192.168.1.60 | 2       | eastron-sdm630 |
+
+`discover modbus` recognizes a model whose profile names what the device answers when asked what it is. A controller an integrator programmed is no model, so its register map is a site profile, a `.json` file next to the config: `ot-gateway discover modbus 10.0.0.50 --profile ./bms-controller.json --save all`.
 
 ### What one row becomes
 
@@ -151,15 +184,19 @@ A gateway in a terminal stops when the terminal closes. Move the folder to a mac
 
 The points list, the status page and the config file describe the same settings. When you move between them, this is the map:
 
-| Points list column                 | Status page field                      | Config key (`ot-gateway.json`)                     |
-| ---------------------------------- | -------------------------------------- | -------------------------------------------------- |
-| `device`                           | Id                                     | `id` of the device                                 |
-| `point`, `name`                    | Id, Name                               | `id`, `name` of the point                          |
-| `host`, `port`, `unit_id`          | Host, Port, Unit id                    | `host`, `port`, `unitId`                           |
-| `register`                         | Address                                | `address` of the point                             |
-| `table`, `type`, `byte_order`      | Table, Data type, Word order           | `table`, `dataType`, `byteOrder`                   |
-| `device_instance`                  | Device instance                        | `deviceInstance`                                   |
-| `object_type`, `object_instance`   | Object type, Instance                  | `objectType`, `instance`                           |
-| `interval_s` (seconds)             | Read every (seconds)                   | `pollIntervalMs` (milliseconds)                    |
-| `publish`, `publish_s`, `deadband` | Send, Every (seconds), Smallest change | `publish`: `mode`, `intervalMs`; `deadband`        |
-| `unit`, `scale`, `offset`, `alarm` | Unit, Multiply by, Then add, Alarm     | `unit`, `scaling`: `factor`, `offset`; `alarmWhen` |
+| Points list column                 | Status page field                      | Config key (`ot-gateway.json`)                      |
+| ---------------------------------- | -------------------------------------- | --------------------------------------------------- |
+| `device`                           | Id                                     | `id` of the device                                  |
+| `point`, `name`                    | Id, Name                               | `id`, `name` of the point                           |
+| `host`, `port`, `unit_id`          | Host, Port, Unit id                    | `host`, `port`, `unitId`                            |
+| `register`                         | Address                                | `address` of the point                              |
+| `table`, `type`, `byte_order`      | Table, Data type, Word order           | `table`, `dataType`, `byteOrder`                    |
+| `device_instance`                  | Device instance                        | `deviceInstance`                                    |
+| `address` (the device's IP)        | Address                                | `address` of the device                             |
+| `network`, `mac`                   | not in the form; kept as they are      | `network`, `mac` of a device behind a BACnet router |
+| `object_type`, `object_instance`   | Object type, Instance                  | `objectType`, `instance`                            |
+| `interval_s` (seconds)             | Read every (seconds)                   | `pollIntervalMs` (milliseconds)                     |
+| `publish`, `publish_s`, `deadband` | Send, Every (seconds), Smallest change | `publish`: `mode`, `intervalMs`; `deadband`         |
+| `unit`, `scale`, `offset`, `alarm` | Unit, Multiply by, Then add, Alarm     | `unit`, `scaling`: `factor`, `offset`; `alarmWhen`  |
+
+Mind the word "address": for a Modbus point it is the register, for a BACnet device it is the IP address. The [configuration reference](configuration.md) has every config key.

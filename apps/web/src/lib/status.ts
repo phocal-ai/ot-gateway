@@ -329,5 +329,5 @@ export const formatBytes = (bytes: number) => {
   return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
 }
 
-/** What a topic under the topic prefix carries, by its shape (README, "Topics"); shared with `ot-gateway messages`. */
+/** What a topic under the topic prefix carries, by its shape (docs/mqtt-contract.md); shared with `ot-gateway messages`. */
 export { type TopicKind, topicKind } from "@ot-gateway/api"

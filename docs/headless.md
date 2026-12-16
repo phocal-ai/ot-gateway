@@ -114,7 +114,7 @@ ot-gateway profiles list --json          # Modbus models whose registers a row c
 
 `points template --json` and `points from-ede <file> --json` give the list as `csv` inside a JSON result, and `import - --text='<the list>'` (and `points from-ede - --text=…`) takes a list as text in place of a file, for an agent that cannot write files. `OT_GATEWAY_JSON` leaves `points template` and `points from-ede` as they are, so a list redirected into a file stays a list.
 
-A row with a `host` is Modbus TCP, a row with a `device_instance` is BACnet/IP, and one list can hold both. Rows with the same `device` are one device. [Your first building](first-building.md#3-add-your-modbus-devices) explains the fields.
+A row with a `host` is Modbus TCP, a row with a `device_instance` is BACnet/IP, and one list can hold both. Rows with the same `device` are one device. [Your first building](first-building.md#3-add-your-modbus-devices) explains the columns.
 
 ## 2. Write the list
 
