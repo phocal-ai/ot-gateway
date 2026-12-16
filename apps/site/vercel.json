@@ -11,6 +11,7 @@
     }
   },
   "cleanUrls": true,
+  "redirects": [{ "source": "/docs/inputs", "destination": "/docs/first-building", "permanent": true }],
   "rewrites": [
     {
       "source": "/",

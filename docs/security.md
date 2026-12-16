@@ -31,11 +31,36 @@ Reading is all a gateway does until you say otherwise. A command from MQTT reach
 - The command is live. The guard refuses a retained command every time it sees one, and the gateway's clean MQTT session means a command sent while it was offline never arrives later.
 - The command is fresh. One that waited more than 10 seconds is refused as `expired`.
 
-The gateway writes an accepted command once, logs it and publishes one result. It never replays a command from the buffer. A Modbus write is never resent. [Commands](../README.md#commands) in the README has every rule and every reason a result can carry.
+The gateway writes an accepted command once, logs it and publishes one result. It never replays a command from the buffer. A Modbus write is never resent. [How a command is written](#how-a-command-is-written) below has every rule and every reason a result can carry.
 
 Two more protections apply to BACnet. A device with a writable point needs a fixed `address` in the config, so a forged I-Am cannot redirect its writes to another host. And the gateway asks the device at that address which device it is, at start and every hour, and reads nothing from one that answers with another instance.
 
 The status page sends no commands by itself. It can allow a point to take commands, which is a config change and goes through the edit guard below. For a point that takes commands it can send one value as a test, after a confirmation that names the point and the value (`POST /api/test/write`): that request passes the same edit guard, and the value then goes through the command guard like a command from MQTT, so the point's `writable` and `limits` hold, the write is logged and its result goes to the point's `$set/result` topic. Who may edit the config from the page may so also write within the limits the config sets; a page opened from another machine without the edit token can do neither.
+
+## How a command is written
+
+A point takes commands only after you allow it, one point at a time:
+
+```bash
+ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25   # a number: the lowest and highest value a command may set
+ot-gateway points allow-commands plant/pump-enable                      # a switch: on or off
+ot-gateway points read-only heat-pump/setpoint                          # no more commands
+ot-gateway restart                                                      # the running gateway reads the config again
+```
+
+It writes `"writable": true` and the `limits` into `ot-gateway.json` (the previous file is kept as `.bak`) after checking the result, and sends nothing to the device. "Allow commands…" on the status page and editing the file do the same. An AI agent can run it too, through the CLI or the `points_allow_commands` MCP tool, which only checks until it is told to write: it is for when you name the point and its limits, never for an agent to decide on its own. No points list, profile or discovery makes a point writable.
+
+A point with `"writable": true` takes commands on `v1/site/building/device/point/$set`, as `{"value": 21.5}` and nothing else beside it (a number, `true`/`false` for a coil, bool register or binary object, a whole number from 1 for a BACnet multi-state object, or `null` to release a BACnet point). The gateway subscribes only when some point is writable, with No Local, so nothing it publishes itself is ever taken for a command. A command is written only if all of these hold, and otherwise refused without touching the device:
+
+- it is live: a retained command is refused every time it is seen (the gateway subscribes with Retain As Published, so it sees the flag even when it is online), since it would otherwise be applied again after every reconnect;
+- the point exists and is writable (a BACnet device with writable points needs a fixed `address`, so a spoofed I-Am cannot redirect its writes);
+- the value has the point's type, and a number lies within the point's `limits` (`{"min": 15, "max": 25}`, in engineering units, required on every writable numeric point);
+- the session is clean: a command sent while the gateway was offline is never delivered later;
+- it is fresh: a command that waited more than 10 s for its turn (or longer than its MQTT message expiry) is refused as `expired` rather than applied late. Each device has its own queue, so a device that stops answering delays only its own commands. Up to 16 commands wait per device; more are dropped and counted.
+
+The value is unscaled into device units (19.9 at a scaling factor of 0.1 is register value 199) and written once, with a 10 s deadline: Modbus with FC 05 (coil), FC 06 (one register) or FC 16 (32-bit values, both halves in one request), never resent; BACnet with WriteProperty at the point's `priority` (default 8, manual operator; 1 to 16, not 6). A BACnet client resends a request whose answer was lost, as the standard has it, so a device may apply the same value at the same priority twice in a row, which leaves the same state; another BACnet client writing the same priority slot within those seconds could be overwritten.
+
+Every command whose device and point levels are slugs (ids, at most 64 characters) gets one result, `{"status":"written","value":21.5,"ts":…}`, or `rejected` / `failed` with a `reason` (`retained`, `unknown-point`, `not-writable`, `invalid-payload`, `wrong-type`, `out-of-range`, `expired`; `device-unavailable`, `timeout`, or the driver's reason) and a `message`. It goes to `…/$set/result`, with the command's MQTT 5 Correlation Data. A Response Topic in the command is ignored: answering wherever a sender asks would let it make the gateway publish on topics it may not publish on itself. Results are not buffered: delivered now or not at all. Every command is counted in `ot_gateway_commands_total{outcome,reason}`, dropped ones as `outcome="dropped"`, and logged; rejections are logged when a run of them starts, then as a count at most once a minute (one run for unknown and read-only points, one per writable point). Who may publish to `$set` topics is the broker's business: restrict it with the broker's ACLs. To send one by hand, `ot-gateway write <device/point> <value>` finds the topic in the config, sends the command with correlation data of its own, waits for its result and exits 0 only when it was written.
 
 ## Who may send commands
 

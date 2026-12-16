@@ -22,7 +22,7 @@ npm i -g ot-gateway             # or install it once, then: ot-gateway <command>
 
 On a machine with Docker and no Node.js, such as a Raspberry Pi, a short script runs the same command from the container image. [Operations](operations.md#docker-compose-recommended) has its one-line install.
 
-`ot-gateway --help` lists every command. The [README](../README.md#3-your-own-building) has the full table.
+`ot-gateway --help` lists every command.
 
 ## 1. See it work
 
@@ -94,7 +94,7 @@ npx ot-gateway read         # reads every point once and prints the values
 npx ot-gateway run          # starts the gateway in this terminal
 ```
 
-`discover` finds BACnet/IP devices and their points with a broadcast. Modbus devices carry no names, so their points come from a points list that you import with `ot-gateway import points.csv`, or from a device profile. [Your first building](first-building.md) walks through each step, and [What the gateway needs from you](inputs.md) shows the points list in its smallest form.
+`discover` finds BACnet/IP devices and their points with a broadcast. Modbus devices carry no names, so their points come from a points list that you import with `ot-gateway import points.csv`, or from a device profile. [Your first building](first-building.md) walks through each step.
 
 ### In the browser
 

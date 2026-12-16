@@ -1,168 +1,165 @@
 # Your first building
 
-From the list of values you want to values arriving on your broker, in five steps. For a script or an AI agent, with no questions asked, the same path is [Headless setup](headless.md). You need the demo running once first ([Getting started](getting-started.md)), so you know what success looks like.
+From the values you want to values arriving on your broker, in five steps. Run the demo once first ([Getting started](getting-started.md)), so you know what success looks like. For a script or an AI agent, with no questions asked, the same path is [Headless setup](headless.md).
 
-## 1. Write down your points
+The gateway needs three things from you, and everything else has a default:
 
-Most projects start with a points list: a spreadsheet of what to read, from which device, how often. That list is all the gateway needs. [What the gateway needs from you](inputs.md) shows it in its smallest form, field by field. For each device, note:
+```mermaid
+%% site: inputs-overview
+flowchart LR
+  where["<b>1</b> Where the values go<br/>site, building, broker URL"] --> gw["OT Gateway"]
+  what["<b>2</b> What to read<br/>the points list: one row per value"] --> gw
+  how["<b>3</b> How to send it<br/>optional: how often, every read,<br/>on change or as an aggregate"] --> gw
+  gw --> out["one topic and one message per value<br/>on your MQTT broker"]
+```
 
-| You need             | Example                 | Where to find it                                    |
-| -------------------- | ----------------------- | --------------------------------------------------- |
-| Its protocol         | Modbus TCP or BACnet/IP | the device's data sheet or the commissioning sheet  |
-| Its address          | `192.168.1.50`          | the network plan, the device's display, your router |
-| How often to read it | every 5 s               | what your use case needs; meters often 5–60 s       |
+You never give topics (they follow from your names), ports and ids that have a usual value, or anything writable. Every point is read-only until you allow commands on it.
 
-And for each point:
+## 1. Write the folder with `init`
 
-| You need       | Modbus example                  | BACnet example             |
-| -------------- | ------------------------------- | -------------------------- |
-| A name         | Energy meter active power       | Heat pump flow temperature |
-| Where it lives | holding register 100, `float32` | found by `discover`        |
-| Its unit       | kW                              | °C (usually found too)     |
-
-Also note the broker your values should go to: its URL (`mqtt://` or `mqtts://` with TLS), and a username and password if it needs one. No broker yet? Start with the simulated devices and `ot-gateway demo`, or run [Mosquitto](https://mosquitto.org) next to the gateway.
-
-## 2. Let `init` write the config
-
-In a checkout (`pnpm ot-gateway …`) or anywhere the gateway is installed (`ot-gateway …`):
+In an empty folder:
 
 ```bash
-pnpm ot-gateway init
+npx ot-gateway init .
 ```
 
-With no config in the folder, a bare `ot-gateway` in a terminal starts `init` too. It sets up the project and nothing else:
+It asks three questions:
 
-1. **The folder.** `.` (this one) is the default, as create-next-app and create-turbo ask it; a name makes a new folder. `init .` and `init my-building` answer it up front.
-2. **The broker.** `mqtt://localhost:1883` is suggested, and init says whether something answers there. Then whether the broker needs a username and password (no by default), and if so the username and the variable that holds the password.
-3. **Site and building**, in every topic, after `v1`. init shows the topic before it asks (`v1/<site>/<building>/<device>/<point>`) and with your names after. Enter takes `my-site` and `my-building` (`--yes` gives `my-site` and `main`, as it always has), so pressing Enter through every question gives a working folder; the names can be changed in `ot-gateway.json` later, before anything subscribes to them.
+| Question     | Example                       | What it is for                                                   |
+| ------------ | ----------------------------- | ---------------------------------------------------------------- |
+| The broker   | `mqtts://broker.example:8883` | where the values go, with a username if the broker needs one     |
+| The site     | `site-1`                      | the first part of every topic (`v1/site-1/…`): a campus, a plant |
+| The building | `building-a`                  | the second part: a building or a hall on that site               |
 
-It writes the folder and names the one next step, `discover`. Scripts and agents get the whole account instead, every file and the next commands, and with `--json` as data ([Headless setup](headless.md)).
+No broker yet? Accept the suggested `mqtt://localhost:1883` and run [Mosquitto](https://mosquitto.org) next to the gateway.
 
-## 2b. Let `discover` add the devices
+`init` writes `config/ot-gateway.json`, the config, and `config/ot-gateway.env` for secrets. The broker password never goes in the config. Put it in with `npx ot-gateway secret set broker-password`, which asks for it without showing it.
 
-In the gateway's folder:
+## 2. Add your BACnet devices
+
+BACnet devices describe themselves, so the gateway finds them:
 
 ```bash
-pnpm ot-gateway discover
+npx ot-gateway discover
 ```
 
-1. **The protocol.** BACnet/IP (the default: a Who-Is on this machine's network when the config sets none) or a Modbus TCP scan of a range (the LAN's /24 by default, read-only, as `discover modbus` does). BACnet listens at least 3 seconds and longer while new devices still answer, up to 30 (`--wait` sets the minimum). A points list is not a protocol: it goes in with `ot-gateway import` (step 3).
-2. **Which points.** It lists every point it found by name, unit and object, all ticked: untick what the gateway should not read (space toggles, `a` ticks all or none). With more than 25 points it keeps them all and says so; leave out the ones you don't need later, on the status page or in `ot-gateway.json`. Nothing else is asked: points are read every 5 seconds (or sent by the device on change), and none takes commands until you allow it, one point at a time (`ot-gateway points allow-commands <device/point>`, or "Allow commands…" on the status page). Nothing is written to a device during discovery.
-3. **When nothing is found** (or discovery cannot run, say another BACnet program holds UDP 47808), or you untick every point, it offers the protocols again, one BACnet device by its address (`ip` or `ip:port`, for a device on another subnet or port; `--address` asks it straight away), or none for now.
-4. **What changes, then save.** When the config has devices already, it shows what the save changes on the broker, as `ot-gateway diff` does (new topics, and anything that moves). It saves after a yes: new devices after the ones there, new points of a device the config has after its own. Run it again whenever a device is added to the building.
-5. **Next.** It stops there and names the commands for what comes next: `ot-gateway read` reads every point once (`--publish` also sends the values to the broker once), `ot-gateway run` starts the gateway in this terminal, and `ot-gateway up` under Docker on Linux, or `ot-gateway start` in the background on macOS.
+Choose BACnet/IP. It lists every device and point it found, with names and units, all ticked. Untick what you don't need, look at what changes, and save. Nothing is written to a device.
 
-Without a terminal, `discover` prints the draft as JSON and saves nothing, as before.
+Found nothing? The devices may be on another subnet. `ot-gateway doctor network` shows what this machine can reach, and [Troubleshooting](troubleshooting.md#bacnetip-devices) has the fixes. An EDE file from the engineering tool also works: `ot-gateway import building.ede.csv`.
 
-`ot-gateway discover --points-list points.csv` writes what discovery finds as a points list instead: delete the rows you don't need and import it, as in step 3. Its rows say `publish` `sample`, every read; change that column to `change` for a point that should send only changes, or to `aggregate` with `publish_s` (`900` for 15 minutes). With `--append` it adds to a list that exists already, say one with your Modbus rows: the list keeps its rows, columns and separator, gets the columns it lacks, and rows it has already are skipped, so one list holds every device. An EDE file from the BACnet engineering tool (the semicolon CSV most of them export) imports as it is, and `ot-gateway points from-ede building.csv > points.csv` turns it into a list to trim first; objects that are not points (schedules, trend logs) are left out. [`examples/building.ede.csv`](../examples/building.ede.csv) is one. A points list is CSV (Excel's "CSV" export works, with commas or semicolons) or the same columns as JSON, one object per point: `[{"device": "Main meter", "point": "Active power", "host": "192.168.1.50", "register": 100, "type": "float32"}]` (`ot-gateway points schema --json-schema` prints its JSON Schema).
+## 3. Add your Modbus devices
 
-It writes `ot-gateway.json` and checks it. The password is never in that file: put it in `ot-gateway.env` as `MQTT_PASSWORD=…` (or the name you chose).
+Modbus devices carry no names, so their points come from a **points list**: a CSV file with one row per value. This is the smallest list that works:
 
-## 3. Add your Modbus points
+```csv
+device,point,unit,host,register,type
+Energy meter,Active power,kW,192.168.1.50,100,float32
+Energy meter,Energy,kWh,192.168.1.50,102,uint32
+```
 
-Modbus devices can't describe themselves, so their points come from your list. The quickest way is the list itself, saved as CSV with one row per point:
+Rows with the same `device` are one device. The fields you need:
 
-| device       | point           | unit | interval_s | host         | register | table | type    | byte_order | scale | alarm |
-| ------------ | --------------- | ---- | ---------- | ------------ | -------- | ----- | ------- | ---------- | ----- | ----- |
-| Energy meter | Active power    | kW   | 5          | 192.168.1.50 | 100      |       | float32 | CDAB       |       |       |
-| Energy meter | Energy          | kWh  | 5          | 192.168.1.50 | 102      |       | uint32  | CDAB       | 0.1   |       |
-| Energy meter | Breaker tripped |      | 5          | 192.168.1.50 | 0        | coil  |         |            |       | on    |
+| Field      | What it is                                                              |
+| ---------- | ----------------------------------------------------------------------- |
+| `device`   | a name you choose for the device                                        |
+| `point`    | a name you choose for the value                                         |
+| `host`     | the device's IP address                                                 |
+| `register` | the register's address, counted from 0: a manual's 40101 is usually 100 |
+| `type`     | how the number is stored: `float32`, `uint16`, `int32` and so on        |
+| `unit`     | optional: `kW`, `°C`, `%`                                               |
+
+Then add it to the config:
 
 ```bash
-pnpm ot-gateway points template > points.csv  # every column and example rows, to fill in (--protocol modbus or bacnet: only its columns)
-pnpm ot-gateway import points.csv --dry-run    # checks the list and prints its devices (alone, without an ot-gateway.json here)
-pnpm ot-gateway import points.csv              # adds the devices to ot-gateway.json (replaced in one step, the old one kept as ot-gateway.json.bak)
-pnpm ot-gateway import points.csv --replace    # after a fix in the list: its devices take the place of theirs in the config (what a list cannot carry, a writable point and its limits, goes with the old device)
+npx ot-gateway import points.csv --dry-run   # check the list first
+npx ot-gateway import points.csv             # add its devices to the config
 ```
 
-Rows with the same `device` are one device. Optional columns: `port` (502), `unit_id` (1), `table` (`holding`, `input`, `coil` or `discrete`; a coil or discrete input is always `bool`, its default, so its `type` can stay empty), `alarm` (`on` for an alarm active when the value is true or not 0, like "Breaker tripped"; `off` for one active when it is false or 0, like a normally-closed contact; EDE files and `discover` leave it empty), `name` (the name to show when `point` is an id such as `active-power`, which is otherwise shown as "Active power"), `deadband`, `offset`, and `publish` (`sample`, `aggregate` or `change`) with `publish_s` (send the latest value, or an aggregate, every so many seconds: `900` for 15 minutes). BACnet points can go in the same list with `device_instance`, `object_type` and `object_instance` instead of `host`, `register` and `type`. Units such as `kW`, `kWh`, `°C` and `%` become their QUDT names, which go out in each point's `$meta`; `import` lists each unit once with the name it becomes, and says which it kept as written. `register` is 0-based, as in the config: a data sheet's 40101 is usually holding register 100. A mistake names its line, and nothing is written until the whole list makes a valid config. [`examples/points.csv`](../examples/points.csv) has an energy meter, a PV inverter and a heat pump. `ot-gateway points schema` prints every column with its allowed values (`--json` for scripts and agents, `--brief --json` for one short line per column); `import` names the columns it does not know and ignores them.
+A mistake names its line, and nothing is written until the whole list is valid. `ot-gateway points template > points.csv` gives you a list to fill in, and `ot-gateway points schema` lists every column with its default.
 
-### Not sure of a register's type or byte order?
+Three things help when you don't know a device's details:
 
-Read it once and see every way it can be read:
+- **Don't know the address?** `ot-gateway discover modbus 192.168.1.0/24` finds the Modbus devices on a range, read-only.
+- **Not sure of a register's type?** `ot-gateway probe 192.168.1.50 100` reads it once and shows the value in every type and byte order. Pick the one that matches the device's display.
+- **A common meter?** It may have a profile with its whole register map (`ot-gateway profiles list`). Then one row with `profile` and `*` as the point is enough, and `discover modbus` may recognize the device by itself.
 
-```bash
-pnpm ot-gateway probe 192.168.1.50 100                # holding registers 100 and 101 of unit 1
-pnpm ot-gateway probe 192.168.1.50 0 --table input --count 4 --unit-id 2   # 64-bit types too, another unit
+BACnet rows can go in the same list, with `device_instance`, `object_type` and `object_instance` instead of `host`, `register` and `type`.
+
+### What one row becomes
+
+Your names become the topic. Each read sends one message there, and a retained `$meta` message tells any subscriber the point's name and unit:
+
+```mermaid
+%% site: inputs-row
+flowchart LR
+  row["the row<br/>device: Main meter<br/>point: Active power<br/>unit: kW<br/>host, register, type"] --> topic["the topic<br/>v1/site-1/building-a/main-meter/active-power"]
+  topic --> value["every read<br/>{ value: 12.4, ts: …, unit: unit:KiloW }"]
+  topic --> meta["once, kept by the broker: …/$meta<br/>{ name: Active power, unit: unit:KiloW, writable: false, … }"]
 ```
 
-Don't know the devices' addresses yet? `ot-gateway discover modbus 192.168.1.0/24` asks every address of the range on port 502 for one register (read-only, at most 20 requests a second, `--rate` to change it) and lists the Modbus TCP devices and unit ids that answer; without a range it asks each network of this machine (a /22 or smaller whole, a larger one by its /24). Without `--unit-ids`, a unit that answers on an address that is no Modbus gateway is asked once more, what it is: Read Device Identification (FC 43), which many meters and controllers answer with their vendor and product code. A refusal or no answer changes nothing, and the meters behind a gateway are never asked. A Modbus gateway in front of RS-485 meters is named as one: ask its meters with `--unit-ids 1-247`.
+### How often, and what to send
 
-What a Modbus device holds comes from a **profile**, its model's register map (below): a BACnet device lists its own points, a Modbus device has no names on the wire. A unit whose vendor and product code a library profile names is **recognized** and drafted with that profile's points; `--profile <id>` gives a library model to the units it does not recognize (the meters behind a gateway, which are not asked), and `--profile ./bms-controller.json` a site's own register map. `--save all` then saves every unit with a profile into the config, read-only, as `discover --save all` does for BACnet devices (`discover bacnet --save all` is the same command by its protocol's name); a unit without one is listed as needing a profile and left out. `--save <id>` saves one unit, a unit without a profile with a placeholder point (register 0 as `uint16`), and `--dry-run` writes nothing. `--points-list modbus.csv` writes the same as a list instead: a profile's points as they are, one placeholder row for each other unit, to replace with the data sheet's registers; `--append` adds to a list you have. `--json` gives each unit with its `id` (what `--save` takes), what it said it is (`identity`), its `profile` and `rows`, the addresses that answered without a unit, and `next`.
+By default every device is read every 5 seconds and every read is sent. Add a column only where you want something else:
 
-It prints the registers in hex and decimal, then each type (`int16` to `float64`) in each byte order with its value, as a point with those settings would publish it before `scale`. NaN, infinite and implausible values (a float of `1.4e-41` or `2.6e+20`, the mark of a wrong word order) are marked, and the likeliest reading is pointed out, with a points list row to copy. Pick the line whose value matches the data sheet or the device's display, and write its `type` and `byte_order`. `probe` only reads, one request, and never writes; the address is 0-based as the list's `register`, and a refusal names the Modbus exception (`illegal data address` for a register the device does not have). `--json` gives the same for scripts and agents. Some devices take one Modbus TCP connection at a time: while a gateway polls one, `probe` may be refused or time out, so probe before adding the device, or stop the gateway for a moment.
+| You want                               | Add to the row                           |
+| -------------------------------------- | ---------------------------------------- |
+| to read every 30 seconds               | `interval_s` `30`                        |
+| a message only when the value changes  | `publish` `change`, `deadband` `0.2`     |
+| one summary (min, max, avg) per 15 min | `publish` `aggregate`, `publish_s` `900` |
+| a counter's reading per 15 minutes     | `publish` `sample`, `publish_s` `900`    |
+| the raw number scaled                  | `scale` `0.1`                            |
+| the point treated as an alarm          | `alarm` `on`                             |
 
-### Meters with a profile
-
-A profile is one device model's register map, written once from the vendor's manual: each point's name, register, table, type, unit, scale and how it is best sent. The [profile library](../profiles) ships with ot-gateway (`ot-gateway profiles list`), in git and in every release, so a model one site added reaches the next. A library profile can name what the model answers to Read Device Identification (`identification`: vendor name and product code), so `discover modbus` recognizes the device by itself; the demo room of `simulate modbus` is recognized that way, by the library profile `ot-gateway-demo-room`.
-
-For a device model in the library, one row of a points list is enough: name the profile, and `*` takes all its points (or put one point's name in `point`, one row each):
-
-| device    | point | interval_s | host         | unit_id | profile        |
-| --------- | ----- | ---------- | ------------ | ------- | -------------- |
-| Sub meter | \*    | 15         | 192.168.1.60 | 2       | eastron-sdm630 |
-
-The row gives what differs per device (host, unit id, interval, what to send) and the profile gives the registers, types and units; a `byte_order`, `scale` or `unit` on the row still wins. `ot-gateway profiles list` shows the library and `ot-gateway profiles show eastron-sdm630` one profile's points. For a model that is not there, a profile can live next to the list as a draft (`profile: ./my-meter.json`, the format from `ot-gateway profiles schema`; an AI agent writes one from the manual's register table), and a reviewed one can go into the library (CONTRIBUTING.md, "Device profiles").
-
-**A site's own register map.** A controller that an integrator programmed (an existing BMS that offers everything it knows through Modbus registers of its own choosing) is no model: two of the same product can hold different registers. Its map is a **site profile**, a `.json` file next to the config, written from the integrator's register table, with no `identification`, so it is never recognized and never goes into the library. Name it when discovering or in a list's `profile` column:
-
-```bash
-ot-gateway discover modbus 10.0.0.50 --profile ./bms-controller.json --save all
-```
-
-A large map that changes often can stay a points list instead: a profile is a points list for one device, kept where it can be reused.
-
-Or add each device by hand under `devices` in `ot-gateway.json`:
-
-```json
-{
-  "protocol": "modbus-tcp",
-  "id": "energy-meter",
-  "host": "192.168.1.50",
-  "pollIntervalMs": 5000,
-  "points": [
-    {
-      "id": "active-power",
-      "name": "Energy meter active power",
-      "unit": "unit:KiloW",
-      "table": "holding",
-      "address": 100,
-      "dataType": "float32"
-    }
-  ]
-}
-```
-
-`id`s become topic segments, so they are lowercase with `-` (`energy-meter`, `active-power`). Units are [QUDT](https://qudt.org) names such as `unit:KiloW`, `unit:DEG_C` or `unit:PERCENT`. [Configuration](configuration.md) has every option: scaling, byte order for meters that swap words, and what to send: every read (the default), the latest per interval, 15-minute aggregates or only real changes.
-
-With a coding agent, the setup guide ([Set it up with any agent](agents.md)) reads a register list or data sheet and drafts these entries for you.
+[Configuration](configuration.md) has every option.
 
 ## 4. Check it, then run it
 
 ```bash
-pnpm ot-gateway check     # every mistake, with where it is; nothing connects yet
-pnpm ot-gateway read      # every point read once, to see the devices answer; nothing is published (--publish sends them once)
-pnpm ot-gateway run       # start the gateway: in a terminal, an overview and then what changes (--verbose: the log)
+npx ot-gateway check     # every mistake in the config, with where it is
+npx ot-gateway read      # every point read once, to see the devices answer
+npx ot-gateway run       # start the gateway in this terminal
 ```
 
-`check` lists every mistake with its place in the file (`["devices"][0]["points"][1]["dataType"]`) and what it expected there. `read` asks each device once through the gateway's own drivers and prints a line per point, its value and unit or why it failed, then exits (with 1 when a point failed): `read <device>` or `read <device>/<point>` for fewer, `--json` for scripts. It needs no broker, and it only reads; `--publish` also sends each value read to its topic on the broker once (not retained, as the gateway sends a read), to see them arrive in an MQTT client. `run` starts polling and sending; stop it with Ctrl-C.
+`read` needs no broker and only reads. `run` starts reading and sending; stop it with Ctrl-C.
 
 ## 5. See your values arrive
 
 In a second terminal:
 
 ```bash
-pnpm ot-gateway status    # every device: ok, or failing with the reason
-pnpm ot-gateway watch     # every message, as it reaches your broker
+npx ot-gateway status    # every device: ok, or failing with the reason
+npx ot-gateway watch     # every message, as it reaches your broker
 ```
 
-Or open the status page at <http://localhost:8080>. A device that stays `failing` says why: `connection` (wrong address or port, a firewall, or another program holds the device's only connection), `timeout` (it connected but does not answer: often a wrong unit ID), `protocol` (the device refused the request: often a wrong register, or, with `gateway_target_failed_to_respond`, a wrong unit ID behind a Modbus gateway). [Troubleshooting](troubleshooting.md) goes from each reason to its fix.
+Or open the status page at <http://localhost:8080>. A device that stays `failing` says why:
+
+- `connection`: a wrong address or port, a firewall, or another program holds the device's only connection.
+- `timeout`: it connected but does not answer, often a wrong unit id.
+- `protocol`: the device refused the request, often a wrong register.
+
+[Troubleshooting](troubleshooting.md) goes from each reason to its fix.
 
 ## Then keep it running
 
-Once values flow, move the gateway onto a machine that stays on in the building, so it runs unattended and restarts by itself:
+A gateway in a terminal stops when the terminal closes. Move the folder to a machine that stays on in the building:
 
-- **Any Linux machine with Docker** (a mini PC, a NAS, an industrial PC, a server): [Docker Compose](operations.md#docker-compose-recommended) with the same `ot-gateway.json`. `ot-gateway up` in the folder starts it and waits until every point has a value; `ot-gateway upgrade` moves it to a new release later.
-- **A Mac that stays on:** `ot-gateway start` runs it in the background (Docker Desktop reaches no device on the LAN); `ot-gateway restart` makes it read a changed config, and `ot-gateway stop` stops it. It does not come back after a reboot, so for a building a Linux machine is better.
-- **A Raspberry Pi:** [from a blank SD card](raspberry-pi-install.md), about an hour the first time.
-- **Without Docker:** [systemd](operations.md#systemd-without-docker).
+- **Linux with Docker** (a mini PC, an industrial PC, a server): `ot-gateway up` starts it under Docker Compose and waits until every point has a value. [Operations](operations.md) has the details.
+- **A Raspberry Pi:** [Install on a Raspberry Pi](raspberry-pi-install.md), from a blank SD card.
+- **A Mac:** `ot-gateway start` runs it in the background, because Docker Desktop reaches no device on the LAN. It does not come back after a reboot, so for a building a Linux machine is better.
+
+## One thing, three names
+
+The points list, the status page and the config file describe the same settings. When you move between them, this is the map:
+
+| Points list column                 | Status page field                      | Config key (`ot-gateway.json`)                     |
+| ---------------------------------- | -------------------------------------- | -------------------------------------------------- |
+| `device`                           | Id                                     | `id` of the device                                 |
+| `point`, `name`                    | Id, Name                               | `id`, `name` of the point                          |
+| `host`, `port`, `unit_id`          | Host, Port, Unit id                    | `host`, `port`, `unitId`                           |
+| `register`                         | Address                                | `address` of the point                             |
+| `table`, `type`, `byte_order`      | Table, Data type, Word order           | `table`, `dataType`, `byteOrder`                   |
+| `device_instance`                  | Device instance                        | `deviceInstance`                                   |
+| `object_type`, `object_instance`   | Object type, Instance                  | `objectType`, `instance`                           |
+| `interval_s` (seconds)             | Read every (seconds)                   | `pollIntervalMs` (milliseconds)                    |
+| `publish`, `publish_s`, `deadband` | Send, Every (seconds), Smallest change | `publish`: `mode`, `intervalMs`; `deadband`        |
+| `unit`, `scale`, `offset`, `alarm` | Unit, Multiply by, Then add, Alarm     | `unit`, `scaling`: `factor`, `offset`; `alarmWhen` |
