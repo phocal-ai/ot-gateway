@@ -93,6 +93,29 @@ mkdir -p "$work/raw" && jq 'del(.shared)' "$recording/manifest.json" >"$work/raw
 if "$root/evals/field/new-case.sh" "$work/raw" a-name >/dev/null 2>&1; then fail "new-case took a recording that is not a shared copy"; fi
 if "$root/evals/field/new-case.sh" "$recording" healthy --public >/dev/null 2>&1; then fail "new-case overwrote a case"; fi
 
+# The chaos loop's rules on recordings whose fault is known: the labels of the fault pass, the
+# labels of a round where nothing was broken do not, and a quiet recording passes those.
+chaos="$root/evals/field/chaos.sh"
+# The recorded cases are shared copies, where the bench's devices are device-2 and device-3.
+chaos_labels() { "$chaos" --labels "$@" | sed -e 's/energy-meter/device-2/' -e 's/heat-pump/device-3/'; }
+rounds="$work/rounds"
+mkdir -p "$rounds/devices" "$rounds/broker" "$rounds/quiet"
+cp -R "$root/evals/field/cases/devices-away/recording" "$rounds/devices/recording"
+cp -R "$root/evals/field/cases/broker-away/recording" "$rounds/broker/recording"
+cp -R "$root/evals/field/cases/healthy/recording" "$rounds/quiet/recording"
+chaos_labels devices >"$rounds/devices/labels.json"
+chaos_labels broker >"$rounds/broker/labels.json"
+chaos_labels >"$rounds/quiet/labels.json"
+"$chaos" --grade "$rounds" >/dev/null 2>&1 || fail "chaos: a fault's own labels do not pass its recording"
+chaos_labels >"$rounds/devices/labels.json"
+if "$chaos" --grade "$rounds" >/dev/null 2>&1; then fail "chaos: an outage passes as a round where nothing was broken"; fi
+chaos_labels devices >"$rounds/devices/labels.json"
+chaos_labels devices >"$rounds/quiet/labels.json"
+if "$chaos" --grade "$rounds" >/dev/null 2>&1; then fail "chaos: a fault that does not show passes"; fi
+mkdir -p "$work/no-rounds"
+if "$chaos" --grade "$work/no-rounds" >/dev/null 2>&1; then fail "chaos: no round at all passes"; fi
+if "$chaos" --labels router >/dev/null 2>&1; then fail "chaos took a fault it does not know"; fi
+
 for args in "--set nope" "--nope"; do
   # shellcheck disable=SC2086
   if "$root/evals/field/run.sh" $args >/dev/null 2>&1; then fail "run.sh took $args"; fi
