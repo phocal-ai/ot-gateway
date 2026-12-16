@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Tests the field eval's scripts (run.sh, new-case.sh) on the public cases and on copies
+# of them. No network.
+#
+#   evals/field/test.sh
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+fail() {
+  echo "FAIL: $1" >&2
+  failures=$((failures + 1))
+}
+
+# The committed cases are no worse than the committed baseline, and each has its verdicts.
+"$root/evals/field/run.sh" --check >/dev/null || fail "the public cases are worse than baseline.json"
+result=$("$root/evals/field/run.sh" --json)
+[ "$(jq '[.cases[] | select(.name == "healthy") | .findings] | add' <<<"$result")" = 0 ] || fail "the healthy case has findings"
+[ "$(jq '[.cases[].unlabelled | length] | add' <<<"$result")" = 0 ] || fail "a public case has a finding without a verdict"
+
+# Private cases are read from FIELD_CASES_DIR; one whose labels wait for a verdict is left out.
+private="$work/private"
+mkdir -p "$private"
+cp -R "$root/evals/field/cases/devices-away" "$private/copy-of-devices-away"
+with_private() { FIELD_CASES_DIR="$private" "$root/evals/field/run.sh" "$@"; }
+[ "$(with_private --json | jq '.cases | length')" = "$(($(jq '.cases | length' <<<"$result") + 1))" ] || fail "a private case is not read"
+labels="$private/copy-of-devices-away/labels.json"
+jq '.todo = [{ kind: "log", subject: "x", title: "x" }]' "$labels" >"$labels.new" && mv "$labels.new" "$labels"
+[ "$(with_private --json 2>/dev/null | jq '.cases | length')" = "$(jq '.cases | length' <<<"$result")" ] || fail "a case with a todo is graded"
+# A label taken away leaves its finding without a verdict; one that expects what is not there is not found.
+jq '.todo = [] | .noise = [] | .expected += [{ kind: "memory-growth", verdict: "gateway-bug" }]' "$labels" >"$labels.new" && mv "$labels.new" "$labels"
+copy=$(with_private --json | jq '.cases[] | select(.name == "copy-of-devices-away")')
+[ "$(jq '.unlabelled | length' <<<"$copy")" = 2 ] || fail "findings without a label are not listed: $(jq -c '.unlabelled' <<<"$copy")"
+[ "$(jq -c '.notFound' <<<"$copy")" = '[{"kind":"memory-growth","subject":null}]' ] || fail "an expected finding that is missing is not listed"
+# The split is by name, the same every time.
+[ "$(with_private --set train --json | jq '.cases | length')" -le "$(with_private --json | jq '.cases | length')" ] || fail "--set train reads more than all"
+[ "$(($(with_private --set train --json | jq '.cases | length') + $(with_private --set held-out --json | jq '.cases | length')))" = "$(with_private --json | jq '.cases | length')" ] || fail "train and held-out are not all cases"
+
+# new-case takes a shared copy only, and a name that is a plain word.
+recording="$root/evals/field/cases/healthy/recording"
+for args in "$work/nowhere a-name" "$recording Bad_Name" "$recording"; do
+  # shellcheck disable=SC2086
+  if "$root/evals/field/new-case.sh" $args >/dev/null 2>&1; then fail "new-case took: $args"; fi
+done
+mkdir -p "$work/raw" && jq 'del(.shared)' "$recording/manifest.json" >"$work/raw/manifest.json"
+if "$root/evals/field/new-case.sh" "$work/raw" a-name >/dev/null 2>&1; then fail "new-case took a recording that is not a shared copy"; fi
+if "$root/evals/field/new-case.sh" "$recording" healthy >/dev/null 2>&1; then fail "new-case overwrote a case"; fi
+
+for args in "--set nope" "--nope"; do
+  # shellcheck disable=SC2086
+  if "$root/evals/field/run.sh" $args >/dev/null 2>&1; then fail "run.sh took $args"; fi
+done
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures failed" >&2
+  exit 1
+fi
+echo "✓ field eval"

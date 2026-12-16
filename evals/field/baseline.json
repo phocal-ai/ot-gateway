@@ -1,0 +1,15 @@
+{
+  "note": "Written by evals/field/run.sh --write-baseline from the public cases; --check fails below these.",
+  "sets": {
+    "train": {
+      "cases": 3,
+      "recall": 78,
+      "noiseShare": 30
+    },
+    "held-out": {
+      "cases": 0,
+      "recall": null,
+      "noiseShare": null
+    }
+  }
+}

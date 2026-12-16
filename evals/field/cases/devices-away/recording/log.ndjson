@@ -1,0 +1,24 @@
+{"t":"2026-12-16T08:32:46.093+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"create_history","migration_id":"1"}}
+{"t":"2026-12-16T08:32:46.094+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"minutes_first_last","migration_id":"2"}}
+{"t":"2026-12-16T08:32:46.095+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"minutes_close","migration_id":"3"}}
+{"t":"2026-12-16T08:32:46.096+00:00","level":"DEBUG","message":"Migrations complete","annotations":{"latest_migration_name":"minutes_close","latest_migration_id":"3"}}
+{"t":"2026-12-16T08:32:46.103+00:00","level":"INFO","message":"MQTT publisher started","annotations":{"broker":"127.0.0.1:37471","tls":false}}
+{"t":"2026-12-16T08:32:46.115+00:00","level":"DEBUG","message":"Running migration","annotations":{"migration_name":"create_outbox","migration_id":"1"}}
+{"t":"2026-12-16T08:32:46.116+00:00","level":"DEBUG","message":"Migrations complete","annotations":{"latest_migration_name":"create_outbox","latest_migration_id":"1"}}
+{"t":"2026-12-16T08:32:46.120+00:00","level":"INFO","message":"OT Gateway starting: v1/site-1/building-1, 3 devices","annotations":{"health":"v1/site-1/building-1/$gateway/main/health"}}
+{"t":"2026-12-16T08:32:46.128+00:00","level":"INFO","message":"connected to MQTT broker","annotations":{"keepAlive":30}}
+{"t":"2026-12-16T08:32:46.145+00:00","level":"INFO","message":"status page","annotations":{"url":"http://127.0.0.1:34203/","web":"/home/user/ot-gateway/apps/web/out"}}
+{"t":"2026-12-16T08:32:46.169+00:00","level":"DEBUG","message":"BACnet device answered Who-Is","annotations":{"device":"device-3","instance":2001,"peer":"127.0.0.1:46405","vendorId":0,"maxApdu":1476,"segmentation":3}}
+{"t":"2026-12-16T08:32:46.170+00:00","level":"INFO","message":"found BACnet device","annotations":{"device":"device-3","instance":2001,"address":"127.0.0.1:46405","maxApdu":1476}}
+{"t":"2026-12-16T08:33:23.315+00:00","level":"WARN","message":"device read failed","annotations":{"device":"device-2","reason":"connection","error":"could not connect: connection refused by 127.0.0.1:37793"}}
+{"t":"2026-12-16T08:33:29.005+00:00","level":"DEBUG","message":"BACnet request attempt got what was left of its deadline","annotations":{"device":"device-3","peer":"127.0.0.1:46405","budgetMs":2998,"deadlineMs":9000,"note":"waiting for an invoke ID counts against the deadline"}}
+{"t":"2026-12-16T08:33:38.009+00:00","level":"DEBUG","message":"BACnet request attempt got what was left of its deadline","annotations":{"device":"device-3","peer":"127.0.0.1:46405","budgetMs":2997,"deadlineMs":9000,"note":"waiting for an invoke ID counts against the deadline"}}
+{"t":"2026-12-16T08:33:38.010+00:00","level":"WARN","message":"BACnet device stopped answering","annotations":{"device":"device-3","error":"no reply from device 2001 at 127.0.0.1:46405 within 3 s"}}
+{"t":"2026-12-16T08:33:38.011+00:00","level":"WARN","message":"device read failed","annotations":{"device":"device-3","reason":"timeout","error":"no reply from device 2001 at 127.0.0.1:46405 within 3 s"}}
+{"t":"2026-12-16T08:33:49.001+00:00","level":"DEBUG","message":"BACnet request attempt got what was left of its deadline","annotations":{"device":"device-3","peer":"127.0.0.1:46405","budgetMs":2998,"deadlineMs":9000,"note":"waiting for an invoke ID counts against the deadline"}}
+{"t":"2026-12-16T08:33:59.003+00:00","level":"DEBUG","message":"BACnet request attempt got what was left of its deadline","annotations":{"device":"device-3","peer":"127.0.0.1:46405","budgetMs":2999,"deadlineMs":9000,"note":"waiting for an invoke ID counts against the deadline"}}
+{"t":"2026-12-16T08:34:09.003+00:00","level":"DEBUG","message":"BACnet request attempt got what was left of its deadline","annotations":{"device":"device-3","peer":"127.0.0.1:46405","budgetMs":2999,"deadlineMs":9000,"note":"waiting for an invoke ID counts against the deadline"}}
+{"t":"2026-12-16T08:34:10.521+00:00","level":"INFO","message":"device works again","annotations":{"device":"device-2","after":"connection"}}
+{"t":"2026-12-16T08:34:13.008+00:00","level":"INFO","message":"BACnet device answers again","annotations":{"device":"device-3"}}
+{"t":"2026-12-16T08:34:13.009+00:00","level":"INFO","message":"device works again","annotations":{"device":"device-3","after":"timeout"}}
+{"t":"2026-12-16T08:34:40.608+00:00","level":"INFO","message":"OT Gateway stopping: closing the connections, the outbox and the history"}

@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "source": "simulator",
+  "what": "25 seconds in, the bench's broker was stopped for 45 seconds and started again; the gateway kept reading, held the values in its outbox and delivered them when the broker was back.",
+  "expected": [
+    { "kind": "log", "subject": "MQTT connection lost", "verdict": "site-action", "why": "the broker went away" },
+    {
+      "kind": "log",
+      "subject": "MQTT connect failed, retrying",
+      "verdict": "site-action",
+      "why": "the broker stayed away"
+    }
+  ],
+  "noise": [
+    {
+      "kind": "log",
+      "subject": "health publish failed",
+      "why": "a consequence of the lost connection, which the two lines before it already say"
+    }
+  ],
+  "missed": [
+    {
+      "what": "whether a value was lost while the broker was away: how many the outbox held and that all were delivered",
+      "verdict": "site-action"
+    }
+  ],
+  "todo": []
+}

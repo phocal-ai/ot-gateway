@@ -29,8 +29,30 @@ export class DebugFailed extends Schema.TaggedError<DebugFailed>()("DebugFailed"
 
 export type Severity = "problem" | "warning" | "info"
 
+/**
+ * What a finding is about, the same word in every recording and every release, so a finding can be told apart from
+ * its wording: the field eval (`evals/field/`) matches a person's verdict to a finding by its kind and subject.
+ */
+export type FindingKind =
+  | "requests-failed"
+  | "requests-slow"
+  | "cycles-failed"
+  | "unreadable-datagrams"
+  | "requests-resent"
+  | "rejects-aborts"
+  | "segmented-answers"
+  | "log"
+  | "memory-growth"
+  | "event-loop-lag"
+  | "records-left-out"
+  | "stopped-early"
+  | "no-end"
+
 export interface Finding {
   readonly severity: Severity
+  readonly kind: FindingKind
+  /** Which one of its kind: the peer and service, the device, the log message; empty for the recording as a whole. */
+  readonly subject: string
   readonly title: string
   readonly detail: string
   /** The file, and what to look for in it. */
@@ -274,6 +296,8 @@ export const analyze = (files: {
     const how = Object.entries(stats.errors).length > 0 ? stats.errors : stats.outcomes
     findings.push({
       severity: share >= 0.5 ? "problem" : "warning",
+      kind: "requests-failed",
+      subject: `${stats.peer} ${stats.service}`,
       title: `${stats.service} to ${stats.peer}: ${failed} of ${stats.count} failed`,
       detail: Object.entries(how)
         .filter(([outcome]) => outcome !== "ok")
@@ -286,6 +310,8 @@ export const analyze = (files: {
     if (stats.slowestMs < 1000 && stats.medianMs < 250) continue
     findings.push({
       severity: stats.medianMs >= 1000 ? "problem" : "warning",
+      kind: "requests-slow",
+      subject: `${stats.peer} ${stats.service}`,
       title: `${stats.service} to ${stats.peer} is slow: median ${stats.medianMs} ms, slowest ${stats.slowestMs} ms`,
       detail: "a slow device makes long cycles; a round trip near the request timeout ends in resends and timeouts",
       evidence: `spans.ndjson: name BACnet.request, bacnet.peer ${stats.peer}, the ms field`
@@ -295,6 +321,8 @@ export const analyze = (files: {
     if (stats.failed === 0) continue
     findings.push({
       severity: stats.failed / stats.count >= 0.5 ? "problem" : "warning",
+      kind: "cycles-failed",
+      subject: stats.device,
       title: `device ${stats.device}: ${stats.failed} of ${stats.count} polling cycles failed`,
       detail: `slowest cycle ${stats.slowestMs} ms`,
       evidence: `spans.ndjson: name Device.pollCycle, ot_gateway.device ${stats.device}, ot_gateway.reason`
@@ -303,6 +331,8 @@ export const analyze = (files: {
   if (frames.unreadable.length > 0) {
     findings.push({
       severity: "problem",
+      kind: "unreadable-datagrams",
+      subject: "",
       title: `${frames.unreadable.length} datagrams the gateway could not read`,
       detail: frames.unreadable
         .slice(0, 3)
@@ -314,6 +344,8 @@ export const analyze = (files: {
   if (frames.resent > 0) {
     findings.push({
       severity: "warning",
+      kind: "requests-resent",
+      subject: "",
       title: `${frames.resent} requests sent again on the same invoke ID`,
       detail: Object.entries(frames.resentBy)
         .map(([peer, count]) => `${peer}: ${count}`)
@@ -324,6 +356,8 @@ export const analyze = (files: {
   if (frames.rejects + frames.aborts > 0) {
     findings.push({
       severity: "warning",
+      kind: "rejects-aborts",
+      subject: "",
       title: `${frames.rejects} Rejects and ${frames.aborts} Aborts from devices`,
       detail:
         "a Reject is a request the device does not take; an Abort often means an answer too large for one segment",
@@ -333,6 +367,8 @@ export const analyze = (files: {
   if (frames.segmented > 0) {
     findings.push({
       severity: "info",
+      kind: "segmented-answers",
+      subject: "",
       title: `${frames.segmented} segmented answers`,
       detail: "the gateway asks for unsegmented answers; a device that segments anyway is worth a look",
       evidence: "frames.ndjson: lines with segment"
@@ -341,6 +377,8 @@ export const analyze = (files: {
   for (const group of logs.slice(0, 10)) {
     findings.push({
       severity: group.level === "WARN" ? "warning" : "problem",
+      kind: "log",
+      subject: group.message,
       title: `${group.count}× ${group.message}`,
       detail: `${group.level}, first ${group.first}, last ${group.last}`,
       evidence: `log.ndjson: message "${group.message}"`
@@ -356,6 +394,8 @@ export const analyze = (files: {
   ) {
     findings.push({
       severity: "warning",
+      kind: "memory-growth",
+      subject: "",
       title: `memory (RSS) grew from ${Math.round(firstMemory / MB)} MB to ${Math.round(lastMemory / MB)} MB`,
       detail: "half again over the recording; a leak shows as a steady climb, not a step",
       evidence: "metrics.ndjson: ot_gateway_process_memory_bytes over time"
@@ -368,6 +408,8 @@ export const analyze = (files: {
   if (lag >= 0.5) {
     findings.push({
       severity: lag >= 2 ? "problem" : "warning",
+      kind: "event-loop-lag",
+      subject: "",
       title: `the event loop lagged up to ${round(lag * 1000)} ms`,
       detail: "something blocked the gateway's thread; timers and answers waited",
       evidence: "metrics.ndjson: ot_gateway_event_loop_lag_seconds"
@@ -377,6 +419,8 @@ export const analyze = (files: {
   if (files.manifest["full"] !== undefined || (number(manifestTotals["leftOut"]) ?? 0) > 0) {
     findings.push({
       severity: "info",
+      kind: "records-left-out",
+      subject: "",
       title: "the recording left records out",
       detail: text(files.manifest["full"]) || `${text(manifestTotals["leftOut"])} records left out`,
       evidence: "manifest.json: full, totals.leftOut"
@@ -385,6 +429,8 @@ export const analyze = (files: {
   if (files.manifest["stopped"] !== undefined) {
     findings.push({
       severity: "warning",
+      kind: "stopped-early",
+      subject: "",
       title: "the recording stopped early",
       detail: text(files.manifest["stopped"]),
       evidence: "manifest.json: stopped"
@@ -393,6 +439,8 @@ export const analyze = (files: {
   if (files.manifest["endedAt"] === undefined) {
     findings.push({
       severity: "info",
+      kind: "no-end",
+      subject: "",
       title: "the recording has no end",
       detail: "the gateway was still running, or stopped without closing it (a crash, a power cut)",
       evidence: "manifest.json: no endedAt"
