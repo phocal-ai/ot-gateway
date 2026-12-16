@@ -150,7 +150,7 @@ status() {
     echo "agent    not installed (scripts/field-review.sh install)"
   fi
   local newest
-  newest=$(ls -1 "$reports"/*.md 2>/dev/null | tail -1 || true)
+  newest=$(ls -1 "$reports"/[0-9]*.md 2>/dev/null | tail -1 || true)
   echo "report   ${newest:-none yet}"
   if [ -f "$log" ]; then
     echo "log      $log"
@@ -342,6 +342,13 @@ weekly_window() {
   echo "$days $since"
 }
 
+# What became of the pull requests earlier reviews and the CI triage opened, into the file
+# named, for the agent to read before it proposes a fix. Without gh's answer, a file that says so.
+ledger() {
+  "$root/scripts/agent-ledger.sh" --loop field-review --loop triage --days 90 >"$1" 2>/dev/null ||
+    echo "The ledger of earlier pull requests could not be read in this run." >"$1"
+}
+
 # review <prompt> <minutes> <names file> <key names file or ""> <problems file> [<folder the agent may read>...]:
 # Claude Code with the skill as its prompt, in the worktree, until it ends or the limit; then
 # the notification.
@@ -468,6 +475,7 @@ run() {
     echo "field-review: could not list the sites' names from Grafana; the guard has the agent's own list alone"
     key_names=""
   fi
+  ledger "$reports/ledger.md"
   local previous window
   previous=$(find "$reports" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | sort | tail -1)
   window="the last $days days (\$W is ${days}d, and the window before it is offset ${days}d)"
@@ -477,6 +485,7 @@ run() {
   prompt="$(
     printf 'Follow these instructions, the field-review skill, with the window of %s.\n' "$window"
     [ -z "$previous" ] || printf 'The report before this one, to read first for what it said to look at again: %s\n' "$previous"
+    printf 'What became of the pull requests earlier reviews opened (section 8): %s\n' "$reports/ledger.md"
     printf '\n'
     skill_body
   )"
@@ -567,6 +576,7 @@ session() {
     "$recording/export-map.json" >"$key_names"
   [ -s "$key_names" ] || die "the export-map.json of $recording names nothing: ot-gateway debug export $recording again"
 
+  ledger "$reports/ledger.md"
   local started ended source
   started=$(jq -r '.startedAt // empty' "$recording/manifest.json")
   ended=$(jq -r '.endedAt // empty' "$recording/manifest.json")
@@ -578,6 +588,7 @@ session() {
     printf -- '- the analysis of the recording (debug analyze --json of its shared copy): %s\n' "$dir/analysis.json"
     printf -- '- the shared copy of the recording, for evidence: %s\n' "$shared"
     printf -- '- the report: %s\n' "$dir/report.md"
+    printf -- '- what became of the pull requests earlier reviews opened (section 8): %s\n' "$reports/ledger.md"
     printf -- '- Grafana: %s\n\n' "$source"
     skill_body
   )"
