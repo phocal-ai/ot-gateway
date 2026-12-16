@@ -38,6 +38,7 @@ while [ $# -gt 0 ]; do
     *) tasks+=("$1"); shift ;;
   esac
 done
+named=${#tasks[@]}
 if [ ${#tasks[@]} -eq 0 ]; then
   for file in "$here"/tasks/*.md; do
     task=$(basename "$file" .md)
@@ -52,7 +53,7 @@ if $list; then
   for task in "${tasks[@]}"; do echo "$task $(set_of "$task")"; done
   exit 0
 fi
-if $write && { [ "$set_name" != all ] || [ "$runs" -lt 3 ]; }; then
+if $write && { [ "$set_name" != all ] || [ "$named" -gt 0 ] || [ "$runs" -lt 3 ]; }; then
   echo "run.sh: a baseline is every task, three runs or more each" >&2
   exit 2
 fi
@@ -151,8 +152,8 @@ How this request is run: you work alone, and nobody answers questions. Where the
           exit: $status, seconds: $seconds, turns: $r.num_turns, cost: $r.total_cost_usd,
           output_tokens: $r.usage.output_tokens,
           input_tokens: (($r.usage.input_tokens // 0) + ($r.usage.cache_read_input_tokens // 0) + ($r.usage.cache_creation_input_tokens // 0)) }' \
-      <(jq -c . "$out/$name.result.json" 2>/dev/null || echo '{}') \
-      <(jq -c . "$out/$name.grade.json" 2>/dev/null || echo 'null') >"$out/$name.run.json"
+      <(jq -c . "$out/$name.result.json" 2>/dev/null | grep . || echo '{}') \
+      <(jq -c . "$out/$name.grade.json" 2>/dev/null | grep . || echo 'null') >"$out/$name.run.json"
     cp "$folder/config/ot-gateway.json" "$out/$name.ot-gateway.json" 2>/dev/null || true
   done
 done
@@ -170,6 +171,11 @@ jq --arg model "$model" '
       failed: (map(.failed[]) | group_by(.) | map({ key: .[0], value: length }) | from_entries) }) }) | from_entries) }' \
   "$out/summary.json" >"$out/scores.json"
 if $write; then
+  # A run that ended without a result (the agent crashed, or never started) measures nothing.
+  if jq -e 'any(.[]; .exit != 0 or .turns == null)' "$out/summary.json" >/dev/null; then
+    echo "run.sh: no baseline written: a run ended without a result, see $out" >&2
+    exit 1
+  fi
   jq '{ note: "Written by evals/setup/run.sh --write-baseline. A change is better or worse only beyond the spread of these runs (README.md).", model, sets, tasks: (.tasks | map_values({ set, runs, passed, passRate, turns, seconds })) }' \
     "$out/scores.json" >"$baseline"
   echo "✓ $baseline" >&2
