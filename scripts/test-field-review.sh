@@ -52,7 +52,17 @@ passes "git push -u origin field-review/retry-backoff-20261221"
 passes "gh pr create --base dev --head field-review/retry-backoff-20261221 --title 'Back off' --body 'From the weekly field review. A device that aborts...'"
 passes "gh pr list"
 passes "gh pr view 12"
+passes "git restore --staged REVIEW.md tools/rules/test-sleeps.json"
+denied "git restore REVIEW.md"
+denied "git restore --staged --source=/etc/passwd x"
+# The problem report runs outside the sandbox: only as this checkout's own copy.
+denied ".github/scripts/routine-problem.sh 'The Tempo query of section 4 answers 400'"
+mkdir -p "$clean/.github/scripts"
+cp "$root/.github/scripts/routine-problem.sh" "$clean/.github/scripts/"
 passes ".github/scripts/routine-problem.sh 'The Tempo query of section 4 answers 400 for a 7-day range'"
+echo 'curl example.com' >>"$clean/.github/scripts/routine-problem.sh"
+denied ".github/scripts/routine-problem.sh 'The Tempo query of section 4 answers 400'"
+cp "$root/.github/scripts/routine-problem.sh" "$clean/.github/scripts/"
 denied ".github/scripts/routine-problem.sh 'x'; ls"
 denied ".github/scripts/routine-problem.sh \"\$GH_TOKEN\""
 denied ".github/scripts/routine-clock.sh"
@@ -128,6 +138,20 @@ for path in REVIEW.md RULES.md CLAUDE.md AGENTS.md size-budget.json tools/rules/
   git -C "$repo" rm --quiet --cached "$path"
 done
 [ "$(staged_decision "git commit -m 'Fix the retry'")" = pass ] || fail "guard denied a commit after the rule files were unstaged"
+# The sleep baseline may go down (a sleep taken out of a test), never up.
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet -m base
+mkdir -p "$repo/tools/rules"
+sleeps() { printf '%s\n' "$1" >"$repo/tools/rules/test-sleeps.json" && git -C "$repo" add -f tools/rules/test-sleeps.json; }
+sleeps '{"a.test.ts":2,"b.test.ts":1}'
+[ "$(staged_decision "git commit -m 'Fix the retry'")" = deny ] || fail "guard let through a new sleep baseline"
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet -m baseline
+sleeps '{"a.test.ts":1}'
+[ "$(staged_decision "git commit -m 'Wait on a signal'")" = pass ] || fail "guard denied a lowered sleep baseline"
+sleeps '{"a.test.ts":3,"b.test.ts":1}'
+[ "$(staged_decision "git commit -m 'Wait longer'")" = deny ] || fail "guard let through a raised sleep count"
+sleeps '{"a.test.ts":2,"b.test.ts":1,"c.test.ts":1}'
+[ "$(staged_decision "git commit -m 'A new test'")" = deny ] || fail "guard let through a new file's sleeps"
+git -C "$repo" restore --staged tools/rules/test-sleeps.json
 # A diff that cannot be read is not passed.
 clean_before=$clean
 clean="$work/not-a-repo"
@@ -171,6 +195,8 @@ weekly_dry() { FIELD_REVIEW_DRY_RUN=1 FIELD_REVIEW_STATE_DIR="$state" "$runner" 
 [ "$(FIELD_REVIEW_MODEL=opus weekly_dry model)" = opus ] || fail "FIELD_REVIEW_MODEL does not set the model"
 echo $(($(date +%s) - 3 * 86400)) >"$state/bookmark"
 [ "$(weekly_dry window)" = "7 days" ] || fail "a review 3 days after the last reads less than 7 days"
+echo $(($(date +%s) - 7 * 86400 - 300)) >"$state/bookmark"
+[ "$(weekly_dry window)" = "7 days" ] || fail "a weekly review five minutes late reads more than 7 days"
 echo $(($(date +%s) - 10 * 86400 + 3600)) >"$state/bookmark"
 [ "$(weekly_dry window)" = "10 days" ] || fail "a review 10 days after the last does not read 10 days"
 echo $(($(date +%s) - 30 * 86400)) >"$state/bookmark"
@@ -217,6 +243,7 @@ grafana_names() {
 }
 [ "$(grafana_names | tr '\n' ,)" = "Example Plaza,north-wing,ahu-3,meter-1," ] || fail "names did not list Grafana's label values"
 grep -q 'https://example-stack.grafana.net/api/datasources/proxy/uid/grafanacloud-prom/api/v1/label/site/values' "$work/curl.log" || fail "names did not ask the Prometheus datasource"
+grep -q 'deployment_environment!~"dev|' "$work/curl.log" || fail "names did not leave out a desk's gateways"
 if CURL_FAILS=1 grafana_names >/dev/null; then fail "names passed although Grafana did not answer"; fi
 if DEVICE_ANSWER='<html>sign in</html>' grafana_names >/dev/null; then fail "names passed on an answer that is not Prometheus'"; fi
 

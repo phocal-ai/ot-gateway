@@ -43,7 +43,7 @@ git log -5 --oneline
 
 `routine-run.sh` runs the command as a separate user without the job's credentials. Give long commands a timeout of 10 minutes.
 
-You may not change `.github/`, `.claude/`, `repos/` or `packaging/install.sh`, nor the rules that judge a change (`REVIEW.md`, `RULES.md`, `CLAUDE.md`, `AGENTS.md`, `size-budget.json` and `tools/rules/` apart from its `package.json`); the step that commits your change refuses it. When a rule or a budget stands in the way of the right fix, say so in the report and leave the decision to a person. If the failure is in a workflow, diagnose it in the report.
+You may not change `.github/`, `.claude/`, `repos/` or `packaging/install.sh`, nor the rules that judge a change (`REVIEW.md`, `RULES.md`, `CLAUDE.md`, `size-budget.json` and `tools/rules/`; a fix that takes a sleep out of a test may lower its count in `tools/rules/test-sleeps.json` by hand); the step that commits your change refuses it. When a rule or a budget stands in the way of the right fix, say so in the report and leave the decision to a person. If the failure is in a workflow, diagnose it in the report.
 
 ## Never
 

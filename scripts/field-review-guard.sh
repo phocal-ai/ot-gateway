@@ -13,9 +13,12 @@
 # - gh pr create --base dev ... (never another repository), gh pr list | view
 # - .github/scripts/routine-problem.sh '<text>': a report of a broken task or environment
 #
+# - git restore --staged <paths>: take a file out of a commit again
+#
 # A commit that stages a file under .github/, .claude/ or tools/rules/, or REVIEW.md,
 # RULES.md, CLAUDE.md, AGENTS.md or size-budget.json, is refused: the rules that judge a
-# change are changed by a person.
+# change are changed by a person. tools/rules/test-sleeps.json may only lower its counts.
+# The problem-report script runs only while the worktree's copy is this checkout's own.
 #
 # Branch names, commit messages, the lines a commit adds and pull request text may not
 # contain a name the run saw (a site, building, device or gateway in Grafana; in a session
@@ -61,8 +64,10 @@ reads=(
   "^${sandbox}pnpm +--filter +$pkg +exec +vitest$words *\$"
   "^git +add$words *\$"
   "^gh +pr +(list|view)$words *\$"
-  "^\\.github/scripts/routine-problem\\.sh$words *\$"
+  "^git +restore +--staged$words *\$"
 )
+problem="^\\.github/scripts/routine-problem\\.sh$words *\$"
+
 publishes=(
   "^git +switch +-c +$branch( +origin/dev)? *\$"
   "^git +commit( +-m +$word)+ *\$"
@@ -94,6 +99,24 @@ if [[ $command =~ ^gh\ +pr\ +create ]]; then
   [[ $command =~ \ (-w|--web|-F|--body-file)(\ |=|$) ]] && deny "Give the text with --title and --body '<text>'; no file, no browser."
 fi
 
+# This one runs outside the sandbox, so only as the copy this guard's checkout holds: code
+# run in the sandbox can write the worktree.
+if [[ $command =~ $problem ]]; then
+  cmp -s "$cwd/.github/scripts/routine-problem.sh" "$(dirname "$0")/../.github/scripts/routine-problem.sh" ||
+    deny "The worktree's .github/scripts/routine-problem.sh is not the one this review started with; it does not run. Put what is broken in the report."
+  exit 0
+fi
+
+# only_lowers_sleeps <repo dir>: the staged tools/rules/test-sleeps.json only lowers counts
+# or drops files against HEAD, which is what removing a sleep from a test does (R9.3).
+only_lowers_sleeps() {
+  local old new
+  old=$(git -C "$1" show HEAD:tools/rules/test-sleeps.json 2>/dev/null) || return 1
+  new=$(git -C "$1" show :tools/rules/test-sleeps.json 2>/dev/null) || return 1
+  jq -en --argjson old "$old" --argjson new "$new" \
+    '$new | type == "object" and all(to_entries[]; (.value | type == "number") and .value <= ($old[.key] // 0))' >/dev/null 2>&1
+}
+
 for pattern in "${reads[@]}"; do
   [[ $command =~ $pattern ]] && exit 0
 done
@@ -117,8 +140,12 @@ for pattern in "${publishes[@]}"; do
         deny "Could not read what this commit stages (git diff --cached failed)."
       while IFS= read -r -d '' path; do
         case $path in
+          tools/rules/test-sleeps.json)
+            only_lowers_sleeps "$cwd" ||
+              deny "This commit raises a count in $path. A sleep a test must have is a person's decision: take it out (git restore --staged $path) and say why in the report."
+            ;;
           .github/* | .claude/* | tools/rules/* | REVIEW.md | RULES.md | CLAUDE.md | AGENTS.md | size-budget.json)
-            deny "This commit changes $path. The rules that judge a change, and the scripts of the unattended runs, are changed by a person: unstage it, and say in the report what you would change and why."
+            deny "This commit changes $path. The rules that judge a change, and the scripts of the unattended runs, are changed by a person: take it out of the commit (git restore --staged $path), and say in the report what you would change and why."
             ;;
         esac
       done < <(git -C "$cwd" diff --cached --name-only --no-renames -z 2>/dev/null)

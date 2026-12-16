@@ -297,8 +297,9 @@ When something here gets in your way and these instructions do not cover it (a f
 TEXT
 }
 
-# The site, building, device and gateway names Grafana holds for the window, one per line,
-# into the file named: the guard reads them from a file the agent cannot write. Fails
+# The site, building, device and gateway names Grafana holds for the window (a desk's
+# gateways apart, whose demo names are ordinary words in the code), one per line, into the
+# file named: the guard reads them from a file the agent cannot write. Fails
 # (and writes nothing) when Grafana does not answer; the agent's own list is then all there is.
 grafana_names() {
   local file=$1 days=$2 label values url=${GRAFANA_MCP_URL%/} tmp="$1.tmp"
@@ -306,7 +307,7 @@ grafana_names() {
   for label in site building device instance; do
     values=$(curl -fsS --max-time 20 -G \
       -H "Authorization: Bearer $GRAFANA_MCP_READ_TOKEN" \
-      --data-urlencode 'match[]=ot_gateway_poll_cycles_total' \
+      --data-urlencode 'match[]=ot_gateway_poll_cycles_total{deployment_environment!~"dev|devloop|development|local|test|ci"}' \
       --data-urlencode "start=$(($(date +%s) - days * 86400))" --data-urlencode "end=$(date +%s)" \
       "$url/api/datasources/proxy/uid/grafanacloud-prom/api/v1/label/$label/values" 2>/dev/null) || {
       rm -f "$tmp"
@@ -331,7 +332,8 @@ weekly_window() {
   now=$(date +%s)
   bookmark=$(cat "$state_dir/bookmark" 2>/dev/null || true)
   if [[ $bookmark =~ ^[0-9]+$ ]] && [ "$bookmark" -le "$now" ]; then
-    since=$(((now - bookmark + 86399) / 86400))
+    # To the nearest day: a weekly run a few minutes late still reads 7 days, not 8.
+    since=$(((now - bookmark + 43200) / 86400))
     days=$since
     [ "$days" -ge 7 ] || days=7
     [ "$days" -le 14 ] || days=14

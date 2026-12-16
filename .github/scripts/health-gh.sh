@@ -8,7 +8,7 @@
 #   issue comment N --body BODY
 #   issue close   N [--comment BODY]
 #   label create  health [--color RRGGBB] [--description TEXT]
-#   gateway key   ENVIRONMENT/SITE/BUILDING[/DEVICE]
+#   gateway key   ENVIRONMENT SITE BUILDING [DEVICE]
 #
 # Scope, so the job's reach follows from code rather than from the prompt:
 # - Every issue it lists, views, comments on or closes carries the `health` label.
@@ -19,11 +19,12 @@
 #   marker, and a run creates at most 5 (counted under $RUNNER_TEMP).
 # - Text it writes must not contain the value of a credential or of the Grafana URL
 #   from the job's environment. Values are compared, never printed.
-# - Nor a site's, building's or device's name (R8.2: the repository is public). `gateway
-#   key` turns the names into a key (an HMAC under the Grafana URL, so the same names give
-#   the same key on every run and only someone with the Grafana settings can check a
-#   guess) and remembers them under $RUNNER_TEMP; text that holds a remembered name is
-#   refused, and so is a new issue for a gateway whose key this run did not make.
+# - Nor a site's, building's or device's name (R8.2: the repository is public). The
+#   workflow lists the names from Grafana under $RUNNER_TEMP before the agent starts, and
+#   `gateway key` turns names into a key (an HMAC under HEALTH_KEY_SECRET, or the Grafana
+#   URL without that secret, so the same names give the same key on every run) and
+#   remembers them too. Text that holds a known name as a word is refused, and a new
+#   issue's marker is a budget key or a key this run made, never free text.
 #
 # Anything else exits 2 with a short message. scripts/test-health-gh.sh tests it.
 set -euo pipefail
@@ -48,7 +49,7 @@ usage() {
   refuse "allowed: issue list [--state S] [--limit N] [--json FIELDS] | issue view N |" \
     "issue create --title T --body B | issue comment N --body B | issue close N [--comment B] |" \
     "label create health [--color RRGGBB] [--description D] |" \
-    "gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE]"
+    "gateway key ENVIRONMENT SITE BUILDING [DEVICE]"
 }
 
 require_number() {
@@ -88,57 +89,97 @@ require_public() {
       [ -z "$host" ] || [[ $text != *"$host"* ]] || refuse "the text contains the Grafana host name; leave it out"
     fi
   done
-  local names="${RUNNER_TEMP:?RUNNER_TEMP is not set}/health-gh-names" lower
-  [ -f "$names" ] || return 0
-  lower=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]')
-  while IFS= read -r name; do
-    [[ $lower != *"$name"* ]] ||
-      refuse "the text names a site, building or device; write its key from 'gateway key' instead (the repository is public)"
+  require_no_names "$text"
+}
+
+# The site, building and device names this run knows (lower case, one per line): the
+# workflow lists them from Grafana before the agent starts, and `gateway key` adds the
+# ones it is given. Text for the public must hold none of them as a word of its own
+# (`main` does not refuse "remaining"); the keys this script makes are taken out first,
+# so a device called `dev` does not refuse its own key. Names under 3 characters and
+# plain numbers are too common to check. The refusal does not say which name: its text
+# is public too. routine-problem.sh and the workflow's report step use the same check
+# (health-gh.sh names-check).
+names_file() { echo "${HEALTH_NAMES:-${RUNNER_TEMP:?RUNNER_TEMP is not set}/health-gh-names}"; }
+
+holds_name() {
+  local text names name escaped
+  names=$(names_file)
+  [ -f "$names" ] || return 1
+  text=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/(gw|dev)-[0-9a-f]{10}//g')
+  while IFS= read -r name || [ -n "$name" ]; do
+    [ "${#name}" -ge 3 ] && ! [[ $name =~ ^[0-9]+$ ]] || continue
+    # Every character that means something in a regular expression, escaped.
+    escaped=$(printf '%s' "$name" | sed -E 's/[][\\.^$*+?(){}|/]/\\&/g')
+    if [[ $text =~ (^|[^a-z0-9])$escaped([^a-z0-9]|$) ]]; then return 0; fi
   done <"$names"
+  return 1
 }
 
-# hmac TEXT: the first 10 hex digits of its HMAC-SHA256 under the Grafana URL.
+require_no_names() {
+  ! holds_name "$1" ||
+    refuse "the text names a site, building or device; write its key from 'gateway key' instead (the repository is public)"
+}
+
+remember_name() {
+  local name names
+  names=$(names_file)
+  name=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  [ -n "$name" ] || return 0
+  grep -qxF -- "$name" "$names" 2>/dev/null || printf '%s\n' "$name" >>"$names"
+}
+
+# hmac TEXT: the first 10 hex digits of its HMAC-SHA256 under HEALTH_KEY_SECRET, or under
+# the Grafana URL (without a trailing slash, so both spellings give one key) when the
+# repository has no such secret.
 hmac() {
-  printf '%s' "$1" | openssl dgst -sha256 -hmac "${GRAFANA_MCP_URL:?}" -r | cut -c1-10
+  local secret=${HEALTH_KEY_SECRET:-}
+  [ -n "$secret" ] || secret=${GRAFANA_MCP_URL%/}
+  printf '%s' "$1" | openssl dgst -sha256 -hmac "$secret" -r | cut -c1-10
 }
 
-# gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE]: prints ENVIRONMENT/gw-<hex>[/dev-<hex>] and
-# remembers the names (3 characters or more, lower case) for require_public. The
-# environment is public: it is a kind of place (prod, field-test), not a place.
+# gateway key ENVIRONMENT SITE BUILDING [DEVICE]: prints ENVIRONMENT/gw-<hex>[/dev-<hex>] and
+# remembers the names for the check above. The environment is public: it is a kind of
+# place (prod, field-test), not a place; a gateway without one is `none`. Four separate
+# arguments, so a site can never be read as the environment.
 gateway_key() {
-  [ $# -eq 1 ] || refuse "usage: gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE]"
-  [ -n "${GRAFANA_MCP_URL:-}" ] || refuse "GRAFANA_MCP_URL is not set; the keys are made with it"
-  local environment site building device="" rest name
-  IFS=/ read -r environment site building device rest <<<"$1"
-  [ -n "$site" ] && [ -n "$building" ] && [ -z "$rest" ] ||
-    refuse "usage: gateway key ENVIRONMENT/SITE/BUILDING[/DEVICE] (an empty environment is written 'none')"
-  [[ ${environment:-none} =~ ^[A-Za-z0-9_.-]{1,40}$ ]] || refuse "the environment is letters, digits, '_', '.' and '-'"
-  local dir="${RUNNER_TEMP:?RUNNER_TEMP is not set}"
-  for name in "$site" "$building" "$device"; do
-    name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
-    [ "${#name}" -ge 3 ] || continue
-    grep -qxF -- "$name" "$dir/health-gh-names" 2>/dev/null || printf '%s\n' "$name" >>"$dir/health-gh-names"
-  done
-  local key
-  key="${environment:-none}/gw-$(hmac "$site/$building")"
-  [ -z "$device" ] || key+="/dev-$(hmac "$site/$building/$device")"
-  printf '%s\n' "$key" >>"$dir/health-gh-keys"
+  [ $# -eq 3 ] || [ $# -eq 4 ] || refuse "usage: gateway key ENVIRONMENT SITE BUILDING [DEVICE] (no environment label: none)"
+  [ -n "${HEALTH_KEY_SECRET:-}" ] || [ -n "${GRAFANA_MCP_URL:-}" ] ||
+    refuse "neither HEALTH_KEY_SECRET nor GRAFANA_MCP_URL is set; the keys are made with one of them"
+  local environment=$1 site=$2 building=$3 device=${4:-} name key
+  [[ $environment =~ ^[a-z0-9_.-]{1,40}$ ]] || refuse "the environment is lower-case letters, digits, '_', '.' and '-', or none"
+  [ -n "$site" ] && [ -n "$building" ] || refuse "gateway key needs a site and a building"
+  [ $# -eq 3 ] || [ -n "$device" ] || refuse "the device is empty; leave it out for the gateway's key"
+  # Without RUNNER_TEMP (a person looking a key up), nothing is remembered.
+  if [ -n "${RUNNER_TEMP:-}" ] || [ -n "${HEALTH_NAMES:-}" ]; then
+    for name in "$site" "$building" "$device"; do remember_name "$name"; done
+  fi
+  # A NUL-free separator no label value holds keeps a/b + c apart from a + b/c.
+  key="$environment/gw-$(hmac "$site"$'\x1f'"$building")"
+  [ -z "$device" ] || key+="/dev-$(hmac "$site"$'\x1f'"$building"$'\x1f'"$device")"
+  [ -z "${RUNNER_TEMP:-}" ] || printf '%s\n' "$key" >>"$RUNNER_TEMP/health-gh-keys"
   echo "$key"
 }
 
-# A new gateway issue carries a key that `gateway key` printed in this run, so its names
-# are among the remembered ones.
+# A new issue's marker is one of the budget keys, or a gateway key that `gateway key`
+# printed in this run with one of the finding kinds: nothing else, so no marker carries a name.
 require_known_key() {
   local marker=$1 key
-  case $marker in
-    "<!-- health:gateway:"*) ;;
-    *) return 0 ;;
-  esac
-  key=${marker#"<!-- health:gateway:"}
-  key=${key%" -->"*}
-  key=${key%:*}
+  local budget='^<!-- health:budget:(series|dpm|logs|traces|overage) -->$'
+  local gateway='^<!-- health:gateway:([a-z0-9_.-]+/gw-[0-9a-f]{10}):quiet -->$'
+  local device='^<!-- health:gateway:([a-z0-9_.-]+/gw-[0-9a-f]{10}/dev-[0-9a-f]{10}):(stale|read_failed|publish_failed|slow) -->$'
+  if [[ $marker =~ $budget ]]; then return 0; fi
+  [[ $marker =~ $gateway ]] || [[ $marker =~ $device ]] ||
+    refuse "the marker is <!-- health:budget:<series|dpm|logs|traces|overage> -->, <!-- health:gateway:<gateway key>:quiet --> or <!-- health:gateway:<device key>:<stale|read_failed|publish_failed|slow> -->"
+  key=${BASH_REMATCH[1]}
   grep -qxF -- "$key" "${RUNNER_TEMP:?RUNNER_TEMP is not set}/health-gh-keys" 2>/dev/null ||
-    refuse "the marker's gateway key is not one 'gateway key' printed in this run; get it from there"
+    refuse "the marker's key is not one 'gateway key' printed in this run; get it from there"
+}
+
+# names-check FILE: exit 1 when the file's text holds a known name (the workflow's report step).
+names_check() {
+  [ $# -eq 1 ] && [ -f "$1" ] || refuse "usage: names-check FILE"
+  ! holds_name "$(cat "$1")"
 }
 
 has_label() {
@@ -327,6 +368,11 @@ label_create() {
   gh label create "$label" ${args[@]+"${args[@]}"}
 }
 
+if [ "${1:-}" = names-check ]; then
+  shift
+  names_check "$@"
+  exit
+fi
 [ $# -ge 2 ] || usage
 command="$1 $2"
 shift 2

@@ -13,9 +13,9 @@ Gateway findings count for every `deployment_environment` except a desk's: `dev`
 Raise a finding only for **Warn** or **Act now** in the skill's terms, or for a deployed gateway that went quiet, has stale devices or has non-`ok` cycles. Each finding has a stable key:
 
 - `budget:series`, `budget:dpm`, `budget:logs`, `budget:traces` or `budget:overage`
-- `gateway:<key>:quiet` for a gateway that stopped exporting, and `gateway:<key>:<stale|read_failed|publish_failed|slow>` for a device of one that exports
+- `gateway:<gateway key>:quiet` for a gateway that stopped exporting, and `gateway:<device key>:<stale|read_failed|publish_failed|slow>` for a device of one that exports
 
-The repository is public and a site's, building's or device's name says whose building it is, so an issue never carries one (R8.2). `<key>` stands in for them: `.github/scripts/health-gh.sh gateway key <environment>/<site>/<building>` prints the gateway's key, and with `/<device>` added the device's. The same names give the same key on every run, and whoever has the Grafana settings can run the same command to see which gateway an issue means. Get the key of every gateway and device you will mention before you write anything: the script then refuses a title, body or comment that holds one of those names, and an issue whose key it did not make. Write "the gateway", "the device" and the key; the environment name is fine.
+The repository is public and a site's, building's or device's name says whose building it is, so nothing you write carries one (R8.2): no issue, no comment, no problem report and not your final report. A key stands in for them. `.github/scripts/health-gh.sh gateway key <environment> '<site>' '<building>'` prints a gateway's key, and with `'<device>'` as a fourth argument the device's; a gateway without a `deployment_environment` label has the environment `none`. The same names give the same key on every run, and whoever has the repository's settings can run the same command to see which gateway an issue means. Write "the gateway", "the device" and the key; the environment name is fine. The script refuses text that holds a name, and a new issue whose marker is not one of the forms above with a key it printed in this run.
 
 A gateway in the environment `field-test` or `field` leaves with its laptop, so it gets no `quiet` finding; its device findings count while it exports.
 
@@ -28,8 +28,8 @@ Use `.github/scripts/health-gh.sh` for GitHub. It is the only shell command this
 .github/scripts/health-gh.sh issue comment <n> --body '<text>'
 .github/scripts/health-gh.sh issue close <n> --comment '<text>'
 .github/scripts/health-gh.sh label create health --color D93F0B --description 'Found by the scheduled health check'
-.github/scripts/health-gh.sh gateway key '<environment>/<site>/<building>'
-.github/scripts/health-gh.sh gateway key '<environment>/<site>/<building>/<device>'
+.github/scripts/health-gh.sh gateway key <environment> '<site>' '<building>'
+.github/scripts/health-gh.sh gateway key <environment> '<site>' '<building>' '<device>'
 ```
 
 Quoting rules (the command is checked before it runs):

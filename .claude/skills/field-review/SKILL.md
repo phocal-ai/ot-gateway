@@ -92,7 +92,7 @@ The pull request stays open for a person (or a thread that takes it over) to rev
 
 - `scripts/field-review-sandbox.sh pnpm check` (also `test`, `typecheck`, `lint`, `lint:fix`, `format`, `rules`), `scripts/field-review-sandbox.sh pnpm --filter @ot-gateway/<pkg> test` (or `typecheck`, or `exec vitest run <file>`): every pnpm command goes through the sandbox, which keeps the tokens out of its reach
 - `git status`, `git diff`, `git log`, `git show`
-- `git switch -c field-review/<topic>-<YYYYMMDD> origin/dev`, `git add <paths>`, `git commit -m '<subject>' -m '<body>'`
+- `git switch -c field-review/<topic>-<YYYYMMDD> origin/dev`, `git add <paths>`, `git restore --staged <paths>`, `git commit -m '<subject>' -m '<body>'`
 - `git push -u origin field-review/<topic>-<YYYYMMDD>`
 - `gh pr create --base dev --head field-review/<topic>-<YYYYMMDD> --title '<title>' --body '<text>'`, `gh pr list`, `gh pr view`
 - `.github/scripts/routine-problem.sh '<what is broken>'`: when these instructions or the machine get in the way (a query here that no longer answers, a denied command they ask for)
