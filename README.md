@@ -4,7 +4,7 @@
 
 OT Gateway reads the meters and controllers of a building or a plant over Modbus TCP and BACnet/IP and sends their values to your MQTT broker as clean, named values with units. It runs as one container on a Raspberry Pi, an industrial PC or any Linux machine with Docker, and it keeps values when the connection drops.
 
-**[Read the docs](https://ot-gateway.vercel.app/docs)**, or start with [Getting started](docs/getting-started.md).
+**[Read the docs](https://ot-gateway.com/docs)**, or start with [Getting started](docs/getting-started.md).
 
 > OT is operational technology: the controllers, meters and field buses that run a building or a plant. OT Gateway sits between them and your IT.
 
@@ -85,7 +85,7 @@ OT Gateway is built on [Effect](https://effect.website) 4 for TypeScript. The Mo
 | [`@ot-gateway/api`](packages/api)             | The local HTTP API's contract, shared by the gateway and the status page        |
 | [`@ot-gateway/gateway`](apps/gateway)         | The ready-to-run gateway and the `ot-gateway` CLI                               |
 | [`@ot-gateway/web`](apps/web)                 | The local status page                                                           |
-| [`@ot-gateway/site`](apps/site)               | The project and docs site, rendered from `docs/`                                |
+| [`@ot-gateway/site`](apps/site)               | The docs site at ot-gateway.com/docs, rendered from `docs/`                     |
 
 ## Contributing
 

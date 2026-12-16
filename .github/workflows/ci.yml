@@ -77,7 +77,9 @@ jobs:
             elif [ "$LABELED" = true ] || grep -qxE "$list|\.github/workflows/ci\.yml" <<< "$changed"; then
               macos=$all_macos
             else
-              macos=$(jq -r --arg changed "$changed" '
+              # Through a file: a large diff (a subtree pull) is too long for one argument.
+              printf '%s' "$changed" > "$RUNNER_TEMP/changed"
+              macos=$(jq -r --rawfile changed "$RUNNER_TEMP/changed" '
                 ($changed | split("\n")) as $files
                 | [.files | to_entries[] | select((.key | IN($files[])) or any(.value[]; IN($files[]))) | .value[]]
                 | unique[]' "$list")
@@ -107,6 +109,10 @@ jobs:
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
       - run: scripts/test-field-review.sh
+      - run: scripts/test-agent-ledger.sh
+      # The field eval: debug analyze on the recorded cases finds no less, and says no more noise, than its baseline.
+      - run: evals/field/test.sh
+      - run: evals/setup/test.sh
       - run: apps/site/scripts/test-ignore-build.sh
       # Through turbo, so on a push to dev the export comes from the remote cache when the page and the
       # packages it reads did not change. A pull request has no remote cache and builds it.

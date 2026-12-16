@@ -8,6 +8,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, FileSystem, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { chmodSync, existsSync, readFileSync, statSync } from "node:fs"
+import { stat } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { checkEditability, etagOf, LOCK_STALE_MS, LOCK_WAIT_MS, makeConfigStore } from "../src/ConfigStore.ts"
 
 const valid = (site: string) =>
@@ -50,12 +52,18 @@ const otherLock = (
     : ""
 ) => `${boot} 4242 other-token\n`
 
-/** Let `fiber`, which does real file I/O and waits on the TestClock, run to its end: virtual time in 10 ms steps. */
+/**
+ * Let `fiber`, which does real file I/O and waits on the TestClock, run to its end: virtual time in 10 ms steps.
+ * Each step waits for a few file system calls of its own, so virtual time never runs ahead of the fiber's: turns of
+ * the event loop alone spin thousands of times while one of its calls waits on a busy machine, and ten virtual
+ * seconds on, a lock taken "just now" looked stale.
+ */
 const untilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.gen(function* () {
     for (let step = 0; step < 5_000 && fiber.pollUnsafe() === undefined; step++) {
       yield* TestClock.adjust("10 millis")
-      // A turn of the event loop, so the file system's callbacks come in; not a timer.
+      // As many calls as one turn of the fiber's wait makes, behind them in the same queue; not a timer.
+      for (let call = 0; call < 8; call++) yield* Effect.promise(() => stat(tmpdir()))
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
     }
     return yield* Fiber.await(fiber)

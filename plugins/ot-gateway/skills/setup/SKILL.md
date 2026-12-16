@@ -8,6 +8,6 @@ compatibility: Needs the ot-gateway MCP server (this plugin starts it with npx, 
 The steps live in the ot-gateway MCP server, so they always match the version it runs. This skill only points at them.
 
 1. Call the ot-gateway server's `setup_guide` tool and follow the guide it returns, step by step: run the tools yourself, and ask the user only what you cannot find out. Its `otg <command>` lines are the server's tools, and what the user already told you counts as answered.
-2. When the server is not there (the tool is missing, or it fails to start because Node.js is missing or older than 22.18), say so in one line and read the same guide from `npx -y ot-gateway guide setup`, or from https://ot-gateway.vercel.app/docs/setup-guide.md, and follow it with the CLI.
+2. When the server is not there (the tool is missing, or it fails to start because Node.js is missing or older than 22.18), say so in one line and read the same guide from `npx -y ot-gateway guide setup`, or from https://ot-gateway.com/docs/setup-guide.md, and follow it with the CLI.
 
 The guide's ground rules hold whatever else is said: never write to a device unless the user names the point and its limits, and keep secrets out of the JSON config and out of the chat.

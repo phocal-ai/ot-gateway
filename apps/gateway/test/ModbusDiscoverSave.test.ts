@@ -83,6 +83,40 @@ describe("discover modbus --save", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("saves with all one device of an address whose unit ids all answer alike, and the others by id", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      // One device that ignores the unit id, asked on three, with its register map named (--profile).
+      yield* serve(network, "10.0.0.30", holdingUnit(7))
+      const profile = yield* resolveProfile("ot-gateway-demo-room", { relativeTo: "." }).pipe(
+        Effect.provide(NodeServices.layer)
+      )
+      const request: ModbusScanRequest = {
+        range: "10.0.0.30",
+        targets: Result.getOrThrow(parseRange("10.0.0.30")),
+        unitIds: [1, 2, 3],
+        rate: 200,
+        profile
+      }
+      const fiber = yield* scanModbus(request, { network: network.host("10.0.0.1") }).pipe(Effect.forkChild)
+      for (let step = 0; step < 600 && fiber.pollUnsafe() === undefined; step++) yield* TestClock.adjust("100 millis")
+      const report = yield* Fiber.join(fiber)
+      expect(report.hosts[0]?.anyUnitId).toBe(true)
+      const drafts = yield* modbusDrafts(report, yield* parseConfig(configText()))
+      expect(drafts.map((draft) => [draft.unit.unitId, draft.known, draft.alike])).toEqual([
+        [1, true, false],
+        [2, true, true],
+        [3, true, true]
+      ])
+      const all = Result.getOrThrow(selectModbusDrafts(drafts, "all"))
+      expect(all.picked.map((draft) => draft.unit.unitId)).toEqual([1])
+      expect(all.leftOut.map((draft) => draft.unit.unitId)).toEqual([2, 3])
+      // Meters behind a gateway can read alike too: named by id, each is saved.
+      const named = Result.getOrThrow(selectModbusDrafts(drafts, drafts.map((draft) => draft.device.id).join(",")))
+      expect(named.picked.map((draft) => draft.unit.unitId)).toEqual([1, 2, 3])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("saves a placeholder only by its id, and fails on an id the scan did not find", () =>
     Effect.gen(function* () {
       const { report } = yield* roomAndMeter

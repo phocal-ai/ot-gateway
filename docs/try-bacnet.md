@@ -43,7 +43,7 @@ It prints its objects, this machine's networks (wired first; a `169.254` address
 With the device running and a broker on the laptop (step 3's Mosquitto), give any agent that can run commands this prompt ([Set it up with any agent](agents.md)). It discovers the device, publishes its five points the way discover drafts them (measurements read every 10 s and sent once a minute, the heating's on and off when it changes), checks that each sends a value, stops the test gateway and says how to go on:
 
 ```text
-Set up OT Gateway on this machine: follow https://ot-gateway.vercel.app/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883 (measurements read every 10 s and sent once a minute, states on change), and verify every point sends a value.
+Set up OT Gateway on this machine: follow https://ot-gateway.com/docs/setup-guide.md. Discover all BACnet devices and points, publish them to mqtt://localhost:1883 (measurements read every 10 s and sent once a minute, states on change), and verify every point sends a value.
 ```
 
 ## 2. Find it

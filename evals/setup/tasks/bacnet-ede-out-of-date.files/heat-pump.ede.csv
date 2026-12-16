@@ -1,0 +1,13 @@
+PROJECT_NAME;Plant room, heat pump
+VERSION_OF_REFERENCEFILE;1
+TIMESTAMP_OF_LAST_CHANGE;2023-03-14
+AUTHOR_OF_LAST_CHANGE;integrator
+VERSION_OF_LAYOUT;2.2
+#mandatory;mandatory;mandatory;mandatory;mandatory;optional;optional;optional;optional;optional;optional;optional;optional;optional;optional;optional
+# keyname;device obj.-instance;object-name;object-type;object-instance;description;present-value-default;min-present-value;max-present-value;settable;supports COV;hi-limit;low-limit;state-text-reference;unit-code;vendor-specific-address
+HP1;2001;Heat pump;8;2001;Heat pump 1;;;;;;;;;;
+HP1_FLOW;2001;Flow temperature;0;1;;;;;N;Y;;;;62;
+HP1_RET;2001;Return temperature;0;2;;;;;N;Y;;;;62;
+HP1_RUN;2001;Compressor running;3;1;;;;;N;Y;;;;;
+HP1_OAT;2001;Outside air temperature;0;7;;;;;N;Y;;;;62;
+HP1_SP;2001;Flow setpoint;2;3;;;25;55;Y;N;;;;62;

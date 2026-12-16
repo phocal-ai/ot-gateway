@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
+import { vi } from "vitest"
 import { ConfirmedService, encodeFrame } from "@ot-gateway/bacnet"
 import { type DatagramRecord, DatagramTap, parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Logger, References } from "effect"
@@ -231,7 +232,13 @@ describe("makeDebugRecording", () => {
         JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, devices: [] })
       )
       const start = makeDebugRecording({ parent, config, configPath: undefined, version: "t", hours: 1, env: {} })
-      const folders = yield* Effect.scoped(Effect.all([start, start]))
+      // One instant for both: the wall clock moving to the next second between them gives the second run that
+      // second's name instead of `-2`, which is right and not what this checks.
+      const instant = Date.now()
+      const clock = vi.spyOn(Date, "now").mockReturnValue(instant)
+      const folders = yield* Effect.scoped(Effect.all([start, start])).pipe(
+        Effect.ensuring(Effect.sync(() => clock.mockRestore()))
+      )
       const [first, second] = folders.map((recording) => recording?.folder ?? "")
       expect(first).not.toBe(second)
       expect(second).toBe(`${first}-2`)

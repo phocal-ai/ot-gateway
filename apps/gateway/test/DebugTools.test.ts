@@ -26,6 +26,7 @@ import {
   makeNameReplacer,
   namesOf,
   pickRecording,
+  shareHomePaths,
   sharePayload
 } from "../src/DebugExport.ts"
 import { apduLayout, frameLayout, toHex } from "../src/DebugFrames.ts"
@@ -249,7 +250,7 @@ describe("the shared copy", () => {
           t: "2026-12-15T07:21:00.000+01:00",
           level: "WARN",
           message: "device ahu-3 at 192.168.1.20 did not answer; AHU-3 is the air handler",
-          annotations: { device: "ahu-3", folder: "/Users/someone/site/debug/2026-12-15-062059" }
+          annotations: { device: "ahu-3", folder: "/Users/someone/Clients/Big Bank/debug/2026-12-15-062059" }
         })}\n`
       )
       const packets = [pcapHeader(), pcapRecord(record("in", answer(7, "Boiler room 3")), at) ?? new Uint8Array(0)]
@@ -269,6 +270,8 @@ describe("the shared copy", () => {
           "192.168.1",
           "field-laptop",
           "someone",
+          "Clients",
+          "Big Bank",
           "Boiler",
           "c0a80128",
           "AHU-3"
@@ -281,6 +284,8 @@ describe("the shared copy", () => {
       const frames = parseLines(readFileSync(join(report.shared, "frames.ndjson"), "utf8"))
       expect(frames[0]?.["peer"]).toBe("198.18.0.20:47808")
       expect(frames[2]?.["sourceAddress"]).toBe("c61200280000")
+      const log = parseLines(readFileSync(join(report.shared, "log.ndjson"), "utf8"))
+      expect(log[0]?.["annotations"]).toMatchObject({ folder: "/Users/user/…/debug/2026-12-15-062059" })
       const key = JSON.parse(readFileSync(join(folder, "export-map.json"), "utf8")) as unknown
       expect(key).toMatchObject({ names: { "device-1": "ahu-3", "site-1": "acme-tower" } })
       expect(key).toMatchObject({ addresses: { "198.18.0.20": "192.168.1.20" } })
@@ -289,6 +294,65 @@ describe("the shared copy", () => {
       expect(again).toMatchObject({ code: "debug-export-exists" })
     }).pipe(Effect.provide(NodeServices.layer))
   )
+})
+
+describe("shareHomePaths", () => {
+  it("keeps of a path under a home folder its last two parts, and never the first folder", () => {
+    expect(shareHomePaths("/home/pi/customers/acme/site/data/history.sqlite")).toBe("/home/user/…/data/history.sqlite")
+    expect(shareHomePaths("/Users/anna/acme/ot-gateway.json")).toBe("/Users/user/…/ot-gateway.json")
+    expect(shareHomePaths("/Users/anna/acme")).toBe("/Users/user/…")
+    expect(shareHomePaths("/Users/anna")).toBe("/Users/user")
+    expect(shareHomePaths("/root/acme/site/debug")).toBe("/root/…/site/debug")
+    expect(shareHomePaths("~/clients/big-bank/debug/2026-12-15")).toBe("~/…/debug/2026-12-15")
+    expect(shareHomePaths("C:\\Users\\anna\\Acme\\site\\data\\buffer.sqlite")).toBe(
+      "C:\\Users\\user\\…\\data\\buffer.sqlite"
+    )
+    expect(shareHomePaths("/var/lib/ot-gateway/history.sqlite")).toBe("/var/lib/ot-gateway/history.sqlite")
+    expect(shareHomePaths("about ~5 s, took ~/2 s, a~/b")).toBe("about ~5 s, took ~/2 s, a~/b")
+    // A file in the home folder itself stays, and so does a stack frame's file: URL, shortened.
+    expect(shareHomePaths("~/ot-gateway.json: no such file")).toBe("~/ot-gateway.json: no such file")
+    expect(shareHomePaths("at file://~/code/acme/dist/main.mjs:1:2")).toBe("at file://~/…/dist/main.mjs:1:2")
+    expect(shareHomePaths("at file:///home/anna/code/acme/dist/main.mjs:1:2")).toBe(
+      "at file:///home/user/…/dist/main.mjs:1:2"
+    )
+    expect(shareHomePaths("see https://example.com/~/x/y/z")).toBe("see https://example.com/~/x/y/z")
+  })
+
+  it("takes the whole value under a key that names a path, spaces and all", () => {
+    expect(shareHomePaths("/Users/anna/My Clients/Acme Tower/site/ot-gateway.json", "configPath")).toBe(
+      "/Users/user/…/site/ot-gateway.json"
+    )
+    expect(shareHomePaths("~/Clients/Big Bank/debug/2026-12-15", "folder")).toBe("~/…/debug/2026-12-15")
+    // Under any other key it is a sentence: what follows the path stays, and is not taken for its folders.
+    expect(
+      shareHomePaths(
+        "/home/wim/gw/ot-gateway.json does not exist; run ot-gateway init or see docs/setup/start.md",
+        "error"
+      )
+    ).toBe("/home/user/… does not exist; run ot-gateway init or see docs/setup/start.md")
+  })
+
+  it("takes a sentence's paths one by one, and what follows a path stays", () => {
+    expect(shareHomePaths("/Users/anna/acme/config/ot-gateway.json: devices/0/points/3 has no register")).toBe(
+      "/Users/user/…/config/ot-gateway.json: devices/0/points/3 has no register"
+    )
+    expect(shareHomePaths("no such file (/Users/anna/acme/site/x.json), /home/pi/acme: not found.")).toBe(
+      "no such file (/Users/user/…/site/x.json), /home/user/…: not found."
+    )
+    // In quotes a path runs to the closing quote, spaces and all.
+    expect(shareHomePaths("open '/Users/anna/My Clients/Acme Tower/site/ot-gateway.json' failed")).toBe(
+      "open '/Users/user/…/site/ot-gateway.json' failed"
+    )
+    // A bare path cut by a space may go on after it: nothing below its home is kept.
+    expect(shareHomePaths("opened /Users/anna/work/Acme Corp/site/x.json")).toBe(
+      "opened /Users/user/… Corp/site/x.json"
+    )
+    expect(shareHomePaths("/home/wim/gw (deleted)")).toBe("/home/user/… (deleted)")
+    // Twice is once.
+    const once = shareHomePaths("read /home/pi/acme/site/data/x.sqlite, then ~/acme/y")
+    expect(once).toBe("read /home/user/…/data/x.sqlite, then ~/…/y")
+    expect(shareHomePaths(once)).toBe(once)
+  })
 })
 
 describe("analyze", () => {
@@ -314,6 +378,14 @@ describe("analyze", () => {
     expect(analysis.findings.map((finding) => finding.severity)).toEqual(["problem", "problem", "warning"])
     const titles = analysis.findings.map((finding) => finding.title)
     expect(titles).toContain("ReadProperty to 192.168.1.20:47808: 2 of 3 failed")
+    // The kind and subject say what a finding is about whatever its wording: the field eval matches on them.
+    expect(analysis.findings.map((finding) => [finding.kind, finding.subject])).toEqual(
+      expect.arrayContaining([
+        ["requests-failed", "192.168.1.20:47808 ReadProperty"],
+        ["unreadable-datagrams", ""],
+        ["requests-resent", ""]
+      ])
+    )
     expect(titles).toContain("1 datagrams the gateway could not read")
     expect(titles).toContain("1 requests sent again on the same invoke ID")
     expect(analysis.findings[0]?.severity).toBe("problem")

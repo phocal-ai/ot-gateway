@@ -151,11 +151,11 @@ describe("the repository's docs", () => {
 })
 
 describe("the sitemap", () => {
-  it("names the home page and every docs page once, at the origin given", () => {
+  it("names every docs page once, at the origin given", () => {
     const urls = sitemapUrls("https://example.com")
-    expect(urls.slice(0, 2)).toEqual(["https://example.com/", "https://example.com/docs"])
+    expect(urls[0]).toBe("https://example.com/docs")
     expect(urls).toContain("https://example.com/docs/security")
-    expect(urls.length).toBe(pages.length + 1)
+    expect(urls.length).toBe(pages.length)
     expect(new Set(urls).size).toBe(urls.length)
   })
 })

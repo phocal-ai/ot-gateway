@@ -11,7 +11,7 @@
 }
 
 /*
- * The home page's diagrams. Series colors are the dataviz reference palette's first two slots, validated for
+ * The docs' diagrams. Series colors are the dataviz reference palette's first two slots, validated for
  * colour-blind separation and contrast in both modes; status colors are its fixed good and critical steps.
  */
 .viz {
@@ -30,105 +30,6 @@
   --status-critical-text: #f07a7a;
 }
 
-/* The home page's margin outside its frame: a quiet dot grid, as on Cloudflare's pages. */
-.home-dots {
-  background-image: radial-gradient(circle, var(--color-fd-border) 1px, transparent 1.5px);
-  background-size: 14px 14px;
-}
-
-/*
- * A message travelling along a pipe of the flow diagram: across on wide screens, down on narrow ones. The track
- * is as long as the pipe, so a translate of 100% is the pipe's length, and moving it never lays the page out again.
- */
-@keyframes flow-across {
-  from {
-    transform: translateX(0);
-    opacity: 0;
-  }
-  15% {
-    opacity: 1;
-  }
-  85% {
-    opacity: 1;
-  }
-  to {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-}
-@keyframes flow-down {
-  from {
-    transform: translateY(0);
-    opacity: 0;
-  }
-  15% {
-    opacity: 1;
-  }
-  85% {
-    opacity: 1;
-  }
-  to {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-}
-.flow-dot {
-  animation: flow-down 2.4s linear infinite;
-  will-change: transform, opacity;
-}
-@media (min-width: 768px) {
-  .flow-dot {
-    animation-name: flow-across;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .flow-dot {
-    animation: none;
-    opacity: 1;
-  }
-}
-
-/* A read landing in the gateway's window: the bars light up one after another, like polls through 15 minutes. */
-@keyframes read-tick {
-  0% {
-    opacity: 0.15;
-  }
-  4% {
-    opacity: 1;
-  }
-  70% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0.15;
-  }
-}
-.read-tick {
-  opacity: 0.15;
-  animation: read-tick 3.6s ease-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .read-tick {
-    animation: none;
-    opacity: 0.8;
-  }
-}
-
-/* The AI setup transcript: each line arriving in turn. */
-@keyframes reveal {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.reveal {
-  animation: reveal 250ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
 /* Press feedback on the site's buttons and tabs: a small give under the finger, out of the way under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .press {
@@ -138,43 +39,6 @@
   }
   .press:active {
     transform: scale(0.97);
-  }
-}
-
-/* A value on the status page picture that just changed, as on the real page: neutral, 600 ms (DESIGN.md, Motion). */
-@keyframes value-changed {
-  from {
-    background-color: color-mix(in oklch, var(--color-fd-foreground) 12%, transparent);
-  }
-  to {
-    background-color: transparent;
-  }
-}
-.value-tick {
-  animation: value-changed 600ms ease-out both;
-}
-
-/*
- * The picture of the status page uses the status page's own state colours (apps/web/src/app/globals.css: --success,
- * --destructive), not the diagrams' palette, so the picture shows what the product shows.
- */
-.product-picture {
-  --status-good: oklch(0.627 0.17 149.2);
-  --status-critical: oklch(0.577 0.245 27.325);
-  --status-critical-on: oklch(1 0 0);
-  /* Text, not a fill: the fill's red is 4.2:1 on the card, so small text keeps the diagrams' darker red (4.5:1). */
-  --status-critical-text: #c53030;
-}
-.dark .product-picture {
-  --status-good: oklch(0.723 0.19 149.6);
-  --status-critical: oklch(0.704 0.191 22.216);
-  --status-critical-on: oklch(0.145 0 0);
-  --status-critical-text: oklch(0.704 0.191 22.216);
-}
-@media (prefers-reduced-motion: reduce) {
-  .reveal,
-  .value-tick {
-    animation: none;
   }
 }
 

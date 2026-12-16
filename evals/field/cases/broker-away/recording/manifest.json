@@ -1,0 +1,272 @@
+{
+  "tool": "ot-gateway",
+  "version": "dev",
+  "startedAt": "2026-12-16T08:34:48.133+00:00",
+  "endedAt": "2026-12-16T08:36:30.744+00:00",
+  "debugHours": 8,
+  "maxBytes": 524288000,
+  "host": {
+    "hostname": "vm",
+    "platform": "linux",
+    "release": "6.18.44-fc-v2641",
+    "arch": "x64",
+    "node": "v24.22.3"
+  },
+  "networks": [
+    {
+      "name": "lo",
+      "family": "IPv4",
+      "address": "127.0.0.1",
+      "netmask": "255.0.0.0",
+      "internal": true
+    },
+    {
+      "name": "eth0",
+      "family": "IPv4",
+      "address": "198.18.0.2",
+      "netmask": "255.255.255.0",
+      "internal": false
+    }
+  ],
+  "configPath": "gateway.json",
+  "config": {
+    "site": "site-1",
+    "building": "building-1",
+    "id": "main",
+    "healthIntervalMs": 60000,
+    "mqtt": {
+      "url": "mqtt://127.0.0.1:38035",
+      "clientId": "ot-gateway-verify-15189",
+      "version": "auto"
+    },
+    "buffer": {
+      "path": "/home/user/ot-gateway/.verify/field-broker-away/data/buffer.sqlite",
+      "maxRows": 1000000
+    },
+    "history": {
+      "path": "/home/user/ot-gateway/.verify/field-broker-away/data/history.sqlite",
+      "retentionDays": 7
+    },
+    "status": {
+      "bindAddress": "127.0.0.1",
+      "port": 36715
+    },
+    "bacnet": {
+      "bindAddress": "127.0.0.1",
+      "port": 51880,
+      "broadcastAddress": "127.0.0.1",
+      "foreignDevice": false,
+      "foreignDeviceTtlSeconds": 300,
+      "requestTimeoutMs": 3000,
+      "retries": 2,
+      "covLifetimeSeconds": 300
+    },
+    "devices": [
+      {
+        "protocol": "simulator",
+        "id": "device-1",
+        "pollIntervalMs": 10000,
+        "points": [
+          {
+            "id": "point-1",
+            "name": "name-1",
+            "unit": "unit:KiloW",
+            "writable": false,
+            "publish": {
+              "mode": "aggregate",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Active_Power_Sensor",
+              "haystack": ["pv", "elec", "power", "active", "sensor"]
+            },
+            "waveform": "sine",
+            "min": 0,
+            "max": 8,
+            "periodSeconds": 600
+          },
+          {
+            "id": "point-2",
+            "name": "name-2",
+            "unit": "unit:KiloW-HR",
+            "writable": false,
+            "publish": {
+              "mode": "sample",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Energy_Sensor",
+              "haystack": ["pv", "elec", "point-4", "sensor"]
+            },
+            "waveform": "daily",
+            "min": 0,
+            "max": 40,
+            "periodSeconds": 60
+          }
+        ]
+      },
+      {
+        "protocol": "modbus-tcp",
+        "id": "device-2",
+        "host": "127.0.0.1",
+        "port": 39233,
+        "unitId": 1,
+        "pollIntervalMs": 10000,
+        "requestGapMs": 0,
+        "maxRegistersPerRead": 125,
+        "maxBitsPerRead": 2000,
+        "points": [
+          {
+            "id": "point-3",
+            "name": "name-3",
+            "unit": "unit:KiloW",
+            "writable": false,
+            "publish": {
+              "mode": "aggregate",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Active_Power_Sensor",
+              "haystack": ["elec", "power", "active", "sensor"]
+            },
+            "table": "holding",
+            "address": 100,
+            "dataType": "float32",
+            "byteOrder": "ABCD"
+          },
+          {
+            "id": "point-4",
+            "name": "name-4",
+            "unit": "unit:KiloW-HR",
+            "writable": false,
+            "publish": {
+              "mode": "sample",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Energy_Sensor",
+              "haystack": ["elec", "point-4", "sensor"]
+            },
+            "table": "input",
+            "address": 0,
+            "dataType": "uint32",
+            "byteOrder": "ABCD"
+          },
+          {
+            "id": "point-5",
+            "name": "name-5",
+            "writable": false,
+            "publish": {
+              "mode": "change"
+            },
+            "semantics": {
+              "brick": "Alarm",
+              "haystack": ["elec", "breaker", "alarm"]
+            },
+            "table": "discrete",
+            "address": 0,
+            "dataType": "bool",
+            "byteOrder": "ABCD"
+          }
+        ]
+      },
+      {
+        "protocol": "bacnet-ip",
+        "id": "device-3",
+        "deviceInstance": 2001,
+        "address": "127.0.0.1:50777",
+        "cov": true,
+        "pollIntervalMs": 10000,
+        "points": [
+          {
+            "id": "point-6",
+            "name": "name-6",
+            "unit": "unit:DEG_C",
+            "writable": false,
+            "publish": {
+              "mode": "aggregate",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Leaving_Hot_Water_Temperature_Sensor",
+              "haystack": ["leaving", "hot", "water", "temp", "sensor"]
+            },
+            "objectType": "analog-input",
+            "instance": 1,
+            "property": "present-value",
+            "priority": 8
+          },
+          {
+            "id": "point-7",
+            "name": "name-7",
+            "unit": "unit:DEG_C",
+            "writable": false,
+            "publish": {
+              "mode": "aggregate",
+              "intervalMs": 60000
+            },
+            "semantics": {
+              "brick": "Entering_Hot_Water_Temperature_Sensor",
+              "haystack": ["entering", "hot", "water", "temp", "sensor"]
+            },
+            "objectType": "analog-input",
+            "instance": 2,
+            "property": "present-value",
+            "priority": 8
+          },
+          {
+            "id": "point-8",
+            "name": "name-8",
+            "writable": false,
+            "publish": {
+              "mode": "change"
+            },
+            "semantics": {
+              "brick": "Run_Status",
+              "haystack": ["compressor", "run", "sensor"]
+            },
+            "objectType": "binary-input",
+            "instance": 1,
+            "property": "present-value",
+            "priority": 8
+          },
+          {
+            "id": "point-9",
+            "name": "name-9",
+            "unit": "unit:DEG_C",
+            "writable": true,
+            "limits": {
+              "min": 15,
+              "max": 25
+            },
+            "publish": {
+              "mode": "change"
+            },
+            "objectType": "analog-value",
+            "instance": 1,
+            "property": "present-value",
+            "priority": 8
+          }
+        ]
+      }
+    ]
+  },
+  "environment": [],
+  "files": ["bacnet.pcap", "frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson"],
+  "notes": [
+    "The gateway's own address in bacnet.pcap is the address its BACnet socket is bound to (0.0.0.0 for every address), not the interface's.",
+    "A datagram whose send failed is not in bacnet.pcap or frames.ndjson; its request span says so."
+  ],
+  "totals": {
+    "bytes": 128124,
+    "datagrams": 37,
+    "logLines": 25,
+    "spans": 78,
+    "metricSnapshots": 11,
+    "leftOut": 0
+  },
+  "shared": {
+    "exportedAt": "2026-12-16T08:37:06.864+00:00",
+    "note": "A shared copy (debug export): names, addresses and BACnet text replaced; the key stays with the recording."
+  }
+}

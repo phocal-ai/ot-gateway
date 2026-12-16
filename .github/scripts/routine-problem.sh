@@ -31,6 +31,12 @@ for name in $private_vars; do
     refuse "The text holds the value of $name; leave secrets out, nothing was recorded."
   fi
 done
+# The Health run knows its sites' names (health-gh.sh); these reports are posted in public.
+if [ -n "${RUNNER_TEMP:-}" ] && [ -f "$RUNNER_TEMP/health-gh-names" ]; then
+  printf '%s' "$text" >"$RUNNER_TEMP/problem-text"
+  "$(dirname "$0")/health-gh.sh" names-check "$RUNNER_TEMP/problem-text" ||
+    refuse "The text names a site, building or device; say it without the name, nothing was recorded."
+fi
 count=0
 [ -f "$file" ] && count=$(grep -c '^- ' "$file" || true)
 [ "$count" -lt "$max_reports" ] || refuse "This run has $max_reports reports already; put the rest in your final report."

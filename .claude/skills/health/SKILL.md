@@ -49,10 +49,11 @@ Fixes, cheapest first:
 
 ## 2. Gateway health
 
-Metrics are `ot_gateway_*` on `grafanacloud-prom`, labelled `site`, `building`, `device` and `deployment_environment`. Instant queries:
+Metrics are `ot_gateway_*` on `grafanacloud-prom`, labelled `site`, `building`, `device` and `deployment_environment`. Instant queries, each over the window: a gateway that stopped exporting sends nothing, so a query without a range shows it as no data, which reads as healthy.
 
-- **Running gateways:** `count by (instance, deployment_environment) (ot_gateway_device_last_success_timestamp_seconds)`. Empty means no gateway has exported in the last ~5 min; then report "not running" (normal on a dev laptop), not "unhealthy". Then check `max_over_time(ot_gateway_device_last_success_timestamp_seconds[$W])` to say when it was last seen.
-- **Stale devices** (no successful read for over 2 min): `time() - max by (site, building, device) (ot_gateway_device_last_success_timestamp_seconds) > 120`
+- **Gateways and when each last exported:** `time() - max by (site, building, instance, deployment_environment) (max_over_time(timestamp(ot_gateway_device_last_success_timestamp_seconds)[$W:5m]))`: one row per gateway that exported in the window, with the seconds since it last did. Under about 600 it is exporting now. More is a gateway **gone quiet**: switched off, off the network or with a revoked token. That is a finding with the time, and nothing else about that gateway can be judged from now on (normal for a dev laptop, or a field-test laptop that left the building). No rows at all means no gateway exported in the window: report "no gateway exported", never "healthy".
+- **Stale devices** (no successful read for over 2 min): `time() - max by (site, building, device) (max_over_time(ot_gateway_device_last_success_timestamp_seconds[$W])) > 120`. For a gateway that exports now, this is a device that stopped reading. For one gone quiet, the age only says when it was last seen; report the gateway, not each device.
+- **An empty or failed answer is not a pass.** A query that errors, times out or returns nothing where the first query showed gateways means the check could not be made; say so.
 - **Cycle outcomes:** `sum by (device, outcome) (increase(ot_gateway_poll_cycles_total[$W]))`. Any non-`ok` outcome is a finding; give its share of the device's cycles.
 - **Read failures by reason:** `sum by (device, reason) (increase(ot_gateway_read_failures_total[$W]))`
 - **Publish failures:** `sum by (device) (increase(ot_gateway_publish_failures_total[$W]))`

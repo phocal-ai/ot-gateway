@@ -66,7 +66,8 @@ pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
 scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
-evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
+evals/field/run.sh   # the field eval: debug analyze on recorded field-test cases against a person's verdicts (recall, noise share; --check against baseline.json, as CI does; new-case.sh makes a case from a session's shared copy; chaos.sh --seed N breaks the bench itself and holds the analysis to what it broke, as the Soak workflow does every night; evals/field/README.md)
+evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (--set train|held-out, a third held out; test.sh proves the tasks and the grader without a model, as CI does; evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent, upgrade with rollback, the config save and apply, BACnet invoke IDs, change of value and the foreign device registration) with TLC: each design passes, each planted bug is caught, each known gap (*-gap-*.cfg) still breaks its rule (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)
 scripts/field-review.sh install   # on a Mac: /field-review every Monday (a week of the sites' telemetry in Grafana: a private report in plans/field-review/, up to two fix pull requests against dev; run, status, uninstall; session [<recording>]: the same right after a field-test session, from its run --debug recording and that session's telemetry; observability/README.md)
 scripts/size.sh measure   # what ships: the bundle in bytes and gzipped, and its start time (report <base.json> <head.json>: the change, against size-budget.json's ceilings)
@@ -91,7 +92,7 @@ Linting is oxlint (`.oxlintrc.json`, type-aware through `oxlint-tsgolint`) and f
 - `packages/api`: the local HTTP API's contract (`HttpApi`), shared by the gateway and the status page
 - `apps/gateway`: the runnable gateway
 - `apps/web`: the status page, Next.js and shadcn/ui as a static export (`pnpm --filter @ot-gateway/web build`) that the gateway serves; no Next server at runtime
-- `apps/site`: the project and docs site, Fumadocs as a static export hosted on Vercel. Its docs pages are generated from `docs/*.md` and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
+- `apps/site`: the docs site, Fumadocs as a static export hosted on Vercel and served at https://ot-gateway.com/docs. The landing page at ot-gateway.com is in the private `phocal-ai/ot-gateway-platform` (`apps/site/README.md`, "ot-gateway.com"). Its docs pages are generated from `docs/*.md` and `CHANGELOG.md` at build time, so edit those, never `apps/site/content/`
 - `tools/rules`: the checks behind `RULES.md`, never shipped
 - `tools/fuzz`: the codec fuzzers' shared parts: the corpus replay (`packages/*/test/corpus`, every test run) and the nightly run (`FUZZ_SECONDS`, `.github/workflows/fuzz.yml`)
 - `examples/`: sample configs

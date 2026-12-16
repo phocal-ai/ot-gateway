@@ -814,10 +814,24 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
   const configFlag = path === DEFAULT_CONFIG ? "" : ` --config ${shellArgument(path)}`
   // Units with a register but no known points: the command that saves one by its id, and how to name its registers.
+  const listed = (some: ReadonlyArray<(typeof leftOut)[number]>) =>
+    some.map((draft) => `${draft.device.id} (${endpointText(draft.unit)} unit ${draft.unit.unitId})`).join(", ")
+  const unprofiled = leftOut.filter((draft) => !draft.known)
+  // Later units of an address that answered alike on every unit id, with points known: maybe one device, saved once.
+  const repeats = leftOut.filter((draft) => draft.known && draft.alike)
   const leftOutHint =
-    leftOut.length === 0
-      ? undefined
-      : `${leftOut.map((draft) => `${draft.device.id} (${endpointText(draft.unit)} unit ${draft.unit.unitId})`).join(", ")} ${leftOut.length === 1 ? "needs" : "need"} a profile, so all left ${leftOut.length === 1 ? "it" : "them"} out: give ${leftOut.length === 1 ? "its" : "their"} register map with ${scanCommand({ ...report, profileName: undefined }, `${configFlag} --profile <id or file.json> --save all`, cli)} (ot-gateway profiles list; a site's own map is a .json file), or write a points list from the datasheet with --points-list`
+    [
+      ...(unprofiled.length === 0
+        ? []
+        : [
+            `${listed(unprofiled)} ${unprofiled.length === 1 ? "needs" : "need"} a profile, so all left ${unprofiled.length === 1 ? "it" : "them"} out: give ${unprofiled.length === 1 ? "its" : "their"} register map with ${scanCommand({ ...report, profileName: undefined }, `${configFlag} --profile <id or file.json> --save all`, cli)} (ot-gateway profiles list; a site's own map is a .json file), or write a points list from the datasheet with --points-list`
+          ]),
+      ...(repeats.length === 0
+        ? []
+        : [
+            `${listed(repeats)} answered as the first unit of ${repeats.length === 1 ? "its" : "their"} address does, as one device that ignores the unit id answers on any, so all left ${repeats.length === 1 ? "it" : "them"} out: when ${repeats.length === 1 ? "it is a device" : "they are devices"} of ${repeats.length === 1 ? "its" : "their"} own (meters behind a gateway can read alike), save by id with ${scanCommand(report, `${configFlag} --save ${repeats.map((draft) => draft.device.id).join(",")}`, cli)}`
+          ])
+    ].join("; ") || undefined
   if (picked.length === 0 && unchanged.length === 0) {
     return yield* new ModbusDiscoverError({
       code: "none-to-save",
@@ -3714,7 +3728,7 @@ const debugAnalyzeCommand = Command.make(
     }).pipe(jsonFailure(json, { recording: recording ?? null }))
 ).pipe(
   Command.withDescription(
-    "What a debug recording says went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes. --json: findings [{severity, title, detail, evidence}], requests, cycles, devices, notes, counts"
+    "What a debug recording says went wrong: failing and slow requests per device, failed cycles, unreadable datagrams, resends, warnings, memory, the notes. --json: findings [{kind, subject, severity, title, detail, evidence}], requests, cycles, devices, notes, counts"
   ),
   Command.withExamples([
     { command: "ot-gateway debug analyze", description: "The newest recording next to ./ot-gateway.json" },
