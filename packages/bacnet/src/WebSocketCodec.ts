@@ -35,11 +35,12 @@ export const CloseCode = {
 /**
  * Text a peer chose (a reason phrase, a close reason, a subprotocol, a hub's error details) as it may go into a
  * message a person reads in a terminal, a log or doctor's report: every control and format character (C0, C1,
- * escape sequences, bidi overrides) becomes `?`, and it is cut to `max` characters.
+ * escape sequences, bidi overrides) and line or paragraph separator becomes `?`, and it is cut to `max` characters
+ * (code points, so no surrogate pair is split).
  */
 export const peerText = (text: string, max = 120): string => {
-  const shown = text.replace(/[\p{Cc}\p{Cf}]/gu, "?")
-  return shown.length > max ? `${shown.slice(0, max)}…` : shown
+  const shown = Array.from(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?"))
+  return shown.length > max ? `${shown.slice(0, max).join("")}…` : shown.join("")
 }
 
 export class WebSocketCodecError extends Schema.TaggedError<WebSocketCodecError>()("WebSocketCodecError", {

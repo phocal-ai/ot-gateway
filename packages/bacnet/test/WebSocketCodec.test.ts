@@ -226,6 +226,8 @@ describe("WebSocket opening handshake (§4.1, §4.2.2)", () => {
     })
     expect(peerText("a".repeat(200))).toHaveLength(121)
     expect(peerText("plain text")).toBe("plain text")
+    expect(peerText("one\u2028two\u2029three")).toBe("one?two?three")
+    expect(peerText("😀".repeat(3), 2)).toBe("😀😀…")
   })
 
   it("waits for the whole head, and gives up on one without an end", () => {

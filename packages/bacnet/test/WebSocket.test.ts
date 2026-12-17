@@ -91,7 +91,7 @@ const serve = (
           ].join("\r\n")
         )
       )
-      if (behaviour === "close") yield* send(Opcode.Close, closePayload(1001, "hub restarting"))
+      if (behaviour === "close") yield* send(Opcode.Close, closePayload(1001, "hub \u001b[2Jrestarting\u2028"))
       if (behaviour === "text") yield* send(Opcode.Text, new TextEncoder().encode("hello"))
       if (behaviour === "masked") yield* send(Opcode.Binary, Uint8Array.of(1), Uint8Array.of(1, 2, 3, 4))
       if (behaviour === "ping") yield* send(Opcode.Ping, Uint8Array.of(42))
@@ -175,7 +175,8 @@ describe("WebSocket client", () => {
       const connection = yield* openWebSocket(socket, options)
       const error = yield* Effect.flip(connection.receive)
       expect(error).toMatchObject({ stage: "connection", code: 1001 })
-      expect(error.message).toContain("hub restarting")
+      // The hub's words, without the escape sequence or the line separator.
+      expect(error.message).toContain("hub ?[2Jrestarting?")
       expect(yield* connection.ended).toBe(error)
       expect(yield* Effect.flip(connection.send(Uint8Array.of(1)))).toBe(error)
     }).pipe(Effect.scoped)
