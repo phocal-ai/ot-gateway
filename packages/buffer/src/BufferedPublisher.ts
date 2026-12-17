@@ -75,7 +75,10 @@ export interface BufferedPublisherOptions {
    * real one to make the disk fill up or lock under a running gateway.
    */
   readonly openDatabase?: typeof openDatabase
-  /** Told when the drainer has delivered every waiting row: after an outage, once the backlog is out. */
+  /**
+   * Told when the drainer has delivered every waiting row: after an outage, once the backlog is out and the file
+   * has given its free pages back.
+   */
   readonly onDrained?: Effect.Effect<void>
   /**
    * Fail with `BufferOpenFailed` when the file cannot be opened at start, instead of running unbuffered. A config
@@ -492,7 +495,6 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
       if (!reachable) yield* Effect.sleep(retryDelay)
       else if (target !== undefined && target.pending === 0) {
         yield* Effect.logInfo("buffer drained")
-        if (options.onDrained !== undefined) yield* options.onDrained
         // Give the space back to the SD card: the file can be large after a long outage.
         yield* target.database.outbox.vacuum.pipe(
           Effect.catchTag("SqlError", (error) =>
@@ -500,6 +502,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
           ),
           Semaphore.withPermit(bookkeeping)
         )
+        if (options.onDrained !== undefined) yield* options.onDrained
       }
     }
   })
