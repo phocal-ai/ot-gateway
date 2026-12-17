@@ -10,7 +10,12 @@
  * for is read alone once to say why.
  */
 import { type Hint, type PointTest, type ReadFailure, unitLabel, whatToCheck } from "@ot-gateway/api"
-import { makeBacnetDriverFromClient, makeBacnetNetwork, type BacnetClient } from "@ot-gateway/bacnet"
+import {
+  type BacnetClient,
+  makeBacnetDriverFromClient,
+  makeBacnetNetwork,
+  makeBacnetScNetwork
+} from "@ot-gateway/bacnet"
 import {
   type BacnetDevice,
   type Device,
@@ -23,7 +28,7 @@ import {
 } from "@ot-gateway/core"
 import { endpointOf } from "@ot-gateway/modbus"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
-import { Clock, Duration, Effect, Schema } from "effect"
+import { Clock, Duration, Effect, Schedule, Schema } from "effect"
 import type { ReadingToSend } from "./Broker.ts"
 import { withoutControls } from "./Discover.ts"
 import { readPoints, targetOf, testModbus } from "./SetupTools.ts"
@@ -42,7 +47,7 @@ const MODBUS_CONCURRENCY = 8
 /** A selection that names nothing in the config, or a socket the read cannot open. */
 export class ReadError extends Schema.TaggedError<ReadError>()("ReadError", {
   message: Schema.String,
-  code: Schema.Literals(["no-device", "no-point", "no-devices", "bacnet-port"]),
+  code: Schema.Literals(["no-device", "no-point", "no-devices", "bacnet-port", "bacnet-sc"]),
   hint: Schema.optionalKey(Schema.String)
 }) {}
 
@@ -188,6 +193,8 @@ const withPoints = (device: Device, keep: (id: string) => boolean): Device => {
       return { ...device, points: device.points.filter((point) => keep(point.id)) }
     case "bacnet-ip":
       return { ...device, points: device.points.filter((point) => keep(point.id)) }
+    case "bacnet-sc":
+      return { ...device, points: device.points.filter((point) => keep(point.id)) }
     case "simulator":
       return { ...device, points: device.points.filter((point) => keep(point.id)) }
   }
@@ -258,10 +265,50 @@ const openBacnet = (config: GatewayConfig, network: Pick<Network, "udp"> | undef
     )
   )
 
+/** How long a read waits for the BACnet/SC hub to take the gateway before it reads anyway (and says why it cannot). */
+const HUB_WAIT = Duration.seconds(10)
+
+/**
+ * The gateway's BACnet/SC node for a read: the certificate files checked, then up to `HUB_WAIT` for the hub to take
+ * it. A hub that does not is no error here: each device then fails with the connector's reason, as in the gateway.
+ */
+const openBacnetSc = (config: GatewayConfig, network: Network | undefined) =>
+  Effect.gen(function* () {
+    const sc = config.bacnet.sc
+    if (sc === undefined) {
+      return yield* new ReadError({ code: "bacnet-sc", message: "a bacnet-sc device needs bacnet.sc in the config" })
+    }
+    const { client, connector } = yield* makeBacnetScNetwork(sc, {
+      identity: { site: config.site, building: config.building, gateway: config.id },
+      requestTimeoutMs: config.bacnet.requestTimeoutMs,
+      retries: config.bacnet.retries,
+      ...(network === undefined ? {} : { network })
+    }).pipe(
+      Effect.catchTags({
+        ScSettingsError: (error) =>
+          Effect.fail(
+            new ReadError({
+              code: "bacnet-sc",
+              message: error.message,
+              hint: "bacnet.sc names PEM files: caFile the site's CA, certFile and keyFile the gateway's certificate and its key, next to the config"
+            })
+          ),
+        ScHubConfigInvalid: (error) => Effect.fail(new ReadError({ code: "bacnet-sc", message: error.message })),
+        BacnetSocketError: (error) => Effect.fail(new ReadError({ code: "bacnet-sc", message: error.message }))
+      })
+    )
+    yield* connector.status.pipe(
+      Effect.repeat({ until: (status) => status._tag === "Connected", schedule: Schedule.spaced("100 millis") }),
+      Effect.timeoutOrElse({ duration: HUB_WAIT, orElse: () => Effect.void })
+    )
+    return client
+  })
+
 const readDevice = (
   config: GatewayConfig,
   device: Device,
   bacnet: BacnetSide | undefined,
+  bacnetSc: BacnetClient | undefined,
   network: Network | undefined,
   timeout: Duration.Duration
 ) =>
@@ -295,6 +342,16 @@ const readDevice = (
               ? `Another program holds UDP port ${config.bacnet.port} (a gateway on this machine?), so this read listens on another port and does not hear broadcast answers: give the device its address (ip or ip:port), or stop that program.`
               : undefined
           return note === undefined ? { read } : { read, note }
+        }
+        case "bacnet-sc": {
+          if (bacnetSc === undefined) return yield* Effect.die(new Error(`no BACnet/SC node for ${device.id}`))
+          const polled = { ...device, cov: false }
+          const read = yield* readPoints(
+            polled.points,
+            (points) => makeBacnetDriverFromClient({ ...polled, points }, bacnetSc),
+            deadline
+          )
+          return { read }
         }
         case "simulator":
           return { read: yield* readPoints(device.points, () => Effect.succeed(makeSimulatorDriver(device))) }
@@ -345,7 +402,10 @@ export const readOnce = Effect.fn("readOnce")(function* (
   const bacnet = devices.some((device) => device.protocol === "bacnet-ip")
     ? yield* openBacnet(config, options.network)
     : undefined
-  const read = (device: Device) => readDevice(config, device, bacnet, options.network, timeout)
+  const bacnetSc = devices.some((device) => device.protocol === "bacnet-sc")
+    ? yield* openBacnetSc(config, options.network)
+    : undefined
+  const read = (device: Device) => readDevice(config, device, bacnet, bacnetSc, options.network, timeout)
 
   const byEndpoint = new Map<string, Array<Device>>()
   for (const device of devices) {
@@ -356,7 +416,7 @@ export const readOnce = Effect.fn("readOnce")(function* (
   const [bacnetReads, modbusReads, simulated] = yield* Effect.all(
     [
       Effect.forEach(
-        devices.filter((device) => device.protocol === "bacnet-ip"),
+        devices.filter((device) => device.protocol === "bacnet-ip" || device.protocol === "bacnet-sc"),
         read,
         { concurrency: BACNET_CONCURRENCY }
       ),

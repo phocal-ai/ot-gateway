@@ -27,7 +27,7 @@
  * may not publish on itself, another point's `$set` included.
  */
 import { Clock, Duration, Effect, Metric, Schema, type Scope } from "effect"
-import type { Device } from "./Config.ts"
+import { type Device, isBacnetDevice } from "./Config.ts"
 import { DebugMode, READ_ONLY_MESSAGE } from "./Debug.ts"
 import type { Driver, WriteValue } from "./Driver.ts"
 import type { DriverError } from "./Errors.ts"
@@ -112,7 +112,8 @@ export const writeKind = (device: Device, point: AnyPoint): "binary" | "multi-st
         ? "binary"
         : "number"
     }
-    case "bacnet-ip": {
+    case "bacnet-ip":
+    case "bacnet-sc": {
       const bacnet = device.points.find((candidate) => candidate.id === point.id)
       const kind = bacnet === undefined ? "real" : bacnetValueKind(bacnet)
       return kind === "real" ? "number" : kind
@@ -133,7 +134,7 @@ export const valueRejection = (
 ): (CommandOutcome & { readonly status: "rejected" }) | undefined => {
   const kind = writeKind(device, point)
   if (value === null) {
-    return device.protocol === "bacnet-ip"
+    return isBacnetDevice(device)
       ? undefined
       : { status: "rejected", reason: "wrong-type", message: "only a BACnet point can be released" }
   }

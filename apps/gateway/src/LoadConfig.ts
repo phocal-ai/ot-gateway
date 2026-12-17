@@ -67,11 +67,25 @@ export const resolveTlsPaths = (mqtt: MqttSettings, folder: string): MqttSetting
 
 /**
  * `config` with its relative file paths resolved: `buffer.path` and `history.path` against the folder `base`,
- * the files of `mqtt.tls` and `status.tls` against `folder`, the config's own (`base` when none is given).
+ * the files of `mqtt.tls`, `status.tls` and `bacnet.sc` against `folder`, the config's own (`base` when none is given).
  */
 export const resolveConfigPaths = (config: GatewayConfig, base: string, folder: string = base): GatewayConfig => ({
   ...config,
   mqtt: resolveTlsPaths(config.mqtt, folder),
+  // The BACnet/SC certificates too: the site's integrator hands them over as files, put next to the config.
+  ...(config.bacnet.sc === undefined
+    ? {}
+    : {
+        bacnet: {
+          ...config.bacnet,
+          sc: {
+            ...config.bacnet.sc,
+            caFile: resolve(folder, config.bacnet.sc.caFile),
+            certFile: resolve(folder, config.bacnet.sc.certFile),
+            ...(config.bacnet.sc.keyFile === undefined ? {} : { keyFile: resolve(folder, config.bacnet.sc.keyFile) })
+          }
+        }
+      }),
   // The status page's certificate is put next to the config by a person, as the broker's are.
   ...(config.status?.tls === undefined
     ? {}

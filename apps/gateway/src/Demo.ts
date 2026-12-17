@@ -132,7 +132,12 @@ export const randomDemoSite = Effect.map(
 )
 
 /** What the demo prints before the first message. */
-const protocolNames = { "modbus-tcp": "Modbus TCP", "bacnet-ip": "BACnet/IP", simulator: "built in" } as const
+const protocolNames = {
+  "modbus-tcp": "Modbus TCP",
+  "bacnet-ip": "BACnet/IP",
+  "bacnet-sc": "BACnet/SC",
+  simulator: "built in"
+} as const
 
 const isLoopback = (address: string) => address === "localhost" || address === "::1" || address.startsWith("127.")
 

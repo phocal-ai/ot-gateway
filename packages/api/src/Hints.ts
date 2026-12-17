@@ -82,6 +82,55 @@ export const gatewayPortHintFor = (error: string): Hint =>
 export const hintRules: ReadonlyArray<Rule> = [
   {
     reason: "connection",
+    protocol: "bacnet-sc",
+    error: /not been found|not found/i,
+    hint: {
+      meaning: "The gateway is on the BACnet/SC hub, but no device with this instance answered its Who-Is there.",
+      checks: [
+        bacnetInstance,
+        "Is the device connected to the same hub (its own BACnet/SC settings, and the hub's list of nodes)?",
+        "If the config gives the device's vmac, is it the one the device uses on the hub?"
+      ]
+    }
+  },
+  {
+    reason: "connection",
+    protocol: "bacnet-sc",
+    hint: {
+      meaning: "The gateway is not on the BACnet/SC hub, so no device there can be reached.",
+      checks: [
+        "Is the hub up, and do bacnet.sc.primaryHubUri (and failoverHubUri) name it, wss://host:port?",
+        "Does a firewall between the gateway and the hub let the hub's TCP port through?",
+        "Was the gateway's certificate (bacnet.sc.certFile) issued by the site's CA, and is it still valid? Is bacnet.sc.caFile that CA?",
+        "The gateway's log says why the hub refused it or could not be reached."
+      ]
+    }
+  },
+  {
+    reason: "timeout",
+    protocol: "bacnet-sc",
+    hint: {
+      meaning: "The device does not answer the gateway's BACnet requests through the hub in time.",
+      checks: [
+        bacnetInstance,
+        "Is the device switched on and connected to the hub?",
+        "Is the device busy? A longer poll interval helps."
+      ]
+    }
+  },
+  {
+    reason: "protocol",
+    protocol: "bacnet-sc",
+    hint: {
+      meaning: "The device answers, but refuses what the gateway asks for.",
+      checks: [
+        "Do the object types and instances in the config exist on this device (its EDE file or object list)?",
+        "Does the object have the property asked for?"
+      ]
+    }
+  },
+  {
+    reason: "connection",
     protocol: "bacnet-ip",
     error: /not been found|not found/i,
     hint: {

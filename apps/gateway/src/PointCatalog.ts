@@ -94,6 +94,7 @@ const sourcedPoints = (device: Device): ReadonlyArray<readonly [AnyPoint, string
     case "modbus-tcp":
       return device.points.map((point) => [point, modbusSource(point)] as const)
     case "bacnet-ip":
+    case "bacnet-sc":
       return device.points.map((point) => [point, bacnetSource(point)] as const)
     case "simulator":
       return device.points.map((point) => [point, simulatedSource(point)] as const)

@@ -155,7 +155,7 @@ The files follow the rules of [`mqtt.tls`](#tls): a relative path starts at the 
 
 ## bacnet
 
-One UDP socket serves every BACnet device. Present with defaults even when the block is left out.
+One UDP socket serves every BACnet/IP device. Present with defaults even when the block is left out; `sc` adds BACnet/SC.
 
 | Key                       | Type              | Default           | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------- | ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -168,6 +168,36 @@ One UDP socket serves every BACnet device. Present with defaults even when the b
 | `requestTimeoutMs`        | 100–60000         | 3000              | How long to wait for an answer before resending.                                                                                                                                                                                                                                                                                                                                                                        |
 | `retries`                 | 0–10              | 2                 | Resends after a timeout. A request's whole deadline is `requestTimeoutMs × (retries + 1)`.                                                                                                                                                                                                                                                                                                                              |
 | `covLifetimeSeconds`      | 10–86400          | 300               | Lifetime requested for change-of-value subscriptions, renewed at half of it.                                                                                                                                                                                                                                                                                                                                            |
+| `sc`                      | object            | none              | BACnet/SC: the hub the `bacnet-sc` devices are reached through, and the gateway's certificate. See [bacnet.sc](#bacnetsc).                                                                                                                                                                                                                                                                                              |
+
+## bacnet.sc
+
+The gateway as a BACnet/SC node (ASHRAE 135-2020, Annex AB): one WebSocket over TLS 1.3 to the site's hub, with the hub and the gateway each proving itself with a certificate from the site's CA, shared by every [BACnet/SC device](#bacnetsc-devices). The gateway is a node, never the hub: the hub is usually a supervisory controller. Files, never inline PEM; relative paths start at the config's folder (under Docker Compose, the folder mounted into the container).
+
+| Key                       | Type                   | Default                               | Meaning                                                                                                                                                                                                                    |
+| ------------------------- | ---------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `primaryHubUri`           | `wss://host:port/path` | required                              | The hub, as the site's integrator gives it. Only `wss://`: BACnet/SC is TLS only.                                                                                                                                          |
+| `failoverHubUri`          | `wss://host:port/path` | none                                  | The failover hub, taken while the primary is gone. The gateway goes back to the primary when it answers again.                                                                                                             |
+| `caFile`                  | path                   | required                              | PEM file with the site's CA certificates. The hub's certificate must chain to them, and that is the whole check: the name in the URI is not matched, since an operational certificate names a device, not a host (AB.7.4). |
+| `certFile`                | path                   | required                              | PEM file with the gateway's operational certificate (and its chain), issued by the site's CA.                                                                                                                              |
+| `keyFile`                 | path                   | none                                  | PEM file with the certificate's private key, not encrypted. Left out, the key is read from `certFile`.                                                                                                                     |
+| `uuid`                    | UUID                   | made from `site`, `building` and `id` | The gateway's device UUID (AB.1.5.3), the same for its whole life. Left out, it is made from the site, building and gateway id, so it stays the same as long as they do.                                                   |
+| `vmac`                    | `xx:xx:xx:xx:xx:xx`    | random                                | A fixed VMAC for the gateway on the hub. Left out, a random one, and always a new one after the hub reports it taken by another node.                                                                                      |
+| `heartbeatTimeoutSeconds` | 10–3600                | 60                                    | How long the hub connection may stay quiet before the gateway sends a heartbeat. A hub from which nothing arrives for twice this is taken as gone, and the gateway connects again.                                         |
+
+```json
+"bacnet": {
+  "sc": {
+    "primaryHubUri": "wss://10.20.0.5:47443",
+    "failoverHubUri": "wss://10.20.0.6:47443",
+    "caFile": "certs/site-ca.pem",
+    "certFile": "certs/gateway.pem",
+    "keyFile": "certs/gateway.key"
+  }
+}
+```
+
+The files are read once when the gateway starts: a renewed certificate is taken at the next restart. A file that cannot be used fails every BACnet/SC device with `configuration` and a message that names the key and the file, and is read again with backoff, so a file put in place later is taken without a restart. The hub connection reconnects on its own, from 2 seconds up to 5 minutes apart, the primary first.
 
 ## Modbus TCP devices
 
@@ -254,6 +284,24 @@ With the three set, reads, change of value and writes go through the router, and
 ```json
 "bacnet": { "bbmdAddress": "10.20.0.5", "foreignDevice": true }
 ```
+
+## BACnet/SC devices
+
+`"protocol": "bacnet-sc"`: a device reached through the hub of [bacnet.sc](#bacnetsc), by its VMAC. Above the data link it is a [BACnet/IP device](#bacnetip-devices): the same points, change of value and commands.
+
+| Key              | Type                | Default    | Meaning                                                                                                                                                                                                                   |
+| ---------------- | ------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol`       | `bacnet-sc`         | required   |                                                                                                                                                                                                                           |
+| `id`             | slug                | required   | Third topic level.                                                                                                                                                                                                        |
+| `deviceInstance` | 0–4194302           | required   | The device object's instance.                                                                                                                                                                                             |
+| `vmac`           | `xx:xx:xx:xx:xx:xx` | none       | The device's VMAC on the hub, when it keeps a fixed one. Without it the device is found by Who-Is through the hub. Every node on the hub holds a certificate from the site's CA, so a writable point needs no fixed VMAC. |
+| `cov`            | boolean             | `true`     | As for a BACnet/IP device.                                                                                                                                                                                                |
+| `pollIntervalMs` | 100–86400000        | 5000       |                                                                                                                                                                                                                           |
+| `cycleTimeoutMs` | 1000–86400000       | see above  |                                                                                                                                                                                                                           |
+| `publish`        | object              | every read |                                                                                                                                                                                                                           |
+| `points`         | array               | required   | [BACnet points](#bacnet-points).                                                                                                                                                                                          |
+
+`bacnet.requestTimeoutMs`, `bacnet.retries` and `bacnet.covLifetimeSeconds` apply on BACnet/SC as on BACnet/IP. `ot-gateway read` reads BACnet/SC devices; `discover`, the points list and the status page's device test do not take them yet.
 
 ## Simulated devices
 

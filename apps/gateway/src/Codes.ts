@@ -879,6 +879,15 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway status"
   },
   {
+    code: "bacnet-sc",
+    area: "device",
+    reportedBy: ["read"],
+    meaning:
+      "read cannot start the gateway's BACnet/SC node: a file of bacnet.sc cannot be used, or the config has a bacnet-sc device without bacnet.sc.",
+    fix: "The message names the key and the file. bacnet.sc takes PEM files next to the config: caFile the site's CA, certFile and keyFile the gateway's certificate and its key, the key not encrypted.",
+    next: "ot-gateway check"
+  },
+  {
     code: "none-found",
     area: "device",
     reportedBy: ["discover modbus"],
