@@ -2,7 +2,7 @@
   "name": "@ot-gateway/simulator",
   "version": "0.0.0",
   "description": "Simulated devices for OT Gateway tests and demos.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

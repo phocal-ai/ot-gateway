@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The docs site: a Next.js static export built with Fumadocs, hosted on Vercel and served at ot-gateway.com/docs.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
     "content": "node scripts/content.ts && fumadocs-mdx",

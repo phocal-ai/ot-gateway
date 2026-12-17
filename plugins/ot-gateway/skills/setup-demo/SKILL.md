@@ -1,7 +1,7 @@
 ---
 name: setup-demo
 description: Demo OT Gateway on this machine in the current folder, with no questions. Finds every BACnet device and every Modbus device with a profile (the demo room of ot-gateway simulate modbus among them), or only the protocol named, publishes their points to the MQTT broker at mqtt://localhost:1883, checks that every point sends a value, keeps the gateway running and gives the status page link. Run it again with a protocol the demo does not have to add that one to the running demo. Use for "/setup-demo", "/setup-demo bacnet", "/setup-demo modbus", "demo the gateway on my devices", "demo the gateway with BACnet only", "add Modbus to the demo". Undo it with teardown-demo.
-license: MIT
+license: FSL-1.1-ALv2
 compatibility: Needs the ot-gateway MCP server (this plugin starts it with npx, so Node.js 22.18 or newer), an MQTT broker on this machine at port 1883 and the building network the devices are on.
 ---
 

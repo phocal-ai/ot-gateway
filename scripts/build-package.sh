@@ -62,7 +62,7 @@ cat >"$out/package.json" <<EOF
   "name": "ot-gateway",
   "version": "$version",
   "description": "Effect-native edge gateway for buildings: Modbus TCP and BACnet/IP in, MQTT 5 out. The CLI and the gateway in one package.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "homepage": "https://github.com/phocal-ai/ot-gateway",
   "repository": { "type": "git", "url": "git+https://github.com/phocal-ai/ot-gateway.git" },
   "bugs": "https://github.com/phocal-ai/ot-gateway/issues",

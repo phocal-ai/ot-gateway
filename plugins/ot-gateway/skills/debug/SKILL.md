@@ -1,7 +1,7 @@
 ---
 name: debug
 description: Run a field-test session with the gateway in debug mode on this machine, watch it while the user is on site, flag problems as they come, and review the session when it stops. Starts the gateway with run --debug in the background (every BACnet request traced and recorded, commands refused), reads its status, events, logs and recording, and Grafana when a Grafana tool is connected. Use for "/debug", "debug the gateway", "field test", "I'm on site", "find bugs while it runs".
-license: MIT
+license: FSL-1.1-ALv2
 compatibility: Needs the ot-gateway MCP server (this plugin starts it with npx, so Node.js 22.18 or newer), a gateway folder made by setup, and the building network the devices are on. macOS or Linux.
 ---
 

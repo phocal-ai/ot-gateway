@@ -10,7 +10,7 @@ It reads values from the devices of a building or a plant over Modbus TCP and BA
 
 ### Is it free?
 
-Yes. The code is MIT licensed and the whole gateway is in the repository, the status page and the CLI included. There is no paid edition, no account and no cloud service behind it.
+Yes, to use. The whole gateway is in the repository, the status page and the CLI included, under the Functional Source License (FSL-1.1-ALv2): you may use, change and run it for your own sites, and as an integrator for your clients' sites, for anything except a commercial product or service that competes with it. Each release becomes Apache 2.0 two years after it is published, and releases up to v0.33.0 stay under the MIT license they were published with. There is no paid edition, no account and no cloud service behind it. [Open core and platform](VISION.md#open-core-and-platform) says where a hosted platform would begin.
 
 ### Is it ready for production?
 
