@@ -11,7 +11,7 @@
  * It works without a config (a fresh box, a demo kit). Nothing is written anywhere; the only traffic is the Who-Is,
  * which is skipped while another program (a running gateway) holds the BACnet/IP port.
  */
-import { type FoundDevice, makeBacnetNetwork } from "@ot-gateway/bacnet"
+import { type FoundDevice as LinkFoundDevice, makeBacnetNetwork } from "@ot-gateway/bacnet"
 import type { GatewayConfig, Network } from "@ot-gateway/core"
 import { type Duration, Effect, Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
@@ -40,6 +40,9 @@ import {
   pointToPointInterfaces
 } from "./Networks.ts"
 import { plural } from "./Words.ts"
+
+/** Discovery here is BACnet/IP's: every address is an IP address and port. */
+type FoundDevice = LinkFoundDevice<NetAddress.InetAddress>
 
 /** How long the Who-Is answers are collected, every network in one window. */
 export const NETWORK_LISTEN = "2 seconds"

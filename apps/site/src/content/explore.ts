@@ -17,7 +17,7 @@ export const explorePrompts = (title: string, markdownUrl: string): ReadonlyArra
   return [
     {
       label: "TL;DR",
-      prompt: `Read ${markdownUrl}. In under 200 words, explain what the ${quoted} page of the OT Gateway docs says and list its key points, one line each. OT Gateway reads Modbus TCP and BACnet/IP devices in buildings and industrial sites and sends their values as MQTT. Use only what the page says, and say so when it doesn't cover something.`
+      prompt: `Read ${markdownUrl}. In under 200 words, explain what the ${quoted} page of the OT Gateway docs says and list its key points, one line each. OT Gateway reads Modbus TCP, BACnet/IP and BACnet/SC devices in buildings and industrial sites and sends their values as MQTT. Use only what the page says, and say so when it doesn't cover something.`
     },
     {
       label: "Your site",

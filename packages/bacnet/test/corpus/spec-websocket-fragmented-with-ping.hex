@@ -1,0 +1,2 @@
+# RFC 6455 §5.7: "Hel" in a first fragment, an unmasked ping, "lo" in the last fragment
+010348656c 8900 80026c6f

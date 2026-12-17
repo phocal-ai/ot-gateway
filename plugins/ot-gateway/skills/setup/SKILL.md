@@ -1,7 +1,7 @@
 ---
 name: setup
-description: Set up an OT Gateway (Modbus TCP and BACnet/IP in, MQTT out) for the user's site with the ot-gateway MCP server, from nothing to their devices' values on their broker. Use for "set up ot-gateway", "install the gateway", "connect my devices", "quickstart".
-license: MIT
+description: Set up an OT Gateway (Modbus TCP, BACnet/IP and BACnet/SC in, MQTT out) for the user's site with the ot-gateway MCP server, from nothing to their devices' values on their broker. Use for "set up ot-gateway", "install the gateway", "connect my devices", "quickstart".
+license: FSL-1.1-ALv2
 compatibility: Needs the ot-gateway MCP server (this plugin starts it with npx, so Node.js 22.18 or newer) and the building network the devices are on.
 ---
 

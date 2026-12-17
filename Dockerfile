@@ -31,12 +31,10 @@ RUN corepack enable
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/api/package.json packages/api/
-COPY packages/core/package.json packages/core/
 COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@ot-gateway/web..."
 COPY tsconfig.base.json ./
 COPY packages/api packages/api
-COPY packages/core packages/core
 COPY apps/web apps/web
 RUN pnpm --filter @ot-gateway/web build
 
@@ -98,7 +96,7 @@ COPY scripts/soak.sh scripts/soak.sh
 ARG OT_GATEWAY_VERSION=dev
 LABEL org.opencontainers.image.title="OT Gateway" \
       org.opencontainers.image.source="https://github.com/phocal-ai/ot-gateway" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="FSL-1.1-ALv2" \
       org.opencontainers.image.version="$OT_GATEWAY_VERSION"
 RUN mkdir -p /etc/ot-gateway /var/lib/ot-gateway /opt/ot-gateway/compile-cache \
   && chown node:node /var/lib/ot-gateway /opt/ot-gateway/compile-cache && echo "$OT_GATEWAY_VERSION" > VERSION

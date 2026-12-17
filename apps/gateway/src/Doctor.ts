@@ -31,6 +31,7 @@ import { networkInterfaces } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
 import { signalDestinations } from "./DebugRun.ts"
+import { askBacnetSc, certificateFindings } from "./DoctorSc.ts"
 import { grafanaCommand } from "./TelemetrySetup.ts"
 import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
@@ -57,6 +58,7 @@ export type DoctorCheck =
   | "network"
   | "device"
   | "bacnet-port"
+  | "bacnet-sc"
   | "disk"
   | "clock"
   | "telemetry"
@@ -228,6 +230,7 @@ export const deviceNext = (device: Device, command: (name: string, rest?: string
   if (device.protocol === "bacnet-ip") {
     return command("discover", device.address === undefined ? "" : `--address ${shellArgument(device.address)}`)
   }
+  if (device.protocol === "bacnet-sc") return command("read", shellArgument(device.id))
   return undefined
 }
 
@@ -562,7 +565,12 @@ const askDevices = Effect.fnUntraced(function* (
           status: command("status"),
           config: options.config
         })
-  const [modbusFindings, bacnetFindings] = yield* Effect.all([modbus, bacnet], { concurrency: 2 })
+  const scDevices = config.devices.filter((device) => device.protocol === "bacnet-sc")
+  const sc =
+    config.bacnet.sc === undefined
+      ? Effect.succeed({ hub: [], devices: [] })
+      : askBacnetSc(config, scDevices, nextOf, options.network).pipe(Effect.scoped)
+  const [modbusFindings, bacnetFindings, scFindings] = yield* Effect.all([modbus, bacnet, sc], { concurrency: 3 })
   const simulated = config.devices.flatMap((device): ReadonlyArray<Finding> =>
     device.protocol === "simulator"
       ? [{ check: "device", status: "ok", subject: device.id, message: "simulated: nothing to reach" }]
@@ -570,11 +578,17 @@ const askDevices = Effect.fnUntraced(function* (
   )
   // In config order, the port finding before the devices.
   const order = new Map(config.devices.map((device, index) => [device.id, index]))
-  const devices = [...modbusFindings, ...bacnetFindings.filter((f) => f.check === "device"), ...simulated].toSorted(
-    (a, b) => (order.get(a.subject ?? "") ?? 0) - (order.get(b.subject ?? "") ?? 0)
-  )
+  const devices = [
+    ...modbusFindings,
+    ...bacnetFindings.filter((f) => f.check === "device"),
+    ...scFindings.devices,
+    ...simulated
+  ].toSorted((a, b) => (order.get(a.subject ?? "") ?? 0) - (order.get(b.subject ?? "") ?? 0))
   // With the port: what else the BACnet endpoint itself found, a foreign device registration for one.
-  return { devices, port: bacnetFindings.filter((finding) => finding.check !== "device") }
+  return {
+    devices,
+    port: [...bacnetFindings.filter((finding) => finding.check !== "device"), ...scFindings.hub]
+  }
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1061,6 +1075,8 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
     const links = options.links ?? pointToPointInterfaces(table)
     findings.push(...networkConfigFindings(config, lans, { cli, path, links }))
   }
+  // The certificate files, whether a gateway runs or not: an expired one stops every BACnet/SC value.
+  if (config.bacnet.sc !== undefined) findings.push(...(yield* certificateFindings(config.bacnet.sc)))
   if (gateway.status !== undefined || gateway.mode === "other-release") {
     // A running gateway reads the devices and holds the port: doctor does not ask them a second time.
     findings.push(

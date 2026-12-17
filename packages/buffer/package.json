@@ -2,7 +2,7 @@
   "name": "@ot-gateway/buffer",
   "version": "0.0.0",
   "description": "SQLite store-and-forward for OT Gateway's northbound messages.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

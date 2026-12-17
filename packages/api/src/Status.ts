@@ -4,12 +4,12 @@
  * types, so the gateway encodes and the browser decodes the same contract.
  * Commands are not here on purpose: they go through MQTT and the command guard.
  */
-import { contractMessageOf, type ContractMessage } from "@ot-gateway/core/Contract"
 import { Effect, Schema, SchemaGetter } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 import { ConfigEditGroup } from "./Editor.ts"
 import { LogsGroup } from "./Logs.ts"
 import { SetupGroup } from "./Setup.ts"
+import { contractMessageOf, type ContractMessage } from "./Topics.ts"
 import { preciseDuration } from "./SharedCause.ts"
 
 /** A point as the page shows it: its last published value, if any since the gateway started. */
@@ -30,7 +30,7 @@ export type PointStatus = typeof PointStatus.Type
 
 export const DeviceStatus = Schema.Struct({
   id: Schema.String,
-  protocol: Schema.Literals(["modbus-tcp", "bacnet-ip", "simulator"]),
+  protocol: Schema.Literals(["modbus-tcp", "bacnet-ip", "bacnet-sc", "simulator"]),
   status: Schema.Literals(["starting", "ok", "failing"]),
   /** How often the gateway reads it, from the config. */
   pollIntervalMs: Schema.Number,

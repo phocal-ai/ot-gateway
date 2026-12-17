@@ -24,11 +24,13 @@ import { packageName } from "./Dependencies.ts"
 export const codecFiles: ReadonlyArray<string> = [
   "packages/bacnet/src/Apdu.ts",
   "packages/bacnet/src/Bvlc.ts",
+  "packages/bacnet/src/BvlcSc.ts",
   "packages/bacnet/src/Encoding.ts",
   "packages/bacnet/src/Enums.ts",
   "packages/bacnet/src/Frame.ts",
   "packages/bacnet/src/Npdu.ts",
   "packages/bacnet/src/Services.ts",
+  "packages/bacnet/src/WebSocketCodec.ts",
   "packages/modbus/src/Frame.ts",
   "packages/modbus/src/Plan.ts",
   "packages/mqtt/src/Codec.ts",

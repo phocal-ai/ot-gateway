@@ -10,4 +10,4 @@ The contract of the gateway's local HTTP API (`/api/*`), as Effect `HttpApi` and
 
 The API answers times in Unix ms only; the CLI adds local times in its `--json`. [docs/operations.md](../../docs/operations.md#status-page) describes the page and the API.
 
-Part of [OT Gateway](../../README.md).
+Part of [OT Gateway](../../README.md). Unlike the rest of the repository, this package is under the [Apache License 2.0](LICENSE), so anyone can build a client of the API on it. It depends on Effect alone, not on the rest of OT Gateway, which is under the [FSL-1.1-ALv2](../../LICENSE). `Topics.ts` holds the MQTT contract's topic rules (which message a topic carries), and the core imports them from here.

@@ -85,20 +85,22 @@ const ChangeForm = ({
           disabled={disabled}
         />
       </div>
-      <div className="grid min-w-0 gap-1">
-        <label className="text-xs font-medium" htmlFor={`${key}-where`}>
-          {whereLabel(device.protocol)} <span className="font-normal text-muted-foreground">(optional)</span>
-        </label>
-        <Input
-          id={`${key}-where`}
-          value={change.where}
-          placeholder={device.protocol === "bacnet-ip" ? "192.168.1.40" : "192.168.1.30"}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => onChange({ ...change, where: event.target.value })}
-          disabled={disabled}
-        />
-      </div>
+      {device.protocol === "bacnet-sc" ? null : (
+        <div className="grid min-w-0 gap-1">
+          <label className="text-xs font-medium" htmlFor={`${key}-where`}>
+            {whereLabel(device.protocol)} <span className="font-normal text-muted-foreground">(optional)</span>
+          </label>
+          <Input
+            id={`${key}-where`}
+            value={change.where}
+            placeholder={device.protocol === "bacnet-ip" ? "192.168.1.40" : "192.168.1.30"}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => onChange({ ...change, where: event.target.value })}
+            disabled={disabled}
+          />
+        </div>
+      )}
       <p className="text-xs text-muted-foreground sm:col-span-2">
         For every row of {device.name}; the file stays as it is. Empty fields keep what the file says.
       </p>

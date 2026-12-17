@@ -1,8 +1,8 @@
 {
   "name": "@ot-gateway/bacnet",
   "version": "0.0.0",
-  "description": "Effect-native BACnet/IP driver for OT Gateway.",
-  "license": "MIT",
+  "description": "Effect-native BACnet/IP and BACnet/SC driver for OT Gateway.",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

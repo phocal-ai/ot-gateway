@@ -25,7 +25,7 @@ disable-model-invocation: true
 - **`size`** fails only over a ceiling in `size-budget.json`. Make the change smaller; raising a ceiling is the author's decision, so leave that to them.
 - **`ConfigDocs.test.ts`** fails when the config schema and `docs/configuration.md` drift. Update the docs to match the schema.
 - **`ReleasePins.test.ts`** fails when a release tag pin differs between files. Pins move only in a release; on a feature branch, merge `dev` again rather than editing pins.
-- **Interop** (`interop.yml`) runs against Mosquitto, EMQX, the BACnet Stack server and pymodbus in Docker. A failure there after unit tests pass is usually a real spec misread: fix the codec and add a test from the failing exchange. Re-run once only if the log shows a Docker pull or startup timeout.
+- **Interop** (`interop.yml`) runs against Mosquitto, EMQX, the BACnet Stack server, its BACnet/SC hub and pymodbus in Docker. A failure there after unit tests pass is usually a real spec misread: fix the codec and add a test from the failing exchange. Re-run once only if the log shows a Docker pull or startup timeout.
 - **Simulation** prints its seed when it fails. Replay it with `SIM_SEEDS=<seed> pnpm --filter @ot-gateway/gateway sim` and write the regression as a seed and an assertion, not a sleep.
 - Soak never runs on pull requests. Don't add it to one.
 - A test that fails only sometimes is a bug. Don't add a sleep, a retry or a longer timeout to make it pass. Report it when the cause isn't in this pull request.

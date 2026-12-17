@@ -117,7 +117,7 @@ Give a page on the network a certificate with `status.tls` ([configuration](conf
 
 ## The field protocols
 
-Modbus TCP and BACnet/IP have no authentication and no encryption. Any host on the same network can read and write the same devices the gateway can, with or without a gateway. So the network is the control:
+Modbus TCP and BACnet/IP have no authentication and no encryption (BACnet/SC has both: TLS 1.3 with certificates from the site's CA, see [bacnet.sc](configuration.md#bacnetsc)). Any host on the same network can read and write the same devices the gateway can, with or without a gateway. So the network is the control:
 
 - Keep the devices on their own network or VLAN, and let only the gateway's machine reach across.
 - Give the gateway's machine one interface on the device network and one toward the broker. It does not route between them.

@@ -6,11 +6,11 @@ Short answers to the questions that come up first. Each one links to the page wi
 
 ### What does OT Gateway do?
 
-It reads values from the devices of a building or a plant over Modbus TCP and BACnet/IP, gives each value a name, a unit and a time, and publishes it to your MQTT broker on a topic of the form `v1/site/building/device/point`. It can also write a value back to a device when you allow that for a point. [How it works](how-it-works.md) follows one value through.
+It reads values from the devices of a building or a plant over Modbus TCP, BACnet/IP and BACnet/SC, gives each value a name, a unit and a time, and publishes it to your MQTT broker on a topic of the form `v1/site/building/device/point`. It can also write a value back to a device when you allow that for a point. [How it works](how-it-works.md) follows one value through.
 
 ### Is it free?
 
-Yes. The code is MIT licensed and the whole gateway is in the repository, the status page and the CLI included. There is no paid edition, no account and no cloud service behind it.
+Yes, to use. The whole gateway is in the repository, the status page and the CLI included, under the Functional Source License (FSL-1.1-ALv2): you may use, change and run it for your own sites, and as an integrator who sets it up and runs it for clients. What it excludes is making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it ([the license](../LICENSE) has the exact terms). Each release becomes Apache 2.0 two years after it is published, and releases up to v0.33.0 stay under the MIT license they were published with. The HTTP API's contract and the MQTT contract's JSON Schemas are under the Apache License 2.0, so tools that read the gateway can be built on them without the FSL code. There is no paid edition, no account and no cloud service behind it. [Open core and platform](VISION.md#open-core-and-platform) says where a hosted platform would begin.
 
 ### Is it ready for production?
 

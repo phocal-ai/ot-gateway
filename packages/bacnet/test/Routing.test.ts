@@ -25,7 +25,8 @@ import {
   parseMac,
   serveSimulatedDevice,
   type SimulatedBbmd,
-  simulatedDeviceFor
+  simulatedDeviceFor,
+  formatLinkAddress
 } from "../src/index.ts"
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(" ")
@@ -163,7 +164,7 @@ describe("a device behind a BACnet router", () => {
       yield* TestClock.adjust("1 second")
       const found = yield* Fiber.join(discovering)
       expect(
-        found.map((device) => [device.instance, NetAddress.formatInet(device.address), device.network?.network])
+        found.map((device) => [device.instance, formatLinkAddress(device.address), device.network?.network])
       ).toEqual([[3001, "10.0.2.1:47808", 2001]])
       expect(formatMac(found[0]?.network?.address ?? new Uint8Array(0))).toBe("12")
     }).pipe(Effect.scoped)

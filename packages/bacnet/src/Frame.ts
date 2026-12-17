@@ -1,7 +1,8 @@
 /**
  * Whole BACnet/IP datagrams: BVLC (Annex J) + NPDU (clause 6) + APDU
- * (clause 20). The transport sends and receives these; everything below is
- * pure.
+ * (clause 20), and the NPDU + APDU alone that BACnet/SC carries in an
+ * Encapsulated-NPDU (Annex AB.2.12). The transport sends and receives these;
+ * everything below is pure.
  */
 import { Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
@@ -34,6 +35,16 @@ export interface EncodeOptions {
   readonly source?: NetworkAddress
 }
 
+/** Encode an APDU as an NPDU (clause 6): what every data link carries, BACnet/SC's Encapsulated-NPDU among them. */
+export const encodeNpduFrame = (apdu: Apdu, options: Omit<EncodeOptions, "broadcast" | "distribute"> = {}) =>
+  encodeNpdu({
+    expectingReply: apdu._tag === "ConfirmedRequest",
+    priority: 0,
+    ...(options.destination === undefined ? {} : { destination: { ...options.destination, hopCount: 255 } }),
+    ...(options.source === undefined ? {} : { source: options.source }),
+    payload: encodeApdu(apdu)
+  })
+
 /** Encode an APDU as a BACnet/IP datagram. */
 export const encodeFrame = (apdu: Apdu, options: EncodeOptions = {}): Uint8Array =>
   encodeBvlc(
@@ -42,13 +53,7 @@ export const encodeFrame = (apdu: Apdu, options: EncodeOptions = {}): Uint8Array
       : options.broadcast === true
         ? BvlcFunction.OriginalBroadcastNpdu
         : BvlcFunction.OriginalUnicastNpdu,
-    encodeNpdu({
-      expectingReply: apdu._tag === "ConfirmedRequest",
-      priority: 0,
-      ...(options.destination === undefined ? {} : { destination: { ...options.destination, hopCount: 255 } }),
-      ...(options.source === undefined ? {} : { source: options.source }),
-      payload: encodeApdu(apdu)
-    })
+    encodeNpduFrame(apdu, options)
   )
 
 /**
@@ -78,7 +83,17 @@ export const decodeFrame = (datagram: Uint8Array): Result.Result<Frame | undefin
     default:
       return Result.succeed(undefined)
   }
-  const npdu = decodeNpdu(payload)
+  const frame = decodeNpduFrame(payload)
+  if (Result.isFailure(frame) || frame.success === undefined || forwardedFrom === undefined) return frame
+  return Result.succeed({ ...frame.success, forwardedFrom })
+}
+
+/**
+ * Decode an NPDU and its APDU, as a data link without BVLC (BACnet/SC's Encapsulated-NPDU) carries them. Returns
+ * `undefined` for a network layer message.
+ */
+export const decodeNpduFrame = (bytes: Uint8Array): Result.Result<Frame | undefined, BacnetCodecError> => {
+  const npdu = decodeNpdu(bytes)
   if (Result.isFailure(npdu)) return Result.fail(npdu.failure)
   if (npdu.success.networkMessage !== undefined) return Result.succeed(undefined)
   const apdu = decodeApdu(npdu.success.payload)
@@ -88,7 +103,6 @@ export const decodeFrame = (datagram: Uint8Array): Result.Result<Frame | undefin
     ...(npdu.success.source === undefined ? {} : { source: npdu.success.source }),
     ...(npdu.success.destination === undefined
       ? {}
-      : { destination: { network: npdu.success.destination.network, address: npdu.success.destination.address } }),
-    ...(forwardedFrom === undefined ? {} : { forwardedFrom })
+      : { destination: { network: npdu.success.destination.network, address: npdu.success.destination.address } })
   })
 }

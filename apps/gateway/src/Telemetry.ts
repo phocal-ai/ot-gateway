@@ -85,7 +85,7 @@ export const tracesExported = Effect.gen(function* () {
 
 /**
  * The line a run without `--debug` starts with: which signals go where and how much of each, or that telemetry stays
- * off. So a person in a plant room, and an agent reading the log, knows whether Grafana will see this building.
+ * off. So a person in a plant room, and an agent reading the log, knows whether anything outside sees this building.
  */
 export const telemetryLine = (
   destinations: ReadonlyArray<{ readonly signal: TelemetrySignal; readonly host: string }>,
@@ -93,7 +93,7 @@ export const telemetryLine = (
   metricIntervalMs = 60_000
 ) => {
   if (destinations.length === 0) {
-    return "Telemetry: off, nothing leaves this machine (OTEL_EXPORTER_OTLP_ENDPOINT sends metrics, logs and traces to Grafana)"
+    return "Telemetry: off, nothing leaves this machine (OTEL_EXPORTER_OTLP_ENDPOINT sends metrics, logs and traces to any OTLP endpoint)"
   }
   const what: Record<TelemetrySignal, string> = {
     metrics:

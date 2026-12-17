@@ -1,10 +1,10 @@
 # OT Gateway — Vision
 
-As of 2026-11-11. The living version of this document, with diagrams, is kept alongside the project; this file is the copy that ships with the code.
+As of 2026-12-17. The living version of this document, with diagrams, is kept alongside the project; this file is the copy that ships with the code.
 
 ## Elevator pitch
 
-OT Gateway is an open-source edge gateway for operational technology: the controllers, meters and field buses of buildings and industrial sites. It reads their protocols, such as Modbus TCP and BACnet/IP, and forwards the data as standardized MQTT, without losing values when the connection drops. It runs as one container wherever Docker runs, for example on a Raspberry Pi or a small industrial PC, so a site does not need an industrial controller to deliver its data.
+OT Gateway is a source-available edge gateway for operational technology: the controllers, meters and field buses of buildings and industrial sites. It reads their protocols, such as Modbus TCP, BACnet/IP and BACnet/SC, and forwards the data as standardized MQTT, without losing values when the connection drops. It runs as one container wherever Docker runs, for example on a Raspberry Pi or a small industrial PC, so a site does not need an industrial controller to deliver its data.
 
 It is AI-native: an AI agent sets it up with you, from finding the devices to the first values, and helps debug it, because every command speaks plain text and JSON and the gateway reports its own health. Debugging and telemetry are built in, from the local status page to OpenTelemetry, and the experience of setting it up and running it, for people and agents alike, is meant to be the best in its class.
 
@@ -63,7 +63,7 @@ Typical use cases:
 8. **Library first, product second.** The core is a composable library; the gateway is a thin, opinionated assembly of it.
 9. **One CLI for people and agents.** One `ot-gateway` command, from npm, sets up, checks and diagnoses the gateway. Every command has plain-text output for people, `--json` for agents and flags in place of questions, so an AI agent uses the same commands a person would.
 10. **AI translates, the CLI decides.** An AI agent turns whatever the user has into the standard points list. Checking it, turning it into a config and running it are deterministic, so the AI's work passes the same checks as a list made by hand.
-11. **Cheap per site.** A site's data should not need an industrial controller: small hardware, open source, and a setup that takes minutes, not a programming project.
+11. **Cheap per site.** A site's data should not need an industrial controller: small hardware, source you can read and run for free, and a setup that takes minutes, not a programming project.
 12. **Secure in a segmented network.** It runs in its own network segment, connects out to the broker over TLS, keeps its status page on the machine itself, and only writes where a point allows it.
 13. **Familiar tools over our own.** Setting up is `npx`, running is Docker Compose: the tools integrators, IT and coding agents already know. The gateway does not reimplement a service manager or an installer.
 
@@ -71,7 +71,7 @@ Typical use cases:
 
 **Goals**
 
-- Modbus TCP first, then BACnet/IP, both implemented in-house on Effect
+- Modbus TCP first, then BACnet/IP, then BACnet/SC, all implemented in-house on Effect
 - MQTT 5 northbound (3.1.1 where the broker needs it) with an in-house client and `v1/site/building/device/point` topics
 - A documented, versioned MQTT contract: the topics, the value payload, the retained `$meta` and health messages and the command topics, each with a JSON Schema the CLI prints, so a consumer or an agent knows what arrives without reading the code
 - Polling and BACnet change-of-value in; per point, scaling, and a publish mode out: each read, the latest per interval, clock-aligned aggregates (min, max, time-weighted average) or on change with a deadband
@@ -182,7 +182,38 @@ OT Gateway aims at the gap between visual flow tools on one side and closed vend
 | IoT platform connectors | Tight fit with their platform        | Standard MQTT to any broker, tied to no platform             |
 | Metrics agents          | Excellent at collecting metrics      | Two-way, with guarded writes and point metadata              |
 | Industrial controllers  | Proven hardware, programmed per site | A fraction of the cost per site; set up from a file, with AI |
-| Vendor gateways         | Supported, certified                 | Open source, extensible, no lock-in                          |
+| Vendor gateways         | Supported, certified                 | Source available, extensible, no lock-in                     |
+
+## Open core and platform
+
+OT Gateway's source is open to read, run and change, and a hosted platform may one day be built around it. Where one ends and the other begins follows from what each is for:
+
+- **The open core** is everything needed to run one gateway securely and completely.
+- **A platform** is everything needed to run many gateways, as a team, without effort.
+
+Three rules keep that line where it is.
+
+1. **Security is never a paid feature.** Whatever one site needs to be safe stays in the open core: the command guard, TLS to the broker with your own CA and client certificates, the status page's sign-in and the edit guard, secrets kept out of the config, and signed releases ([security](security.md)).
+2. **The core never depends on a platform.** A gateway needs no account, shows no sign-in prompt and sends no usage data to anyone. The one question an installed CLI asks, whether a newer release is out, goes to the public package registry and can be turned off ([security](security.md#what-it-opens-on-the-network)). A platform may use only the core's public interfaces: the CLI and its `--json` results, the config file and its schema ([configuration](configuration.md)), the local HTTP API and [the MQTT contract](mqtt-contract.md). They are the same interfaces anyone can use to build management for their own gateways, and the MQTT contract's JSON Schemas and the HTTP API's contract are under the Apache License 2.0 for that reason.
+3. **Nothing moves backwards.** A feature in the open core stays there. A platform adds to the core; it never takes a feature out of it.
+
+**No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License with Apache 2.0 as the future license (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Each release becomes Apache 2.0 two years after it is published, and releases published under the MIT license stay under it ([license](../LICENSE)).
+
+**Who self-hosting suits.** One site, or a team that wants to run its own broker, certificates, VPN and updates. For many gateways, keeping track of them, rolling out releases and managing access is then your own work. The public interfaces above are what you build it on.
+
+**Two interfaces carry a version.** The MQTT contract has a version of its own: a minor version only adds what a consumer can ignore, and anything else is a new major version, announced in the release notes and on [the contract's page](mqtt-contract.md#versioning). The points list carries a version that changes only when a list that worked stops working or means something else. Until v1.0 a release can still change the config, and the [changelog](../CHANGELOG.md) says so when one does.
+
+What stays in the open core, for example:
+
+- The Modbus TCP, BACnet/IP, BACnet/SC and MQTT stacks, their simulators, store-and-forward and the history of reads.
+- Guarded writes, the status page with setup in the browser, and the CLI and MCP server for people and agents.
+- `ot-gateway upgrade` with its rollback, and the read-only view of every gateway on a broker from its retained health and `$meta` ([fleet](fleet.md)).
+
+What a platform adds, for example:
+
+- Enrollment and identity for many gateways, and accounts for a team with their roles.
+- Rollouts of a release or a config change across a fleet, in stages.
+- Remote access to a site, and a hosted broker with monitoring and alerts.
 
 ## Roadmap
 
@@ -210,11 +241,19 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 | v0.18 Edit           | `config`, `secret`, `points allow-commands`; `start` on macOS without Docker                     | Shipped |
 | v0.19 Any agent      | One setup guide for every agent, served by the MCP server; `report` for bugs                     | Shipped |
 | v0.20 Exports        | Points, devices, topics and the broker's gateways as CSV or JSON                                 | Shipped |
+| v0.21 to v0.26 Field | Discovery on every network, reads on the clock, `simulate modbus`, `discover modbus --save`      | Shipped |
+| v0.27 Models         | TLA+ models of upgrade, config saves and BACnet, and the gaps they found fixed                   | Shipped |
+| v0.29 Browser setup  | Setup on the status page, a page password, BACnet routers and BBMDs, MQTT with a private CA      | Shipped |
+| v0.30 Contract 2.0   | MQTT contract 2.0 with versioned topics, a calmer status page                                    | Shipped |
+| v0.31 Hardening      | The status page over HTTPS, a read-only Compose folder, signed images, audit fixes               | Shipped |
+| v0.32 Field tests    | `run --debug` recordings, `debug analyze`, light telemetry to Grafana                            | Shipped |
+| v0.33 Docs site      | The docs at ot-gateway.com/docs                                                                  | Shipped |
+| v0.34 BACnet/SC      | BACnet/SC devices through the site's hub; the license moves to FSL-1.1-ALv2                      | Shipped |
 | v1.0 Production      | A measured first run on every release, status page UX, a first real building                     | Next    |
 
-### Where we are (2026-11-30)
+### Where we are (2026-12-17)
 
-v0.20.0 is the latest release. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The project site is live, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is proof outside the lab: a real building, and a first run measured by someone who did not build the gateway.
+v0.34.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 
@@ -260,7 +299,7 @@ After v1.0: a Brick or 223P exporter generated from the config, and loading the 
 | Monorepo         | pnpm workspaces + Turborepo                                                |                                                                            |
 | Web UI           | The local status page sets the gateway up too, before v1.0                 | Edits the config file, which stays the source of truth; applied in-process |
 | Project site     | Static site on Vercel, docs rendered from `docs/`                          | Hobby plan now, Pro with the first customer                                |
-| License          | MIT                                                                        |                                                                            |
+| License          | FSL-1.1-ALv2, Apache 2.0 two years after each release                      | Up to v0.33.0 under MIT; the API and contract schemas under Apache 2.0     |
 | Semantic model   | Ontology-neutral core, optional Brick class and Haystack tags per point    | See below                                                                  |
 | Commands         | Live only on `.../point/$set`, one result each, never retained or replayed | Limits required on writable numeric points; BACnet priority 8              |
 

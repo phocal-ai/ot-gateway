@@ -2,7 +2,7 @@
   "name": "@ot-gateway/mqtt",
   "version": "0.0.0",
   "description": "Effect-native MQTT 5 publishing client for OT Gateway.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

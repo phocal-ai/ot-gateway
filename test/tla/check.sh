@@ -68,6 +68,11 @@ cov Cov cov-mutation-stamp-on-handle PolledKept
 cov Cov cov-mutation-stop-before-interrupt StopClears
 cov Cov cov-mutation-silent-keeps-sub BacksOff
 config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
+sc-hub ScHub sc-hub -
+sc-hub ScHub sc-hub-mutation-no-heartbeat ClaimIsHeld
+sc-hub ScHub sc-hub-mutation-no-disconnect OneHub
+sc-hub ScHub sc-hub-mutation-stay-on-failover PrimaryPreferred
+sc-hub ScHub sc-hub-mutation-no-flap-backoff Paced
 invoke-id InvokeId invoke-id -
 invoke-id InvokeId invoke-id-stray - deep
 invoke-id InvokeId invoke-id-late -

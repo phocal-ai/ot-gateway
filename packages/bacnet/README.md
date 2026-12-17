@@ -1,24 +1,37 @@
 # @ot-gateway/bacnet
 
-Effect-native BACnet/IP, implemented in-house against ASHRAE 135. The codecs are pure functions from bytes to a `Result`. Only the client and the simulator server do I/O, on `effect/socket/DatagramSocket`.
+Effect-native BACnet/IP and BACnet/SC (Annex AB), implemented in-house against ASHRAE 135. The codecs are pure functions from bytes to a `Result`. Only the clients, the transports and the simulators do I/O: BACnet/IP on `effect/socket/DatagramSocket`, BACnet/SC on a WebSocket over TLS 1.3 written here.
 
 ## Modules
 
-| Module         | Covers                                                                                                                        | Spec                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `Bvlc.ts`      | BACnet/IP virtual link header                                                                                                 | Annex J                            |
-| `Npdu.ts`      | network layer header, with routing (`destination`, `source`) and network messages                                             | 6.2                                |
-| `Apdu.ts`      | all eight APDU types. Segmented requests are refused; segmented acks are decoded but not reassembled                          | 20.1                               |
-| `Encoding.ts`  | application and context tags, every application data type, constructed values                                                 | 20.2                               |
-| `Services.ts`  | Who-Is / I-Am, ReadProperty, ReadPropertyMultiple, SubscribeCOV, COV notifications, Error PDU bodies                          | 13.6, 13.14, 15.5, 15.7, 16.10, 18 |
-| `Frame.ts`     | a whole datagram: BVLC + NPDU + APDU, including NPDUs a BBMD forwarded                                                        | Annex J.2                          |
-| `Enums.ts`     | object types, property identifiers, error classes and codes, by their hyphenated spec names (`analog-input`, `present-value`) | 21                                 |
-| `Simulator.ts` | a simulated device as pure request → response logic                                                                           |                                    |
-| `Client.ts`    | the UDP client: confirmed requests with retries, Who-Is discovery, COV subscriptions                                          | 5.4.4, 13.14, 16.10                |
-| `Server.ts`    | puts a simulated device on a UDP socket                                                                                       |                                    |
-| `Driver.ts`    | the pipeline driver: Who-Is, batched ReadPropertyMultiple, ReadProperty fallback, change of value                             | 13.14, 15.5, 15.7                  |
+| Module              | Covers                                                                                                                        | Spec                               |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `Bvlc.ts`           | BACnet/IP virtual link header                                                                                                 | Annex J                            |
+| `BvlcSc.ts`         | BACnet/SC virtual link messages: header, options, every function, the NAK a message that cannot be read gets                  | Annex AB.2, AB.3.1.5               |
+| `WebSocketCodec.ts` | the WebSocket opening handshake of a client, and frames both ways                                                             | RFC 6455                           |
+| `WebSocket.ts`      | a WebSocket client over a stream socket, and `dialWebSocket`: `wss://` with mutual TLS 1.3, the BACnet/SC transport           | AB.7, RFC 6455                     |
+| `Npdu.ts`           | network layer header, with routing (`destination`, `source`) and network messages                                             | 6.2                                |
+| `Apdu.ts`           | all eight APDU types. Segmented requests are refused; segmented acks are decoded but not reassembled                          | 20.1                               |
+| `Encoding.ts`       | application and context tags, every application data type, constructed values                                                 | 20.2                               |
+| `Services.ts`       | Who-Is / I-Am, ReadProperty, ReadPropertyMultiple, SubscribeCOV, COV notifications, Error PDU bodies                          | 13.6, 13.14, 15.5, 15.7, 16.10, 18 |
+| `Frame.ts`          | a whole datagram: BVLC + NPDU + APDU, including NPDUs a BBMD forwarded                                                        | Annex J.2                          |
+| `Enums.ts`          | object types, property identifiers, error classes and codes, by their hyphenated spec names (`analog-input`, `present-value`) | 21                                 |
+| `Simulator.ts`      | a simulated device as pure request → response logic                                                                           |                                    |
+| `Client.ts`         | the UDP client: confirmed requests with retries, Who-Is discovery, COV subscriptions                                          | 5.4.4, 13.14, 16.10                |
+| `Server.ts`         | puts a simulated device on a UDP socket                                                                                       |                                    |
+| `Driver.ts`         | the pipeline driver: Who-Is, batched ReadPropertyMultiple, ReadProperty fallback, change of value                             | 13.14, 15.5, 15.7                  |
 
 Character strings are written as UTF-8 (character set 0). They are read leniently: UTF-8 with invalid bytes replaced, UCS-2, UCS-4 and ISO 8859-1, and the older DBCS and JIS sets byte by byte. A garbled description must not cost the present value read in the same request. Integers are read up to 8 bytes (above 2^53 they lose precision), and reals as the shortest decimal for the same single-precision number (72.4, not 72.40000152587891). Constructed values nest at most 32 deep.
+
+## BACnet/SC
+
+BACnet Secure Connect: the codecs, the transport, the hub connector and the client on it are here, and the gateway reaches `bacnet-sc` devices through them (`bacnet.sc` in the config). `dialWebSocket` opens `wss://` with TLS 1.3 only, presents the node's operational certificate and takes a hub whose certificate chains to the site's CA; it does not match the hub's name, because an operational certificate names a device rather than an address (AB.7.4). The WebSocket client is written here rather than taken from Node because Node's `WebSocket` cannot present a client certificate. It answers pings, echoes a close, closes with 1002, 1003, 1007 or 1009 when the hub breaks the protocol, and holds at most 64 unread messages, so a slow reader slows the socket instead of growing memory.
+
+`makeScHubConnector(options)` keeps the node connected to the site's hub (AB.5.3, AB.6): the primary, then the failover, and the reconnect wait (minimum doubling to maximum, jittered) when neither takes it. On the failover it tries the primary again at the reconnect time and lets the failover go with Disconnect-Request once the primary takes it. A `node-duplicate-vmac` NAK gets a new random VMAC (up to three per attempt). Heartbeat-Request goes out after the heartbeat timeout of silence, and twice that of silence ends the connection. NPDUs go out with `send` (to a VMAC or `BROADCAST_VMAC`) and come in on `received` (256 at most; more are dropped and counted in `ot_gateway_bacnet_sc_received_dropped`). Advertisement-Solicitation is answered; Address-Resolution (no direct connections here), Proprietary-Message and options the node must understand get a NAK. `status` says `Connecting`, `Connected` (hub, VMAC, since) or `Disconnected` (why, and when the next try is). Attempts are counted in `ot_gateway_bacnet_sc_connects` by hub and outcome; `ot_gateway_bacnet_sc_connected` is 1 while a hub holds the node. `test/tla/sc-hub` models it.
+
+`makeBacnetScClient(connector)` is the BACnet client on a hub connector: the same requests, discovery, `locate` and COV as `makeBacnetClient` on BACnet/IP, with devices addressed by VMAC (`{ _tag: "ScVmac", vmac: "02:4f:a1:00:13:9c" }`, from text with `parseScNodeAddress`). Who-Is goes to the Local Broadcast VMAC; BBMDs and foreign device registration are BACnet/IP's. The client hands out only its own link's addresses (`BacnetClient<InetAddress>` or `BacnetClient<ScNodeAddress>`), and a request to the other kind fails as a `BacnetSocketError`. `serveSimulatedScDevice(connector, device)` puts a simulated device on a hub.
+
+`serveScHub(server, control)` is a simulated hub on any socket server: Connect-Accept or a duplicate-VMAC NAK, forwarding by VMAC and broadcast with the origin set, heartbeats and Disconnect. `control` refuses, goes silent, drops every node or sends a node a message.
 
 ## Simulator
 

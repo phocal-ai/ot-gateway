@@ -1,7 +1,7 @@
 name: Interop
 
 # OT Gateway against implementations that are not ours (scripts/interop.sh):
-# Mosquitto and EMQX, the BACnet Stack demo server, and a pymodbus server.
+# Mosquitto and EMQX, the BACnet Stack demo server, its BACnet/SC hub, and a pymodbus server.
 # Our unit tests talk to our own test broker and simulators, so a spec
 # misread the same way on both sides only shows up here.
 on:

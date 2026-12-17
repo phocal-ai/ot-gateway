@@ -50,6 +50,7 @@ import {
   Exit,
   Metric,
   Option,
+  Queue,
   Random,
   Result,
   Schema,
@@ -70,7 +71,8 @@ import {
   encodeRegisterForeignDevice,
   MAX_FOREIGN_DEVICE_TTL_SECONDS
 } from "./Bvlc.ts"
-import { decodeFrame, encodeFrame } from "./Frame.ts"
+import { BROADCAST_VMAC, formatVmac, VMAC_LENGTH } from "./BvlcSc.ts"
+import { decodeFrame, decodeNpduFrame, type EncodeOptions, encodeFrame, encodeNpduFrame, type Frame } from "./Frame.ts"
 import type { NetworkAddress } from "./Npdu.ts"
 import {
   type CovNotification,
@@ -95,6 +97,7 @@ import {
   type WhoIs,
   whoIsMatches
 } from "./Services.ts"
+import type { ScHubConnector } from "./ScHubConnector.ts"
 
 /**
  * No answer arrived, including after the retries. A request to a device says which address it went to (`peer`) and
@@ -135,16 +138,55 @@ export type BacnetRequestError =
   | BacnetSocketError
   | BacnetEncodeError
 
+/** A BACnet/SC node, by its VMAC (Annex AB.1.5.2) in six hex octets: `02:4f:a1:00:13:9c`. */
+export interface ScNodeAddress {
+  readonly _tag: "ScVmac"
+  readonly vmac: string
+}
+
+/** Where a node is on its data link: an IP address and port on BACnet/IP, a VMAC on BACnet/SC. */
+export type LinkAddress = NetAddress.InetAddress | ScNodeAddress
+
+/** A VMAC as a link address; undefined unless it is six octets. */
+export const scNodeAddress = (vmac: Uint8Array): ScNodeAddress | undefined =>
+  vmac.length === VMAC_LENGTH ? { _tag: "ScVmac", vmac: formatVmac(vmac) } : undefined
+
+/** `192.168.1.20:47808`, `[fe80::1]:47808` or the VMAC `02:4f:a1:00:13:9c`. */
+export const formatLinkAddress = (address: LinkAddress): string =>
+  address._tag === "ScVmac" ? address.vmac : NetAddress.formatInet(address)
+
+/** The Local Broadcast VMAC (Annex AB.1.5.2): every node on the hub. */
+const SC_BROADCAST: ScNodeAddress = { _tag: "ScVmac", vmac: formatVmac(BROADCAST_VMAC) }
+
+/**
+ * The bytes of a VMAC written as `formatVmac` writes it (six lower-case hex octets), or undefined. Upper case is
+ * refused rather than read, because addresses are matched as text: build addresses from text with `parseScNodeAddress`.
+ */
+const vmacBytes = (vmac: string): Uint8Array | undefined => {
+  if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(vmac)) return undefined
+  return Uint8Array.from(vmac.split(":"), (octet) => Number.parseInt(octet, 16))
+}
+
+/** A VMAC typed by a person (`02:4F:A1:00:13:9C`, `024fa100139c`) as the address the client matches on, or undefined. */
+export const parseScNodeAddress = (text: string): ScNodeAddress | undefined => {
+  const hex = text.trim().toLowerCase().replaceAll(/[:-]/g, "")
+  if (!/^[0-9a-f]{12}$/.test(hex)) return undefined
+  return { _tag: "ScVmac", vmac: hex.match(/../g)?.join(":") ?? "" }
+}
+
 /** Where a device is reached. */
-export interface DeviceAddress {
-  /** Its IP address and port, or the router's for a device on another BACnet network. */
-  readonly address: NetAddress.InetAddress
+export interface DeviceAddress<A extends LinkAddress = LinkAddress> {
+  /**
+   * Its IP address and port, or the router's for a device on another BACnet network; on BACnet/SC its VMAC, or the
+   * VMAC of the router to its network.
+   */
+  readonly address: A
   /** Set for a device behind a BACnet router: its network number and address there. */
   readonly network?: NetworkAddress
 }
 
 /** A device that answered Who-Is. */
-export interface DiscoveredDevice extends DeviceAddress, Omit<IAm, "device"> {
+export interface DiscoveredDevice<A extends LinkAddress = LinkAddress> extends DeviceAddress<A>, Omit<IAm, "device"> {
   readonly instance: number
 }
 
@@ -155,14 +197,14 @@ export const MAX_CONFLICTS = 16
 export const MAX_DEVICES = 4_096
 
 /** What `discover` found for one instance: the first answer, and every other source that answered for it. */
-export interface FoundDevice extends DiscoveredDevice {
+export interface FoundDevice<A extends LinkAddress = LinkAddress> extends DiscoveredDevice<A> {
   /**
    * The other addresses (with their networks) that answered for the same
    * instance, in the order they answered, at most `MAX_CONFLICTS`; empty
    * when only one did. When there are any, the instance alone does not say
    * which host is the device.
    */
-  readonly conflicts: ReadonlyArray<DeviceAddress>
+  readonly conflicts: ReadonlyArray<DeviceAddress<A>>
 }
 
 export interface BacnetClientOptions {
@@ -188,6 +230,25 @@ export interface BacnetClientOptions {
     readonly ttlSeconds: number
   }
 }
+
+/** A client on BACnet/SC: requests time out and are resent as on BACnet/IP; the hub connector does the rest. */
+export type BacnetScClientOptions = Pick<BacnetClientOptions, "requestTimeout" | "retries">
+
+/** The data link a client sends through, and `own`: the addresses of that link, the only ones it hands out. */
+type Link<A extends LinkAddress> = { readonly own: (address: LinkAddress) => A | undefined } & (
+  | {
+      readonly _tag: "ip"
+      readonly socket: DatagramSocket.DatagramSocket
+      readonly options: BacnetClientOptions
+      readonly own: (address: LinkAddress) => NetAddress.InetAddress | undefined
+    }
+  | {
+      readonly _tag: "sc"
+      readonly connector: ScHubConnector
+      readonly options: BacnetScClientOptions
+      readonly own: (address: LinkAddress) => ScNodeAddress | undefined
+    }
+)
 
 /** Where a client's foreign device registration stands, after its last attempt. */
 export type ForeignDeviceState =
@@ -229,7 +290,8 @@ export interface DiscoverOptions {
   readonly atMost?: Duration.Input
 }
 
-export interface BacnetClient {
+/** A client on one data link: `A` is how it addresses a node there (an IP address and port, or a VMAC). */
+export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   /** Send a confirmed request and return the body of its ComplexAck (empty for a SimpleAck). */
   readonly confirmed: (
     target: DeviceAddress,
@@ -250,7 +312,7 @@ export interface BacnetClient {
    * for the same instance in its `conflicts`. At most `MAX_DEVICES`
    * instances, the first to answer.
    */
-  readonly discover: (options?: DiscoverOptions) => Effect.Effect<ReadonlyArray<FoundDevice>, BacnetSocketError>
+  readonly discover: (options?: DiscoverOptions) => Effect.Effect<ReadonlyArray<FoundDevice<A>>, BacnetSocketError>
   /**
    * Find one device by instance: Who-Is for exactly that instance, resent
    * like a request. With a `target`, only an I-Am from that address counts,
@@ -259,7 +321,7 @@ export interface BacnetClient {
   readonly locate: (
     instance: number,
     options?: Omit<DiscoverOptions, "range" | "within">
-  ) => Effect.Effect<DiscoveredDevice, BacnetTimeout | BacnetSocketError>
+  ) => Effect.Effect<DiscoveredDevice<A>, BacnetTimeout | BacnetSocketError>
   /** Subscribe to an object's changes, or cancel that with neither `confirmed` nor `lifetime`. */
   readonly subscribeCov: (
     target: DeviceAddress,
@@ -281,11 +343,11 @@ export interface BacnetClient {
   /** Hand every COV notification for `processId` to `listener`, until the scope closes. */
   readonly onCovNotification: (
     processId: number,
-    listener: (notification: CovNotification, from: DeviceAddress) => void
+    listener: (notification: CovNotification, from: DeviceAddress<A>) => void
   ) => Effect.Effect<void, never, Scope.Scope>
 }
 
-const keyOf = (address: NetAddress.InetAddress) => NetAddress.formatInet(address)
+const keyOf = formatLinkAddress
 
 /** Of the 256 invoke IDs, how many COV subscriptions may hold at once, across every device. */
 const COV_REQUESTS = 64
@@ -439,10 +501,10 @@ const observedDiscovery = <D extends DiscoveredDevice, E>(
  * again when it stops answering): a `BACnet.locate` span with the instance, and a debug line with what its I-Am said
  * or that none came.
  */
-const observedLocate = <E>(
+const observedLocate = <D extends DiscoveredDevice, E>(
   instance: number,
-  locate: Effect.Effect<DiscoveredDevice, E>
-): Effect.Effect<DiscoveredDevice, E> =>
+  locate: Effect.Effect<D, E>
+): Effect.Effect<D, E> =>
   Effect.flatMap(debugActive, (active) =>
     active
       ? locate.pipe(
@@ -516,12 +578,12 @@ export interface DiscoveryLimits {
  * the first answer, and every other source that answered for the instance
  * in `conflicts`. The same source again (a resent I-Am) is not a conflict.
  */
-export const makeDiscoveryCollector = (limits: DiscoveryLimits = {}) => {
+export const makeDiscoveryCollector = <A extends LinkAddress = LinkAddress>(limits: DiscoveryLimits = {}) => {
   const maxDevices = limits.maxDevices ?? MAX_DEVICES
   const maxConflicts = limits.maxConflicts ?? MAX_CONFLICTS
-  const found = new Map<number, { readonly device: DiscoveredDevice; readonly conflicts: Array<DeviceAddress> }>()
+  const found = new Map<number, { readonly device: DiscoveredDevice<A>; readonly conflicts: Array<DeviceAddress<A>> }>()
   return {
-    add: (device: DiscoveredDevice): void => {
+    add: (device: DiscoveredDevice<A>): void => {
       const first = found.get(device.instance)
       if (first === undefined) {
         if (found.size < maxDevices) found.set(device.instance, { device, conflicts: [] })
@@ -534,7 +596,7 @@ export const makeDiscoveryCollector = (limits: DiscoveryLimits = {}) => {
         ...(device.network === undefined ? {} : { network: device.network })
       })
     },
-    devices: (): ReadonlyArray<FoundDevice> =>
+    devices: (): ReadonlyArray<FoundDevice<A>> =>
       Array.from(found.values(), ({ device, conflicts }) => ({ ...device, conflicts }))
   }
 }
@@ -720,7 +782,7 @@ interface DeviceIds {
   usedAt: number
 }
 
-const deviceKey = (address: NetAddress.InetAddress, network: NetworkAddress | undefined) =>
+const deviceKey = (address: LinkAddress, network: NetworkAddress | undefined) =>
   network === undefined ? keyOf(address) : `${keyOf(address)}/${network.network}:${network.address.join(".")}`
 
 /**
@@ -729,963 +791,1060 @@ const deviceKey = (address: NetAddress.InetAddress, network: NetworkAddress | un
  * opened now, so a port that is in use fails here, and closed with the
  * surrounding scope.
  */
-export const makeBacnetClient = Effect.fn("makeBacnetClient")(function* (
+export const makeBacnetClient = (
   socket: DatagramSocket.DatagramSocket,
   options: BacnetClientOptions
-) {
-  // tla:invoke-id begin (InvokeId.tla's constants: T, Attempts, D, Q, and N IDs and P permits per device)
-  const requestTimeout = options.requestTimeout ?? "3 seconds"
-  const retries = options.retries ?? 2
-  const timeoutText = waitText(Duration.toMillis(Duration.fromInputUnsafe(requestTimeout)))
-  // An invoke ID that was sent rests for a while before it is used again, so a late or repeated answer to it cannot
-  // be taken for the answer to a new request; one later still must also answer the new request's question.
-  const quarantineMillis = Math.max(10_000, 2 * Duration.toMillis(requestTimeout))
-  // How long a whole request may take, every attempt included; waiting for an invoke ID counts against it.
-  const requestTimeoutMillis = Duration.toMillis(Duration.fromInputUnsafe(requestTimeout))
-  const requestDeadline = Duration.millis(requestTimeoutMillis * (retries + 1))
-  const bbmd = options.bbmdAddress === undefined ? undefined : keyOf(options.bbmdAddress)
-  const devices = new Map<string, DeviceIds>()
-  const iAmListeners = new Set<(device: DiscoveredDevice) => void>()
-  const covListeners = new Map<number, (notification: CovNotification, from: DeviceAddress) => void>()
-  const issuedProcessIds = new Set<number>()
-  // Senders of refused Forwarded-NPDUs already warned about (bounded, so a spoofing host cannot grow it).
-  const untrustedForwarders = new Set<string>()
-  // Invoke IDs are one byte (clause 20.1.2.3), 256 per device: at most 256 requests in flight to one device.
-  const covRequests = yield* Semaphore.make(COV_REQUESTS)
-  // Moves on with every ID handed out to any device; a device asked again after it was forgotten starts here, not at
-  // 0, so its next request does not take at once the ID its last one had.
-  let cursor = 0
-  // When the rests of every device were last tidied (monotonic ms).
-  let tidied = 0
-  // tla:invoke-id end
+): Effect.Effect<BacnetClient<NetAddress.InetAddress>, BacnetSocketError, Scope.Scope> =>
+  makeClient({
+    _tag: "ip",
+    socket,
+    options,
+    own: (address): NetAddress.InetAddress | undefined => (address._tag === "ScVmac" ? undefined : address)
+  })
 
-  const clientScope = yield* Effect.scope
-  const writer = yield* socket.writer
+/**
+ * Build a client on a BACnet/SC hub connector (Annex AB): the same requests, discovery and COV as on BACnet/IP, to
+ * devices by VMAC. Who-Is goes to the Local Broadcast VMAC, so every node on the hub hears it. BBMDs and foreign
+ * device registration are BACnet/IP's and do not apply. A request while no hub holds the gateway fails at once as a
+ * `BacnetSocketError`.
+ */
+export const makeBacnetScClient = (
+  connector: ScHubConnector,
+  options: BacnetScClientOptions = {}
+): Effect.Effect<BacnetClient<ScNodeAddress>, BacnetSocketError, Scope.Scope> =>
+  makeClient({
+    _tag: "sc",
+    connector,
+    options,
+    own: (address): ScNodeAddress | undefined => (address._tag === "ScVmac" ? address : undefined)
+  })
 
-  // tla:foreign-device begin (ForeignDevice.tla: the gateway's claim, the answer it waits for, and Refresh)
-  const foreign =
-    options.foreignDevice === undefined || options.bbmdAddress === undefined
-      ? undefined
-      : {
-          bbmd: options.bbmdAddress,
-          ttlSeconds: Math.max(
-            1,
-            Math.min(MAX_FOREIGN_DEVICE_TTL_SECONDS, Math.trunc(options.foreignDevice.ttlSeconds))
-          )
-        }
-  let foreignState: ForeignDeviceState = { _tag: "Off" }
-  /** Done when the first registration attempt has ended, however: a broadcast waits for it, not for a success. */
-  const firstRegistration = Deferred.makeUnsafe<void>()
-  /** The registration waiting for the BBMD's BVLC-Result, which names no request: there is one at a time. */
-  let registering: Deferred.Deferred<number> | undefined
-  /** Completed to register again now: the BBMD refused a broadcast, so it no longer knows this client. */
-  let registerNow = Deferred.makeUnsafe<void>()
+const makeClient = <L extends LinkAddress>(
+  link: Link<L>
+): Effect.Effect<BacnetClient<L>, BacnetSocketError, Scope.Scope> =>
+  Effect.gen(function* () {
+    const options: Omit<BacnetClientOptions, "broadcastAddress"> = link.options
+    // tla:invoke-id begin (InvokeId.tla's constants: T, Attempts, D, Q, and N IDs and P permits per device)
+    const requestTimeout = options.requestTimeout ?? "3 seconds"
+    const retries = options.retries ?? 2
+    const timeoutText = waitText(Duration.toMillis(Duration.fromInputUnsafe(requestTimeout)))
+    // An invoke ID that was sent rests for a while before it is used again, so a late or repeated answer to it cannot
+    // be taken for the answer to a new request; one later still must also answer the new request's question.
+    const quarantineMillis = Math.max(10_000, 2 * Duration.toMillis(requestTimeout))
+    // How long a whole request may take, every attempt included; waiting for an invoke ID counts against it.
+    const requestTimeoutMillis = Duration.toMillis(Duration.fromInputUnsafe(requestTimeout))
+    const requestDeadline = Duration.millis(requestTimeoutMillis * (retries + 1))
+    const bbmd = options.bbmdAddress === undefined ? undefined : keyOf(options.bbmdAddress)
+    const devices = new Map<string, DeviceIds>()
+    const iAmListeners = new Set<(device: DiscoveredDevice<L>) => void>()
+    const covListeners = new Map<number, (notification: CovNotification, from: DeviceAddress<L>) => void>()
+    const issuedProcessIds = new Set<number>()
+    // Senders of refused Forwarded-NPDUs already warned about (bounded, so a spoofing host cannot grow it).
+    const untrustedForwarders = new Set<string>()
+    // Invoke IDs are one byte (clause 20.1.2.3), 256 per device: at most 256 requests in flight to one device.
+    const covRequests = yield* Semaphore.make(COV_REQUESTS)
+    // Moves on with every ID handed out to any device; a device asked again after it was forgotten starts here, not at
+    // 0, so its next request does not take at once the ID its last one had.
+    let cursor = 0
+    // When the rests of every device were last tidied (monotonic ms).
+    let tidied = 0
+    // tla:invoke-id end
 
-  /** A BVLC-Result (Annex J.2.1). Only the BBMD's count, and only for what this client asks of it. */
-  const onBvlcResult = (payload: Uint8Array, from: string): Effect.Effect<void> => {
-    if (foreign === undefined || from !== bbmd) return Effect.void
-    const code = decodeBvlcResult(payload)
-    if (typeof code !== "number") return Effect.void
-    if (code === BvlcResultCode.Success || code === BvlcResultCode.RegisterForeignDeviceNak) {
-      return registering === undefined ? Effect.void : Deferred.succeed(registering, code)
-    }
-    if (code === BvlcResultCode.DistributeBroadcastToNetworkNak) {
-      // Only a BBMD that had accepted the registration has forgotten it. One that refuses registrations refuses
-      // broadcasts too, and is asked again when the retry's pause is over, not on every Who-Is.
-      if (foreignState._tag !== "Registered") return Effect.void
-      return Deferred.succeed(registerNow, undefined).pipe(
-        Effect.andThen(Effect.logDebug("the BBMD refused a broadcast; registering as a foreign device again")),
-        Effect.annotateLogs({ bbmd: from })
-      )
-    }
-    return Effect.void
-  }
-  // tla:foreign-device end
+    const clientScope = yield* Effect.scope
+    const writer = link._tag === "ip" ? yield* link.socket.writer : undefined
+    /** Who-Is without a target goes here: the configured broadcast on BACnet/IP, every node of the hub on BACnet/SC. */
+    const defaultBroadcast: LinkAddress = link._tag === "ip" ? link.options.broadcastAddress : SC_BROADCAST
 
-  const onDatagram = (datagram: DatagramSocket.Datagram): Effect.Effect<void> => {
-    const bvlc = decodeBvlc(datagram.payload)
-    if (!(bvlc instanceof Error) && bvlc.fn === BvlcFunction.Result) {
-      return onBvlcResult(bvlc.payload, keyOf(datagram.address))
-    }
-    const decoded = decodeFrame(datagram.payload)
-    if (Result.isFailure(decoded)) {
-      return Effect.logDebug("ignored an unreadable BACnet datagram").pipe(
-        Effect.annotateLogs({ from: keyOf(datagram.address), error: decoded.failure.message })
-      )
-    }
-    const frame = decoded.success
-    if (frame === undefined) return Effect.void
-    if (frame.forwardedFrom !== undefined) {
-      // Anyone can claim to forward for anyone (Annex J.2.5 has no authentication): only the BBMD, or the device itself.
-      const sender = keyOf(datagram.address)
-      if (sender !== bbmd && sender !== keyOf(frame.forwardedFrom)) {
-        // Once per sender as a warning: a site with a BBMD but no `bacnet.bbmdAddress` loses its remote devices here.
-        const firstTime = !untrustedForwarders.has(sender) && untrustedForwarders.size < 64
-        if (firstTime) untrustedForwarders.add(sender)
-        const log = firstTime
-          ? Effect.logWarning("ignored a Forwarded-NPDU from an address that is not the configured BBMD")
-          : Effect.logDebug("ignored a Forwarded-NPDU that did not come from the BBMD")
-        return log.pipe(
-          Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), bbmdAddress: bbmd ?? "not set" })
-        )
-      }
-    }
-    const from = frame.forwardedFrom ?? datagram.address
-    const apdu = frame.apdu
-    switch (apdu._tag) {
-      case "UnconfirmedRequest": {
-        if (apdu.service === UnconfirmedService.UnconfirmedCovNotification) {
-          const notification = decodeCovNotification(apdu.body)
-          if (Result.isFailure(notification)) {
-            return Effect.logDebug("ignored an unreadable COV notification").pipe(
-              Effect.annotateLogs({ from: keyOf(from), error: notification.failure.message })
+    // tla:foreign-device begin (ForeignDevice.tla: the gateway's claim, the answer it waits for, and Refresh)
+    const foreign =
+      options.foreignDevice === undefined || options.bbmdAddress === undefined
+        ? undefined
+        : {
+            bbmd: options.bbmdAddress,
+            ttlSeconds: Math.max(
+              1,
+              Math.min(MAX_FOREIGN_DEVICE_TTL_SECONDS, Math.trunc(options.foreignDevice.ttlSeconds))
             )
           }
-          const listener = covListeners.get(notification.success.processId)
-          listener?.(notification.success, {
+    let foreignState: ForeignDeviceState = { _tag: "Off" }
+    /** Done when the first registration attempt has ended, however: a broadcast waits for it, not for a success. */
+    const firstRegistration = Deferred.makeUnsafe<void>()
+    /** The registration waiting for the BBMD's BVLC-Result, which names no request: there is one at a time. */
+    let registering: Deferred.Deferred<number> | undefined
+    /** Completed to register again now: the BBMD refused a broadcast, so it no longer knows this client. */
+    let registerNow = Deferred.makeUnsafe<void>()
+
+    /** A BVLC-Result (Annex J.2.1). Only the BBMD's count, and only for what this client asks of it. */
+    const onBvlcResult = (payload: Uint8Array, from: string): Effect.Effect<void> => {
+      if (foreign === undefined || from !== bbmd) return Effect.void
+      const code = decodeBvlcResult(payload)
+      if (typeof code !== "number") return Effect.void
+      if (code === BvlcResultCode.Success || code === BvlcResultCode.RegisterForeignDeviceNak) {
+        return registering === undefined ? Effect.void : Deferred.succeed(registering, code)
+      }
+      if (code === BvlcResultCode.DistributeBroadcastToNetworkNak) {
+        // Only a BBMD that had accepted the registration has forgotten it. One that refuses registrations refuses
+        // broadcasts too, and is asked again when the retry's pause is over, not on every Who-Is.
+        if (foreignState._tag !== "Registered") return Effect.void
+        return Deferred.succeed(registerNow, undefined).pipe(
+          Effect.andThen(Effect.logDebug("the BBMD refused a broadcast; registering as a foreign device again")),
+          Effect.annotateLogs({ bbmd: from })
+        )
+      }
+      return Effect.void
+    }
+    // tla:foreign-device end
+
+    const onDatagram = (datagram: DatagramSocket.Datagram): Effect.Effect<void> => {
+      const bvlc = decodeBvlc(datagram.payload)
+      if (!(bvlc instanceof Error) && bvlc.fn === BvlcFunction.Result) {
+        return onBvlcResult(bvlc.payload, keyOf(datagram.address))
+      }
+      const decoded = decodeFrame(datagram.payload)
+      if (Result.isFailure(decoded)) {
+        return Effect.logDebug("ignored an unreadable BACnet datagram").pipe(
+          Effect.annotateLogs({ from: keyOf(datagram.address), error: decoded.failure.message })
+        )
+      }
+      const frame = decoded.success
+      if (frame === undefined) return Effect.void
+      if (frame.forwardedFrom !== undefined) {
+        // Anyone can claim to forward for anyone (Annex J.2.5 has no authentication): only the BBMD, or the device itself.
+        const sender = keyOf(datagram.address)
+        if (sender !== bbmd && sender !== keyOf(frame.forwardedFrom)) {
+          // Once per sender as a warning: a site with a BBMD but no `bacnet.bbmdAddress` loses its remote devices here.
+          const firstTime = !untrustedForwarders.has(sender) && untrustedForwarders.size < 64
+          if (firstTime) untrustedForwarders.add(sender)
+          const log = firstTime
+            ? Effect.logWarning("ignored a Forwarded-NPDU from an address that is not the configured BBMD")
+            : Effect.logDebug("ignored a Forwarded-NPDU that did not come from the BBMD")
+          return log.pipe(
+            Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), bbmdAddress: bbmd ?? "not set" })
+          )
+        }
+      }
+      const from = link.own(frame.forwardedFrom ?? datagram.address)
+      return from === undefined ? Effect.void : onFrame(frame, from)
+    }
+
+    /** An APDU that arrived from `from`, on either data link. */
+    const onFrame = (frame: Frame, from: L): Effect.Effect<void> => {
+      const apdu = frame.apdu
+      switch (apdu._tag) {
+        case "UnconfirmedRequest": {
+          if (apdu.service === UnconfirmedService.UnconfirmedCovNotification) {
+            const notification = decodeCovNotification(apdu.body)
+            if (Result.isFailure(notification)) {
+              return Effect.logDebug("ignored an unreadable COV notification").pipe(
+                Effect.annotateLogs({ from: keyOf(from), error: notification.failure.message })
+              )
+            }
+            const listener = covListeners.get(notification.success.processId)
+            listener?.(notification.success, {
+              address: from,
+              ...(frame.source === undefined ? {} : { network: frame.source })
+            })
+            return Effect.void
+          }
+          if (apdu.service !== UnconfirmedService.IAm) return Effect.void
+          const iAm = decodeIAm(apdu.body)
+          if (Result.isFailure(iAm) || iAm.success.device.objectType !== ObjectType.device) {
+            return Effect.logDebug("ignored an unreadable I-Am").pipe(
+              Effect.annotateLogs({
+                from: keyOf(from),
+                error: Result.isFailure(iAm) ? iAm.failure.message : "its object is not a device"
+              })
+            )
+          }
+          const { device, ...rest } = iAm.success
+          const found: DiscoveredDevice<L> = {
+            ...rest,
+            instance: device.instance,
             address: from,
             ...(frame.source === undefined ? {} : { network: frame.source })
-          })
+          }
+          for (const listener of iAmListeners) listener(found)
           return Effect.void
         }
-        if (apdu.service !== UnconfirmedService.IAm) return Effect.void
-        const iAm = decodeIAm(apdu.body)
-        if (Result.isFailure(iAm) || iAm.success.device.objectType !== ObjectType.device) {
-          return Effect.logDebug("ignored an unreadable I-Am").pipe(
+        case "ConfirmedRequest":
+        case "SegmentAck":
+          // The gateway serves no objects of its own, never sends segments and
+          // asks for unconfirmed notifications only, so it answers no requests.
+          return Effect.void
+        // tla:invoke-id begin (InvokeId.tla: Deliver, the match on ID, address and network, and the question)
+        case "SimpleAck":
+        case "ComplexAck":
+        case "Error":
+        case "Reject":
+        case "Abort": {
+          // An Abort from a client ends a transaction in its own invoke ID space, not one of ours.
+          if (apdu._tag === "Abort" && !apdu.fromServer) return Effect.void
+          const ids = devices.get(deviceKey(from, frame.source))
+          const waiting = ids?.pending.get(apdu.invokeId)
+          if (ids === undefined || waiting === undefined) return Effect.void
+          const mismatch = waiting.mismatch(apdu)
+          const previous = ids.previous.get(apdu.invokeId)
+          if (mismatch !== undefined && previous !== undefined && previous(apdu) === undefined) {
+            // A late or repeated answer to the ID's previous request: this one waits for its own, and its timeout names
+            // this reason if that never comes. Anything else is the device's answer, and fails at once if it is wrong.
+            waiting.dropped.reason = mismatch
+            return Effect.logDebug("dropped a BACnet answer that is not about the question asked").pipe(
+              Effect.annotateLogs({ from: keyOf(from), invokeId: apdu.invokeId, answer: apdu._tag, mismatch })
+            )
+          }
+          return Deferred.succeed(waiting.answer, apdu)
+        }
+        // tla:invoke-id end
+      }
+    }
+
+    // One bad datagram must not stop the receive loop for every device.
+    const handle = (datagram: DatagramSocket.Datagram) =>
+      Effect.suspend(() => onDatagram(datagram)).pipe(
+        Effect.catchDefect((defect) =>
+          Effect.logWarning("dropped a BACnet datagram that could not be handled").pipe(
+            Effect.annotateLogs({ from: keyOf(datagram.address), defect: String(defect) })
+          )
+        )
+      )
+    if (link._tag === "ip") {
+      const socket = link.socket
+      const receive = (reader: DatagramSocket.Reader) =>
+        Effect.forever(Effect.flatMap(reader.pull, (datagrams) => Effect.forEach(datagrams, handle, { discard: true })))
+      const openReader = socket.reader.pipe(
+        Effect.tap(() => countConnect("ok")),
+        Effect.tapError(() => countConnect("failed"))
+      )
+      // Open the first reader here so that a port in use fails the client. It
+      // gets its own scope, because a failed reader holds the socket until closed.
+      const firstScope = yield* Scope.fork(clientScope)
+      const firstReader = yield* openReader.pipe(Scope.provide(firstScope), Effect.mapError(socketError))
+      yield* receive(firstReader).pipe(
+        Effect.ensuring(Scope.close(firstScope, Exit.void)),
+        recoverReceiving,
+        Effect.andThen(Effect.forever(recoverReceiving(Effect.scoped(Effect.flatMap(openReader, receive))))),
+        Effect.forkIn(clientScope)
+      )
+    } else {
+      // BACnet/SC: the NPDUs the hub connector received, from the VMAC that sent them (Annex AB.2.12).
+      const received = link.connector.received
+      const onNpdu = (npdu: Uint8Array, origin: Uint8Array): Effect.Effect<void> => {
+        const vmac = scNodeAddress(origin)
+        const from = vmac === undefined ? undefined : link.own(vmac)
+        const decoded = decodeNpduFrame(npdu)
+        if (from === undefined || Result.isFailure(decoded)) {
+          return Effect.logDebug("ignored an unreadable BACnet/SC message").pipe(
             Effect.annotateLogs({
-              from: keyOf(from),
-              error: Result.isFailure(iAm) ? iAm.failure.message : "its object is not a device"
+              from: formatVmac(origin),
+              error: Result.isFailure(decoded) ? decoded.failure.message : "its origin is not a VMAC"
             })
           )
         }
-        const { device, ...rest } = iAm.success
-        const found: DiscoveredDevice = {
-          ...rest,
-          instance: device.instance,
-          address: from,
-          ...(frame.source === undefined ? {} : { network: frame.source })
-        }
-        for (const listener of iAmListeners) listener(found)
-        return Effect.void
+        return decoded.success === undefined ? Effect.void : onFrame(decoded.success, from)
       }
-      case "ConfirmedRequest":
-      case "SegmentAck":
-        // The gateway serves no objects of its own, never sends segments and
-        // asks for unconfirmed notifications only, so it answers no requests.
-        return Effect.void
-      // tla:invoke-id begin (InvokeId.tla: Deliver, the match on ID, address and network, and the question)
-      case "SimpleAck":
-      case "ComplexAck":
-      case "Error":
-      case "Reject":
-      case "Abort": {
-        // An Abort from a client ends a transaction in its own invoke ID space, not one of ours.
-        if (apdu._tag === "Abort" && !apdu.fromServer) return Effect.void
-        const ids = devices.get(deviceKey(from, frame.source))
-        const waiting = ids?.pending.get(apdu.invokeId)
-        if (ids === undefined || waiting === undefined) return Effect.void
-        const mismatch = waiting.mismatch(apdu)
-        const previous = ids.previous.get(apdu.invokeId)
-        if (mismatch !== undefined && previous !== undefined && previous(apdu) === undefined) {
-          // A late or repeated answer to the ID's previous request: this one waits for its own, and its timeout names
-          // this reason if that never comes. Anything else is the device's answer, and fails at once if it is wrong.
-          waiting.dropped.reason = mismatch
-          return Effect.logDebug("dropped a BACnet answer that is not about the question asked").pipe(
-            Effect.annotateLogs({ from: keyOf(from), invokeId: apdu.invokeId, answer: apdu._tag, mismatch })
+      yield* Effect.forever(
+        Effect.flatMap(Queue.take(received), (message) =>
+          Effect.suspend(() => onNpdu(message.npdu, message.origin)).pipe(
+            Effect.catchDefect((defect) =>
+              Effect.logWarning("dropped a BACnet/SC message that could not be handled").pipe(
+                Effect.annotateLogs({ from: formatVmac(message.origin), defect: String(defect) })
+              )
+            )
+          )
+        )
+      ).pipe(Effect.forkIn(clientScope))
+    }
+
+    // tla:invoke-id begin (InvokeId.tla: Candidates, the IDs Acquire may take)
+    /** A device's IDs and permits, made on its first request. */
+    const deviceOf = (key: string, now: number): DeviceIds => {
+      const found = devices.get(key)
+      if (found !== undefined) return found
+      const made: DeviceIds = {
+        pending: new Map(),
+        resting: new Map(),
+        previous: new Map(),
+        next: cursor,
+        short: false,
+        freed: Deferred.makeUnsafe<void>(),
+        permits: Semaphore.makeUnsafe(256),
+        active: 0,
+        usedAt: now
+      }
+      devices.set(key, made)
+      return made
+    }
+
+    /** Rests that ended are dropped. */
+    const tidy = (ids: DeviceIds, now: number) => {
+      for (const [id, until] of ids.resting) if (until <= now) ids.resting.delete(id)
+    }
+
+    /**
+     * Once a rest: every device's ended rests dropped, and a device without requests, pending or resting IDs for a whole
+     * rest forgotten, so one asked once (in discovery) is not kept for good.
+     */
+    const tidyAll = (now: number) => {
+      if (now - tidied < quarantineMillis) return
+      tidied = now
+      for (const [key, ids] of devices) {
+        tidy(ids, now)
+        const idle = ids.active === 0 && ids.pending.size === 0 && ids.resting.size === 0
+        if (idle && now - ids.usedAt >= quarantineMillis) devices.delete(key)
+      }
+    }
+
+    /**
+     * A free invoke ID of the device out of quarantine, or undefined when every one is pending or quarantined. A
+     * quarantined ID is never taken early: the late answer it waits out would be taken for the answer to the new
+     * request.
+     */
+    const allocateInvokeId = (ids: DeviceIds, now: number): number | undefined => {
+      for (let offset = 0; offset < 256; offset++) {
+        const id = (ids.next + offset) & 0xff
+        if (ids.pending.has(id)) continue
+        const until = ids.resting.get(id)
+        if (until !== undefined && until > now) continue
+        ids.resting.delete(id)
+        ids.next = (id + 1) & 0xff
+        cursor = (cursor + 1) & 0xff
+        return id
+      }
+      return undefined
+    }
+
+    /** When the device's first quarantine of a free ID ends, or undefined when none of its free IDs is quarantined. */
+    const quarantineEnds = (ids: DeviceIds): number | undefined => {
+      let earliest: number | undefined
+      for (const [id, until] of ids.resting) {
+        if (!ids.pending.has(id) && (earliest === undefined || until < earliest)) earliest = until
+      }
+      return earliest
+    }
+    // tla:invoke-id end
+
+    /** An APDU as this link carries it: a whole BACnet/IP datagram, or the NPDU of a BACnet/SC Encapsulated-NPDU. */
+    const frameFor = (apdu: Apdu, route: EncodeOptions = {}) =>
+      link._tag === "ip" ? encodeFrame(apdu, route) : encodeNpduFrame(apdu, route)
+
+    /**
+     * Write one message to `address`, as long as the link takes: on BACnet/IP a write waits while the socket is being
+     * reopened; on BACnet/SC it fails at once while no hub holds the gateway. A confirmed request's attempt bounds it
+     * with its own budget, so a blocked write ends as that attempt's timeout and is resent.
+     */
+    const write = (payload: Uint8Array, address: LinkAddress): Effect.Effect<void, BacnetSocketError> => {
+      if (writer !== undefined) {
+        if (address._tag === "ScVmac") {
+          return Effect.fail(
+            new BacnetSocketError({ message: `${address.vmac} is a BACnet/SC address, and this is BACnet/IP` })
           )
         }
-        return Deferred.succeed(waiting.answer, apdu)
+        return writer.write({ payload, address }).pipe(Effect.mapError(socketError))
       }
-      // tla:invoke-id end
-    }
-  }
-
-  // One bad datagram must not stop the receive loop for every device.
-  const handle = (datagram: DatagramSocket.Datagram) =>
-    Effect.suspend(() => onDatagram(datagram)).pipe(
-      Effect.catchDefect((defect) =>
-        Effect.logWarning("dropped a BACnet datagram that could not be handled").pipe(
-          Effect.annotateLogs({ from: keyOf(datagram.address), defect: String(defect) })
+      const vmac = address._tag === "ScVmac" ? vmacBytes(address.vmac) : undefined
+      if (link._tag !== "sc" || vmac === undefined) {
+        return Effect.fail(
+          new BacnetSocketError({ message: `${keyOf(address)} is not a BACnet/SC VMAC, and this is BACnet/SC` })
         )
-      )
-    )
-  const receive = (reader: DatagramSocket.Reader) =>
-    Effect.forever(Effect.flatMap(reader.pull, (datagrams) => Effect.forEach(datagrams, handle, { discard: true })))
-  const openReader = socket.reader.pipe(
-    Effect.tap(() => countConnect("ok")),
-    Effect.tapError(() => countConnect("failed"))
-  )
-  // Open the first reader here so that a port in use fails the client. It
-  // gets its own scope, because a failed reader holds the socket until closed.
-  const firstScope = yield* Scope.fork(clientScope)
-  const firstReader = yield* openReader.pipe(Scope.provide(firstScope), Effect.mapError(socketError))
-  yield* receive(firstReader).pipe(
-    Effect.ensuring(Scope.close(firstScope, Exit.void)),
-    recoverReceiving,
-    Effect.andThen(Effect.forever(recoverReceiving(Effect.scoped(Effect.flatMap(openReader, receive))))),
-    Effect.forkIn(clientScope)
-  )
-
-  // tla:invoke-id begin (InvokeId.tla: Candidates, the IDs Acquire may take)
-  /** A device's IDs and permits, made on its first request. */
-  const deviceOf = (key: string, now: number): DeviceIds => {
-    const found = devices.get(key)
-    if (found !== undefined) return found
-    const made: DeviceIds = {
-      pending: new Map(),
-      resting: new Map(),
-      previous: new Map(),
-      next: cursor,
-      short: false,
-      freed: Deferred.makeUnsafe<void>(),
-      permits: Semaphore.makeUnsafe(256),
-      active: 0,
-      usedAt: now
-    }
-    devices.set(key, made)
-    return made
-  }
-
-  /** Rests that ended are dropped. */
-  const tidy = (ids: DeviceIds, now: number) => {
-    for (const [id, until] of ids.resting) if (until <= now) ids.resting.delete(id)
-  }
-
-  /**
-   * Once a rest: every device's ended rests dropped, and a device without requests, pending or resting IDs for a whole
-   * rest forgotten, so one asked once (in discovery) is not kept for good.
-   */
-  const tidyAll = (now: number) => {
-    if (now - tidied < quarantineMillis) return
-    tidied = now
-    for (const [key, ids] of devices) {
-      tidy(ids, now)
-      const idle = ids.active === 0 && ids.pending.size === 0 && ids.resting.size === 0
-      if (idle && now - ids.usedAt >= quarantineMillis) devices.delete(key)
-    }
-  }
-
-  /**
-   * A free invoke ID of the device out of quarantine, or undefined when every one is pending or quarantined. A
-   * quarantined ID is never taken early: the late answer it waits out would be taken for the answer to the new
-   * request.
-   */
-  const allocateInvokeId = (ids: DeviceIds, now: number): number | undefined => {
-    for (let offset = 0; offset < 256; offset++) {
-      const id = (ids.next + offset) & 0xff
-      if (ids.pending.has(id)) continue
-      const until = ids.resting.get(id)
-      if (until !== undefined && until > now) continue
-      ids.resting.delete(id)
-      ids.next = (id + 1) & 0xff
-      cursor = (cursor + 1) & 0xff
-      return id
-    }
-    return undefined
-  }
-
-  /** When the device's first quarantine of a free ID ends, or undefined when none of its free IDs is quarantined. */
-  const quarantineEnds = (ids: DeviceIds): number | undefined => {
-    let earliest: number | undefined
-    for (const [id, until] of ids.resting) {
-      if (!ids.pending.has(id) && (earliest === undefined || until < earliest)) earliest = until
-    }
-    return earliest
-  }
-  // tla:invoke-id end
-
-  /** Write one datagram. Writes wait while the socket is being reopened, so this gives up after the request timeout. */
-  const send = (payload: Uint8Array, address: NetAddress.InetAddress) =>
-    writer.write({ payload, address }).pipe(
-      Effect.mapError(socketError),
-      Effect.timeoutOrElse({
-        duration: requestTimeout,
-        orElse: () =>
-          Effect.fail(
-            new BacnetSocketError({ message: `could not send: the BACnet/IP port did not open within ${timeoutText}` })
-          )
-      })
-    )
-
-  /** A device that sent a segment waits for a SegmentAck; tell it the transaction is over instead (clause 5.4.5). */
-  const abortSegmented = (target: DeviceAddress, invokeId: number) =>
-    send(
-      encodeFrame(
-        { _tag: "Abort", invokeId, reason: AbortReason.SegmentationNotSupported, fromServer: false },
-        routedTo(target)
-      ),
-      target.address
-    ).pipe(
-      Effect.catch((error) =>
-        Effect.logDebug("could not abort a segmented answer").pipe(Effect.annotateLogs({ error: error.message }))
-      )
-    )
-
-  // tla:invoke-id begin (InvokeId.tla: Start and GiveUp, the deadline counted from the start)
-  const noFreeInvokeId = () =>
-    Effect.fail(
-      new BacnetTimeout({
-        message: `too many BACnet requests in flight: this one could not start within ${waitText(Duration.toMillis(requestDeadline))}`
-      })
-    )
-
-  /**
-   * Run `use` holding a permit of each of `semaphores`. Waiting for them
-   * counts against the request's deadline, so a gateway with too many
-   * requests in flight fails requests as timeouts instead of stalling them.
-   * `use` is handed the request's deadline (monotonic milliseconds), so its
-   * attempts end by it however late the permits came.
-   */
-  const withPermits = <A, E>(
-    semaphores: ReadonlyArray<Semaphore.Semaphore>,
-    use: (deadlineAt: number) => Effect.Effect<A, E>
-  ) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const started = yield* monotonicMillis
-        const deadlineAt = started + Duration.toMillis(requestDeadline)
-        yield* Effect.forEach(semaphores, (semaphore) => Semaphore.takeScoped(semaphore, 1), { discard: true }).pipe(
-          Effect.timeoutOrElse({
-            duration: requestDeadline,
-            orElse: () => noFreeInvokeId()
-          })
-        )
-        // A permit that came only as the deadline passed is no better than none: nothing is sent.
-        if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
-        return yield* use(deadlineAt)
-      })
-    )
-  // tla:invoke-id end
-
-  // tla:invoke-id begin (InvokeId.tla: Acquire, Send, Timeout, Answered, Interrupt and Release)
-  /**
-   * Send one confirmed request, resending it after each timeout, and return
-   * the answer. Each attempt waits the request timeout or what is left until
-   * `deadlineAt`, whichever is shorter, and none starts after it: one timer
-   * per attempt, so the request ends by its deadline with the message of the
-   * attempt that ran out.
-   */
-  const exchange = (
-    target: DeviceAddress,
-    key: string,
-    ids: DeviceIds,
-    service: number,
-    body: Uint8Array,
-    mismatch: (apdu: Apdu) => string | undefined,
-    after: ReadonlyArray<Semaphore.Semaphore>,
-    deadlineAt: number
-  ) =>
-    Effect.gen(function* () {
-      // Read before each try: a release between a failed try and the wait resolves this one and takes its place, so
-      // a waiter that read it later would sleep on one that nothing resolves. Read here, the wait at worst ends at
-      // once and the loop tries again.
-      let freed = ids.freed
-      let answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
-      while (Option.isNone(answer)) {
-        // Every ID of the device is pending or quarantined: wait until a request frees one or a quarantine ends,
-        // within the deadline.
-        const now = yield* monotonicMillis
-        if (now >= deadlineAt) return yield* noFreeInvokeId()
-        if (!ids.short) {
-          ids.short = true
-          yield* Effect.logWarning(
-            "every BACnet invoke ID of a device is in use or resting; its requests wait for one"
-          ).pipe(Effect.annotateLogs({ device: key, resting: ids.resting.size, inFlight: ids.pending.size }))
-        }
-        yield* Deferred.await(freed).pipe(
-          Effect.timeoutOrElse({
-            duration: Duration.millis(Math.min(quarantineEnds(ids) ?? deadlineAt, deadlineAt) - now),
-            orElse: () => Effect.void
-          })
-        )
-        if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
-        freed = ids.freed
-        answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
       }
-      return answer.value
-    })
-
-  /** The first request to a device that gets an ID after its shortage says so. */
-  const endShortage = (key: string, ids: DeviceIds) =>
-    Effect.suspend(() => {
-      if (!ids.short) return Effect.void
-      ids.short = false
-      return Effect.logInfo("BACnet invoke IDs of a device are free again").pipe(Effect.annotateLogs({ device: key }))
-    })
-
-  /**
-   * One exchange on an invoke ID of the device (`key`), or none when none is free and out of quarantine. The permits
-   * of `after` (the COV pool) are taken once the ID is, so a request waiting on its device's IDs holds none of them;
-   * one waiting for them holds its ID, which is its own device's and no other's.
-   */
-  const exchangeOnce = (
-    target: DeviceAddress,
-    key: string,
-    ids: DeviceIds,
-    service: number,
-    body: Uint8Array,
-    mismatch: (apdu: Apdu) => string | undefined,
-    after: ReadonlyArray<Semaphore.Semaphore>,
-    deadlineAt: number
-  ) =>
-    Effect.acquireUseRelease(
-      // Registered uninterruptibly, so an interrupted request never leaves its invoke ID behind.
-      Effect.flatMap(monotonicMillis, (now) =>
-        Effect.sync(() => {
-          tidyAll(now)
-          const invokeId = allocateInvokeId(ids, now)
-          if (invokeId === undefined) return undefined
-          const answer = Deferred.makeUnsafe<Apdu>()
-          const dropped = { reason: undefined }
-          ids.pending.set(invokeId, { answer, mismatch, dropped })
-          return { invokeId, answer, dropped, sends: 0 }
+      return link.connector.send(vmac, payload).pipe(
+        Effect.catchTags({
+          ScNotConnected: (error) => Effect.fail(new BacnetSocketError({ message: `BACnet/SC: ${error.message}` })),
+          ScSendRefused: (error) => Effect.fail(new BacnetSocketError({ message: `BACnet/SC: ${error.message}` }))
         })
-      ),
-      (taken) =>
-        taken === undefined
-          ? Effect.succeedNone
-          : endShortage(key, ids).pipe(
-              Effect.andThen(
-                Effect.scoped(
-                  Effect.gen(function* () {
-                    const now = yield* monotonicMillis
-                    yield* Effect.forEach(after, (semaphore) => Semaphore.takeScoped(semaphore, 1), {
-                      discard: true
-                    }).pipe(
-                      Effect.timeoutOrElse({
-                        duration: Duration.millis(Math.max(0, deadlineAt - now)),
-                        orElse: () => noFreeInvokeId()
-                      })
-                    )
-                    // A permit that came only as the deadline passed is no better than none: nothing is sent.
-                    if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
-                    // Timed from here: waiting for an ID or a permit is not the device's latency.
-                    return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken))
-                  })
-                )
-              ),
-              Effect.map(Option.some)
-            ),
-      (taken) =>
-        taken === undefined
-          ? Effect.void
-          : Effect.flatMap(monotonicMillis, (now) =>
-              Effect.sync(() => {
-                ids.pending.delete(taken.invokeId)
-                // Only a request that was sent can have an answer still on its way: one that never sent keeps the
-                // question of the last that did.
-                if (taken.sends > 0) ids.previous.set(taken.invokeId, mismatch)
-                ids.usedAt = now
-                // Sent and not answered, or sent more than once (an answer to another attempt can still be on its
-                // way): the ID rests before it is used again. Otherwise it is free now, and a waiting request hears
-                // it; an answer the network repeats later lands on this device's next request on the ID only after
-                // its other 255, and only if that one asks the same question.
-                if (taken.sends > 0 && (!Deferred.isDoneUnsafe(taken.answer) || taken.sends > 1)) {
-                  ids.resting.set(taken.invokeId, now + quarantineMillis)
-                } else {
-                  tidy(ids, now)
-                  Deferred.doneUnsafe(ids.freed, Exit.void)
-                  ids.freed = Deferred.makeUnsafe<void>()
-                }
+      )
+    }
+
+    /** `write`, given up after the request timeout: on BACnet/IP while the socket is being reopened. */
+    const send = (payload: Uint8Array, address: LinkAddress): Effect.Effect<void, BacnetSocketError> =>
+      write(payload, address).pipe(
+        Effect.timeoutOrElse({
+          duration: requestTimeout,
+          orElse: () =>
+            Effect.fail(
+              new BacnetSocketError({
+                message: `could not send: the BACnet/IP port did not open within ${timeoutText}`
               })
             )
-    )
+        })
+      )
 
-  /** The attempts of one request on its invoke ID; `taken.sends` counts the ones written, for the release. */
-  const useInvokeId = (
-    target: DeviceAddress,
-    service: number,
-    body: Uint8Array,
-    deadlineAt: number,
-    taken: {
-      readonly invokeId: number
-      readonly answer: Deferred.Deferred<Apdu>
-      readonly dropped: { readonly reason: string | undefined }
-      sends: number
-    }
-  ) => {
-    const { invokeId, answer } = taken
-    const payload = encodeFrame(
-      {
-        _tag: "ConfirmedRequest",
-        invokeId,
-        service,
-        maxApdu: MAX_APDU_IP,
-        segmentedResponseAccepted: false,
-        body
-      },
-      routedTo(target)
-    )
-    const attempt = Effect.gen(function* () {
-      const left = deadlineAt - (yield* monotonicMillis)
-      const budget = Math.min(requestTimeoutMillis, left)
-      const peer = keyOf(target.address)
-      const within = waitText(Math.max(0, budget))
-      const timedOut = Effect.suspend(() =>
-        Effect.fail(new BacnetTimeout({ message: `no reply from ${peer} within ${within}`, peer, within }))
+    /** A device that sent a segment waits for a SegmentAck; tell it the transaction is over instead (clause 5.4.5). */
+    const abortSegmented = (target: DeviceAddress, invokeId: number) =>
+      send(
+        frameFor(
+          { _tag: "Abort", invokeId, reason: AbortReason.SegmentationNotSupported, fromServer: false },
+          routedTo(target)
+        ),
+        target.address
       ).pipe(
-        // The detail stays out of the error people read: an attempt cut short by the request's deadline.
-        Effect.tapError(() =>
-          budget === requestTimeoutMillis
-            ? Effect.void
-            : Effect.logDebug("BACnet request attempt got what was left of its deadline").pipe(
-                Effect.annotateLogs({
-                  peer,
-                  budgetMs: Math.max(0, budget),
-                  deadlineMs: Duration.toMillis(requestDeadline),
-                  note: "waiting for an invoke ID counts against the deadline"
-                })
-              )
+        Effect.catch((error) =>
+          Effect.logDebug("could not abort a segmented answer").pipe(Effect.annotateLogs({ error: error.message }))
         )
       )
-      if (budget <= 0) return yield* timedOut
-      taken.sends++
-      return yield* writer
-        .write({ payload, address: target.address })
-        .pipe(
-          Effect.mapError(socketError),
+
+    // tla:invoke-id begin (InvokeId.tla: Start and GiveUp, the deadline counted from the start)
+    const noFreeInvokeId = () =>
+      Effect.fail(
+        new BacnetTimeout({
+          message: `too many BACnet requests in flight: this one could not start within ${waitText(Duration.toMillis(requestDeadline))}`
+        })
+      )
+
+    /**
+     * Run `use` holding a permit of each of `semaphores`. Waiting for them
+     * counts against the request's deadline, so a gateway with too many
+     * requests in flight fails requests as timeouts instead of stalling them.
+     * `use` is handed the request's deadline (monotonic milliseconds), so its
+     * attempts end by it however late the permits came.
+     */
+    const withPermits = <A, E>(
+      semaphores: ReadonlyArray<Semaphore.Semaphore>,
+      use: (deadlineAt: number) => Effect.Effect<A, E>
+    ) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* monotonicMillis
+          const deadlineAt = started + Duration.toMillis(requestDeadline)
+          yield* Effect.forEach(semaphores, (semaphore) => Semaphore.takeScoped(semaphore, 1), { discard: true }).pipe(
+            Effect.timeoutOrElse({
+              duration: requestDeadline,
+              orElse: () => noFreeInvokeId()
+            })
+          )
+          // A permit that came only as the deadline passed is no better than none: nothing is sent.
+          if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
+          return yield* use(deadlineAt)
+        })
+      )
+    // tla:invoke-id end
+
+    // tla:invoke-id begin (InvokeId.tla: Acquire, Send, Timeout, Answered, Interrupt and Release)
+    /**
+     * Send one confirmed request, resending it after each timeout, and return
+     * the answer. Each attempt waits the request timeout or what is left until
+     * `deadlineAt`, whichever is shorter, and none starts after it: one timer
+     * per attempt, so the request ends by its deadline with the message of the
+     * attempt that ran out.
+     */
+    const exchange = (
+      target: DeviceAddress,
+      key: string,
+      ids: DeviceIds,
+      service: number,
+      body: Uint8Array,
+      mismatch: (apdu: Apdu) => string | undefined,
+      after: ReadonlyArray<Semaphore.Semaphore>,
+      deadlineAt: number
+    ) =>
+      Effect.gen(function* () {
+        // Read before each try: a release between a failed try and the wait resolves this one and takes its place, so
+        // a waiter that read it later would sleep on one that nothing resolves. Read here, the wait at worst ends at
+        // once and the loop tries again.
+        let freed = ids.freed
+        let answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
+        while (Option.isNone(answer)) {
+          // Every ID of the device is pending or quarantined: wait until a request frees one or a quarantine ends,
+          // within the deadline.
+          const now = yield* monotonicMillis
+          if (now >= deadlineAt) return yield* noFreeInvokeId()
+          if (!ids.short) {
+            ids.short = true
+            yield* Effect.logWarning(
+              "every BACnet invoke ID of a device is in use or resting; its requests wait for one"
+            ).pipe(Effect.annotateLogs({ device: key, resting: ids.resting.size, inFlight: ids.pending.size }))
+          }
+          yield* Deferred.await(freed).pipe(
+            Effect.timeoutOrElse({
+              duration: Duration.millis(Math.min(quarantineEnds(ids) ?? deadlineAt, deadlineAt) - now),
+              orElse: () => Effect.void
+            })
+          )
+          if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
+          freed = ids.freed
+          answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
+        }
+        return answer.value
+      })
+
+    /** The first request to a device that gets an ID after its shortage says so. */
+    const endShortage = (key: string, ids: DeviceIds) =>
+      Effect.suspend(() => {
+        if (!ids.short) return Effect.void
+        ids.short = false
+        return Effect.logInfo("BACnet invoke IDs of a device are free again").pipe(Effect.annotateLogs({ device: key }))
+      })
+
+    /**
+     * One exchange on an invoke ID of the device (`key`), or none when none is free and out of quarantine. The permits
+     * of `after` (the COV pool) are taken once the ID is, so a request waiting on its device's IDs holds none of them;
+     * one waiting for them holds its ID, which is its own device's and no other's.
+     */
+    const exchangeOnce = (
+      target: DeviceAddress,
+      key: string,
+      ids: DeviceIds,
+      service: number,
+      body: Uint8Array,
+      mismatch: (apdu: Apdu) => string | undefined,
+      after: ReadonlyArray<Semaphore.Semaphore>,
+      deadlineAt: number
+    ) =>
+      Effect.acquireUseRelease(
+        // Registered uninterruptibly, so an interrupted request never leaves its invoke ID behind.
+        Effect.flatMap(monotonicMillis, (now) =>
+          Effect.sync(() => {
+            tidyAll(now)
+            const invokeId = allocateInvokeId(ids, now)
+            if (invokeId === undefined) return undefined
+            const answer = Deferred.makeUnsafe<Apdu>()
+            const dropped = { reason: undefined }
+            ids.pending.set(invokeId, { answer, mismatch, dropped })
+            return { invokeId, answer, dropped, sends: 0 }
+          })
+        ),
+        (taken) =>
+          taken === undefined
+            ? Effect.succeedNone
+            : endShortage(key, ids).pipe(
+                Effect.andThen(
+                  Effect.scoped(
+                    Effect.gen(function* () {
+                      const now = yield* monotonicMillis
+                      yield* Effect.forEach(after, (semaphore) => Semaphore.takeScoped(semaphore, 1), {
+                        discard: true
+                      }).pipe(
+                        Effect.timeoutOrElse({
+                          duration: Duration.millis(Math.max(0, deadlineAt - now)),
+                          orElse: () => noFreeInvokeId()
+                        })
+                      )
+                      // A permit that came only as the deadline passed is no better than none: nothing is sent.
+                      if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
+                      // Timed from here: waiting for an ID or a permit is not the device's latency.
+                      return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken))
+                    })
+                  )
+                ),
+                Effect.map(Option.some)
+              ),
+        (taken) =>
+          taken === undefined
+            ? Effect.void
+            : Effect.flatMap(monotonicMillis, (now) =>
+                Effect.sync(() => {
+                  ids.pending.delete(taken.invokeId)
+                  // Only a request that was sent can have an answer still on its way: one that never sent keeps the
+                  // question of the last that did.
+                  if (taken.sends > 0) ids.previous.set(taken.invokeId, mismatch)
+                  ids.usedAt = now
+                  // Sent and not answered, or sent more than once (an answer to another attempt can still be on its
+                  // way): the ID rests before it is used again. Otherwise it is free now, and a waiting request hears
+                  // it; an answer the network repeats later lands on this device's next request on the ID only after
+                  // its other 255, and only if that one asks the same question.
+                  if (taken.sends > 0 && (!Deferred.isDoneUnsafe(taken.answer) || taken.sends > 1)) {
+                    ids.resting.set(taken.invokeId, now + quarantineMillis)
+                  } else {
+                    tidy(ids, now)
+                    Deferred.doneUnsafe(ids.freed, Exit.void)
+                    ids.freed = Deferred.makeUnsafe<void>()
+                  }
+                })
+              )
+      )
+
+    /** The attempts of one request on its invoke ID; `taken.sends` counts the ones written, for the release. */
+    const useInvokeId = (
+      target: DeviceAddress,
+      service: number,
+      body: Uint8Array,
+      deadlineAt: number,
+      taken: {
+        readonly invokeId: number
+        readonly answer: Deferred.Deferred<Apdu>
+        readonly dropped: { readonly reason: string | undefined }
+        sends: number
+      }
+    ) => {
+      const { invokeId, answer } = taken
+      const payload = frameFor(
+        {
+          _tag: "ConfirmedRequest",
+          invokeId,
+          service,
+          maxApdu: MAX_APDU_IP,
+          segmentedResponseAccepted: false,
+          body
+        },
+        routedTo(target)
+      )
+      const attempt = Effect.gen(function* () {
+        const left = deadlineAt - (yield* monotonicMillis)
+        const budget = Math.min(requestTimeoutMillis, left)
+        const peer = keyOf(target.address)
+        const within = waitText(Math.max(0, budget))
+        const timedOut = Effect.suspend(() =>
+          Effect.fail(new BacnetTimeout({ message: `no reply from ${peer} within ${within}`, peer, within }))
+        ).pipe(
+          // The detail stays out of the error people read: an attempt cut short by the request's deadline.
+          Effect.tapError(() =>
+            budget === requestTimeoutMillis
+              ? Effect.void
+              : Effect.logDebug("BACnet request attempt got what was left of its deadline").pipe(
+                  Effect.annotateLogs({
+                    peer,
+                    budgetMs: Math.max(0, budget),
+                    deadlineMs: Duration.toMillis(requestDeadline),
+                    note: "waiting for an invoke ID counts against the deadline"
+                  })
+                )
+          )
+        )
+        if (budget <= 0) return yield* timedOut
+        taken.sends++
+        return yield* write(payload, target.address).pipe(
           Effect.andThen(Deferred.await(answer)),
           Effect.timeoutOrElse({ duration: Duration.millis(budget), orElse: () => timedOut })
         )
-    })
-    // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
-    return attempt.pipe(
-      Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
-      // Answers came on the ID, only about another question: the timeout says so, so a device that keeps answering
-      // something else is not taken for a silent one in the log, while it still counts as a timeout.
-      Effect.catchTag("BacnetTimeout", (error) => {
-        const reason = taken.dropped.reason
-        return Effect.fail(
-          reason === undefined
-            ? error
-            : new BacnetTimeout({
-                message: `${error.message}; what came on its invoke ID was an earlier request's answer (${reason})`,
-                ...(error.peer === undefined ? {} : { peer: error.peer }),
-                ...(error.within === undefined ? {} : { within: error.within })
-              })
-        )
-      }),
-      // The abort is a courtesy to the device: it gets what is left of the deadline, so the request still ends by it.
-      Effect.tap((apdu) =>
-        apdu._tag === "ComplexAck" && apdu.segment !== undefined
-          ? Effect.flatMap(monotonicMillis, (now) =>
-              abortSegmented(target, invokeId).pipe(
-                Effect.timeoutOrElse({
-                  duration: Duration.millis(Math.max(0, deadlineAt - now)),
-                  orElse: () => Effect.void
-                })
-              )
-            )
-          : Effect.void
-      )
-    )
-  }
-  // tla:invoke-id end
-
-  // tla:invoke-id begin (InvokeId.tla: a request takes a permit, then an ID, within one deadline)
-  /**
-   * Encode, send and decode one confirmed request. A body the encoder refuses
-   * fails before anything is sent, and is not counted as a request.
-   */
-  const request = <A>(
-    target: DeviceAddress,
-    service: number,
-    encode: () => Uint8Array,
-    decode: (body: Uint8Array) => Result.Result<A, BacnetCodecError>,
-    question: {
-      /** Permits taken once the request has its invoke ID (the COV pool). */
-      readonly pools?: ReadonlyArray<Semaphore.Semaphore>
-      /** Why a complex ack's body is not about this request's question, if not; a body that does not decode counts. */
-      readonly about?: (body: Uint8Array) => string | undefined
-    } = {}
-  ): Effect.Effect<A, BacnetRequestError> =>
-    Effect.flatMap(
-      Effect.suspend(() => Effect.fromResult(tryEncode(encode))),
-      (body) =>
-        Effect.acquireUseRelease(
-          // Counted while it runs, so its device's record (and the permits it waits on) is not forgotten meanwhile.
-          Effect.flatMap(monotonicMillis, (now) =>
-            Effect.sync(() => {
-              const key = deviceKey(target.address, target.network)
-              const ids = deviceOf(key, now)
-              ids.active++
-              return { key, ids }
-            })
-          ),
-          ({ key, ids }) =>
-            withPermits([ids.permits], (deadlineAt) =>
-              exchange(
-                target,
-                key,
-                ids,
-                service,
-                body,
-                answersQuestion(service, question.about),
-                question.pools ?? [],
-                deadlineAt
-              )
-            ),
-          ({ ids }) =>
-            Effect.flatMap(monotonicMillis, (now) =>
-              Effect.sync(() => {
-                ids.active--
-                ids.usedAt = now
-              })
-            )
-        ).pipe(
-          Effect.flatMap((answer) => Effect.fromResult(Result.flatMap(interpretAnswer(service, answer), decode))),
-          Effect.tap(() => countRequest("ok")),
-          Effect.tapError((error) => {
-            switch (error._tag) {
-              case "BacnetDeviceError":
-                return countRequest("exception")
-              case "BacnetCodecError":
-                return countRequest("invalid_response")
-              case "BacnetSocketError":
-                return countRequest("connection")
-              case "BacnetTimeout":
-                return countRequest("timeout")
-            }
-          })
-        )
-    )
-  // tla:invoke-id end
-
-  // tla:foreign-device begin (ForeignDevice.tla: Register, Answered, Unanswered and the wait before the next)
-  if (foreign !== undefined) {
-    const at = keyOf(foreign.bbmd)
-    const ttlMillis = foreign.ttlSeconds * 1000
-    // The BBMD drops the entry a time-to-live (and 30 s) after it heard the registration. Asked again at half of it,
-    // and the answer waited for at most a quarter, the claim to be registered ends before the entry does.
-    const renewAfter = Duration.millis(ttlMillis / 2)
-    const answerWithin = Duration.millis(Math.min(requestTimeoutMillis, ttlMillis / 4))
-    const describe = (state: ForeignDeviceState) =>
-      state._tag === "Refused" ? `${state._tag}:${state.code}` : state._tag
-    const attempt = Effect.fn("Bacnet.registerForeignDevice")(function* () {
-      const answer = Deferred.makeUnsafe<number>()
-      registering = answer
-      const code = yield* send(encodeRegisterForeignDevice(foreign.ttlSeconds), foreign.bbmd).pipe(
-        Effect.andThen(Deferred.await(answer)),
-        Effect.timeoutOption(answerWithin),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (registering === answer) registering = undefined
-          })
-        )
-      )
-      return Option.match(code, {
-        onNone: (): ForeignDeviceState => ({ _tag: "NoAnswer", bbmd: at }),
-        onSome: (result): ForeignDeviceState =>
-          result === BvlcResultCode.Success
-            ? { _tag: "Registered", bbmd: at, ttlSeconds: foreign.ttlSeconds }
-            : { _tag: "Refused", bbmd: at, code: result }
       })
-    })
-    const report = (before: ForeignDeviceState, now: ForeignDeviceState) => {
-      // Transitions only: a registration renewed every few minutes for years says so once.
-      if (describe(before) === describe(now)) return Effect.void
-      const annotations = { bbmd: at, ttlSeconds: foreign.ttlSeconds }
-      switch (now._tag) {
-        case "Registered":
-          return Effect.log("registered with the BBMD as a foreign device").pipe(Effect.annotateLogs(annotations))
-        case "Refused":
-          return Effect.logWarning(
-            "the BBMD refused the foreign device registration: it takes no foreign devices, or its table is full"
-          ).pipe(Effect.annotateLogs({ ...annotations, code: now.code }))
-        case "NoAnswer":
-          return Effect.logWarning(
-            now.error === undefined
-              ? "the BBMD did not answer the foreign device registration; is bacnet.bbmdAddress a BBMD, and reachable?"
-              : "could not send the foreign device registration to the BBMD"
-          ).pipe(Effect.annotateLogs(now.error === undefined ? annotations : { ...annotations, error: now.error }))
-        case "Off":
-          return Effect.void
-      }
-    }
-    const keepRegistered = Effect.gen(function* () {
-      let retryMillis: number = FOREIGN_DEVICE_RETRY.firstMs
-      while (true) {
-        const now = yield* attempt().pipe(
-          Effect.catchTag("BacnetSocketError", (error) =>
-            Effect.succeed<ForeignDeviceState>({ _tag: "NoAnswer", bbmd: at, error: error.message })
+      // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
+      return attempt.pipe(
+        Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
+        // Answers came on the ID, only about another question: the timeout says so, so a device that keeps answering
+        // something else is not taken for a silent one in the log, while it still counts as a timeout.
+        Effect.catchTag("BacnetTimeout", (error) => {
+          const reason = taken.dropped.reason
+          return Effect.fail(
+            reason === undefined
+              ? error
+              : new BacnetTimeout({
+                  message: `${error.message}; what came on its invoke ID was an earlier request's answer (${reason})`,
+                  ...(error.peer === undefined ? {} : { peer: error.peer }),
+                  ...(error.within === undefined ? {} : { within: error.within })
+                })
           )
-        )
-        const before = foreignState
-        foreignState = now
-        // Counted like a connection, under the device name `$bacnet-bbmd`: `ok` when a registration is accepted after
-        // none was (a renewal is not a new connection), `failed` for each attempt that is not.
-        if (now._tag !== "Registered" || before._tag !== "Registered") {
-          yield* Metric.update(
-            Metric.withAttributes(driverConnects, {
-              device: "$bacnet-bbmd",
-              outcome: now._tag === "Registered" ? "ok" : "failed"
-            }),
-            1
-          )
-        }
-        yield* report(before, now)
-        // Made after the attempt: a refusal that arrives while one is under way does not cut the next pause short.
-        const wake = Deferred.makeUnsafe<void>()
-        registerNow = wake
-        yield* Deferred.succeed(firstRegistration, undefined)
-        const registered = now._tag === "Registered"
-        const pause = registered ? renewAfter : Duration.millis(Math.min(retryMillis, ttlMillis / 2))
-        retryMillis = registered ? FOREIGN_DEVICE_RETRY.firstMs : Math.min(FOREIGN_DEVICE_RETRY.maxMs, retryMillis * 2)
-        yield* Effect.race(Effect.sleep(pause), Deferred.await(wake))
-      }
-    })
-    yield* keepRegistered.pipe(Effect.forkIn(clientScope))
-  }
-  // tla:foreign-device end
-
-  /**
-   * A broadcast Who-Is: sent as `local` sends it (nothing is broadcast here without one), and, for a foreign device
-   * the BBMD has registered, also to the BBMD to pass on to its networks (Distribute-Broadcast-To-Network), once the
-   * first registration attempt has ended. A BBMD that has not accepted the registration is sent nothing: it would
-   * only refuse. One of the two that cannot be sent does not keep the other from being asked; it fails only when
-   * neither went out.
-   */
-  const alsoThroughBbmd = (whoIs: WhoIs, local: Effect.Effect<void, BacnetSocketError> | undefined) => {
-    if (foreign === undefined) return local ?? Effect.void
-    const distributed = Deferred.await(firstRegistration).pipe(
-      Effect.andThen(
-        Effect.suspend(() =>
-          foreignState._tag === "Registered"
-            ? send(
-                encodeFrame(
-                  { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
-                  { distribute: true, destination: GLOBAL_BROADCAST }
-                ),
-                foreign.bbmd
+        }),
+        // The abort is a courtesy to the device: it gets what is left of the deadline, so the request still ends by it.
+        Effect.tap((apdu) =>
+          apdu._tag === "ComplexAck" && apdu.segment !== undefined
+            ? Effect.flatMap(monotonicMillis, (now) =>
+                abortSegmented(target, invokeId).pipe(
+                  Effect.timeoutOrElse({
+                    duration: Duration.millis(Math.max(0, deadlineAt - now)),
+                    orElse: () => Effect.void
+                  })
+                )
               )
             : Effect.void
         )
       )
-    )
-    if (local === undefined) return distributed
-    return Effect.gen(function* () {
-      const [here, there] = yield* Effect.all([Effect.result(local), Effect.result(distributed)])
-      if (Result.isFailure(here) && Result.isFailure(there)) return yield* there.failure
-      const failed = Result.isFailure(here) ? here.failure : Result.isFailure(there) ? there.failure : undefined
-      if (failed !== undefined) {
-        yield* Effect.logDebug(
-          Result.isFailure(here)
-            ? "could not broadcast Who-Is on this network"
-            : "could not send Who-Is to the BBMD; it was broadcast on this network"
-        ).pipe(Effect.annotateLogs({ error: failed.message }))
-      }
-    })
-  }
-
-  const sendWhoIs = (
-    whoIs: WhoIs,
-    target: DeviceAddress | undefined,
-    broadcast: NetAddress.InetAddress = options.broadcastAddress
-  ) =>
-    send(
-      encodeFrame(
-        { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
-        target === undefined ? { broadcast: true, destination: GLOBAL_BROADCAST } : routedTo(target)
-      ),
-      target?.address ?? broadcast
-    )
-
-  /**
-   * Who-Is to `target`, or broadcast to each of `broadcasts` (the client's `broadcastAddress` when there are none).
-   * One network that refuses the send (no route to its broadcast now) does not keep the others from being asked:
-   * it is logged, and the send fails only when every one failed.
-   */
-  const sendWhoIsToAll = (
-    whoIs: WhoIs,
-    target: DeviceAddress | undefined,
-    broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
-  ): Effect.Effect<void, BacnetSocketError> => {
-    if (target !== undefined) return sendWhoIs(whoIs, target)
-    if (broadcasts !== undefined && broadcasts.length === 0) return alsoThroughBbmd(whoIs, undefined)
-    if (broadcasts === undefined || broadcasts.length <= 1) {
-      return alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined, broadcasts?.[0]))
     }
-    const toEach = Effect.gen(function* () {
-      const sent = yield* Effect.forEach(broadcasts, (broadcast) =>
-        Effect.result(sendWhoIs(whoIs, undefined, broadcast))
-      )
-      const failures = sent.flatMap((result, index) =>
-        Result.isFailure(result) ? [{ error: result.failure, to: broadcasts[index] }] : []
-      )
-      const [first] = failures
-      if (first === undefined) return
-      if (failures.length === sent.length) return yield* first.error
-      yield* Effect.forEach(
-        failures,
-        ({ error, to }) =>
-          Effect.logWarning("could not send Who-Is to one network's broadcast; the others were asked").pipe(
-            Effect.annotateLogs({ to: to === undefined ? "?" : keyOf(to), error: error.message })
-          ),
-        { discard: true }
-      )
-    })
-    return alsoThroughBbmd(whoIs, toEach)
-  }
+    // tla:invoke-id end
 
-  /** Run `use` while `listener` sees every I-Am that arrives. */
-  const listening = <A, E>(listener: (device: DiscoveredDevice) => void, use: Effect.Effect<A, E>) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => iAmListeners.add(listener)),
-      () => use,
-      () => Effect.sync(() => iAmListeners.delete(listener))
-    )
-
-  /** `request`, observed in debug mode (`observed`). */
-  const ask = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
-
-  const client: BacnetClient = {
-    confirmed: (target, service, body) => ask(target, service, () => body, Result.succeed),
-    readProperty: (target, readRequest) =>
-      ask(
-        target,
-        ConfirmedService.ReadProperty,
-        () => encodeReadProperty(readRequest),
-        (body) => Result.flatMap(decodeReadPropertyAck(body), (ack) => checkReadPropertyAck(readRequest, ack)),
-        {
-          about: (body) =>
-            Result.match(decodeReadPropertyAck(body), {
-              onFailure: () => undefined,
-              onSuccess: (ack) => mismatchOf(checkReadPropertyAck(readRequest, ack))
-            })
-        }
-      ),
-    readPropertyMultiple: (target, specifications) =>
-      ask(
-        target,
-        ConfirmedService.ReadPropertyMultiple,
-        () => encodeReadPropertyMultiple(specifications),
+    // tla:invoke-id begin (InvokeId.tla: a request takes a permit, then an ID, within one deadline)
+    /**
+     * Encode, send and decode one confirmed request. A body the encoder refuses
+     * fails before anything is sent, and is not counted as a request.
+     */
+    const request = <A>(
+      target: DeviceAddress,
+      service: number,
+      encode: () => Uint8Array,
+      decode: (body: Uint8Array) => Result.Result<A, BacnetCodecError>,
+      question: {
+        /** Permits taken once the request has its invoke ID (the COV pool). */
+        readonly pools?: ReadonlyArray<Semaphore.Semaphore>
+        /** Why a complex ack's body is not about this request's question, if not; a body that does not decode counts. */
+        readonly about?: (body: Uint8Array) => string | undefined
+      } = {}
+    ): Effect.Effect<A, BacnetRequestError> =>
+      Effect.flatMap(
+        Effect.suspend(() => Effect.fromResult(tryEncode(encode))),
         (body) =>
-          Result.flatMap(decodeReadPropertyMultipleAck(body), (results) =>
-            checkReadPropertyMultipleAck(specifications, results)
-          ),
-        {
-          about: (body) =>
-            Result.match(decodeReadPropertyMultipleAck(body), {
-              onFailure: () => undefined,
-              onSuccess: (results) => mismatchOf(checkReadPropertyMultipleAck(specifications, results))
-            })
-        }
-      ),
-    discover: (discoverOptions = {}) =>
-      Effect.suspend(() => {
-        const found = makeDiscoveryCollector()
-        const whoIs: WhoIs = discoverOptions.range === undefined ? {} : { range: discoverOptions.range }
-        const target = discoverOptions.target
-        const within = Duration.toMillis(Duration.fromInputUnsafe(discoverOptions.within ?? requestTimeout))
-        const quiet =
-          discoverOptions.quiet === undefined
-            ? undefined
-            : Duration.toMillis(Duration.fromInputUnsafe(discoverOptions.quiet))
-        const atMost = Math.max(
-          within,
-          Duration.toMillis(Duration.fromInputUnsafe(discoverOptions.atMost ?? "30 seconds"))
-        )
-        // New devices counted, not answers: one device repeating its I-Am does not keep discovery listening.
-        const answers = () => found.devices().length
-        // Waited in virtual-time-safe steps of `quiet`: stops on the first step without a new answer, or at `atMost`.
-        const settle = (waited: number): Effect.Effect<void> =>
-          Effect.suspend(() => {
-            if (quiet === undefined || quiet <= 0 || waited >= atMost) return Effect.void
-            const before = answers()
-            const step = Math.min(quiet, atMost - waited)
-            return Effect.sleep(Duration.millis(step)).pipe(
-              Effect.andThen(Effect.suspend(() => (answers() === before ? Effect.void : settle(waited + step))))
-            )
-          })
-        const behind = target !== undefined && discoverOptions.everyNetworkBehind === true
-        return listening(
-          (device) => {
-            // Asked one address: an I-Am from anywhere else answers someone else's Who-Is.
-            if (target !== undefined) {
-              const fromTarget = behind ? keyOf(device.address) === keyOf(target.address) : sameDevice(device, target)
-              if (!fromTarget) return
-            }
-            if (whoIsMatches(whoIs, device.instance)) found.add(device)
-          },
-          (behind
-            ? send(
-                encodeFrame(
-                  { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
-                  { destination: GLOBAL_BROADCAST }
-                ),
-                target.address
-              )
-            : sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses)
-          ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
-        ).pipe(Effect.map(found.devices), observedDiscovery)
-      }),
-    writeProperty: (target, writeRequest) =>
-      ask(
-        target,
-        ConfirmedService.WriteProperty,
-        () => encodeWriteProperty(writeRequest),
-        (body) =>
-          body.length === 0
-            ? Result.succeed(undefined)
-            : Result.fail(new BacnetCodecError({ message: "WriteProperty was answered with data, not a simple ack" }))
-      ),
-    subscribeCov: (target, subscription) =>
-      ask(
-        target,
-        ConfirmedService.SubscribeCov,
-        () => encodeSubscribeCov(subscription),
-        (body) =>
-          body.length === 0
-            ? Result.succeed(undefined)
-            : Result.fail(new BacnetCodecError({ message: "SubscribeCOV was answered with data, not a simple ack" })),
-        { pools: [covRequests] }
-      ),
-    // Unsigned32 (clause 13.14.1.1), 0 left out so that a missing value never matches. Random, so that a
-    // host that cannot see the subscription cannot guess the identifier its notifications must carry.
-    newProcessId: Effect.gen(function* () {
-      let processId = yield* Random.nextIntBetween(1, 0xff_ff_ff_ff)
-      while (issuedProcessIds.has(processId)) processId = yield* Random.nextIntBetween(1, 0xff_ff_ff_ff)
-      issuedProcessIds.add(processId)
-      return processId
-    }),
-    foreignDevice: Effect.as(foreign === undefined ? Effect.void : Deferred.await(firstRegistration), undefined).pipe(
-      Effect.map(() => foreignState)
-    ),
-    onCovNotification: (processId, listener) =>
-      Effect.acquireRelease(
-        Effect.sync(() => covListeners.set(processId, listener)),
-        () => Effect.sync(() => covListeners.delete(processId))
-      ).pipe(Effect.asVoid),
-    locate: (instance, locateOptions = {}) =>
-      observedLocate(
-        instance,
-        Effect.suspend(() => {
-          const found = Deferred.makeUnsafe<DiscoveredDevice>()
-          const whoIs: WhoIs = { range: { low: instance, high: instance } }
-          const attempt = (
-            locateOptions.target === undefined
-              ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
-              : sendWhoIs(whoIs, locateOptions.target)
-          ).pipe(
-            Effect.andThen(Deferred.await(found)),
-            Effect.timeoutOrElse({
-              duration: requestTimeout,
-              orElse: () =>
-                Effect.fail(
-                  new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
+          Effect.acquireUseRelease(
+            // Counted while it runs, so its device's record (and the permits it waits on) is not forgotten meanwhile.
+            Effect.flatMap(monotonicMillis, (now) =>
+              Effect.sync(() => {
+                const key = deviceKey(target.address, target.network)
+                const ids = deviceOf(key, now)
+                ids.active++
+                return { key, ids }
+              })
+            ),
+            ({ key, ids }) =>
+              withPermits([ids.permits], (deadlineAt) =>
+                exchange(
+                  target,
+                  key,
+                  ids,
+                  service,
+                  body,
+                  answersQuestion(service, question.about),
+                  question.pools ?? [],
+                  deadlineAt
                 )
+              ),
+            ({ ids }) =>
+              Effect.flatMap(monotonicMillis, (now) =>
+                Effect.sync(() => {
+                  ids.active--
+                  ids.usedAt = now
+                })
+              )
+          ).pipe(
+            Effect.flatMap((answer) => Effect.fromResult(Result.flatMap(interpretAnswer(service, answer), decode))),
+            Effect.tap(() => countRequest("ok")),
+            Effect.tapError((error) => {
+              switch (error._tag) {
+                case "BacnetDeviceError":
+                  return countRequest("exception")
+                case "BacnetCodecError":
+                  return countRequest("invalid_response")
+                case "BacnetSocketError":
+                  return countRequest("connection")
+                case "BacnetTimeout":
+                  return countRequest("timeout")
+              }
             })
           )
+      )
+    // tla:invoke-id end
+
+    // tla:foreign-device begin (ForeignDevice.tla: Register, Answered, Unanswered and the wait before the next)
+    if (foreign !== undefined) {
+      const at = keyOf(foreign.bbmd)
+      const ttlMillis = foreign.ttlSeconds * 1000
+      // The BBMD drops the entry a time-to-live (and 30 s) after it heard the registration. Asked again at half of it,
+      // and the answer waited for at most a quarter, the claim to be registered ends before the entry does.
+      const renewAfter = Duration.millis(ttlMillis / 2)
+      const answerWithin = Duration.millis(Math.min(requestTimeoutMillis, ttlMillis / 4))
+      const describe = (state: ForeignDeviceState) =>
+        state._tag === "Refused" ? `${state._tag}:${state.code}` : state._tag
+      const attempt = Effect.fn("Bacnet.registerForeignDevice")(function* () {
+        const answer = Deferred.makeUnsafe<number>()
+        registering = answer
+        const code = yield* send(encodeRegisterForeignDevice(foreign.ttlSeconds), foreign.bbmd).pipe(
+          Effect.andThen(Deferred.await(answer)),
+          Effect.timeoutOption(answerWithin),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (registering === answer) registering = undefined
+            })
+          )
+        )
+        return Option.match(code, {
+          onNone: (): ForeignDeviceState => ({ _tag: "NoAnswer", bbmd: at }),
+          onSome: (result): ForeignDeviceState =>
+            result === BvlcResultCode.Success
+              ? { _tag: "Registered", bbmd: at, ttlSeconds: foreign.ttlSeconds }
+              : { _tag: "Refused", bbmd: at, code: result }
+        })
+      })
+      const report = (before: ForeignDeviceState, now: ForeignDeviceState) => {
+        // Transitions only: a registration renewed every few minutes for years says so once.
+        if (describe(before) === describe(now)) return Effect.void
+        const annotations = { bbmd: at, ttlSeconds: foreign.ttlSeconds }
+        switch (now._tag) {
+          case "Registered":
+            return Effect.log("registered with the BBMD as a foreign device").pipe(Effect.annotateLogs(annotations))
+          case "Refused":
+            return Effect.logWarning(
+              "the BBMD refused the foreign device registration: it takes no foreign devices, or its table is full"
+            ).pipe(Effect.annotateLogs({ ...annotations, code: now.code }))
+          case "NoAnswer":
+            return Effect.logWarning(
+              now.error === undefined
+                ? "the BBMD did not answer the foreign device registration; is bacnet.bbmdAddress a BBMD, and reachable?"
+                : "could not send the foreign device registration to the BBMD"
+            ).pipe(Effect.annotateLogs(now.error === undefined ? annotations : { ...annotations, error: now.error }))
+          case "Off":
+            return Effect.void
+        }
+      }
+      const keepRegistered = Effect.gen(function* () {
+        let retryMillis: number = FOREIGN_DEVICE_RETRY.firstMs
+        while (true) {
+          const now = yield* attempt().pipe(
+            Effect.catchTag("BacnetSocketError", (error) =>
+              Effect.succeed<ForeignDeviceState>({ _tag: "NoAnswer", bbmd: at, error: error.message })
+            )
+          )
+          const before = foreignState
+          foreignState = now
+          // Counted like a connection, under the device name `$bacnet-bbmd`: `ok` when a registration is accepted after
+          // none was (a renewal is not a new connection), `failed` for each attempt that is not.
+          if (now._tag !== "Registered" || before._tag !== "Registered") {
+            yield* Metric.update(
+              Metric.withAttributes(driverConnects, {
+                device: "$bacnet-bbmd",
+                outcome: now._tag === "Registered" ? "ok" : "failed"
+              }),
+              1
+            )
+          }
+          yield* report(before, now)
+          // Made after the attempt: a refusal that arrives while one is under way does not cut the next pause short.
+          const wake = Deferred.makeUnsafe<void>()
+          registerNow = wake
+          yield* Deferred.succeed(firstRegistration, undefined)
+          const registered = now._tag === "Registered"
+          const pause = registered ? renewAfter : Duration.millis(Math.min(retryMillis, ttlMillis / 2))
+          retryMillis = registered
+            ? FOREIGN_DEVICE_RETRY.firstMs
+            : Math.min(FOREIGN_DEVICE_RETRY.maxMs, retryMillis * 2)
+          yield* Effect.race(Effect.sleep(pause), Deferred.await(wake))
+        }
+      })
+      yield* keepRegistered.pipe(Effect.forkIn(clientScope))
+    }
+    // tla:foreign-device end
+
+    /**
+     * A broadcast Who-Is: sent as `local` sends it (nothing is broadcast here without one), and, for a foreign device
+     * the BBMD has registered, also to the BBMD to pass on to its networks (Distribute-Broadcast-To-Network), once the
+     * first registration attempt has ended. A BBMD that has not accepted the registration is sent nothing: it would
+     * only refuse. One of the two that cannot be sent does not keep the other from being asked; it fails only when
+     * neither went out.
+     */
+    const alsoThroughBbmd = (whoIs: WhoIs, local: Effect.Effect<void, BacnetSocketError> | undefined) => {
+      if (foreign === undefined) return local ?? Effect.void
+      const distributed = Deferred.await(firstRegistration).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            foreignState._tag === "Registered"
+              ? send(
+                  encodeFrame(
+                    { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+                    { distribute: true, destination: GLOBAL_BROADCAST }
+                  ),
+                  foreign.bbmd
+                )
+              : Effect.void
+          )
+        )
+      )
+      if (local === undefined) return distributed
+      return Effect.gen(function* () {
+        const [here, there] = yield* Effect.all([Effect.result(local), Effect.result(distributed)])
+        if (Result.isFailure(here) && Result.isFailure(there)) return yield* there.failure
+        const failed = Result.isFailure(here) ? here.failure : Result.isFailure(there) ? there.failure : undefined
+        if (failed !== undefined) {
+          yield* Effect.logDebug(
+            Result.isFailure(here)
+              ? "could not broadcast Who-Is on this network"
+              : "could not send Who-Is to the BBMD; it was broadcast on this network"
+          ).pipe(Effect.annotateLogs({ error: failed.message }))
+        }
+      })
+    }
+
+    const sendWhoIs = (whoIs: WhoIs, target: DeviceAddress | undefined, broadcast: LinkAddress = defaultBroadcast) =>
+      send(
+        frameFor(
+          { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+          target === undefined ? { broadcast: true, destination: GLOBAL_BROADCAST } : routedTo(target)
+        ),
+        target?.address ?? broadcast
+      )
+
+    /**
+     * Who-Is to `target`, or broadcast to each of `broadcasts` (the client's `broadcastAddress` when there are none).
+     * One network that refuses the send (no route to its broadcast now) does not keep the others from being asked:
+     * it is logged, and the send fails only when every one failed.
+     */
+    const sendWhoIsToAll = (
+      whoIs: WhoIs,
+      target: DeviceAddress | undefined,
+      broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
+    ): Effect.Effect<void, BacnetSocketError> => {
+      if (target !== undefined) return sendWhoIs(whoIs, target)
+      // BACnet/SC has one broadcast, the hub's: IP broadcast addresses mean nothing there.
+      if (link._tag === "sc") return sendWhoIs(whoIs, undefined)
+      if (broadcasts !== undefined && broadcasts.length === 0) return alsoThroughBbmd(whoIs, undefined)
+      if (broadcasts === undefined || broadcasts.length <= 1) {
+        return alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined, broadcasts?.[0]))
+      }
+      const toEach = Effect.gen(function* () {
+        const sent = yield* Effect.forEach(broadcasts, (broadcast) =>
+          Effect.result(sendWhoIs(whoIs, undefined, broadcast))
+        )
+        const failures = sent.flatMap((result, index) =>
+          Result.isFailure(result) ? [{ error: result.failure, to: broadcasts[index] }] : []
+        )
+        const [first] = failures
+        if (first === undefined) return
+        if (failures.length === sent.length) return yield* first.error
+        yield* Effect.forEach(
+          failures,
+          ({ error, to }) =>
+            Effect.logWarning("could not send Who-Is to one network's broadcast; the others were asked").pipe(
+              Effect.annotateLogs({ to: to === undefined ? "?" : keyOf(to), error: error.message })
+            ),
+          { discard: true }
+        )
+      })
+      return alsoThroughBbmd(whoIs, toEach)
+    }
+
+    /** Run `use` while `listener` sees every I-Am that arrives. */
+    const listening = <R, E>(listener: (device: DiscoveredDevice<L>) => void, use: Effect.Effect<R, E>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => iAmListeners.add(listener)),
+        () => use,
+        () => Effect.sync(() => iAmListeners.delete(listener))
+      )
+
+    /** `request`, observed in debug mode (`observed`). */
+    const ask = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
+
+    const client: BacnetClient<L> = {
+      confirmed: (target, service, body) => ask(target, service, () => body, Result.succeed),
+      readProperty: (target, readRequest) =>
+        ask(
+          target,
+          ConfirmedService.ReadProperty,
+          () => encodeReadProperty(readRequest),
+          (body) => Result.flatMap(decodeReadPropertyAck(body), (ack) => checkReadPropertyAck(readRequest, ack)),
+          {
+            about: (body) =>
+              Result.match(decodeReadPropertyAck(body), {
+                onFailure: () => undefined,
+                onSuccess: (ack) => mismatchOf(checkReadPropertyAck(readRequest, ack))
+              })
+          }
+        ),
+      readPropertyMultiple: (target, specifications) =>
+        ask(
+          target,
+          ConfirmedService.ReadPropertyMultiple,
+          () => encodeReadPropertyMultiple(specifications),
+          (body) =>
+            Result.flatMap(decodeReadPropertyMultipleAck(body), (results) =>
+              checkReadPropertyMultipleAck(specifications, results)
+            ),
+          {
+            about: (body) =>
+              Result.match(decodeReadPropertyMultipleAck(body), {
+                onFailure: () => undefined,
+                onSuccess: (results) => mismatchOf(checkReadPropertyMultipleAck(specifications, results))
+              })
+          }
+        ),
+      discover: (discoverOptions = {}) =>
+        Effect.suspend(() => {
+          const found = makeDiscoveryCollector<L>()
+          const whoIs: WhoIs = discoverOptions.range === undefined ? {} : { range: discoverOptions.range }
+          const target = discoverOptions.target
+          const within = Duration.toMillis(Duration.fromInputUnsafe(discoverOptions.within ?? requestTimeout))
+          const quiet =
+            discoverOptions.quiet === undefined
+              ? undefined
+              : Duration.toMillis(Duration.fromInputUnsafe(discoverOptions.quiet))
+          const atMost = Math.max(
+            within,
+            Duration.toMillis(Duration.fromInputUnsafe(discoverOptions.atMost ?? "30 seconds"))
+          )
+          // New devices counted, not answers: one device repeating its I-Am does not keep discovery listening.
+          const answers = () => found.devices().length
+          // Waited in virtual-time-safe steps of `quiet`: stops on the first step without a new answer, or at `atMost`.
+          const settle = (waited: number): Effect.Effect<void> =>
+            Effect.suspend(() => {
+              if (quiet === undefined || quiet <= 0 || waited >= atMost) return Effect.void
+              const before = answers()
+              const step = Math.min(quiet, atMost - waited)
+              return Effect.sleep(Duration.millis(step)).pipe(
+                Effect.andThen(Effect.suspend(() => (answers() === before ? Effect.void : settle(waited + step))))
+              )
+            })
+          const behind = target !== undefined && discoverOptions.everyNetworkBehind === true
           return listening(
             (device) => {
-              const target = locateOptions.target
-              const fromTarget = target === undefined || sameDevice(device, target)
-              if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+              // Asked one address: an I-Am from anywhere else answers someone else's Who-Is.
+              if (target !== undefined) {
+                const fromTarget = behind ? keyOf(device.address) === keyOf(target.address) : sameDevice(device, target)
+                if (!fromTarget) return
+              }
+              if (whoIsMatches(whoIs, device.instance)) found.add(device)
             },
-            attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
-          )
-        })
-      )
-  }
-  return client
-})
+            (behind
+              ? send(
+                  frameFor(
+                    { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+                    { destination: GLOBAL_BROADCAST }
+                  ),
+                  target.address
+                )
+              : sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses)
+            ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
+          ).pipe(Effect.map(found.devices), observedDiscovery)
+        }),
+      writeProperty: (target, writeRequest) =>
+        ask(
+          target,
+          ConfirmedService.WriteProperty,
+          () => encodeWriteProperty(writeRequest),
+          (body) =>
+            body.length === 0
+              ? Result.succeed(undefined)
+              : Result.fail(new BacnetCodecError({ message: "WriteProperty was answered with data, not a simple ack" }))
+        ),
+      subscribeCov: (target, subscription) =>
+        ask(
+          target,
+          ConfirmedService.SubscribeCov,
+          () => encodeSubscribeCov(subscription),
+          (body) =>
+            body.length === 0
+              ? Result.succeed(undefined)
+              : Result.fail(new BacnetCodecError({ message: "SubscribeCOV was answered with data, not a simple ack" })),
+          { pools: [covRequests] }
+        ),
+      // Unsigned32 (clause 13.14.1.1), 0 left out so that a missing value never matches. Random, so that a
+      // host that cannot see the subscription cannot guess the identifier its notifications must carry.
+      newProcessId: Effect.gen(function* () {
+        let processId = yield* Random.nextIntBetween(1, 0xff_ff_ff_ff)
+        while (issuedProcessIds.has(processId)) processId = yield* Random.nextIntBetween(1, 0xff_ff_ff_ff)
+        issuedProcessIds.add(processId)
+        return processId
+      }),
+      foreignDevice: Effect.as(foreign === undefined ? Effect.void : Deferred.await(firstRegistration), undefined).pipe(
+        Effect.map(() => foreignState)
+      ),
+      onCovNotification: (processId, listener) =>
+        Effect.acquireRelease(
+          Effect.sync(() => covListeners.set(processId, listener)),
+          () => Effect.sync(() => covListeners.delete(processId))
+        ).pipe(Effect.asVoid),
+      locate: (instance, locateOptions = {}) =>
+        observedLocate(
+          instance,
+          Effect.suspend(() => {
+            const found = Deferred.makeUnsafe<DiscoveredDevice<L>>()
+            const whoIs: WhoIs = { range: { low: instance, high: instance } }
+            const attempt = (
+              locateOptions.target === undefined
+                ? alsoThroughBbmd(whoIs, sendWhoIs(whoIs, undefined))
+                : sendWhoIs(whoIs, locateOptions.target)
+            ).pipe(
+              Effect.andThen(Deferred.await(found)),
+              Effect.timeoutOrElse({
+                duration: requestTimeout,
+                orElse: () =>
+                  Effect.fail(
+                    new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
+                  )
+              })
+            )
+            return listening(
+              (device) => {
+                const target = locateOptions.target
+                const fromTarget = target === undefined || sameDevice(device, target)
+                if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+              },
+              attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
+            )
+          })
+        )
+    }
+    return client
+  }).pipe(Effect.withSpan(link._tag === "ip" ? "makeBacnetClient" : "makeBacnetScClient"))

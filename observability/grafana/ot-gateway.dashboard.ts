@@ -361,6 +361,40 @@ timeseries(
   }
 )
 y += 8
+timeseries(
+  "BACnet/SC hub connection",
+  [
+    {
+      expr: `max by (hub) (ot_gateway_bacnet_sc_connected{${sel}})`,
+      legendFormat: "{{hub}}"
+    }
+  ],
+  {
+    unit: "short",
+    x: 0,
+    w: 12,
+    description:
+      "1 while the gateway is on a BACnet/SC hub (primary or failover), 0 while it is not; empty on a gateway without bacnet.sc. 0 on both hubs means no bacnet-sc device can be read: ot-gateway doctor names the reason."
+  }
+)
+timeseries(
+  "BACnet/SC hub connects by outcome",
+  [
+    {
+      expr: `sum by (hub, outcome) (increase(ot_gateway_bacnet_sc_connects_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "{{hub}} {{outcome}}"
+    }
+  ],
+  {
+    unit: "short",
+    x: 12,
+    w: 12,
+    stack: true,
+    description:
+      "A healthy node connects to its hub once. Repeated ok connects mean the hub keeps dropping it; failed (TLS, refused, duplicate VMAC) means it cannot connect, and the gateway backs off up to 5 minutes between tries."
+  }
+)
+y += 8
 
 row("Broker")
 timeseries(

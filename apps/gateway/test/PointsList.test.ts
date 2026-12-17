@@ -324,6 +324,27 @@ describe("devicesFromPointsList", () => {
     })
   )
 
+  it.effect("reads a row with device_instance and vmac as BACnet/SC, and refuses an address beside a vmac", () =>
+    Effect.gen(function* () {
+      const devices = yield* devicesFromPointsList(
+        "device,point,device_instance,vmac,object_type,object_instance\nAHU,Supply,2001,02:4F:A1:00:13:9C,analog-input,1"
+      )
+      expect(devices).toEqual([
+        expect.objectContaining({ protocol: "bacnet-sc", id: "ahu", deviceInstance: 2001, vmac: "02:4f:a1:00:13:9c" })
+      ])
+      expect(
+        yield* mistake(
+          "device,point,device_instance,vmac,address,object_type,object_instance\nAHU,Supply,2001,02:4f:a1:00:13:9c,10.0.0.5,analog-input,1"
+        )
+      ).toContain("a row with vmac is BACnet/SC, reached through the hub; leave address empty")
+      expect(
+        yield* mistake(
+          "device,point,device_instance,vmac,object_type,object_instance\nAHU,Supply,2001,ff:ff:ff:ff:ff:ff,analog-input,1"
+        )
+      ).toContain("vmac")
+    })
+  )
+
   it.effect("refuses a device id that is already in the config", () =>
     Effect.gen(function* () {
       const error = yield* devicesFromPointsList("device,point,host,register,type\nVentilation 1,p,1.2.3.4,1,int16", [

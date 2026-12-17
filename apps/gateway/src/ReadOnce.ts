@@ -10,7 +10,14 @@
  * for is read alone once to say why.
  */
 import { type Hint, type PointTest, type ReadFailure, unitLabel, whatToCheck } from "@ot-gateway/api"
-import { makeBacnetDriverFromClient, makeBacnetNetwork, type BacnetClient } from "@ot-gateway/bacnet"
+import {
+  awaitHub,
+  type BacnetClient,
+  makeBacnetDriverFromClient,
+  makeBacnetNetwork,
+  hubRoundWait,
+  makeBacnetScNetwork
+} from "@ot-gateway/bacnet"
 import {
   type BacnetDevice,
   type Device,
@@ -23,7 +30,7 @@ import {
 } from "@ot-gateway/core"
 import { endpointOf } from "@ot-gateway/modbus"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
-import { Clock, Duration, Effect, Schema } from "effect"
+import { Clock, Duration, Effect, Schema, type Scope } from "effect"
 import type { ReadingToSend } from "./Broker.ts"
 import { withoutControls } from "./Discover.ts"
 import { readPoints, targetOf, testModbus } from "./SetupTools.ts"
@@ -188,6 +195,8 @@ const withPoints = (device: Device, keep: (id: string) => boolean): Device => {
       return { ...device, points: device.points.filter((point) => keep(point.id)) }
     case "bacnet-ip":
       return { ...device, points: device.points.filter((point) => keep(point.id)) }
+    case "bacnet-sc":
+      return { ...device, points: device.points.filter((point) => keep(point.id)) }
     case "simulator":
       return { ...device, points: device.points.filter((point) => keep(point.id)) }
   }
@@ -258,10 +267,48 @@ const openBacnet = (config: GatewayConfig, network: Pick<Network, "udp"> | undef
     )
   )
 
+/** The BACnet/SC side of a read: the client on the hub, or why the node could not start (a file of `bacnet.sc`). */
+type ScSide =
+  | { readonly _tag: "ready"; readonly client: BacnetClient }
+  | { readonly _tag: "failed"; readonly message: string }
+
+/**
+ * The gateway's BACnet/SC node for a read: the certificate files checked, then up to a round of attempts (`hubRoundWait`) for the hub to take
+ * it. A hub that does not is no error here: each device then fails with the connector's reason, as in the gateway.
+ * The read joins the hub as a node of its own, with a UUID and a VMAC of its own: under the gateway's, a hub would
+ * take it for the gateway connecting again and drop the running gateway's connection.
+ */
+const openBacnetSc = (
+  config: GatewayConfig,
+  network: Network | undefined
+): Effect.Effect<ScSide, never, Scope.Scope> => {
+  const sc = config.bacnet.sc
+  if (sc === undefined) {
+    return Effect.succeed({ _tag: "failed", message: "a bacnet-sc device needs bacnet.sc in the config" })
+  }
+  const { uuid: _uuid, vmac: _vmac, ...own } = sc
+  return makeBacnetScNetwork(own, {
+    identity: { site: config.site, building: config.building, gateway: `${config.id}/read` },
+    requestTimeoutMs: config.bacnet.requestTimeoutMs,
+    retries: config.bacnet.retries,
+    metrics: false,
+    ...(network === undefined ? {} : { network })
+  }).pipe(
+    Effect.tap(({ connector }) => awaitHub(connector, hubRoundWait(sc))),
+    Effect.map(({ client }): ScSide => ({ _tag: "ready", client })),
+    Effect.catchTags({
+      ScSettingsError: (error) => Effect.succeed<ScSide>({ _tag: "failed", message: error.message }),
+      ScHubConfigInvalid: (error) => Effect.succeed<ScSide>({ _tag: "failed", message: error.message }),
+      BacnetSocketError: (error) => Effect.succeed<ScSide>({ _tag: "failed", message: error.message })
+    })
+  )
+}
+
 const readDevice = (
   config: GatewayConfig,
   device: Device,
   bacnet: BacnetSide | undefined,
+  bacnetSc: ScSide | undefined,
   network: Network | undefined,
   timeout: Duration.Duration
 ) =>
@@ -295,6 +342,23 @@ const readDevice = (
               ? `Another program holds UDP port ${config.bacnet.port} (a gateway on this machine?), so this read listens on another port and does not hear broadcast answers: give the device its address (ip or ip:port), or stop that program.`
               : undefined
           return note === undefined ? { read } : { read, note }
+        }
+        case "bacnet-sc": {
+          if (bacnetSc === undefined) return yield* Effect.die(new Error(`no BACnet/SC node for ${device.id}`))
+          // A file of bacnet.sc that cannot be used fails these devices only, as in the running gateway.
+          if (bacnetSc._tag === "failed") {
+            return {
+              read: { _tag: "unreachable" as const, error: { reason: "configuration", message: bacnetSc.message } }
+            }
+          }
+          const scClient = bacnetSc.client
+          const polled = { ...device, cov: false }
+          const read = yield* readPoints(
+            polled.points,
+            (points) => makeBacnetDriverFromClient({ ...polled, points }, scClient),
+            deadline
+          )
+          return { read }
         }
         case "simulator":
           return { read: yield* readPoints(device.points, () => Effect.succeed(makeSimulatorDriver(device))) }
@@ -345,7 +409,10 @@ export const readOnce = Effect.fn("readOnce")(function* (
   const bacnet = devices.some((device) => device.protocol === "bacnet-ip")
     ? yield* openBacnet(config, options.network)
     : undefined
-  const read = (device: Device) => readDevice(config, device, bacnet, options.network, timeout)
+  const bacnetSc = devices.some((device) => device.protocol === "bacnet-sc")
+    ? yield* openBacnetSc(config, options.network)
+    : undefined
+  const read = (device: Device) => readDevice(config, device, bacnet, bacnetSc, options.network, timeout)
 
   const byEndpoint = new Map<string, Array<Device>>()
   for (const device of devices) {
@@ -356,7 +423,7 @@ export const readOnce = Effect.fn("readOnce")(function* (
   const [bacnetReads, modbusReads, simulated] = yield* Effect.all(
     [
       Effect.forEach(
-        devices.filter((device) => device.protocol === "bacnet-ip"),
+        devices.filter((device) => device.protocol === "bacnet-ip" || device.protocol === "bacnet-sc"),
         read,
         { concurrency: BACNET_CONCURRENCY }
       ),

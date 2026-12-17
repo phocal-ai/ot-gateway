@@ -19,6 +19,7 @@ import {
   type Device,
   type GatewayConfig,
   healthTopic,
+  isBacnetDevice,
   isPresentValue,
   metaTopic,
   pointTopic,
@@ -56,6 +57,7 @@ export const deviceColumns: ReadonlyArray<string> = [
   "address",
   "network",
   "mac",
+  "vmac",
   "cov",
   "interval_s",
   "publish",
@@ -75,6 +77,12 @@ const whereColumns = (device: Device): Record<string, string | number> => {
         ...(device.address === undefined ? {} : { address: device.address }),
         ...(device.network === undefined ? {} : { network: device.network }),
         ...(device.mac === undefined ? {} : { mac: device.mac }),
+        cov: device.cov ? "yes" : "no"
+      }
+    case "bacnet-sc":
+      return {
+        device_instance: device.deviceInstance,
+        ...(device.vmac === undefined ? {} : { vmac: device.vmac }),
         cov: device.cov ? "yes" : "no"
       }
     case "simulator":
@@ -139,7 +147,7 @@ export const valueKind = (
   if (device.protocol === "modbus-tcp" && "dataType" in point) {
     return point.dataType === "bool" || point.table === "coil" || point.table === "discrete" ? "boolean" : "number"
   }
-  if (device.protocol === "bacnet-ip" && "objectType" in point) {
+  if (isBacnetDevice(device) && "objectType" in point) {
     if (!isPresentValue(point)) return undefined
     if (point.objectType === "characterstring-value") return "text"
     return bacnetValueKind(point) === "binary" ? "boolean" : "number"

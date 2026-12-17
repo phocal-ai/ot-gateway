@@ -205,6 +205,28 @@ export const mqttConnected = Metric.gauge("ot_gateway_mqtt_connected", {
   attributes: { unit: "{connection}" }
 })
 
+/**
+ * Attempts to connect to a BACnet/SC hub, by `hub` (`primary`, `failover`) and `outcome`: `ok`, `connect` (TCP or
+ * TLS), `websocket` (the upgrade, or the connection ending before the hub answered), `timeout` (no Connect-Accept),
+ * `refused` or `duplicate-vmac` (a NAK).
+ */
+export const bacnetScConnects = Metric.counter("ot_gateway_bacnet_sc_connects", {
+  description: "Attempts to connect to a BACnet/SC hub, by hub and outcome",
+  incremental: true
+})
+
+/** 1 while a BACnet/SC hub (`hub`: `primary` or `failover`) holds the gateway, else 0. */
+export const bacnetScConnected = Metric.gauge("ot_gateway_bacnet_sc_connected", {
+  description: "Whether a BACnet/SC hub holds the gateway, by hub",
+  attributes: { unit: "{connection}" }
+})
+
+/** NPDUs from the BACnet/SC hub dropped because 256 already waited to be read. */
+export const bacnetScReceivedDropped = Metric.counter("ot_gateway_bacnet_sc_received_dropped", {
+  description: "NPDUs from the BACnet/SC hub dropped because too many waited to be read",
+  incremental: true
+})
+
 /** Messages waiting in the store-and-forward outbox. A UCUM annotation unit, so no `_ratio` suffix. */
 export const bufferRows = Metric.gauge("ot_gateway_buffer_rows", {
   description: "Messages waiting in the store-and-forward outbox",

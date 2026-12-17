@@ -6,7 +6,7 @@ import { describe, expect, it } from "@effect/vitest"
 import type { BacnetDevice, BacnetPoint, Reading } from "@ot-gateway/core"
 import { makeMemoryPublisher, runDevice } from "@ot-gateway/core"
 import { Clock, Effect, Fiber, Logger, References, Result, Stream } from "effect"
-import * as NetAddress from "effect/net/NetAddress"
+import type * as NetAddress from "effect/net/NetAddress"
 import { TestClock } from "effect/testing"
 import {
   type BacnetClient,
@@ -21,7 +21,8 @@ import {
   ObjectType,
   parseDeviceAddress,
   PropertyId,
-  RejectReason
+  RejectReason,
+  formatLinkAddress
 } from "../src/index.ts"
 import { captureLogs } from "./chaos/scripted.ts"
 
@@ -122,7 +123,7 @@ const scriptedClient = () => {
     subscribeCov: (target, request) =>
       Effect.suspend((): Effect.Effect<void, BacnetTimeout | BacnetDeviceError> => {
         state.subscribes.push({
-          at: NetAddress.formatInet(target.address),
+          at: formatLinkAddress(target.address),
           instance: request.object.instance,
           cancel: request.lifetime === undefined
         })

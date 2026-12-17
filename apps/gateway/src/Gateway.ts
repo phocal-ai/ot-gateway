@@ -4,7 +4,14 @@
  * runs it on Node's network; the simulation (`test/sim`) runs the same
  * composition on an in-memory network under the test clock.
  */
-import { type BacnetClient, covTimingFor, makeBacnetDriverFromClient, makeBacnetNetwork } from "@ot-gateway/bacnet"
+import {
+  type BacnetClient,
+  covTimingFor,
+  makeBacnetDriverFromClient,
+  awaitHub,
+  makeBacnetNetwork,
+  makeBacnetScNetwork
+} from "@ot-gateway/bacnet"
 import { BufferedPublisher, type BufferedPublisherOptions, openDatabase, type OutboxDatabase } from "@ot-gateway/buffer"
 import {
   commandFilter,
@@ -138,6 +145,12 @@ interface Commands {
 /** The gateway's BACnet/IP endpoint, once its socket is open; absent without BACnet devices. */
 type BacnetNetwork = Deferred.Deferred<BacnetClient> | undefined
 
+/** The gateway's BACnet endpoints: BACnet/IP and the BACnet/SC node, each absent without devices on it. */
+interface BacnetNetworks {
+  readonly ip: BacnetNetwork
+  readonly sc: BacnetNetwork
+}
+
 /**
  * Open the BACnet/IP endpoint, retrying with backoff up to every 5 minutes:
  * the port may be held by another program for a while, or the bind address
@@ -188,12 +201,63 @@ const openBacnet = Effect.fn("openBacnet")(function* (
   yield* Deferred.succeed(endpoint, client)
 })
 
+/** How long the BACnet/SC devices wait for the hub at start before they are read anyway. */
+const SC_HUB_WAIT = "10 seconds"
+
+/**
+ * Start the gateway's BACnet/SC node: its certificate files read and checked, then the hub connector, which keeps
+ * connecting to the hubs by itself. A file that cannot be used is a `configuration` failure of every `bacnet-sc`
+ * device and is read again with backoff up to every 5 minutes, so a certificate put in place later is taken
+ * without a restart.
+ */
+const openBacnetSc = Effect.fn("openBacnetSc")(function* (
+  config: GatewayConfig,
+  health: HealthRegistry,
+  endpoint: Deferred.Deferred<BacnetClient>,
+  network: Network | undefined
+) {
+  const sc = config.bacnet.sc
+  if (sc === undefined) return
+  const gatewayScope = yield* Effect.scope
+  const scDevices = config.devices.filter((device) => device.protocol === "bacnet-sc")
+  const attempt = Effect.gen(function* () {
+    const scope = yield* Scope.fork(gatewayScope)
+    return yield* makeBacnetScNetwork(sc, {
+      identity: { site: config.site, building: config.building, gateway: config.id },
+      requestTimeoutMs: config.bacnet.requestTimeoutMs,
+      retries: config.bacnet.retries,
+      ...(network === undefined ? {} : { network })
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
+    )
+  })
+  const { client, connector } = yield* attempt.pipe(
+    Effect.tapError((error) =>
+      Effect.all([
+        Effect.map(Clock.currentTimeMillis, (at) =>
+          scDevices.forEach((device) =>
+            health.recordFailure(device.id, { reason: "configuration", message: error.message, at })
+          )
+        ),
+        Effect.logError("could not start the BACnet/SC node, trying again").pipe(
+          Effect.annotateLogs({ error: error.message })
+        )
+      ])
+    ),
+    Effect.retry(Schedule.min([Schedule.exponential("5 seconds"), Schedule.spaced("5 minutes")]))
+  )
+  // Requests before the hub takes the gateway fail at once: the devices start once it has, or a round has failed.
+  yield* awaitHub(connector, SC_HUB_WAIT)
+  yield* Deferred.succeed(endpoint, client)
+})
+
 const runOne = (
   config: GatewayConfig,
   device: Device,
   sampleRatio: number,
   health: HealthRegistry,
-  bacnet: BacnetNetwork,
+  bacnet: BacnetNetworks,
   network: Network | undefined,
   drivers: DriverRegistry,
   modbusLinks: ReadonlyMap<string, ModbusLink>,
@@ -224,10 +288,12 @@ const runOne = (
       if (link === undefined) return Effect.die(new Error(`no Modbus link for ${device.id}`))
       return run(makeModbusDriverFromClient(device, link.unit(device.unitId)))
     }
-    case "bacnet-ip": {
-      if (bacnet === undefined) return Effect.void
-      // All BACnet devices share the gateway's one UDP socket, once it is open.
-      return Deferred.await(bacnet).pipe(
+    case "bacnet-ip":
+    case "bacnet-sc": {
+      // All BACnet/IP devices share the gateway's one UDP socket, once it is open; all BACnet/SC devices its one node.
+      const endpoint = device.protocol === "bacnet-ip" ? bacnet.ip : bacnet.sc
+      if (endpoint === undefined) return Effect.void
+      return Deferred.await(endpoint).pipe(
         Effect.flatMap((client) =>
           makeBacnetDriverFromClient(device, client, { cov: covTimingFor(config.bacnet.covLifetimeSeconds) })
         ),
@@ -269,11 +335,17 @@ const runDevices = Effect.fn("runGateway")(function* (
   yield* Effect.log(`OT Gateway starting: ${topicPrefixOf(config)}, ${plural(config.devices.length, "device")}`).pipe(
     Effect.annotateLogs({ ...sampling, health: health.topic })
   )
-  let bacnet: BacnetNetwork
+  let bacnetIp: BacnetNetwork
   if (config.devices.some((device) => device.protocol === "bacnet-ip")) {
-    bacnet = yield* Deferred.make<BacnetClient>()
-    yield* openBacnet(config, health.registry, bacnet, network, bacnetOpened).pipe(Effect.forkScoped)
+    bacnetIp = yield* Deferred.make<BacnetClient>()
+    yield* openBacnet(config, health.registry, bacnetIp, network, bacnetOpened).pipe(Effect.forkScoped)
   }
+  let bacnetSc: BacnetNetwork
+  if (config.devices.some((device) => device.protocol === "bacnet-sc")) {
+    bacnetSc = yield* Deferred.make<BacnetClient>()
+    yield* openBacnetSc(config, health.registry, bacnetSc, network).pipe(Effect.forkScoped)
+  }
+  const bacnet: BacnetNetworks = { ip: bacnetIp, sc: bacnetSc }
   // One connection per Modbus endpoint, for as long as the gateway runs; each opens on its first request.
   const modbusLinks = yield* makeModbusLinks(
     config.devices.filter((device) => device.protocol === "modbus-tcp"),

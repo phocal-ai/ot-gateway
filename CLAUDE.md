@@ -6,7 +6,7 @@ Before building or changing UI, read DESIGN.md.
 
 ## What OT Gateway is
 
-An Effect-native OT gateway for buildings and industrial sites: Modbus TCP and BACnet/IP in, standard MQTT out, safe commands back. It runs unattended in Docker on small hardware (a Raspberry Pi, an industrial PC), set up and debugged with an AI agent, so reliability and a clear experience for people and agents beat features. Public copy names no controller or router brands and no customer.
+An Effect-native OT gateway for buildings and industrial sites: Modbus TCP, BACnet/IP and BACnet/SC in, standard MQTT out, safe commands back. It runs unattended in Docker on small hardware (a Raspberry Pi, an industrial PC), set up and debugged with an AI agent, so reliability and a clear experience for people and agents beat features. Public copy names no controller or router brands and no customer.
 
 ## Commands
 
@@ -29,6 +29,7 @@ pnpm ot-gateway up                         # the folder's gateway under Docker C
 pnpm ot-gateway upgrade --check            # is a newer release out (upgrade: pull, check the config with it, switch compose.yaml's tag, wait for values, roll back when they do not come)
 pnpm ot-gateway start                      # the folder's gateway in the background on this machine (macOS: Docker Desktop reaches no LAN device), until every point has a value; stop stops it, restart stops and starts it (.ot-gateway.pid; apps/gateway/src/Background.ts)
 pnpm ot-gateway discover ot-gateway.json   # find devices (BACnet: Who-Is to every network of the machine, --interface <name> for one, --bbmd <ip> registers with a BBMD on another subnet as a foreign device first); in a terminal choose BACnet/IP or a Modbus scan, pick points, see the diff, save into the config, then the commands to read once or start, otherwise (--json, a pipe, no config yet) print an overview (found) and a draft; --save all|<ids> saves without asking (--points-list points.csv writes a list to trim, --append adds to one)
+pnpm ot-gateway discover sc               # the BACnet/SC devices on the hub of bacnet.sc, by Who-Is through it, as a node of its own (--save all|<ids> saves them, found by Who-Is through the hub; leftOut: devices that answered from two VMACs or could not be read; --json; apps/gateway/src/DiscoverSc.ts)
 pnpm ot-gateway discover modbus 192.168.1.0/24   # find Modbus TCP devices and unit ids on a range (none: this machine's networks), read-only and rate-limited (--unit-ids 1-247 behind a gateway, --points-list writes draft rows, a unit is recognized by its library profile (FC 43 identification) or given one with --profile <id|file.json>, --save all|<ids> saves the units with a profile into the config as discover --save does for BACnet; discover bacnet is plain discover by name)
 pnpm ot-gateway import points.csv          # add a points list's devices to ot-gateway.json (examples/points.csv; --replace: a changed list again, its devices take the place of theirs)
 pnpm ot-gateway points schema              # the points list's columns (--json; --brief --json in short); points template prints a list to fill in (--protocol modbus|bacnet: only that protocol's columns)
@@ -65,7 +66,7 @@ OT_GATEWAY_JSON=1 pnpm ot-gateway status    # --json on every command that takes
 pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
-scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
+scripts/interop.sh [mqtt|bacnet|bacnet-sc|modbus]   # against Mosquitto, EMQX, the BACnet Stack server, its BACnet/SC hub and pymodbus (Docker, Python)
 evals/field/run.sh   # the field eval: debug analyze on recorded field-test cases against a person's verdicts (recall, noise share; --check against baseline.json, as CI does; new-case.sh makes a case from a session's shared copy; chaos.sh --seed N breaks the bench itself and holds the analysis to what it broke, as the Soak workflow does every night; evals/field/README.md)
 evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (--set train|held-out, a third held out; test.sh proves the tasks and the grader without a model, as CI does; evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent, upgrade with rollback, the config save and apply, BACnet invoke IDs, change of value and the foreign device registration) with TLC: each design passes, each planted bug is caught, each known gap (*-gap-*.cfg) still breaks its rule (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)

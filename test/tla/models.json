@@ -9,7 +9,7 @@
       "sources": [
         {
           "file": "packages/buffer/src/BufferedPublisher.ts",
-          "sourcesHash": "c9e980205fa9d995621a1eab847437a3938f497e274f51391783b533fc5f01ca"
+          "sourcesHash": "20c5e66855a47b12ca5721821965e4ff25e3c4d5aef41d2a4542e89a02e939fe"
         },
         {
           "file": "packages/buffer/src/Outbox.ts",
@@ -236,7 +236,7 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Client.ts",
-          "sourcesHash": "478150e075c6185cebcb21f9eb9db9aa485a68024da16fe8b19f40067908521a"
+          "sourcesHash": "983f2e173593d32184ac1a5e899a10f65bda1000357d2ea212acd9fb1be22210"
         }
       ],
       "invariants": [
@@ -276,7 +276,7 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Client.ts",
-          "sourcesHash": "9ac862b6f11cf5eb2be7816da19668fd1d95046f3494595ec857ca69eddc1cbb"
+          "sourcesHash": "43a97c9a96cf32b94c6e4546c1c935ba00bd8839df8eb3f919c56c98069b5b93"
         }
       ],
       "invariants": [
@@ -289,6 +289,40 @@
           "name": "RestartNoticed",
           "rule": "After a BBMD restart the gateway says it is registered without an entry only until its next registration has ended.",
           "checkedInCode": ["packages/bacnet/test/Routing.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "sc-hub",
+      "folder": "test/tla/sc-hub",
+      "spec": "ScHub.tla",
+      "guarantee": "A gateway on BACnet/SC says a hub holds it only while that hub does, or at most twice the heartbeat timeout after the hub lost it, lets the failover hub go when the primary takes over, is back on the primary within a heartbeat timeout and the longest reconnect wait once the primary is up, and waits the reconnect time after a hub that drops it at once, through hubs that go down, come back, fall silent and drop the gateway while staying up.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/ScHubConnector.ts",
+          "sourcesHash": "1a73d0249c56371f67e708b0b3626b993d959a471ea7a196b1278cbd67b91af3"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "ClaimIsHeld",
+          "rule": "While the gateway says a hub holds it, that hub does, or lost it at most twice the heartbeat timeout ago: a hub that holds the node answers the Heartbeat-Request, and twice the heartbeat timeout of silence ends the connection.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        },
+        {
+          "name": "OneHub",
+          "rule": "The gateway is never held by both hubs while it uses the primary: the failover connection is closed with Disconnect-Request when the primary takes over.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        },
+        {
+          "name": "PrimaryPreferred",
+          "rule": "Once the primary hub has been up for longer than a heartbeat timeout plus the longest reconnect wait, and has not dropped the gateway for twice the heartbeat timeout plus that wait, the gateway uses it: on the failover hub it tries the primary again at the reconnect time.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        },
+        {
+          "name": "Paced",
+          "rule": "After a connection that ended within a heartbeat timeout of its start, the next round waits the reconnect time, so a hub that drops the gateway at once (two gateways with one device UUID) is not asked again in a loop.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
         }
       ]
     }

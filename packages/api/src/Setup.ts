@@ -73,7 +73,7 @@ export type PointTest = typeof PointTest.Type
 /** A device's test read. `ok` when it answered and every point asked for was read. */
 export const ReadTest = Schema.Struct({
   device: Schema.String,
-  protocol: Schema.Literals(["modbus-tcp", "bacnet-ip", "simulator"]),
+  protocol: Schema.Literals(["modbus-tcp", "bacnet-ip", "bacnet-sc", "simulator"]),
   /** Where it was asked: `192.168.1.30:502, unit 1`, `device 2001 at 192.168.1.40`. */
   target: Schema.String,
   ok: Schema.Boolean,
@@ -108,7 +108,7 @@ export const ImportDevice = Schema.Struct({
   name: Schema.String,
   /** Its id in the config (a slug of the name); empty when the name has no letters or digits. */
   id: Schema.String,
-  protocol: Schema.optionalKey(Schema.Literals(["modbus-tcp", "bacnet-ip"])),
+  protocol: Schema.optionalKey(Schema.Literals(["modbus-tcp", "bacnet-ip", "bacnet-sc"])),
   /** Where it is: `host:port, unit n` or `device n`. */
   address: Schema.optionalKey(Schema.String),
   /** The lines of the file its rows are on (of the translated list, for an EDE file). */
@@ -379,6 +379,7 @@ export const pointsListColumnNames = [
   "address",
   "network",
   "mac",
+  "vmac",
   "object_type",
   "object_instance"
 ] as const

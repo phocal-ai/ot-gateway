@@ -21,7 +21,7 @@ import {
 } from "@ot-gateway/core"
 import { makeBrokerControl, MqttPublisher, serveMqtt } from "@ot-gateway/mqtt"
 import type { BrokerControl } from "@ot-gateway/mqtt"
-import { Context, Effect, Exit, FileSystem, Layer, Metric, Scope } from "effect"
+import { Context, Deferred, Effect, Exit, FileSystem, Layer, Metric, Scope } from "effect"
 import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { BufferedPublisher } from "../../src/index.ts"
@@ -434,16 +434,27 @@ describe("chaos: buffer", () => {
   it.live("gives the space back once an outage is drained", () =>
     Effect.gen(function* () {
       const path = `${yield* tempDirectory}/buffer.sqlite`
+      // About 1.5 MB in few large rows: what shrinks is bytes. Thousands of small rows meant thousands of
+      // commits and several WAL checkpoints, each an fsync, which a busy CI disk stretched past the timeout.
       yield* fill(
         path,
-        range(3000).map((i) => `${i}:${"x".repeat(500)}`)
+        range(150).map((i) => `${i}:${"x".repeat(10_000)}`)
       )
       const full = statSync(path).size
+      expect(full).toBeGreaterThan(1_000_000)
       const inner = makeInner()
-      const scope = yield* Scope.make()
-      yield* openBuffer(path, inner.publisher, scope)
-      yield* eventually(() => inner.state.delivered.length === 3000)
-      yield* Effect.sleep("100 millis")
+      // A child of the test's scope: a test that fails before closing it still stops this buffer.
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      // Told once the backlog is out. The shrink follows in the same uninterruptible step, so the close waits for it.
+      const drained = yield* Deferred.make<void>()
+      yield* BufferedPublisher(
+        { path, maxRows: 1_000_000 },
+        { retryDelay: "50 millis", checkInterval: "100 millis", onDrained: Deferred.succeed(drained, undefined) }
+      ).pipe(Layer.provide(Layer.succeed(Publisher, inner.publisher)), Layer.provide(NodeServices.layer), (layer) =>
+        Layer.buildWithScope(layer, scope)
+      )
+      yield* Deferred.await(drained)
+      expect(inner.state.delivered).toHaveLength(150)
       yield* Scope.close(scope, Exit.void)
       expect(statSync(path).size).toBeLessThan(full / 4)
     })

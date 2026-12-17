@@ -2,7 +2,7 @@
   "name": "@ot-gateway/history",
   "version": "0.0.0",
   "description": "On-device history of OT Gateway's reads, in SQLite: every read for a day, per minute for a week.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
