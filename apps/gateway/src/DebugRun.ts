@@ -92,7 +92,7 @@ export const debugBanner = (
   `Debug mode on until ${localTime(endsAt, endsAt - options.hours * 3_600_000)} (${plural(options.hours, "hour")}): every cycle traced, each BACnet request timed, debug logs.`,
   `Recording to a new folder in ${folder} (BACnet traffic, log, spans, metrics) until debug mode ends; it stays on this machine.`,
   destinations.length === 0
-    ? "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to Grafana; see observability/README.md)."
+    ? "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to any OTLP endpoint; see observability/README.md)."
     : `Telemetry: sending to ${destinations.join(" and ")}.`,
   options.allowCommands
     ? "Commands: written, as without --debug."

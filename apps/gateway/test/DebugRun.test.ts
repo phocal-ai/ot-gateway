@@ -53,7 +53,7 @@ describe("debugBanner", () => {
     expect(debugBanner({ hours: 8, allowCommands: false }, at, [], "debug")).toEqual([
       "Debug mode on until 14:20:00 (8 hours): every cycle traced, each BACnet request timed, debug logs.",
       "Recording to a new folder in debug (BACnet traffic, log, spans, metrics) until debug mode ends; it stays on this machine.",
-      "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to Grafana; see observability/README.md).",
+      "Telemetry: off, nothing leaves this machine (set OTEL_EXPORTER_OTLP_ENDPOINT to send it to any OTLP endpoint; see observability/README.md).",
       "Commands: refused until the gateway stops, read-only (--allow-commands writes them)."
     ])
   })

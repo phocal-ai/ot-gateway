@@ -220,7 +220,7 @@ describe("otlpHttpClient's failures", () => {
         while (lines.length < 4) yield* Effect.yieldNow
       }).pipe(Effect.provide(layer), withEnv({}))
       expect(lines).toEqual([
-        "Info: Telemetry: off, nothing leaves this machine (OTEL_EXPORTER_OTLP_ENDPOINT sends metrics, logs and traces to Grafana)",
+        "Info: Telemetry: off, nothing leaves this machine (OTEL_EXPORTER_OTLP_ENDPOINT sends metrics, logs and traces to any OTLP endpoint)",
         `Warn: telemetry export failing: traces not accepted by 127.0.0.1:${collector.port} (HTTP 401)`,
         `Info: telemetry export works again: traces accepted by 127.0.0.1:${collector.port}`,
         `Warn: telemetry export failing: traces not accepted by 127.0.0.1:${collector.port} (HTTP 503)`
