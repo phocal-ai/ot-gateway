@@ -16,6 +16,7 @@
  *
  * The rules for changing any of this are in `docs/mqtt-contract.md` ("Versioning").
  */
+import { type ContractMessage, contractMessageOf } from "@ot-gateway/api/Topics"
 import { Exit, Schema } from "effect"
 import { qualityFlags } from "./Driver.ts"
 import { AlarmWhen, Semantics, Slug } from "./Point.ts"
@@ -324,6 +325,9 @@ export type CommandResultPayload = typeof CommandResultPayload.Type
 // ---------------------------------------------------------------------------------------------------------------
 // Topics
 
+/** The topic rules live in the Apache-licensed `@ot-gateway/api/Topics`, so a client needs no core to read topics. */
+export { type ContractMessage, contractMessageOf }
+
 /** The messages of the contract, by name. */
 export const contractMessages = {
   value: ValuePayload,
@@ -331,8 +335,7 @@ export const contractMessages = {
   health: HealthPayload,
   command: CommandPayload,
   "command-result": CommandResultPayload
-} as const
-export type ContractMessage = keyof typeof contractMessages
+} as const satisfies Record<ContractMessage, unknown>
 
 export interface ContractTopic {
   readonly message: ContractMessage
@@ -358,41 +361,6 @@ export const contractTopics: ReadonlyArray<ContractTopic> = [
     qos: 1
   }
 ]
-
-/** Which message the levels after the prefix carry: `device/point`, `device/point/$meta`, `$gateway/id/health`, … */
-const messageOfLevels = (levels: ReadonlyArray<string>): ContractMessage | undefined => {
-  const [first = "", second = "", third, fourth] = levels
-  if (first === "" || second === "") return undefined
-  if (first === "$gateway") return levels.length === 3 && third === "health" ? "health" : undefined
-  if (first.startsWith("$") || second.startsWith("$")) return undefined
-  if (levels.length === 2) return "value"
-  if (levels.length === 3 && third === "$meta") return "meta"
-  if (levels.length === 3 && third === "$set") return "command"
-  if (levels.length === 4 && third === "$set" && fourth === "result") return "command-result"
-  return undefined
-}
-
-/**
- * Which contract message a topic carries, or undefined for a topic outside the contract (the broker check's
- * `$gateway/<id>/check/…`, anything another client publishes). With the gateway's `prefix`, only a topic under it
- * counts. Without one, the topic is read from its end, as a client that does not know the prefix would: no prefix
- * level starts with `$`, so the contract's suffixes cannot be mistaken for it, but a topic of another application
- * with at least three levels reads as a value.
- */
-export const contractMessageOf = (topic: string, prefix?: string): ContractMessage | undefined => {
-  if (prefix !== undefined) {
-    return topic.startsWith(`${prefix}/`) ? messageOfLevels(topic.slice(prefix.length + 1).split("/")) : undefined
-  }
-  const levels = topic.split("/")
-  // The shortest tail first: `x/$gateway/id/health` is health, not a value under `x/$gateway`.
-  for (const tail of [2, 3, 4]) {
-    if (levels.length <= tail) break
-    const message = messageOfLevels(levels.slice(-tail))
-    const head = levels.slice(0, -tail)
-    if (message !== undefined && head.every((level) => level !== "" && !level.startsWith("$"))) return message
-  }
-  return undefined
-}
 
 /**
  * Decodes one message strictly, as the gateway's own tests check what it publishes: unknown fields are errors. An
@@ -463,27 +431,29 @@ const enumValues = (node: object): ReadonlyArray<unknown> | undefined => {
   return lists.every((list) => list !== undefined) ? lists.flat() : undefined
 }
 
-export const contractJsonSchemas = (): Record<ContractMessage, Record<string, unknown>> => {
-  const document = (message: ContractMessage) => {
-    const generated = Schema.toJsonSchemaDocument(contractMessages[message], {
-      // Input is closed (the guard refuses anything else); output stays open for later minor versions.
-      onExcessProperty: message === "command" ? "error" : "ignore"
-    })
-    const open = openReasons(generated.schema)
-    const opened = typeof open === "object" && open !== null ? open : {}
-    return {
-      $schema: "https://json-schema.org/draft/2020-12/schema",
-      $id: `${contractSchemaBaseUrl}/v${contractVersion.split(".")[0]}/${message}.schema.json`,
-      ...opened,
-      "x-ot-gateway-contract": contractVersion,
-      ...(Object.keys(generated.definitions).length === 0 ? {} : { $defs: generated.definitions })
-    }
-  }
+/** One message's JSON Schema document, as `contractJsonSchemas` lists them. */
+const contractJsonSchema = (message: ContractMessage) => {
+  const generated = Schema.toJsonSchemaDocument(contractMessages[message], {
+    // Input is closed (the guard refuses anything else); output stays open for later minor versions.
+    onExcessProperty: message === "command" ? "error" : "ignore"
+  })
+  const open = openReasons(generated.schema)
+  const opened = typeof open === "object" && open !== null ? open : {}
   return {
-    value: document("value"),
-    meta: document("meta"),
-    health: document("health"),
-    command: document("command"),
-    "command-result": document("command-result")
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: `${contractSchemaBaseUrl}/v${contractVersion.split(".")[0]}/${message}.schema.json`,
+    ...opened,
+    "x-ot-gateway-contract": contractVersion,
+    ...(Object.keys(generated.definitions).length === 0 ? {} : { $defs: generated.definitions })
+  }
+}
+
+export const contractJsonSchemas = (): Record<ContractMessage, Record<string, unknown>> => {
+  return {
+    value: contractJsonSchema("value"),
+    meta: contractJsonSchema("meta"),
+    health: contractJsonSchema("health"),
+    command: contractJsonSchema("command"),
+    "command-result": contractJsonSchema("command-result")
   }
 }

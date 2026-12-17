@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **The license moves from MIT to the Functional Source License 1.1 with Apache 2.0 as the future license (FSL-1.1-ALv2).** You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it. Each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 stay under the MIT license. The HTTP API's contract (`packages/api`, which imports the topic rules from the FSL core) and the MQTT contract's JSON Schemas (`docs/mqtt-contract/`) are under the Apache License 2.0. See [LICENSE](LICENSE) and [Open core and platform](docs/VISION.md#open-core-and-platform).
+- **The license moves from MIT to the Functional Source License 1.1 with Apache 2.0 as the future license (FSL-1.1-ALv2).** You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it. Each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 stay under the MIT license. The HTTP API's contract (`packages/api`, which now holds the MQTT contract's topic rules and no longer depends on the core) and the MQTT contract's JSON Schemas (`docs/mqtt-contract/`) are under the Apache License 2.0. See [LICENSE](LICENSE) and [Open core and platform](docs/VISION.md#open-core-and-platform).
 
 ## v0.33.0 (2026-12-16)
 
