@@ -93,4 +93,4 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [C
 
 ## License
 
-The [Functional Source License 1.1, with Apache 2.0 as the future license](LICENSE) (FSL-1.1-ALv2). You may use, change and run OT Gateway for anything except a commercial product or service that competes with it, and each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 were published under the MIT license and stay under it. The reference sources under `repos/` keep their own licenses.
+The [Functional Source License 1.1, with Apache 2.0 as the future license](LICENSE) (FSL-1.1-ALv2). You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it; LICENSE has the exact terms. Each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 were published under the MIT license and stay under it. The reference sources under `repos/` keep their own licenses.
