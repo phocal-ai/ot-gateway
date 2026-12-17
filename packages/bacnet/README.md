@@ -1,6 +1,6 @@
 # @ot-gateway/bacnet
 
-Effect-native BACnet/IP and BACnet/SC (Annex AB), implemented in-house against ASHRAE 135. The codecs are pure functions from bytes to a `Result`. Only the client and the simulator server do I/O, on `effect/socket/DatagramSocket`.
+Effect-native BACnet/IP and BACnet/SC (Annex AB), implemented in-house against ASHRAE 135. The codecs are pure functions from bytes to a `Result`. Only the clients, the transports and the simulators do I/O: BACnet/IP on `effect/socket/DatagramSocket`, BACnet/SC on a WebSocket over TLS 1.3 written here.
 
 ## Modules
 
@@ -25,7 +25,7 @@ Character strings are written as UTF-8 (character set 0). They are read lenientl
 
 ## BACnet/SC
 
-BACnet Secure Connect is in progress: the codecs, the transport, the hub connector and the client on it are here; the config is not yet. `dialWebSocket` opens `wss://` with TLS 1.3 only, presents the node's operational certificate and takes a hub whose certificate chains to the site's CA; it does not match the hub's name, because an operational certificate names a device rather than an address (AB.7.4). The WebSocket client is written here rather than taken from Node because Node's `WebSocket` cannot present a client certificate. It answers pings, echoes a close, closes with 1002, 1003, 1007 or 1009 when the hub breaks the protocol, and holds at most 64 unread messages, so a slow reader slows the socket instead of growing memory.
+BACnet Secure Connect: the codecs, the transport, the hub connector and the client on it are here, and the gateway reaches `bacnet-sc` devices through them (`bacnet.sc` in the config). `dialWebSocket` opens `wss://` with TLS 1.3 only, presents the node's operational certificate and takes a hub whose certificate chains to the site's CA; it does not match the hub's name, because an operational certificate names a device rather than an address (AB.7.4). The WebSocket client is written here rather than taken from Node because Node's `WebSocket` cannot present a client certificate. It answers pings, echoes a close, closes with 1002, 1003, 1007 or 1009 when the hub breaks the protocol, and holds at most 64 unread messages, so a slow reader slows the socket instead of growing memory.
 
 `makeScHubConnector(options)` keeps the node connected to the site's hub (AB.5.3, AB.6): the primary, then the failover, and the reconnect wait (minimum doubling to maximum, jittered) when neither takes it. On the failover it tries the primary again at the reconnect time and lets the failover go with Disconnect-Request once the primary takes it. A `node-duplicate-vmac` NAK gets a new random VMAC (up to three per attempt). Heartbeat-Request goes out after the heartbeat timeout of silence, and twice that of silence ends the connection. NPDUs go out with `send` (to a VMAC or `BROADCAST_VMAC`) and come in on `received` (256 at most; more are dropped and counted in `ot_gateway_bacnet_sc_received_dropped`). Advertisement-Solicitation is answered; Address-Resolution (no direct connections here), Proprietary-Message and options the node must understand get a NAK. `status` says `Connecting`, `Connected` (hub, VMAC, since) or `Disconnected` (why, and when the next try is). Attempts are counted in `ot_gateway_bacnet_sc_connects` by hub and outcome; `ot_gateway_bacnet_sc_connected` is 1 while a hub holds the node. `test/tla/sc-hub` models it.
 

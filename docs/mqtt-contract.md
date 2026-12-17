@@ -60,6 +60,8 @@ One JSON Schema (draft 2020-12) per message, at a stable address:
 | `command`        | [command.schema.json](https://ot-gateway.com/mqtt-contract/v2/command.schema.json)               |
 | `command-result` | [command-result.schema.json](https://ot-gateway.com/mqtt-contract/v2/command-result.schema.json) |
 
+Each schema's `$id` names the same file at ot-gateway.vercel.app, which serves it too.
+
 The same files are in the repository under [`docs/mqtt-contract/v2/`](mqtt-contract/v2/), under the [Apache License 2.0](mqtt-contract/LICENSE) unlike the rest of OT Gateway, and the CLI prints them without a config or a broker:
 
 ```bash

@@ -1,6 +1,6 @@
 # OT Gateway — Vision
 
-As of 2026-11-11. The living version of this document, with diagrams, is kept alongside the project; this file is the copy that ships with the code.
+As of 2026-12-17. The living version of this document, with diagrams, is kept alongside the project; this file is the copy that ships with the code.
 
 ## Elevator pitch
 
@@ -253,7 +253,7 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 
 ### Where we are (2026-12-17)
 
-v0.34.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is proof outside the lab: a real building, and a first run measured by someone who did not build the gateway.
+v0.34.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 

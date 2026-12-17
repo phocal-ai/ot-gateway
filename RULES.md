@@ -13,7 +13,7 @@ A rule that a check enforces names it in parentheses. `pnpm rules` runs the chec
 
 - **R1.1** Effect-native: Effect 4 (`effect` and `@effect/*`) for everything it offers: sockets, SQL, Schema, Schedule, CLI, HTTP, observability.
 - **R1.2** What runs on the Pi (every package under `packages/`, and `apps/gateway`) depends on Effect, Node and our own packages only. A new dependency is asked for first and wrapped in a Layer. The status page and the docs site are static exports and may use React and Next. (`runtime-deps`)
-- **R1.3** Modbus, BACnet/IP and MQTT are implemented here: no third-party protocol library. Each is pure codecs plus one scoped transport. (`runtime-deps`, `codec-purity`)
+- **R1.3** Modbus, BACnet (BACnet/IP and BACnet/SC) and MQTT are implemented here: no third-party protocol library. Each is pure codecs plus one scoped transport. (`runtime-deps`, `codec-purity`)
 - **R1.4** Expected failures are `Schema.TaggedError` classes handled by tag. Never throw an expected failure and never swallow one.
 - **R1.5** Sockets, files and SQLite handles are acquired in a Scope and released on every exit path, interruption included.
 - **R1.6** Nothing imports from `repos/`. The subtrees there are read-only reference. (`reference-repos`)
