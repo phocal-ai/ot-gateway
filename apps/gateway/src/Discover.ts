@@ -21,16 +21,16 @@
  * it has no point for yet. One without an address is left out.
  */
 import {
-  type BacnetClient,
+  type BacnetClient as LinkBacnetClient,
   type BacnetRequestError,
   type DiscoverOptions as ClientDiscoverOptions,
   type DescribedDevice,
   type DescribedObject,
-  type DeviceAddress,
+  type DeviceAddress as LinkDeviceAddress,
   describeDevice,
   formatMac,
   type ForeignDeviceState,
-  type FoundDevice,
+  type FoundDevice as LinkFoundDevice,
   makeBacnetNetwork,
   makeDiscoveryCollector,
   MAX_CONFLICTS,
@@ -65,6 +65,11 @@ import { DRAFT_POLL_INTERVAL_MS, DRAFT_PUBLISH_INTERVAL_MS, draftPublishFor } fr
 import { slugify } from "./Slug.ts"
 import { plural } from "./Words.ts"
 import { defaultConfigPath } from "./Import.ts"
+
+/** Discovery here is BACnet/IP's: every address is an IP address and port. */
+type BacnetClient = LinkBacnetClient<NetAddress.InetAddress>
+type DeviceAddress = LinkDeviceAddress<NetAddress.InetAddress>
+type FoundDevice = LinkFoundDevice<NetAddress.InetAddress>
 
 export { slugify }
 
@@ -359,7 +364,7 @@ export const whoIsOnEachNetwork = Effect.fn("Discover.whoIsOnEachNetwork")(funct
       Console.error(`  ${name}: the Who-Is could not be sent: ${error.message}; the others were asked`),
     { discard: true }
   )
-  const collector = makeDiscoveryCollector()
+  const collector = makeDiscoveryCollector<NetAddress.InetAddress>()
   for (const device of results.flatMap((result) => (Result.isSuccess(result) ? result.success : []))) {
     collector.add(device)
     for (const other of device.conflicts) {

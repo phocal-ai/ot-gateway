@@ -66,7 +66,9 @@ import {
   BacnetSocketError,
   BacnetTimeout,
   type DeviceAddress,
-  makeBacnetClient
+  makeBacnetClient,
+  formatLinkAddress,
+  type LinkAddress
 } from "./Client.ts"
 import type { BacnetValue, ObjectId } from "./Encoding.ts"
 import { ErrorClass, ErrorCode, nameOf, ObjectType, objectTypeNumber, PropertyId, propertyNumber } from "./Enums.ts"
@@ -184,7 +186,7 @@ export const formatMac = (mac: Uint8Array): string =>
 
 /** Where a device is, as logs and errors say it: its address, and its network and MAC behind a router. */
 export const formatDeviceAddress = (target: DeviceAddress): string =>
-  NetAddress.formatInet(target.address) +
+  formatLinkAddress(target.address) +
   (target.network === undefined ? "" : ` (network ${target.network.network}, mac ${formatMac(target.network.address)})`)
 
 /** The point's value from the property's values, or why it has none OT Gateway can publish. */
@@ -511,6 +513,12 @@ const COV_CONCURRENCY = 4
 /** A round of subscribing stops after this many attempts in a row got no answer: the device is down or swamped. */
 const COV_SILENT_IN_A_ROW = 2 * COV_CONCURRENCY
 
+/** The same node on the same data link: one VMAC, or one IP address and port. */
+const sameLink = (left: LinkAddress, right: LinkAddress) =>
+  left._tag === "ScVmac" || right._tag === "ScVmac"
+    ? left._tag === "ScVmac" && right._tag === "ScVmac" && left.vmac === right.vmac
+    : sameInet(left, right)
+
 /**
  * Runs for every notification, so it compares without formatting or allocating. `Equal.equals` would hash both
  * sides first; the IP's own equality compares the numbers.
@@ -523,7 +531,7 @@ const sameInet = (left: NetAddress.InetAddress, right: NetAddress.InetAddress) =
   left.address[Equal.symbol](right.address)
 
 const sameAddress = (left: DeviceAddress, right: DeviceAddress) => {
-  if (!sameInet(left.address, right.address)) return false
+  if (!sameLink(left.address, right.address)) return false
   if (left.network?.network !== right.network?.network) return false
   const leftHops = left.network?.address ?? []
   const rightHops = right.network?.address ?? []
@@ -1070,7 +1078,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       return Effect.log(how).pipe(
         Effect.annotateLogs({
           instance: device.deviceInstance,
-          address: NetAddress.formatInet(found.address),
+          address: formatLinkAddress(found.address),
           maxApdu: found.maxApdu,
           ...(found.network === undefined
             ? {}
@@ -1232,8 +1240,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
     if (location === undefined || lostCycles >= LOST_AFTER_CYCLES) {
       const found = yield* broadcastLocate
       if (found !== undefined) {
-        const moved =
-          location !== undefined && NetAddress.formatInet(location.address) !== NetAddress.formatInet(found.address)
+        const moved = location !== undefined && formatLinkAddress(location.address) !== formatLinkAddress(found.address)
         yield* remember(found, moved ? "BACnet device moved" : "found BACnet device")
       }
     }
