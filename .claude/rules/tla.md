@@ -12,6 +12,7 @@ paths:
   - "apps/gateway/src/DiscoverSave.ts"
   - "apps/gateway/src/ConfigEdit.ts"
   - "packages/bacnet/src/Driver.ts"
+  - "packages/bacnet/src/ScHubConnector.ts"
   - "packages/core/src/Pipeline.ts"
   - "apps/gateway/src/Cli.ts"
   - "packages/bacnet/src/Client.ts"

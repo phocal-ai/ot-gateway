@@ -291,6 +291,40 @@
           "checkedInCode": ["packages/bacnet/test/Routing.test.ts"]
         }
       ]
+    },
+    {
+      "name": "sc-hub",
+      "folder": "test/tla/sc-hub",
+      "spec": "ScHub.tla",
+      "guarantee": "A gateway on BACnet/SC says a hub holds it only while that hub does, or at most twice the heartbeat timeout after the hub lost it, lets the failover hub go when the primary takes over, is back on the primary within a heartbeat timeout and the longest reconnect wait once the primary is up, and waits the reconnect time after a hub that drops it at once, through hubs that go down, come back, fall silent and drop the gateway while staying up.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/ScHubConnector.ts",
+          "sourcesHash": "878e6fb03c488bf432effd2d116ba9d7a538e704ebfd8149440c14bb8869107e"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "ClaimIsHeld",
+          "rule": "While the gateway says a hub holds it, that hub does, or lost it at most twice the heartbeat timeout ago: a hub that holds the node answers the Heartbeat-Request, and twice the heartbeat timeout of silence ends the connection.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        },
+        {
+          "name": "OneHub",
+          "rule": "The gateway is never held by both hubs while it uses the primary: the failover connection is closed with Disconnect-Request when the primary takes over.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        },
+        {
+          "name": "PrimaryPreferred",
+          "rule": "Once the primary hub has been up for longer than a heartbeat timeout plus the longest reconnect wait, and has not dropped the gateway for twice the heartbeat timeout plus that wait, the gateway uses it: on the failover hub it tries the primary again at the reconnect time.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        },
+        {
+          "name": "Paced",
+          "rule": "After a connection that ended within a heartbeat timeout of its start, the next round waits the reconnect time, so a hub that drops the gateway at once (two gateways with one device UUID) is not asked again in a loop.",
+          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        }
+      ]
     }
   ]
 }

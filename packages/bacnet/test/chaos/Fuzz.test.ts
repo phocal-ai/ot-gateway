@@ -8,6 +8,7 @@ import { Result } from "effect"
 import {
   decodeApdu,
   decodeBvlcSc,
+  decodeUpgradeRequest,
   decodeUpgradeResponse,
   encodeBvlcSc,
   encodeWebSocketFrame,
@@ -148,6 +149,7 @@ const decoders: Array<[string, (bytes: Uint8Array) => unknown]> = [
   ["decodeValues", decodeValues],
   ["decodeBvlcSc", decodeBvlcSc],
   ["decodeUpgradeResponse", (bytes) => decodeUpgradeResponse(bytes) ?? Result.succeed("incomplete")],
+  ["decodeUpgradeRequest", (bytes) => decodeUpgradeRequest(bytes) ?? Result.succeed("incomplete")],
   // Every event a client's and a server's reader make of the bytes, up to the first Incomplete or the end.
   ["WebSocketReader", (bytes) => Result.succeed([readWebSocket(bytes, false), readWebSocket(bytes, true)])]
 ]

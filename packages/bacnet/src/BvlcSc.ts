@@ -269,10 +269,11 @@ export const encodeBvlcSc = (message: BvlcScMessage): Uint8Array => {
   }
   switch (body._tag) {
     case "Result":
+      // A NAK may answer a function this node does not know (AB.3.1.5), so it carries any octet; an ACK only a known one.
       if (
         !Number.isInteger(body.forFunction) ||
         body.forFunction < 0 ||
-        body.forFunction > BvlcScFunction.ProprietaryMessage
+        body.forFunction > (body.nak === undefined ? BvlcScFunction.ProprietaryMessage : 0xff)
       ) {
         refuse(`BVLC-Result for function ${body.forFunction}`)
       }

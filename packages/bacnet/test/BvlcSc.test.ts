@@ -200,6 +200,12 @@ describe("BVLC-SC (Annex AB.2)", () => {
       { messageId: 1, body: { _tag: "Result", forFunction: 0x20 } }
     ]
     for (const message of refused) expect(tryEncode(() => encodeBvlcSc(message))).toMatchObject({ _tag: "Failure" })
+    // A NAK may answer a function this node does not know (AB.3.1.5); only an ACK must name a known one.
+    expect(
+      tryEncode(() =>
+        encodeBvlcSc(nakFor({ function: 0x20, messageId: 1 }, BvlcScErrorCode["bvlc-function-unknown"], ""))
+      )
+    ).toMatchObject({ _tag: "Success" })
     expect(tryEncode(() => encodeBvlcSc({ messageId: 70_000, body: { _tag: "HeartbeatRequest" } }))).toMatchObject({
       _tag: "Failure"
     })
