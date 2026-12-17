@@ -434,15 +434,19 @@ describe("chaos: buffer", () => {
   it.live("gives the space back once an outage is drained", () =>
     Effect.gen(function* () {
       const path = `${yield* tempDirectory}/buffer.sqlite`
+      // About 1.5 MB in few large rows: what shrinks is bytes. Thousands of small rows meant thousands of
+      // commits and several WAL checkpoints, each an fsync, which a busy CI disk stretched past the timeout.
       yield* fill(
         path,
-        range(3000).map((i) => `${i}:${"x".repeat(500)}`)
+        range(150).map((i) => `${i}:${"x".repeat(10_000)}`)
       )
       const full = statSync(path).size
+      expect(full).toBeGreaterThan(1_000_000)
       const inner = makeInner()
-      const scope = yield* Scope.make()
+      // A child of the test's scope: a test that fails before closing it still stops this buffer.
+      const scope = yield* Scope.fork(yield* Effect.scope)
       yield* openBuffer(path, inner.publisher, scope)
-      yield* eventually(() => inner.state.delivered.length === 3000)
+      yield* eventually(() => inner.state.delivered.length === 150)
       yield* Effect.sleep("100 millis")
       yield* Scope.close(scope, Exit.void)
       expect(statSync(path).size).toBeLessThan(full / 4)
