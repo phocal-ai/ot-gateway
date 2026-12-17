@@ -48,6 +48,7 @@ import {
   VMAC_LENGTH
 } from "./BvlcSc.ts"
 import { tryEncode } from "./Encoding.ts"
+import { peerText } from "./WebSocketCodec.ts"
 import type { WebSocketConnection, WebSocketError } from "./WebSocket.ts"
 
 export type ScHubRole = "primary" | "failover"
@@ -300,7 +301,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
           if (body._tag === "ConnectAccept") return body
           if (body._tag === "Result" && body.forFunction === BvlcScFunction.ConnectRequest && body.nak !== undefined) {
             const duplicate = body.nak.errorCode === BvlcScErrorCode["node-duplicate-vmac"]
-            const details = body.nak.details === "" ? "" : `: ${body.nak.details}`
+            const details = body.nak.details === "" ? "" : `: ${peerText(body.nak.details)}`
             return yield* new ScHubConnectError({
               hub,
               reason: duplicate ? "duplicate-vmac" : "refused",
@@ -461,7 +462,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         case "Result":
           if (body.nak !== undefined) {
             yield* Effect.logDebug(
-              `the BACnet/SC hub refused a ${bvlcScFunctionName(body.forFunction)} (error class ${body.nak.errorClass}, code ${body.nak.errorCode})${body.nak.details === "" ? "" : `: ${body.nak.details}`}`
+              `the BACnet/SC hub refused a ${bvlcScFunctionName(body.forFunction)} (error class ${body.nak.errorClass}, code ${body.nak.errorCode})${body.nak.details === "" ? "" : `: ${peerText(body.nak.details)}`}`
             )
           }
           return undefined

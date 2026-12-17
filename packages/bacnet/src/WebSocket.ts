@@ -31,6 +31,7 @@ import {
   encodeWebSocketFrame,
   makeWebSocketReader,
   Opcode,
+  peerText,
   WEBSOCKET_GUID,
   type WebSocketCodecError
 } from "./WebSocketCodec.ts"
@@ -84,7 +85,7 @@ export const acceptFor = (key: string): string =>
     .digest("base64")
 
 const connectionError = (stage: WebSocketError["stage"]) => (error: Socket.SocketError) =>
-  new WebSocketError({ message: describeSocketError(error), stage })
+  new WebSocketError({ message: peerText(describeSocketError(error), 300), stage })
 
 /** How long a control frame (pong, close) may take to go out before the server counts as gone. */
 const CONTROL_WRITE_TIMEOUT = "5 seconds"
@@ -313,7 +314,7 @@ const runConnection = Effect.fnUntraced(function* (connection: {
             message:
               event.code === undefined
                 ? `${peer} closed the connection`
-                : `${peer} closed the connection with code ${event.code}${event.reason === "" ? "" : ` (${event.reason})`}`,
+                : `${peer} closed the connection with code ${event.code}${event.reason === "" ? "" : ` (${peerText(event.reason)})`}`,
             stage: "connection",
             ...(event.code === undefined ? {} : { code: event.code })
           })
@@ -441,7 +442,11 @@ export const dialWebSocket = Effect.fn("dialWebSocket")(function* (
     rejectUnauthorized: true,
     checkServerIdentity: () => undefined,
     openTimeout: options.openTimeout
-  }).pipe(Effect.mapError((error) => new WebSocketError({ message: describeSocketError(error), stage: "connect" })))
+  }).pipe(
+    Effect.mapError(
+      (error) => new WebSocketError({ message: peerText(describeSocketError(error), 300), stage: "connect" })
+    )
+  )
   return yield* openWebSocket(socket, {
     host: url.hostHeader,
     path: url.path,

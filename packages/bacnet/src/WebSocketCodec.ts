@@ -32,6 +32,17 @@ export const CloseCode = {
   InternalError: 1011
 } as const
 
+/**
+ * Text a peer chose (a reason phrase, a close reason, a subprotocol, a hub's error details) as it may go into a
+ * message a person reads in a terminal, a log or doctor's report: every control and format character (C0, C1,
+ * escape sequences, bidi overrides) and line or paragraph separator becomes `?`, and it is cut to `max` characters
+ * (code points, so no surrogate pair is split).
+ */
+export const peerText = (text: string, max = 120): string => {
+  const shown = Array.from(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?"))
+  return shown.length > max ? `${shown.slice(0, max).join("")}…` : shown.join("")
+}
+
 export class WebSocketCodecError extends Schema.TaggedError<WebSocketCodecError>()("WebSocketCodecError", {
   message: Schema.String
 }) {}
@@ -114,7 +125,7 @@ const splitHead = (
     const colon = line.indexOf(":")
     if (colon <= 0) {
       return Result.fail(
-        new WebSocketCodecError({ message: `a header line without a name: ${JSON.stringify(line.slice(0, 80))}` })
+        new WebSocketCodecError({ message: `a header line without a name: ${JSON.stringify(peerText(line, 80))}` })
       )
     }
     const name = line.slice(0, colon).trim().toLowerCase()
@@ -139,7 +150,7 @@ export const decodeUpgradeResponse = (
   const statusLine = /^HTTP\/1\.1 (\d{3})(?: (.*))?$/.exec(start)
   if (statusLine === null) {
     return Result.fail(
-      new WebSocketCodecError({ message: `not an HTTP/1.1 response: ${JSON.stringify(start.slice(0, 80))}` })
+      new WebSocketCodecError({ message: `not an HTTP/1.1 response: ${JSON.stringify(peerText(start, 80))}` })
     )
   }
   return Result.succeed({ status: Number(statusLine[1]), reason: statusLine[2] ?? "", headers, rest })
@@ -163,7 +174,7 @@ export const checkUpgradeResponse = (
   const refuse = (message: string) => Result.fail(new WebSocketCodecError({ message }))
   if (response.status !== 101) {
     return refuse(
-      `the server answered ${response.status}${response.reason === "" ? "" : ` ${response.reason}`}, not 101 Switching Protocols`
+      `the server answered ${response.status}${response.reason === "" ? "" : ` ${peerText(response.reason)}`}, not 101 Switching Protocols`
     )
   }
   if (!tokens(response.headers.get("upgrade")).includes("websocket"))
@@ -182,7 +193,7 @@ export const checkUpgradeResponse = (
       : refuse(`the server chose none of the subprotocols ${expected.protocols.join(", ")}`)
   }
   if (!expected.protocols.includes(protocol))
-    return refuse(`the server chose subprotocol ${protocol}, which was not offered`)
+    return refuse(`the server chose subprotocol ${peerText(protocol)}, which was not offered`)
   return Result.succeed(protocol)
 }
 
@@ -211,7 +222,7 @@ export const decodeUpgradeRequest = (
   const { start, headers, rest } = head.success
   const refuse = (message: string) => Result.fail(new WebSocketCodecError({ message }))
   const requestLine = /^GET (\S+) HTTP\/1\.1$/.exec(start)
-  if (requestLine === null) return refuse(`not a GET over HTTP/1.1: ${JSON.stringify(start.slice(0, 80))}`)
+  if (requestLine === null) return refuse(`not a GET over HTTP/1.1: ${JSON.stringify(peerText(start, 80))}`)
   if (!tokens(headers.get("upgrade")).includes("websocket")) return refuse("no Upgrade: websocket")
   if (!tokens(headers.get("connection")).includes("upgrade")) return refuse("no Connection: Upgrade")
   if (headers.get("sec-websocket-version") !== "13") return refuse("not WebSocket version 13")
