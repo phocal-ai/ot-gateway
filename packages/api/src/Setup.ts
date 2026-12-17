@@ -108,7 +108,7 @@ export const ImportDevice = Schema.Struct({
   name: Schema.String,
   /** Its id in the config (a slug of the name); empty when the name has no letters or digits. */
   id: Schema.String,
-  protocol: Schema.optionalKey(Schema.Literals(["modbus-tcp", "bacnet-ip"])),
+  protocol: Schema.optionalKey(Schema.Literals(["modbus-tcp", "bacnet-ip", "bacnet-sc"])),
   /** Where it is: `host:port, unit n` or `device n`. */
   address: Schema.optionalKey(Schema.String),
   /** The lines of the file its rows are on (of the translated list, for an EDE file). */
@@ -379,6 +379,7 @@ export const pointsListColumnNames = [
   "address",
   "network",
   "mac",
+  "vmac",
   "object_type",
   "object_instance"
 ] as const

@@ -18,10 +18,11 @@
  * `protocol` keeps only BACnet or Modbus devices.
  */
 import {
-  type BacnetDevice,
+  type AnyBacnetDevice,
   type BacnetPoint,
   type Device,
   type GatewayConfig,
+  isBacnetDevice,
   isPresentValue,
   type ModbusDevice,
   type ModbusPoint,
@@ -139,7 +140,7 @@ const publishColumns = (publish: Publish): Record<string, string | number> => {
 
 /** The columns every point has, whatever its protocol. */
 const commonColumns = (
-  device: ModbusDevice | BacnetDevice,
+  device: ModbusDevice | AnyBacnetDevice,
   point: ModbusPoint | BacnetPoint,
   notes: Array<NotCarried>,
   details: boolean
@@ -188,7 +189,7 @@ const commonColumns = (
 }
 
 /** The device settings a list has no column for, when they are not the defaults. */
-const deviceSettings = (device: ModbusDevice | BacnetDevice): ReadonlyArray<string> => [
+const deviceSettings = (device: ModbusDevice | AnyBacnetDevice): ReadonlyArray<string> => [
   ...(device.cycleTimeoutMs === undefined ? [] : [`cycleTimeoutMs ${device.cycleTimeoutMs}`]),
   ...(device.protocol === "modbus-tcp"
     ? [
@@ -204,7 +205,7 @@ const deviceSettings = (device: ModbusDevice | BacnetDevice): ReadonlyArray<stri
 /** The detail columns that every protocol has: the topic, and whether (and within what) it takes commands. */
 const detailFields = (
   config: Pick<GatewayConfig, "site" | "building" | "topicPrefix">,
-  device: ModbusDevice | BacnetDevice,
+  device: ModbusDevice | AnyBacnetDevice,
   point: ModbusPoint | BacnetPoint
 ): Record<string, string | number> => ({
   protocol: device.protocol,
@@ -252,7 +253,7 @@ const modbusRows = (device: ModbusDevice, { notes, details, everyPoint }: RowCon
     ]
   })
 
-const bacnetRows = (device: BacnetDevice, { notes, details, everyPoint }: RowContext): ReadonlyArray<ExportRow> =>
+const bacnetRows = (device: AnyBacnetDevice, { notes, details, everyPoint }: RowContext): ReadonlyArray<ExportRow> =>
   device.points.flatMap((point) => {
     if (!isPresentValue(point) && !everyPoint) {
       // Without a property column, the row would read the present value: a different point.
@@ -279,9 +280,13 @@ const bacnetRows = (device: BacnetDevice, { notes, details, everyPoint }: RowCon
       {
         ...commonColumns(device, point, notes, details !== undefined),
         device_instance: device.deviceInstance,
-        ...(device.address === undefined ? {} : { address: device.address }),
-        ...(device.network === undefined ? {} : { network: device.network }),
-        ...(device.mac === undefined ? {} : { mac: device.mac }),
+        ...(device.protocol === "bacnet-sc"
+          ? { vmac: device.vmac ?? "" }
+          : {
+              ...(device.address === undefined ? {} : { address: device.address }),
+              ...(device.network === undefined ? {} : { network: device.network }),
+              ...(device.mac === undefined ? {} : { mac: device.mac })
+            }),
         object_type: point.objectType,
         object_instance: point.instance,
         ...(details === undefined
@@ -297,8 +302,8 @@ const deviceRows = (device: Device, context: RowContext): ReadonlyArray<ExportRo
     notes.push({ kind: "simulator", device: device.id, detail: "a simulated device", skipped: true })
     return []
   }
-  if (device.protocol === "bacnet-sc") {
-    notes.push({ kind: "bacnet-sc", device: device.id, detail: "a BACnet/SC device", skipped: true })
+  if (device.protocol === "bacnet-sc" && device.vmac === undefined) {
+    notes.push({ kind: "bacnet-sc", device: device.id, detail: "a BACnet/SC device without a vmac", skipped: true })
     return []
   }
   if (slugify(device.id) !== device.id) {
@@ -340,7 +345,12 @@ export const exportPointsList = (
     everyPoint: view === "common"
   }
   const wanted = options.protocol === undefined ? undefined : protocolOf[options.protocol]
-  const devices = wanted === undefined ? config.devices : config.devices.filter((device) => device.protocol === wanted)
+  const devices =
+    wanted === undefined
+      ? config.devices
+      : config.devices.filter((device) =>
+          wanted === "bacnet-ip" ? isBacnetDevice(device) : device.protocol === wanted
+        )
   const full = devices.flatMap((device) => deviceRows(device, context))
   const rows =
     view === "common"
@@ -377,7 +387,8 @@ export const exportJson = (list: Pick<PointsExport, "rows">) => `${JSON.stringif
 /** What each kind of note means for the list, in one sentence, after the points it names. */
 const kindText: Readonly<Record<NotCarriedKind, string>> = {
   simulator: "simulated devices have no points list columns; left out",
-  "bacnet-sc": "a points list has no columns for BACnet/SC yet; the device stays in the config only",
+  "bacnet-sc":
+    "a BACnet/SC row needs the device's vmac (without one it reads as BACnet/IP); set vmac in the config to export it",
   bit: "a bit of a register has no column; left out, as the row would read the whole register",
   property: "a property other than present-value has no column; left out, as the row would read the present value",
   writable: "import never makes a point writable: set writable and limits in the config again",

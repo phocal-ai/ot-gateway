@@ -23,6 +23,7 @@ import {
   type Discovered,
   discoverFound,
   type draftDevices,
+  type draftScDevices,
   printable
 } from "./Discover.ts"
 import { parseDeviceAddress } from "@ot-gateway/bacnet"
@@ -91,7 +92,10 @@ export type DraftedDevice = ReturnType<typeof draftDevices>[number]
 
 type DraftedPoint = DraftedDevice["points"][number]
 
-export type InitDevice = typeof simulatedDevice | DraftedDevice | PointsListDevice
+/** A BACnet/SC device as `discover sc` drafts it, every point read-only. */
+export type DraftedScDevice = ReturnType<typeof draftScDevices>[number]
+
+export type InitDevice = typeof simulatedDevice | DraftedDevice | DraftedScDevice | PointsListDevice
 
 export type DeviceSource = "simulated" | "discover" | "list" | "none"
 

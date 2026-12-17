@@ -73,6 +73,13 @@ describe("mcp tools", () => {
     )
     expect(argvOf("discover_save", { save: "all", dryRun: false })).toEqual(Exit.succeed(["discover", "--save=all"]))
     expect(Exit.isFailure(argvOf("discover_save", { save: "--points-list=x.csv" }))).toBe(true)
+    // BACnet/SC: through the config's hub, with neither a BACnet/IP address nor a Modbus range.
+    expect(argvOf("discover_save", { save: "all", protocol: "bacnet-sc", wait: 5 })).toEqual(
+      Exit.succeed(["discover", "sc", "--save=all", "--wait=5", "--dry-run"])
+    )
+    expect(Exit.isFailure(argvOf("discover_save", { save: "all", protocol: "bacnet-sc", address: "10.0.0.5" }))).toBe(
+      true
+    )
     // Modbus: the same tool, the scan's range and the config by flag, a dry run unless told otherwise.
     expect(argvOf("discover_save", { save: "all", protocol: "modbus" })).toEqual(
       Exit.succeed(["discover", "modbus", "--save=all", "--dry-run"])

@@ -63,6 +63,7 @@ import type { ChildProcessSpawner } from "effect/process"
 import { Argument, CliOutput, Command, CommandSpec, Flag, Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { discoverScFound, scOverviewLines } from "./DiscoverSc.ts"
 import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
@@ -896,6 +897,120 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   )
 })
 
+/**
+ * `discover sc`: the BACnet/SC devices on the config's hub, as an overview and drafts (`--json`: both), and with
+ * `--save all|<ids>` saved into the config as `discover --save` saves BACnet/IP devices.
+ */
+const discoverScCommand = Command.make(
+  "sc",
+  {
+    config: configPath,
+    wait: Flag.Int("wait").pipe(
+      Flag.withDescription(
+        `Listen for devices at least this many seconds (default ${LISTEN_SECONDS}); longer while new ones still answer, at most 30`
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    save: Flag.String("save").pipe(
+      Flag.withDescription(
+        "Save the devices found into the config, all of them (all) or the ones named by id or instance, comma-separated"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    dryRun: dryRunFlag("With --save: say what would be saved, and write nothing"),
+    json: jsonFlag
+  },
+  ({ config, wait, save, dryRun, json }) =>
+    Effect.gen(function* () {
+      if (wait !== undefined && (!Number.isInteger(wait) || wait < 1 || wait > 30)) {
+        return yield* new DiscoverError({ message: `--wait takes 1 to 30 seconds, not ${wait}` })
+      }
+      if (dryRun && save === undefined) {
+        return yield* new DiscoverError({ message: "--dry-run goes with --save; discover sc alone writes nothing" })
+      }
+      const cli = yield* invocation
+      const fs = yield* FileSystem.FileSystem
+      if (!(yield* fs.exists(config))) {
+        return yield* new DiscoverError({
+          message: `no ${config}: discover sc asks the hub that bacnet.sc in the config names; write one first with ${cli} init`
+        })
+      }
+      const fileText = yield* fs.readFileString(config)
+      const decoded = yield* loadConfig(config)
+      const { drafts, found } = yield* discoverScFound(decoded, { wait })
+      const argument = config === DEFAULT_CONFIG ? "" : ` ${shellArgument(config)}`
+      if (save === undefined) {
+        const usable = drafts.filter((draft) => draft.points.length > 0)
+        const next = usable.length === 0 ? [] : [`${cli} discover sc${argument} --save all`]
+        if (json) return yield* printJson({ ok: true, devices: drafts, found, next })
+        return yield* Console.log(
+          [
+            found.length === 0
+              ? "no BACnet/SC device answered Who-Is through the hub"
+              : `${plural(found.length, "BACnet/SC device")} on the hub:`,
+            ...scOverviewLines(found).map((line) => `  ${line}`),
+            ...next.map((command) => `next: ${command}`)
+          ].join("\n")
+        )
+      }
+      const configured = new Set(decoded.devices.map((device) => device.id))
+      const selected = selectDrafts(drafts, save, configured)
+      if (Result.isFailure(selected)) {
+        return yield* new DiscoverError({ message: `${selected.failure}; ${config} is as it was` })
+      }
+      const { picked, unchanged } = selected.success
+      if (picked.length === 0 && unchanged.length === 0) {
+        return yield* new DiscoverError({
+          message: `no device with new points to read answered; ${config} is as it was`
+        })
+      }
+      const merged = yield* mergeDiscovered(config, fileText, picked)
+      const writes = !dryRun && picked.length > 0
+      if (writes) yield* writeMerged(config, fileText, merged)
+      const next = dryRun
+        ? [`${cli} discover sc${argument} --save ${shellArgument(save)}`]
+        : [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
+      const chosen = new Set(picked.map((device) => device.id))
+      const report = {
+        ok: true,
+        dryRun,
+        path: config,
+        saved: writes,
+        added: picked.length > 0 ? merged.added : [],
+        extended: picked.length > 0 ? merged.extended : [],
+        unchanged,
+        points: picked.reduce((total, device) => total + device.points.length, 0),
+        devices: found.filter((device) => chosen.has(device.id)),
+        next
+      }
+      if (json) return yield* printJson(report)
+      return yield* Console.log(
+        [
+          ...(dryRun
+            ? [
+                `dry run, ${config} is as it was. It would add:`,
+                ...scOverviewLines(report.devices).map((line) => `  ${line}`)
+              ]
+            : writes
+              ? savedLines(merged.config, merged.added, merged.extended, plainUi)
+              : []),
+          ...(unchanged.length === 0 ? [] : [`in ${config} already, with every point: ${unchanged.join(", ")}`]),
+          ...next.map((command) => `next: ${command}`)
+        ].join("\n")
+      )
+    }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Find the BACnet/SC devices on the hub that bacnet.sc in the config names: Who-Is to every node through the hub, each device's name and objects, drafts at the VMAC each answered from (--json), saved into the config with --save all|<ids> (--dry-run)"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway discover sc", description: "The BACnet/SC devices on the config's hub" },
+    { command: "ot-gateway discover sc --save all", description: "Save every one that answers into ot-gateway.json" }
+  ])
+)
+
 const discoverModbusCommand = Command.make(
   "modbus",
   {
@@ -1483,7 +1598,7 @@ const discoverCommand = makeDiscover("discover").pipe(
     },
     { command: "ot-gateway discover --interface eth0.20", description: "Ask only the network of one interface" }
   ]),
-  Command.withSubcommands([discoverBacnetCommand, discoverModbusCommand])
+  Command.withSubcommands([discoverBacnetCommand, discoverModbusCommand, discoverScCommand])
 )
 
 const demo = Command.make(

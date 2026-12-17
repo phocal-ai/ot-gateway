@@ -382,11 +382,13 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "discover_save",
     title: "Save discovered devices",
     description:
-      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default) or Modbus TCP (protocol modbus). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units all did not save: the ones that need a profile (known false), and the later units of an address whose unit ids all answered alike (alike true: maybe one device that ignores the unit id; when they are meters of their own, save them by id). A unit named by id without a profile is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
+      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default), Modbus TCP (protocol modbus) or BACnet/SC through the hub of the config's bacnet.sc (protocol bacnet-sc, at the VMAC each device answered from). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units all did not save: the ones that need a profile (known false), and the later units of an address whose unit ids all answered alike (alike true: maybe one device that ignores the unit id; when they are meters of their own, save them by id). A unit named by id without a profile is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), unchanged, points, devices and next",
     input: {
       save: text("all, or device ids (or BACnet instances) separated by commas: boiler,ahu-1 or 1001,1002"),
       protocol: Schema.optionalKey(
-        Schema.Literals(["bacnet", "modbus"]).annotate({ description: "bacnet (default) or modbus" })
+        Schema.Literals(["bacnet", "modbus", "bacnet-sc"]).annotate({
+          description: "bacnet (default), modbus, or bacnet-sc (through the hub of the config's bacnet.sc)"
+        })
       ),
       config: configArgument,
       address: flagText("BACnet: ask only the device at this ip or ip:port instead of a broadcast"),
@@ -412,12 +414,18 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       const other =
         protocol === "modbus"
           ? Object.entries({ address, interface: iface, bbmd, wait })
-          : Object.entries({ range, port, profile })
+          : protocol === "bacnet-sc"
+            ? Object.entries({ address, interface: iface, bbmd, range, port, profile })
+            : Object.entries({ range, port, profile })
       const given = other.filter(([, value]) => value !== undefined).map(([key]) => key)
       if (given.length > 0) {
+        const named = protocol === "modbus" ? "Modbus" : protocol === "bacnet-sc" ? "BACnet/SC" : "BACnet"
         return new InvalidToolArguments({
-          message: `${given.join(", ")} ${given.length === 1 ? "is" : "are"} for ${protocol === "modbus" ? "BACnet" : "Modbus (protocol modbus)"}, not ${protocol === "modbus" ? "Modbus" : "BACnet"}`
+          message: `${given.join(", ")} ${given.length === 1 ? "is" : "are"} not for ${named}`
         })
+      }
+      if (protocol === "bacnet-sc") {
+        return ["discover", "sc", config, flag("save", save), flag("wait", wait), flag("dry-run", dryRun ?? true)]
       }
       return protocol === "modbus"
         ? [

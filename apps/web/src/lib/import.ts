@@ -27,13 +27,14 @@ export const renamesOf = (
     const change = changes[device.name]
     if (change === undefined) return []
     const id = change.id.trim()
-    const where = change.where.trim()
+    // A BACnet/SC device is reached at its VMAC through the hub: it has no host or address to change.
+    const where = device.protocol === "bacnet-sc" ? "" : change.where.trim()
     if (id === "" && where === "") return []
     const place = where === "" ? {} : device.protocol === "bacnet-ip" ? { address: where } : { host: where }
     return [{ name: device.name, ...(id === "" ? {} : { id }), ...place }]
   })
 
-/** What the field for a device's place is called: a host for Modbus TCP, an address for BACnet/IP. */
+/** What the field for a device's place is called: a host for Modbus TCP, an address for BACnet/IP (BACnet/SC has none). */
 export const whereLabel = (protocol: ImportDevice["protocol"]) => (protocol === "bacnet-ip" ? "Address" : "Host")
 
 /**

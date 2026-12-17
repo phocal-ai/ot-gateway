@@ -158,6 +158,13 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
       "With network: the device's MAC address there, 12 for MS/TP station 12 (decimal), hex bytes with colons (00:1a:2b), or ip:port"
   },
   {
+    name: "vmac",
+    scope: "bacnet-ip",
+    required: false,
+    description:
+      "BACnet/SC: the device's VMAC on the site's hub (bacnet.sc), six hex bytes with colons (02:4f:a1:00:13:9c); a row with device_instance and vmac is BACnet/SC, without address, network or mac"
+  },
+  {
     name: "object_type",
     scope: "bacnet-ip",
     required: true,
@@ -171,7 +178,7 @@ export const pointsListRules: ReadonlyArray<string> = [
   "CSV with a header row and one row per point; commas, semicolons or tabs, as the header line uses",
   'Or JSON: an array with one object per point, the columns as keys ([{"device": "Meter", "point": "Active power", "register": 100, …}]); numbers may be JSON numbers; points schema --json-schema prints its JSON Schema',
   "Column names in any order and case; spaces and - count as _; unknown columns are named and ignored",
-  "A row with host is Modbus TCP, a row with device_instance is BACnet/IP; one list can hold both",
+  "A row with host is Modbus TCP, a row with device_instance is BACnet/IP, and one with device_instance and vmac BACnet/SC; one list can hold them all",
   "A decimal comma is read as a point; a value that contains the delimiter (1,5 in a comma-separated list) goes in double quotes",
   "A row with a profile takes its registers from the profile; its other columns (unit, scale, byte_order, publish) still win",
   "A BACnet EDE file (the semicolon CSV engineering tools export) is read as a list too; points from-ede shows it as one",
@@ -283,7 +290,7 @@ const scopes: ReadonlyArray<ColumnScope> = ["any", "modbus-tcp", "bacnet-ip"]
 const scopeTitles: Record<ColumnScope, string> = {
   any: "Every row",
   "modbus-tcp": "Modbus TCP rows",
-  "bacnet-ip": "BACnet/IP rows"
+  "bacnet-ip": "BACnet rows (BACnet/IP, and BACnet/SC with vmac)"
 }
 
 /** The schema as `points schema` prints it, for people; `brief` keeps each description's first sentence. */

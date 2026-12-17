@@ -374,6 +374,7 @@ export const readColumns: ReadonlyArray<string> = [
   "address",
   "network",
   "mac",
+  "vmac",
   "object_type",
   "object_instance"
 ]
@@ -784,7 +785,8 @@ const deviceColumns: Readonly<Record<string, string>> = {
   deviceInstance: "device_instance",
   address: "address",
   network: "network",
-  mac: "mac"
+  mac: "mac",
+  vmac: "vmac"
 }
 
 /** The column a point field comes from, for a schema issue at `points[j].<field>` (`publish.intervalMs`: two keys). */
@@ -927,6 +929,28 @@ const toDevice = Effect.fnUntraced(function* (
   }
   const deviceInstance = yield* deviceNumber(name, rows, "device_instance")
   if (deviceInstance !== undefined) {
+    const vmac = yield* deviceField(name, rows, "vmac")
+    if (vmac !== undefined) {
+      // BACnet/SC: through the hub of bacnet.sc, at the device's VMAC there; an IP address has no meaning on it.
+      for (const column of ["address", "network", "mac"]) {
+        if ((yield* deviceField(name, rows, column)) !== undefined) {
+          return yield* fail(
+            `device "${name}": a row with vmac is BACnet/SC, reached through the hub; leave ${column} empty`,
+            { column }
+          )
+        }
+      }
+      const { made, errors } = yield* pointsOf((point) => bacnetPoint(point.row, point.pointId, point.pointName))
+      const device = {
+        protocol: "bacnet-sc" as const,
+        id,
+        deviceInstance,
+        vmac: vmac.toLowerCase(),
+        ...pollIntervalMs,
+        points: made.map(({ point }) => point)
+      }
+      return yield* checkedDevice(device, rows, made, errors)
+    }
     const address = yield* deviceField(name, rows, "address")
     // Behind a BACnet router: the number of its network and its MAC address there, beside the router's address.
     const network = yield* deviceNumber(name, rows, "network")

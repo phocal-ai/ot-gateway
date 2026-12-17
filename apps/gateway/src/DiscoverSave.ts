@@ -30,7 +30,9 @@ export interface Merged {
  */
 const sameDevice = (existing: Readonly<Record<string, unknown>>, picked: InitDevice) => {
   if (existing["id"] !== picked.id || existing["protocol"] !== picked.protocol) return false
-  if (picked.protocol === "bacnet-ip") return existing["deviceInstance"] === picked.deviceInstance
+  if (picked.protocol === "bacnet-ip" || picked.protocol === "bacnet-sc") {
+    return existing["deviceInstance"] === picked.deviceInstance
+  }
   if (picked.protocol === "modbus-tcp") {
     // Two devices at one address on other ports are two devices (two simulators, a gateway's second port).
     return (
