@@ -4812,7 +4812,7 @@ const simulate = Command.make("simulate").pipe(
 
 /** The top of `--help`: what it is, then the short way through for agents, which read help first. */
 export const rootDescription = [
-  "OT Gateway: Modbus TCP and BACnet/IP in, MQTT 5 or 3.1.1 out, safe commands back",
+  "OT Gateway: Modbus TCP, BACnet/IP and BACnet/SC in, MQTT 5 or 3.1.1 out, safe commands back",
   "",
   "  For AI agents: nothing asks without a terminal, and --json prints results and failures as JSON (OT_GATEWAY_JSON=1: on every command).",
   "    diff --json                      what a config change does on the broker before it is applied: topics, writable points, stale $meta",

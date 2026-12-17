@@ -1,6 +1,6 @@
 # Getting started
 
-OT Gateway reads the meters and controllers of a building or a plant over Modbus TCP and BACnet/IP and sends their values to your MQTT broker. This page takes you from nothing to a gateway that reads your own devices. The demo takes a minute. A first real device takes about fifteen.
+OT Gateway reads the meters and controllers of a building or a plant over Modbus TCP, BACnet/IP and BACnet/SC and sends their values to your MQTT broker. This page takes you from nothing to a gateway that reads your own devices. The demo takes a minute. A first real device takes about fifteen.
 
 New to the idea? [How it works](how-it-works.md) explains it with one example building.
 

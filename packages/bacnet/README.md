@@ -1,6 +1,6 @@
 # @ot-gateway/bacnet
 
-Effect-native BACnet/IP, implemented in-house against ASHRAE 135. The codecs are pure functions from bytes to a `Result`. Only the client and the simulator server do I/O, on `effect/socket/DatagramSocket`.
+Effect-native BACnet/IP and BACnet/SC (Annex AB), implemented in-house against ASHRAE 135. The codecs are pure functions from bytes to a `Result`. Only the client and the simulator server do I/O, on `effect/socket/DatagramSocket`.
 
 ## Modules
 

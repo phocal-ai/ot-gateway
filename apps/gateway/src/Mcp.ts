@@ -237,7 +237,7 @@ export interface McpServer<R> {
 }
 
 const instructions = [
-  "OT Gateway reads Modbus TCP and BACnet/IP devices and publishes their values to MQTT, and takes guarded writes back.",
+  "OT Gateway reads Modbus TCP, BACnet/IP and BACnet/SC devices and publishes their values to MQTT, and takes guarded writes back.",
   "Each tool is an ot-gateway command with --json; its result is that command's JSON, and isError when the command failed (with code and hint, what to do next).",
   'Every command that only reads is the otg tool, with the command line as args: ["doctor"] when something is wrong, ["status"] for a running gateway, ["read"] to read points once without one, ["explain", "<code>"] for a code. A command that changes something is a tool of its own.',
   "Paths are relative to the folder the server was started in; config defaults to ./config/ot-gateway.json (./ot-gateway.json where a folder has it at the top).",

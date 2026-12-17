@@ -6,7 +6,7 @@ Short answers to the questions that come up first. Each one links to the page wi
 
 ### What does OT Gateway do?
 
-It reads values from the devices of a building or a plant over Modbus TCP and BACnet/IP, gives each value a name, a unit and a time, and publishes it to your MQTT broker on a topic of the form `v1/site/building/device/point`. It can also write a value back to a device when you allow that for a point. [How it works](how-it-works.md) follows one value through.
+It reads values from the devices of a building or a plant over Modbus TCP, BACnet/IP and BACnet/SC, gives each value a name, a unit and a time, and publishes it to your MQTT broker on a topic of the form `v1/site/building/device/point`. It can also write a value back to a device when you allow that for a point. [How it works](how-it-works.md) follows one value through.
 
 ### Is it free?
 

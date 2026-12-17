@@ -4,7 +4,7 @@ As of 2026-11-11. The living version of this document, with diagrams, is kept al
 
 ## Elevator pitch
 
-OT Gateway is a source-available edge gateway for operational technology: the controllers, meters and field buses of buildings and industrial sites. It reads their protocols, such as Modbus TCP and BACnet/IP, and forwards the data as standardized MQTT, without losing values when the connection drops. It runs as one container wherever Docker runs, for example on a Raspberry Pi or a small industrial PC, so a site does not need an industrial controller to deliver its data.
+OT Gateway is a source-available edge gateway for operational technology: the controllers, meters and field buses of buildings and industrial sites. It reads their protocols, such as Modbus TCP, BACnet/IP and BACnet/SC, and forwards the data as standardized MQTT, without losing values when the connection drops. It runs as one container wherever Docker runs, for example on a Raspberry Pi or a small industrial PC, so a site does not need an industrial controller to deliver its data.
 
 It is AI-native: an AI agent sets it up with you, from finding the devices to the first values, and helps debug it, because every command speaks plain text and JSON and the gateway reports its own health. Debugging and telemetry are built in, from the local status page to OpenTelemetry, and the experience of setting it up and running it, for people and agents alike, is meant to be the best in its class.
 
@@ -71,7 +71,7 @@ Typical use cases:
 
 **Goals**
 
-- Modbus TCP first, then BACnet/IP, both implemented in-house on Effect
+- Modbus TCP first, then BACnet/IP, then BACnet/SC, all implemented in-house on Effect
 - MQTT 5 northbound (3.1.1 where the broker needs it) with an in-house client and `v1/site/building/device/point` topics
 - A documented, versioned MQTT contract: the topics, the value payload, the retained `$meta` and health messages and the command topics, each with a JSON Schema the CLI prints, so a consumer or an agent knows what arrives without reading the code
 - Polling and BACnet change-of-value in; per point, scaling, and a publish mode out: each read, the latest per interval, clock-aligned aggregates (min, max, time-weighted average) or on change with a deadband
@@ -205,7 +205,7 @@ Three rules keep that line where it is.
 
 What stays in the open core, for example:
 
-- The Modbus TCP, BACnet/IP and MQTT stacks, their simulators, store-and-forward and the history of reads.
+- The Modbus TCP, BACnet/IP, BACnet/SC and MQTT stacks, their simulators, store-and-forward and the history of reads.
 - Guarded writes, the status page with setup in the browser, and the CLI and MCP server for people and agents.
 - `ot-gateway upgrade` with its rollback, and the read-only view of every gateway on a broker from its retained health and `$meta` ([fleet](fleet.md)).
 
@@ -241,11 +241,19 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 | v0.18 Edit           | `config`, `secret`, `points allow-commands`; `start` on macOS without Docker                     | Shipped |
 | v0.19 Any agent      | One setup guide for every agent, served by the MCP server; `report` for bugs                     | Shipped |
 | v0.20 Exports        | Points, devices, topics and the broker's gateways as CSV or JSON                                 | Shipped |
+| v0.21 to v0.26 Field | Discovery on every network, reads on the clock, `simulate modbus`, `discover modbus --save`      | Shipped |
+| v0.27 Models         | TLA+ models of upgrade, config saves and BACnet, and the gaps they found fixed                   | Shipped |
+| v0.29 Browser setup  | Setup on the status page, a page password, BACnet routers and BBMDs, MQTT with a private CA      | Shipped |
+| v0.30 Contract 2.0   | MQTT contract 2.0 with versioned topics, a calmer status page                                    | Shipped |
+| v0.31 Hardening      | The status page over HTTPS, a read-only Compose folder, signed images, audit fixes               | Shipped |
+| v0.32 Field tests    | `run --debug` recordings, `debug analyze`, light telemetry to Grafana                            | Shipped |
+| v0.33 Docs site      | The docs at ot-gateway.com/docs                                                                  | Shipped |
+| v0.34 BACnet/SC      | BACnet/SC devices through the site's hub; the license moves to FSL-1.1-ALv2                      | Shipped |
 | v1.0 Production      | A measured first run on every release, status page UX, a first real building                     | Next    |
 
-### Where we are (2026-11-30)
+### Where we are (2026-12-17)
 
-v0.20.0 is the latest release. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The project site is live, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is proof outside the lab: a real building, and a first run measured by someone who did not build the gateway.
+v0.34.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is proof outside the lab: a real building, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 

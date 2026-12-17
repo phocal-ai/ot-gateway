@@ -2,18 +2,18 @@
 
 **A source-available OT gateway for buildings and industrial sites, set up and debugged with your AI agent.**
 
-OT Gateway reads the meters and controllers of a building or a plant over Modbus TCP and BACnet/IP and sends their values to your MQTT broker as clean, named values with units. It runs as one container on a Raspberry Pi, an industrial PC or any Linux machine with Docker, and it keeps values when the connection drops.
+OT Gateway reads the meters and controllers of a building or a plant over Modbus TCP, BACnet/IP and BACnet/SC and sends their values to your MQTT broker as clean, named values with units. It runs as one container on a Raspberry Pi, an industrial PC or any Linux machine with Docker, and it keeps values when the connection drops.
 
 **[Read the docs](https://ot-gateway.com/docs)**, or start with [Getting started](docs/getting-started.md).
 
 > OT is operational technology: the controllers, meters and field buses that run a building or a plant. OT Gateway sits between them and your IT.
 
 > [!NOTE]
-> OT Gateway is early. Modbus TCP and BACnet/IP reads, MQTT 5 and 3.1.1, store-and-forward, guarded writes, the `ot-gateway` CLI and its MCP server work. The [changelog](CHANGELOG.md) has what each release changed.
+> OT Gateway is early. Modbus TCP, BACnet/IP and BACnet/SC reads, MQTT 5 and 3.1.1, store-and-forward, guarded writes, the `ot-gateway` CLI and its MCP server work. The [changelog](CHANGELOG.md) has what each release changed.
 
 ## What it does
 
-- **Reads your devices.** Modbus TCP and BACnet/IP, including BACnet change-of-value. BACnet devices are found by themselves, Modbus devices from a points list or a device profile.
+- **Reads your devices.** Modbus TCP and BACnet/IP, including BACnet change-of-value, and BACnet/SC devices through the site's hub. BACnet devices are found by themselves, Modbus devices from a points list or a device profile.
 - **Sends clean values.** Every value goes to `v1/site/building/device/point` with its unit, and a retained `$meta` message carries its name. Your software gets the same shape for every device ([the MQTT contract](docs/mqtt-contract.md)).
 - **Keeps running unattended.** Retries, store-and-forward in SQLite when the broker is away, and a status page that says what broke and why.
 - **Writes only when you say so.** Every point is read-only until you allow commands on it, one point at a time, with limits ([security](docs/security.md)).
@@ -71,21 +71,21 @@ npx ot-gateway run          # starts the gateway
 
 ## How it is built
 
-OT Gateway is built on [Effect](https://effect.website) 4 for TypeScript. The Modbus, BACnet/IP and MQTT stacks are written in-house, with no third-party protocol libraries, and every driver has a simulator, so the whole gateway is tested without hardware. [docs/VISION.md](docs/VISION.md) explains the design and the path to v1.0, and [docs/verification.md](docs/verification.md) how it is checked.
+OT Gateway is built on [Effect](https://effect.website) 4 for TypeScript. The Modbus, BACnet (BACnet/IP and BACnet/SC) and MQTT stacks are written in-house, with no third-party protocol libraries, and every driver has a simulator, so the whole gateway is tested without hardware. [docs/VISION.md](docs/VISION.md) explains the design and the path to v1.0, and [docs/verification.md](docs/verification.md) how it is checked.
 
-| Package                                       | What it does                                                                    |
-| --------------------------------------------- | ------------------------------------------------------------------------------- |
-| [`@ot-gateway/core`](packages/core)           | Point model, config schema, normalization, topics, polling pipeline, health     |
-| [`@ot-gateway/modbus`](packages/modbus)       | Modbus TCP: codec, client, driver and simulator                                 |
-| [`@ot-gateway/bacnet`](packages/bacnet)       | BACnet/IP: discovery, ReadProperty(Multiple), COV, WriteProperty and simulator  |
-| [`@ot-gateway/mqtt`](packages/mqtt)           | MQTT 5 and 3.1.1: codecs, client and test broker                                |
-| [`@ot-gateway/buffer`](packages/buffer)       | Store-and-forward: the SQLite outbox that keeps values while the broker is away |
-| [`@ot-gateway/history`](packages/history)     | SQLite history of every read, behind the status page's charts                   |
-| [`@ot-gateway/simulator`](packages/simulator) | Simulated devices for tests and demos                                           |
-| [`@ot-gateway/api`](packages/api)             | The local HTTP API's contract, shared by the gateway and the status page        |
-| [`@ot-gateway/gateway`](apps/gateway)         | The ready-to-run gateway and the `ot-gateway` CLI                               |
-| [`@ot-gateway/web`](apps/web)                 | The local status page                                                           |
-| [`@ot-gateway/site`](apps/site)               | The docs site at ot-gateway.com/docs, rendered from `docs/`                     |
+| Package                                       | What it does                                                                              |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`@ot-gateway/core`](packages/core)           | Point model, config schema, normalization, topics, polling pipeline, health               |
+| [`@ot-gateway/modbus`](packages/modbus)       | Modbus TCP: codec, client, driver and simulator                                           |
+| [`@ot-gateway/bacnet`](packages/bacnet)       | BACnet/IP and BACnet/SC: discovery, ReadProperty(Multiple), COV, WriteProperty, simulator |
+| [`@ot-gateway/mqtt`](packages/mqtt)           | MQTT 5 and 3.1.1: codecs, client and test broker                                          |
+| [`@ot-gateway/buffer`](packages/buffer)       | Store-and-forward: the SQLite outbox that keeps values while the broker is away           |
+| [`@ot-gateway/history`](packages/history)     | SQLite history of every read, behind the status page's charts                             |
+| [`@ot-gateway/simulator`](packages/simulator) | Simulated devices for tests and demos                                                     |
+| [`@ot-gateway/api`](packages/api)             | The local HTTP API's contract, shared by the gateway and the status page                  |
+| [`@ot-gateway/gateway`](apps/gateway)         | The ready-to-run gateway and the `ot-gateway` CLI                                         |
+| [`@ot-gateway/web`](apps/web)                 | The local status page                                                                     |
+| [`@ot-gateway/site`](apps/site)               | The docs site at ot-gateway.com/docs, rendered from `docs/`                               |
 
 ## Contributing
 

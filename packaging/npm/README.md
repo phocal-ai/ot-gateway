@@ -1,12 +1,12 @@
 # ot-gateway
 
-A source-available OT gateway for buildings and industrial sites: Modbus TCP and BACnet/IP in, standard MQTT (5 or 3.1.1) out, safe commands back. This package is its command line, with the whole gateway inside, for people and for AI agents.
+A source-available OT gateway for buildings and industrial sites: Modbus TCP, BACnet/IP and BACnet/SC in, standard MQTT (5 or 3.1.1) out, safe commands back. This package is its command line, with the whole gateway inside, for people and for AI agents.
 
 ```bash
 npx ot-gateway demo                      # a simulated building, a test broker and the status page on http://127.0.0.1:8080
 npx ot-gateway init my-building          # a few questions → my-building/ with config/ot-gateway.json, config/ot-gateway.env and, on Linux, compose.yaml
 cd my-building
-npx ot-gateway discover                  # find BACnet/IP devices (or scan for Modbus TCP ones), pick their points, save them
+npx ot-gateway discover                  # find BACnet/IP devices (or scan for Modbus TCP ones; discover sc: BACnet/SC), pick their points, save them
 npx ot-gateway import points.csv         # or add the devices of a points list
 npx ot-gateway read                      # read every point once, without a broker
 npx ot-gateway up                        # run it under Docker Compose until every point has a value (macOS: start)
