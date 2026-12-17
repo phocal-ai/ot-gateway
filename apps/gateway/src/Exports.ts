@@ -19,6 +19,7 @@ import {
   type Device,
   type GatewayConfig,
   healthTopic,
+  isBacnetDevice,
   isPresentValue,
   metaTopic,
   pointTopic,
@@ -146,7 +147,7 @@ export const valueKind = (
   if (device.protocol === "modbus-tcp" && "dataType" in point) {
     return point.dataType === "bool" || point.table === "coil" || point.table === "discrete" ? "boolean" : "number"
   }
-  if (device.protocol === "bacnet-ip" && "objectType" in point) {
+  if (isBacnetDevice(device) && "objectType" in point) {
     if (!isPresentValue(point)) return undefined
     if (point.objectType === "characterstring-value") return "text"
     return bacnetValueKind(point) === "binary" ? "boolean" : "number"

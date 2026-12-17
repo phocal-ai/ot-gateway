@@ -171,6 +171,7 @@ export const fetchConfig: Effect.Effect<ConfigView, StatusUnavailable> = gateway
 export const protocolName: Readonly<Record<string, string>> = {
   "modbus-tcp": "Modbus TCP",
   "bacnet-ip": "BACnet/IP",
+  "bacnet-sc": "BACnet/SC",
   simulator: "Simulated"
 }
 

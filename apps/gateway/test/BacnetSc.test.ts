@@ -7,8 +7,11 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import {
+  awaitHub,
   BvlcScSubprotocol,
   formatUuid,
+  makeBacnetDriverFromClient,
+  makeBacnetScNetwork,
   makeScHubConnector,
   makeSimulatedDevice,
   openWebSocket,
@@ -25,6 +28,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writesTouched } from "../src/ConfigEdit.ts"
 import { runGateway } from "../src/Gateway.ts"
 import { resolveConfigPaths } from "../src/LoadConfig.ts"
 import { readOnce, selectDevices } from "../src/ReadOnce.ts"
@@ -85,6 +89,33 @@ describe("resolveConfigPaths", () => {
         certFile: "/site/config/node.pem",
         keyFile: "/etc/ot/node.key"
       })
+    })
+  )
+})
+
+describe("writesTouched", () => {
+  it.effect("counts a writable BACnet/SC point as moved when the hub or its CA changes", () =>
+    Effect.gen(function* () {
+      const device = {
+        ...room({ vmac: DEVICE_VMAC }),
+        points: [
+          {
+            id: "setpoint",
+            name: "Setpoint",
+            objectType: "analog-value",
+            instance: 2,
+            writable: true,
+            limits: { min: 10, max: 30 }
+          }
+        ]
+      }
+      const before = yield* configWith({ sc }, [device])
+      const otherHub = yield* configWith({ sc: { ...sc, primaryHubUri: "wss://10.9.9.9:4443" } }, [device])
+      const otherCa = yield* configWith({ sc: { ...sc, caFile: "other-ca.pem" } }, [device])
+      const heartbeat = yield* configWith({ sc: { ...sc, heartbeatTimeoutSeconds: 30 } }, [device])
+      expect(writesTouched(before, otherHub)).toEqual(["room/setpoint"])
+      expect(writesTouched(before, otherCa)).toEqual(["room/setpoint"])
+      expect(writesTouched(before, heartbeat)).toEqual([])
     })
   )
 })
@@ -194,6 +225,92 @@ describe("a bacnet-sc device through a simulated hub", () => {
           ["setpoint", 21]
         ])
       }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes a write at its VMAC, as on BACnet/IP", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      yield* startSite(memory)
+      const config = yield* configWith({ sc }, [
+        {
+          ...room({ vmac: DEVICE_VMAC }),
+          points: [
+            {
+              id: "setpoint",
+              name: "Setpoint",
+              objectType: "analog-value",
+              instance: 2,
+              writable: true,
+              limits: { min: 10, max: 30 }
+            }
+          ]
+        }
+      ])
+      const device = config.devices[0]
+      const settings = config.bacnet.sc
+      if (device?.protocol !== "bacnet-sc" || settings === undefined) return expect.unreachable("a bacnet-sc device")
+      const { client, connector } = yield* makeBacnetScNetwork(settings, {
+        identity: { site: "home", building: "pi", gateway: "main" },
+        requestTimeoutMs: 3000,
+        retries: 1,
+        network: memory.host("10.0.0.1")
+      })
+      const work = Effect.gen(function* () {
+        yield* awaitHub(connector, "10 seconds")
+        const driver = yield* makeBacnetDriverFromClient({ ...device, cov: false }, client)
+        // As in the gateway, the device is found by its first read, and written after.
+        expect((yield* driver.readAll).find((reading) => reading.pointId === "setpoint")?.value).toBe(21)
+        yield* driver.write("setpoint", 23.5)
+        return yield* driver.readAll
+      })
+      const running = yield* work.pipe(Effect.forkChild)
+      for (let i = 0; i < 200; i++) yield* TestClock.adjust("100 millis")
+      const readings = yield* Fiber.join(running)
+      expect(readings.find((reading) => reading.pointId === "setpoint")?.value).toBe(23.5)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses a writable point without a fixed VMAC", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        configWith({ sc }, [
+          {
+            ...room(),
+            points: [
+              {
+                id: "setpoint",
+                name: "Setpoint",
+                objectType: "analog-value",
+                instance: 2,
+                writable: true,
+                limits: { min: 10, max: 30 }
+              }
+            ]
+          }
+        ])
+      )
+      expect(error.message).toContain("needs a fixed vmac")
+    })
+  )
+
+  it.effect("fails only the BACnet/SC devices when a file of bacnet.sc cannot be used, and reads the rest", () =>
+    Effect.gen(function* () {
+      const config = yield* configWith({ sc: { ...sc, caFile: "/nowhere/ca.pem" } }, [
+        room(),
+        {
+          protocol: "simulator",
+          id: "meter",
+          points: [{ id: "power", name: "Power", waveform: "constant", min: 3, max: 3 }]
+        }
+      ])
+      const report = yield* readOnce(config, yield* selectDevices(config, []))
+      expect(report.devices.map((device) => [device.device, device.ok])).toEqual([
+        ["room", false],
+        ["meter", true]
+      ])
+      expect(report.devices[0]?.error).toMatchObject({ code: "configuration" })
+      expect(report.devices[0]?.error?.message).toContain("bacnet.sc.caFile: /nowhere/ca.pem does not exist")
     }).pipe(Effect.scoped)
   )
 

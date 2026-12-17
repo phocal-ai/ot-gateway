@@ -134,14 +134,17 @@ const sameLimits = (a: Limits | undefined, b: Limits | undefined) => a?.min === 
 type AnyDevice = GatewayConfig["devices"][number]
 
 /** What says where a device is: a writable point of a device that moved takes its commands somewhere else. */
-const whereDeviceIs = (device: AnyDevice): unknown => {
+const whereDeviceIs = (config: GatewayConfig, device: AnyDevice): unknown => {
   switch (device.protocol) {
     case "modbus-tcp":
       return [device.protocol, device.host, device.port, device.unitId]
     case "bacnet-ip":
       return [device.protocol, device.deviceInstance, device.address, device.network, device.mac]
-    case "bacnet-sc":
-      return [device.protocol, device.deviceInstance, device.vmac]
+    case "bacnet-sc": {
+      // The hub and the CA its certificate must chain to say where the device is as much as its VMAC does.
+      const sc = config.bacnet.sc
+      return [device.protocol, device.deviceInstance, device.vmac, sc?.primaryHubUri, sc?.failoverHubUri, sc?.caFile]
+    }
     case "simulator":
       return [device.protocol]
   }
@@ -175,7 +178,8 @@ const whatACommandWrites = (point: AnyDevice["points"][number]) => {
 export const writesTouched = (before: GatewayConfig, after: GatewayConfig): ReadonlyArray<string> =>
   after.devices.flatMap((device) => {
     const was = before.devices.find((each) => each.id === device.id)
-    const moved = was !== undefined && JSON.stringify(whereDeviceIs(was)) !== JSON.stringify(whereDeviceIs(device))
+    const moved =
+      was !== undefined && JSON.stringify(whereDeviceIs(before, was)) !== JSON.stringify(whereDeviceIs(after, device))
     return device.points.flatMap((point) => {
       const previous = was?.points.find((each) => each.id === point.id)
       const allowed = point.writable && previous?.writable !== true

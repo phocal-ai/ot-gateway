@@ -188,7 +188,8 @@ export const namesOf = (config: unknown) => {
     if (typeof value !== "object" || value === null) return
     for (const [key, item] of Object.entries(value)) {
       if (key === "id" && kind !== undefined) add(item, kind)
-      if (key === "url" && typeof item === "string") add(urlHost(item), "host")
+      // The broker's url, and the BACnet/SC hubs (bacnet.sc.primaryHubUri, failoverHubUri), name hosts of the site.
+      if ((key === "url" || key.endsWith("HubUri")) && typeof item === "string") add(urlHost(item), "host")
       const named = NAMED[key]
       if (named !== undefined) add(item, named)
       walk(item, key === "devices" ? "device" : key === "points" ? "point" : kind)

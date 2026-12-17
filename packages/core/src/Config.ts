@@ -218,7 +218,15 @@ export type BacnetDevice = typeof BacnetDevice.Type
 
 /** A BACnet/SC VMAC (Annex AB.1.5.2): six bytes in hex with colons, `02:4f:a1:00:13:9c`. */
 export const BacnetScVmac = Schema.String.pipe(
-  Schema.check(Schema.isPattern(new RegExp(`^${hexByte}(:${hexByte}){5}$`)))
+  Schema.check(
+    Schema.isPattern(new RegExp(`^${hexByte}(:${hexByte}){5}$`)),
+    // AB.1.5.2: all ones is the Local Broadcast VMAC, all zeros the unknown one; neither names a node.
+    Schema.makeFilter(
+      (vmac) =>
+        !/^(ff:){5}ff$|^(00:){5}00$/i.test(vmac) ||
+        "is the broadcast or the unknown VMAC, which name no node: give the node's own"
+    )
+  )
 )
 
 /**
@@ -232,8 +240,8 @@ export const BacnetScDevice = Schema.Struct({
   deviceInstance: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 4_194_302 }))),
   /**
    * The device's VMAC on the hub, when it keeps a fixed one. Without it the device is found by Who-Is through the
-   * hub. Every node on a hub holds a certificate from the site's CA, so an I-Am there comes from a device the site
-   * issued a certificate to, and a writable point needs no fixed VMAC.
+   * hub. Required when any point is writable: an I-Am through the hub may come from behind a BACnet router on it,
+   * from a network without certificates, and would then take the writes.
    */
   vmac: Schema.optionalKey(BacnetScVmac),
   /** Use change-of-value subscriptions where the device supports them. */
@@ -242,7 +250,18 @@ export const BacnetScDevice = Schema.Struct({
   cycleTimeoutMs: cycleTimeoutMsField,
   publish: devicePublish,
   points: pointsOf(BacnetPoint)
-}).check(publishNotFasterThanPolling)
+}).check(
+  publishNotFasterThanPolling,
+  Schema.makeFilter(
+    (device) =>
+      device.vmac !== undefined ||
+      !device.points.some((point) => point.writable) || {
+        path: ["vmac"],
+        issue:
+          "a device with writable points needs a fixed vmac, so an I-Am relayed by a router on the hub cannot redirect its writes"
+      }
+  )
+)
 export type BacnetScDevice = typeof BacnetScDevice.Type
 
 /** A device read over BACnet, on BACnet/IP or BACnet/SC. */
@@ -440,7 +459,7 @@ const hubUri = Schema.String.pipe(
     Schema.isMaxLength(2_048),
     Schema.makeFilter(
       (uri) =>
-        /^wss:\/\/[^\s/@#?]+(\/[^\s#]*)?$/.test(uri) ||
+        (/^wss:\/\/[^\s/@#?]+(\/[^\s#]*)?$/.test(uri) && URL.canParse(uri)) ||
         "must be a hub's secure WebSocket URI, wss://host:port/path (BACnet/SC is TLS only, AB.7.4)"
     )
   )
@@ -474,8 +493,9 @@ export const BacnetScSettings = Schema.Struct({
   /** A fixed VMAC for the gateway; a random one (AB.1.5.2) when left out, and always after the hub reports it taken. */
   vmac: Schema.optionalKey(BacnetScVmac),
   /**
-   * How long the hub connection may stay quiet before the gateway sends a heartbeat (default 60 s, AB.6.3). A hub
-   * from which nothing arrives for twice this is taken as gone, and the gateway connects again.
+   * How long the hub connection may stay quiet before the gateway sends a heartbeat (AB.6.3). The default, 60 s, is
+   * the gateway's own choice, so that a hub that is gone is noticed within two minutes: a hub from which nothing
+   * arrives for twice this is taken as gone, and the gateway connects again.
    */
   heartbeatTimeoutSeconds: Schema.Int.pipe(
     Schema.check(Schema.isBetween({ minimum: 10, maximum: 3_600 })),

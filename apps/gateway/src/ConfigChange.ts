@@ -21,7 +21,7 @@ const sections = [
   { key: "buffer", name: "buffer", kept: false },
   { key: "history", name: "history", kept: true },
   { key: "status", name: "status page", kept: true },
-  { key: "bacnet", name: "BACnet/IP", kept: false }
+  { key: "bacnet", name: "BACnet", kept: false }
 ] as const
 
 /** The keys whose values differ between two objects (the broker's `url`, `clientId`, ...). */

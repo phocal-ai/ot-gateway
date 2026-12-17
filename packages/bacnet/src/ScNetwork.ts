@@ -5,12 +5,17 @@
  */
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import type { BacnetScSettings, Network } from "@ot-gateway/core"
-import { Duration, Effect, FileSystem, Schema } from "effect"
+import { Duration, Effect, FileSystem, Schedule, Schema } from "effect"
 import { createHash, X509Certificate } from "node:crypto"
 import { createSecureContext } from "node:tls"
 import { BvlcScSubprotocol } from "./BvlcSc.ts"
 import { makeBacnetScClient } from "./Client.ts"
-import { makeScHubConnector, type ScHubConnectorOptions, type ScHubRole } from "./ScHubConnector.ts"
+import {
+  makeScHubConnector,
+  type ScHubConnector,
+  type ScHubConnectorOptions,
+  type ScHubRole
+} from "./ScHubConnector.ts"
 import { dialWebSocket, openWebSocket, parseWebSocketUrl, type WebSocketTls } from "./WebSocket.ts"
 
 /** A file or a value of `bacnet.sc` that cannot be used; `message` names the key and the file. */
@@ -210,5 +215,16 @@ export const makeBacnetScNetwork = Effect.fn("makeBacnetScNetwork")(function* (
   })
   return { connector, client }
 })
+
+/**
+ * Wait, up to `within`, until the hub connector has an outcome: the hub took the node, or a whole round of attempts
+ * failed. Requests sent before then fail at once, so a node that has just started waits here before its first ones.
+ */
+export const awaitHub = (connector: ScHubConnector, within: Duration.Input): Effect.Effect<void> =>
+  connector.status.pipe(
+    Effect.repeat({ until: (status) => status._tag !== "Connecting", schedule: Schedule.spaced("100 millis") }),
+    Effect.timeoutOrElse({ duration: within, orElse: () => Effect.void }),
+    Effect.asVoid
+  )
 
 const vmacOf = (text: string) => Uint8Array.from(text.split(":"), (octet) => Number.parseInt(octet, 16))

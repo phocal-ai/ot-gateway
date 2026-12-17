@@ -8,6 +8,7 @@ import {
   type BacnetClient,
   covTimingFor,
   makeBacnetDriverFromClient,
+  awaitHub,
   makeBacnetNetwork,
   makeBacnetScNetwork
 } from "@ot-gateway/bacnet"
@@ -200,6 +201,9 @@ const openBacnet = Effect.fn("openBacnet")(function* (
   yield* Deferred.succeed(endpoint, client)
 })
 
+/** How long the BACnet/SC devices wait for the hub at start before they are read anyway. */
+const SC_HUB_WAIT = "10 seconds"
+
 /**
  * Start the gateway's BACnet/SC node: its certificate files read and checked, then the hub connector, which keeps
  * connecting to the hubs by itself. A file that cannot be used is a `configuration` failure of every `bacnet-sc`
@@ -228,7 +232,7 @@ const openBacnetSc = Effect.fn("openBacnetSc")(function* (
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
     )
   })
-  const { client } = yield* attempt.pipe(
+  const { client, connector } = yield* attempt.pipe(
     Effect.tapError((error) =>
       Effect.all([
         Effect.map(Clock.currentTimeMillis, (at) =>
@@ -243,6 +247,8 @@ const openBacnetSc = Effect.fn("openBacnetSc")(function* (
     ),
     Effect.retry(Schedule.min([Schedule.exponential("5 seconds"), Schedule.spaced("5 minutes")]))
   )
+  // Requests before the hub takes the gateway fail at once: the devices start once it has, or a round has failed.
+  yield* awaitHub(connector, SC_HUB_WAIT)
   yield* Deferred.succeed(endpoint, client)
 })
 

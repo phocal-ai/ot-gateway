@@ -525,6 +525,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway status"
   },
   {
+    code: "device-not-checked",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning: "The device is on BACnet/SC, which doctor does not check yet: neither the hub nor the device was asked.",
+    fix: "Read the device once through the hub with read; the running gateway's status says whether the hub took it.",
+    next: "ot-gateway read"
+  },
+  {
     code: "device-not-loaded",
     area: "gateway",
     reportedBy: ["doctor"],
@@ -877,15 +885,6 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning: "read found no free UDP port to ask BACnet/IP devices from.",
     fix: "Another program may hold every port it tried: a running gateway, the demo or a BACnet tool.",
     next: "ot-gateway status"
-  },
-  {
-    code: "bacnet-sc",
-    area: "device",
-    reportedBy: ["read"],
-    meaning:
-      "read cannot start the gateway's BACnet/SC node: a file of bacnet.sc cannot be used, or the config has a bacnet-sc device without bacnet.sc.",
-    fix: "The message names the key and the file. bacnet.sc takes PEM files next to the config: caFile the site's CA, certFile and keyFile the gateway's certificate and its key, the key not encrypted.",
-    next: "ot-gateway check"
   },
   {
     code: "none-found",
