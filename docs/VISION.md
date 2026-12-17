@@ -184,6 +184,37 @@ OT Gateway aims at the gap between visual flow tools on one side and closed vend
 | Industrial controllers  | Proven hardware, programmed per site | A fraction of the cost per site; set up from a file, with AI |
 | Vendor gateways         | Supported, certified                 | Open source, extensible, no lock-in                          |
 
+## Open core and platform
+
+OT Gateway is open source, and a hosted platform may one day be built around it. Where one ends and the other begins follows from what each is for:
+
+- **The open core** is everything needed to run one gateway securely and completely.
+- **A platform** is everything needed to run many gateways, as a team, without effort.
+
+Three rules keep that line where it is.
+
+1. **Security is never a paid feature.** Whatever one site needs to be safe stays in the open core: the command guard, TLS to the broker with your own CA and client certificates, the status page's sign-in and the edit guard, secrets kept out of the config, and signed releases ([security](security.md)).
+2. **The core never depends on a platform.** A gateway needs no account, shows no sign-in prompt and sends nothing home. A platform may use only the core's public interfaces: the CLI and its `--json` results, the config file and its schema ([configuration](configuration.md)), the local HTTP API and [the MQTT contract](mqtt-contract.md). They are the same interfaces anyone can use to build their own management.
+3. **Nothing moves backwards.** What is in the open core stays there. A platform adds to the core; it never takes a feature out of it.
+
+**No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. The core stays under the MIT license.
+
+**Who self-hosting suits.** One site, or a team that wants to run its own broker, certificates, VPN and updates. For many gateways, keeping track of them, rolling out releases and managing access is then your own work. The public interfaces above are what you build it on.
+
+**The interfaces are a promise.** The MQTT contract has a version of its own: a minor version only adds what a consumer can ignore, and anything else is a new major version, announced in the release notes and marked as breaking in the [changelog](../CHANGELOG.md) ([versioning](mqtt-contract.md#versioning)). The points list carries a version that changes only when a list that worked stops working or means something else.
+
+What stays in the open core, for example:
+
+- The Modbus TCP, BACnet/IP and MQTT stacks, their simulators, store-and-forward and the history of reads.
+- Guarded writes, the status page with setup in the browser, and the CLI and MCP server for people and agents.
+- `ot-gateway upgrade` with its rollback, and the read-only view of every gateway on a broker from its retained health and `$meta` ([fleet](fleet.md)).
+
+What a platform adds, for example:
+
+- Enrollment and identity for many gateways, and accounts for a team with their roles.
+- Rollouts of a release or a config change across a fleet, in stages.
+- Remote access to a site, and a hosted broker with monitoring and alerts.
+
 ## Roadmap
 
 Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol and proves the core. BACnet followed once the core was reliable. Write-back came after the read paths had run unattended.
