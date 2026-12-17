@@ -158,9 +158,6 @@ importers:
 
   packages/api:
     dependencies:
-      '@ot-gateway/core':
-        specifier: workspace:*
-        version: link:../core
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -202,6 +199,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@ot-gateway/api':
+        specifier: workspace:*
+        version: link:../api
       effect:
         specifier: 4.2.1
         version: 4.2.1
