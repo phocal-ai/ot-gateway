@@ -445,7 +445,7 @@ describe("chaos: buffer", () => {
       const inner = makeInner()
       // A child of the test's scope: a test that fails before closing it still stops this buffer.
       const scope = yield* Scope.fork(yield* Effect.scope)
-      // Told once the backlog is out and the free pages are given back: closing before then would cut the vacuum.
+      // Told once the backlog is out. The shrink follows in the same uninterruptible step, so the close waits for it.
       const drained = yield* Deferred.make<void>()
       yield* BufferedPublisher(
         { path, maxRows: 1_000_000 },
