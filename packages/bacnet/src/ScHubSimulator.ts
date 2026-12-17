@@ -38,6 +38,8 @@ export interface ScHubControl {
   readonly connects: Array<string>
   /** Answer Connect-Request with this NAK error code instead of accepting. */
   refuseWith: number | undefined
+  /** The error details of that NAK. */
+  refuseDetails: string
   /** Answer nothing at all: neither Connect-Request nor heartbeats nor forwarding. */
   silent: boolean
   /** Close every node's connection, as a hub restart does. */
@@ -53,6 +55,7 @@ export const makeScHubControl = (): ScHubControl => {
     nodes: () => [],
     connects: [],
     refuseWith: undefined,
+    refuseDetails: "refused",
     silent: false,
     dropAll: () => Effect.void,
     sendTo: () => Effect.succeed(false),
@@ -135,7 +138,11 @@ export const serveScHub = (
               if (refusal !== undefined) {
                 yield* send(
                   ws,
-                  nakFor({ function: BvlcScFunction.ConnectRequest, messageId: message.messageId }, refusal, "refused")
+                  nakFor(
+                    { function: BvlcScFunction.ConnectRequest, messageId: message.messageId },
+                    refusal,
+                    control.refuseDetails
+                  )
                 )
                 continue
               }

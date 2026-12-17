@@ -13,6 +13,7 @@ import {
   makeWebSocketReader,
   MAX_RESPONSE_HEAD,
   Opcode,
+  peerText,
   WEBSOCKET_GUID,
   type WebSocketEvent
 } from "../src/index.ts"
@@ -210,6 +211,21 @@ describe("WebSocket opening handshake (§4.1, §4.2.2)", () => {
     expect(refused(ok.filter((line) => !line.startsWith("Sec-WebSocket-Protocol")))).toBe(true)
     expect(refused(ok.map((line) => line.replace("hub.bsc.bacnet.org", "dc.bsc.bacnet.org")))).toBe(true)
     expect(refused([...ok, "Sec-WebSocket-Extensions: permessage-deflate"])).toBe(true)
+  })
+
+  it("says what the server sent without its control characters, so a terminal shows it as text", () => {
+    const forbidden = check(ok.map((line) => line.replace("101 Switching Protocols", "403 \u001b[2J\u001b[31mgo away")))
+    expect(forbidden).toMatchObject({
+      _tag: "Failure",
+      failure: { message: "the server answered 403 ?[2J?[31mgo away, not 101 Switching Protocols" }
+    })
+    const chosen = check(ok.map((line) => line.replace("hub.bsc.bacnet.org", "x\u001b[0m")))
+    expect(chosen).toMatchObject({
+      _tag: "Failure",
+      failure: { message: expect.stringContaining("subprotocol x?[0m,") }
+    })
+    expect(peerText("a".repeat(200))).toHaveLength(121)
+    expect(peerText("plain text")).toBe("plain text")
   })
 
   it("waits for the whole head, and gives up on one without an end", () => {

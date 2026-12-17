@@ -31,6 +31,7 @@ import {
   encodeWebSocketFrame,
   makeWebSocketReader,
   Opcode,
+  peerText,
   WEBSOCKET_GUID,
   type WebSocketCodecError
 } from "./WebSocketCodec.ts"
@@ -313,7 +314,7 @@ const runConnection = Effect.fnUntraced(function* (connection: {
             message:
               event.code === undefined
                 ? `${peer} closed the connection`
-                : `${peer} closed the connection with code ${event.code}${event.reason === "" ? "" : ` (${event.reason})`}`,
+                : `${peer} closed the connection with code ${event.code}${event.reason === "" ? "" : ` (${peerText(event.reason)})`}`,
             stage: "connection",
             ...(event.code === undefined ? {} : { code: event.code })
           })

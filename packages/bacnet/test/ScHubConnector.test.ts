@@ -201,6 +201,17 @@ describe("BACnet/SC hub connector", () => {
         "refused the connection (error class 7, code 148)"
       )
 
+      // The hub's own words go into the status, doctor and the terminal: without control or format characters.
+      const sneaky = makeMemoryNetwork()
+      const sneakyHub = makeScHubControl()
+      sneakyHub.refuseWith = BvlcScErrorCode["not-a-bacnet-sc-hub"]
+      sneakyHub.refuseDetails = "\u001b]0;owned\u0007\u001b[2Jno\u202e"
+      yield* hubAt(sneaky, PRIMARY, sneakyHub)
+      const told = yield* connector(sneaky, "10.0.0.10")
+      yield* until(5, () => Effect.map(told.status, (status) => status._tag === "Disconnected"))
+      const toldStatus = yield* told.status
+      expect(toldStatus._tag === "Disconnected" ? toldStatus.lastFailure : "").toContain(": ?]0;owned??[2Jno?")
+
       const silentMemory = makeMemoryNetwork()
       const silent = makeScHubControl()
       silent.silent = true
