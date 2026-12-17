@@ -5,8 +5,10 @@ import {
   checkUpgradeResponse,
   CloseCode,
   closePayload,
+  decodeUpgradeRequest,
   decodeUpgradeResponse,
   encodeUpgradeRequest,
+  encodeUpgradeResponse,
   encodeWebSocketFrame,
   makeWebSocketReader,
   MAX_RESPONSE_HEAD,
@@ -214,5 +216,51 @@ describe("WebSocket opening handshake (§4.1, §4.2.2)", () => {
     expect(decodeUpgradeResponse(text("HTTP/1.1 101 Switching Protocols\r\n"))).toBeUndefined()
     expect(decodeUpgradeResponse(new Uint8Array(MAX_RESPONSE_HEAD).fill(0x41))).toMatchObject({ _tag: "Failure" })
     expect(decodeUpgradeResponse(response(["SSH-2.0-OpenSSH"]))).toMatchObject({ _tag: "Failure" })
+  })
+})
+
+const request = (lines: ReadonlyArray<string>) => decodeUpgradeRequest(response(lines))
+
+describe("WebSocket opening handshake, the server's side (§4.2.1)", () => {
+  const key = "dGhlIHNhbXBsZSBub25jZQ=="
+  const ok = [
+    "GET /bsc HTTP/1.1",
+    "Host: hub.test",
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    `Sec-WebSocket-Key: ${key}`,
+    "Sec-WebSocket-Version: 13",
+    "Sec-WebSocket-Protocol: hub.bsc.bacnet.org, dc.bsc.bacnet.org"
+  ]
+
+  it("reads what the client asks for, and what came after the head", () => {
+    const encoded = encodeUpgradeRequest({ host: "hub.test", path: "/bsc", key, protocols: ["hub.bsc.bacnet.org"] })
+    const decoded = decodeUpgradeRequest(new Uint8Array([...encoded, 0x82]))
+    expect(decoded).toEqual(
+      Result.succeed({ path: "/bsc", key, protocols: ["hub.bsc.bacnet.org"], rest: Uint8Array.of(0x82) })
+    )
+    expect(request(ok)).toMatchObject({
+      _tag: "Success",
+      success: { protocols: ["hub.bsc.bacnet.org", "dc.bsc.bacnet.org"] }
+    })
+  })
+
+  it("refuses a request that is no WebSocket upgrade", () => {
+    for (const lines of [
+      ok.map((line) => line.replace("GET", "POST")),
+      ok.filter((line) => !line.startsWith("Upgrade")),
+      ok.filter((line) => !line.startsWith("Connection")),
+      ok.map((line) => line.replace("Version: 13", "Version: 8")),
+      ok.map((line) => line.replace(key, "short"))
+    ]) {
+      expect(request(lines)).toMatchObject({ _tag: "Failure" })
+    }
+  })
+
+  it("answers with the accept value and the subprotocol chosen", () => {
+    const answer = new TextDecoder().decode(encodeUpgradeResponse({ accept: "abc=", protocol: "hub.bsc.bacnet.org" }))
+    expect(answer).toBe(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc=\r\nSec-WebSocket-Protocol: hub.bsc.bacnet.org\r\n\r\n"
+    )
   })
 })

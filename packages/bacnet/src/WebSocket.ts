@@ -23,12 +23,16 @@ import {
   checkUpgradeResponse,
   CloseCode,
   closePayload,
+  decodeUpgradeRequest,
   decodeUpgradeResponse,
+  encodeHttpRefusal,
   encodeUpgradeRequest,
+  encodeUpgradeResponse,
   encodeWebSocketFrame,
   makeWebSocketReader,
   Opcode,
-  WEBSOCKET_GUID
+  WEBSOCKET_GUID,
+  type WebSocketCodecError
 } from "./WebSocketCodec.ts"
 
 export class WebSocketError extends Schema.TaggedError<WebSocketError>()("WebSocketError", {
@@ -70,13 +74,17 @@ const RECEIVE_QUEUE = 64
 /** The base64 key of a handshake and the accept value it asks for (§4.2.2 item 5.4). */
 export const handshakeKey = (): { readonly key: string; readonly accept: string } => {
   const key = randomBytes(16).toString("base64")
-  return {
-    key,
-    accept: createHash("sha1")
-      .update(key + WEBSOCKET_GUID)
-      .digest("base64")
-  }
+  return { key, accept: acceptFor(key) }
 }
+
+/** The Sec-WebSocket-Accept value a key asks for. */
+export const acceptFor = (key: string): string =>
+  createHash("sha1")
+    .update(key + WEBSOCKET_GUID)
+    .digest("base64")
+
+const connectionError = (stage: WebSocketError["stage"]) => (error: Socket.SocketError) =>
+  new WebSocketError({ message: describeSocketError(error), stage })
 
 /** How long a control frame (pong, close) may take to go out before the server counts as gone. */
 const CONTROL_WRITE_TIMEOUT = "5 seconds"
@@ -95,8 +103,6 @@ export const openWebSocket = Effect.fn("openWebSocket")(function* (socket: Socke
 })
 
 const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: WebSocketOptions) {
-  const connectionError = (stage: WebSocketError["stage"]) => (error: Socket.SocketError) =>
-    new WebSocketError({ message: describeSocketError(error), stage })
   const reader = yield* socket.reader.pipe(Effect.mapError(connectionError("connect")))
   const pull = reader.pull.pipe(Effect.mapError(connectionError("connection")))
   const writer = yield* socket.writer
@@ -112,10 +118,87 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
   yield* write(request).pipe(
     Effect.mapError((error) => new WebSocketError({ message: error.message, stage: "handshake" }))
   )
-  const response = yield* Effect.gen(function* () {
+  const response = yield* readHead(
+    pull,
+    decodeUpgradeResponse,
+    options.handshakeTimeout,
+    "no answer to the WebSocket upgrade"
+  )
+  if (Result.isFailure(response)) {
+    return yield* new WebSocketError({ message: response.failure.message, stage: "handshake" })
+  }
+  const checked = checkUpgradeResponse(response.success, { accept, protocols: options.protocols })
+  if (Result.isFailure(checked))
+    return yield* new WebSocketError({ message: checked.failure.message, stage: "handshake" })
+
+  return yield* runConnection({
+    pull,
+    write,
+    rest: response.success.rest,
+    side: "client",
+    maxMessageBytes: options.maxMessageBytes,
+    protocol: checked.success
+  })
+})
+
+/**
+ * Accept a WebSocket on `socket`, as a server: the simulated hub's side. Takes the client's upgrade when it asks for
+ * one of `protocols` (the first of the client's that is), and fails with stage `handshake` otherwise, after
+ * answering 400. Runs the connection for as long as the current scope lives.
+ */
+export const acceptWebSocket = Effect.fn("acceptWebSocket")(function* (
+  socket: Socket.Socket,
+  options: Pick<WebSocketOptions, "protocols" | "maxMessageBytes" | "handshakeTimeout">
+) {
+  const child = yield* Scope.fork(yield* Effect.scope)
+  return yield* acceptUpgrade(socket, options).pipe(
+    Scope.provide(child),
+    Effect.onError(() => Scope.close(child, Exit.void))
+  )
+})
+
+const acceptUpgrade = Effect.fnUntraced(function* (
+  socket: Socket.Socket,
+  options: Pick<WebSocketOptions, "protocols" | "maxMessageBytes" | "handshakeTimeout">
+) {
+  const reader = yield* socket.reader.pipe(Effect.mapError(connectionError("connect")))
+  const pull = reader.pull.pipe(Effect.mapError(connectionError("connection")))
+  const writer = yield* socket.writer
+  const write = (bytes: Uint8Array) => writer.write(bytes).pipe(Effect.mapError(connectionError("connection")))
+  const request = yield* readHead(pull, decodeUpgradeRequest, options.handshakeTimeout, "no upgrade request")
+  if (Result.isFailure(request)) {
+    yield* write(encodeHttpRefusal(400, request.failure.message)).pipe(Effect.ignore)
+    return yield* new WebSocketError({ message: request.failure.message, stage: "handshake" })
+  }
+  const offered = request.success.protocols
+  const protocol = offered.find((name) => options.protocols.includes(name))
+  if (protocol === undefined) {
+    const message = `the client offered none of the subprotocols ${options.protocols.join(", ")}`
+    yield* write(encodeHttpRefusal(400, message)).pipe(Effect.ignore)
+    return yield* new WebSocketError({ message, stage: "handshake" })
+  }
+  yield* write(encodeUpgradeResponse({ accept: acceptFor(request.success.key), protocol }))
+  return yield* runConnection({
+    pull,
+    write,
+    rest: request.success.rest,
+    side: "server",
+    maxMessageBytes: options.maxMessageBytes,
+    protocol
+  })
+})
+
+/** The head of an HTTP message, read until `decode` has all of it, within `timeout`. */
+const readHead = <A>(
+  pull: Effect.Effect<ReadonlyArray<Uint8Array | string>, WebSocketError>,
+  decode: (bytes: Uint8Array) => Result.Result<A, WebSocketCodecError> | undefined,
+  timeout: Duration.Input,
+  what: string
+) =>
+  Effect.gen(function* () {
     let received = new Uint8Array()
     while (true) {
-      const decoded = decodeUpgradeResponse(received)
+      const decoded = decode(received)
       if (decoded !== undefined) return decoded
       for (const chunk of yield* pull) {
         const bytes = typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk
@@ -128,32 +211,45 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
   }).pipe(
     Effect.mapError((error) => new WebSocketError({ message: error.message, stage: "handshake" })),
     Effect.timeoutOrElse({
-      duration: options.handshakeTimeout,
+      duration: timeout,
       orElse: () =>
         Effect.fail(
           new WebSocketError({
-            message: `no answer to the WebSocket upgrade within ${Duration.format(Duration.fromInputUnsafe(options.handshakeTimeout))}`,
+            message: `${what} within ${Duration.format(Duration.fromInputUnsafe(timeout))}`,
             stage: "handshake"
           })
         )
     })
   )
-  if (Result.isFailure(response)) {
-    return yield* new WebSocketError({ message: response.failure.message, stage: "handshake" })
-  }
-  const checked = checkUpgradeResponse(response.success, { accept, protocols: options.protocols })
-  if (Result.isFailure(checked))
-    return yield* new WebSocketError({ message: checked.failure.message, stage: "handshake" })
 
-  // The open connection.
-  const frames = makeWebSocketReader({ maxMessageBytes: options.maxMessageBytes, masked: false })
-  frames.push(response.success.rest)
+/** Runs an upgraded connection, either side, for as long as the current scope lives. */
+const runConnection = Effect.fnUntraced(function* (connection: {
+  readonly pull: Effect.Effect<ReadonlyArray<Uint8Array | string>, WebSocketError>
+  readonly write: (bytes: Uint8Array) => Effect.Effect<void, WebSocketError>
+  /** Bytes that came with the handshake. */
+  readonly rest: Uint8Array
+  /** A client masks what it sends and reads unmasked frames; a server the other way round (§5.1). */
+  readonly side: "client" | "server"
+  readonly maxMessageBytes: number
+  readonly protocol: string | undefined
+}) {
+  const { pull, write } = connection
+  const peer = connection.side === "client" ? "the server" : "the client"
+  const frames = makeWebSocketReader({
+    maxMessageBytes: connection.maxMessageBytes,
+    masked: connection.side === "server"
+  })
+  frames.push(connection.rest)
   const messages = yield* Queue.bounded<Uint8Array, WebSocketError>(RECEIVE_QUEUE)
   const ended = yield* Deferred.make<WebSocketError>()
   let closeSent = false
 
   const sendFrame = (opcode: number, payload: Uint8Array) =>
-    write(encodeWebSocketFrame({ opcode, payload, mask: randomBytes(4) }))
+    write(
+      encodeWebSocketFrame(
+        connection.side === "client" ? { opcode, payload, mask: randomBytes(4) } : { opcode, payload }
+      )
+    )
 
   /** A pong or close: a server that takes no bytes for a while is gone, so the write has a deadline. */
   const sendControl = (opcode: number, payload: Uint8Array) =>
@@ -163,7 +259,7 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
         orElse: () =>
           Effect.fail(
             new WebSocketError({
-              message: "the server stopped taking bytes: a control frame could not be sent within 5s",
+              message: `${peer} stopped taking bytes: a control frame could not be sent within 5s`,
               stage: "connection"
             })
           )
@@ -198,7 +294,7 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
           if (!event.binary) {
             yield* sendClose(CloseCode.UnsupportedData, "text messages are not taken")
             return yield* new WebSocketError({
-              message: "the server sent a text message, which BACnet/SC does not use",
+              message: `${peer} sent a text message, which BACnet/SC does not use`,
               stage: "connection",
               code: CloseCode.UnsupportedData
             })
@@ -216,8 +312,8 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
           return yield* new WebSocketError({
             message:
               event.code === undefined
-                ? "the server closed the connection"
-                : `the server closed the connection with code ${event.code}${event.reason === "" ? "" : ` (${event.reason})`}`,
+                ? `${peer} closed the connection`
+                : `${peer} closed the connection with code ${event.code}${event.reason === "" ? "" : ` (${event.reason})`}`,
             stage: "connection",
             ...(event.code === undefined ? {} : { code: event.code })
           })
@@ -225,7 +321,7 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
         case "Invalid":
           yield* sendClose(event.code, event.message)
           return yield* new WebSocketError({
-            message: `the server broke the WebSocket protocol: ${event.message}`,
+            message: `${peer} broke the WebSocket protocol: ${event.message}`,
             stage: "connection",
             code: event.code
           })
@@ -245,7 +341,7 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
   const failIfEnded = Effect.suspend(() => (endedWith === undefined ? Effect.void : Effect.fail(endedWith)))
 
   return {
-    protocol: checked.success,
+    protocol: connection.protocol,
     receive: Queue.take(messages),
     send: (message: Uint8Array) => Effect.andThen(failIfEnded, sendFrame(Opcode.Binary, message)),
     ended: Deferred.await(ended)

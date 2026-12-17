@@ -12,6 +12,7 @@ import { TestClock } from "effect/testing"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import {
+  acceptWebSocket,
   BvlcScSubprotocol,
   closePayload,
   dialWebSocket,
@@ -215,6 +216,41 @@ describe("WebSocket client", () => {
       const error = yield* Fiber.join(opening)
       expect(error).toMatchObject({ stage: "handshake" })
       expect(error.message).toContain("no answer to the WebSocket upgrade within 10s")
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("WebSocket server", () => {
+  it.effect("takes a client's upgrade with an offered subprotocol, and both sides exchange messages", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      const server = yield* memory.listen("10.0.0.2", 4443)
+      const accepted: Array<string | undefined> = []
+      yield* server
+        .run((socket) =>
+          Effect.gen(function* () {
+            const connection = yield* acceptWebSocket(socket, {
+              protocols: [BvlcScSubprotocol.Hub],
+              maxMessageBytes: 1600,
+              handshakeTimeout: "10 seconds"
+            })
+            accepted.push(connection.protocol)
+            const message = yield* connection.receive
+            yield* connection.send(Uint8Array.from([...message, 0xff]))
+            return yield* Effect.never
+          }).pipe(Effect.scoped, Effect.ignore)
+        )
+        .pipe(Effect.forkScoped)
+      const socket = yield* memory.host("10.0.0.1").tcp({ host: "10.0.0.2", port: 4443, openTimeout: "5 seconds" })
+      const client = yield* openWebSocket(socket, options)
+      yield* client.send(Uint8Array.of(1, 2))
+      expect(Array.from(yield* client.receive)).toEqual([1, 2, 0xff])
+      expect(accepted).toEqual(["hub.bsc.bacnet.org"])
+
+      // A client that offers only the direct-connect subprotocol is turned away with 400.
+      const other = yield* memory.host("10.0.0.1").tcp({ host: "10.0.0.2", port: 4443, openTimeout: "5 seconds" })
+      const error = yield* Effect.flip(openWebSocket(other, { ...options, protocols: [BvlcScSubprotocol.Direct] }))
+      expect(error.message).toContain("400")
     }).pipe(Effect.scoped)
   )
 })

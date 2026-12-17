@@ -75,7 +75,7 @@ export interface UpgradeResponse {
   readonly rest: Uint8Array
 }
 
-/** The longest response head a client waits for; a server that sends more is not one to talk to. */
+/** The longest HTTP head either side waits for; a peer that sends more is not one to talk to. */
 export const MAX_RESPONSE_HEAD = 8192
 
 const latin1 = new TextDecoder("latin1")
@@ -84,9 +84,18 @@ const latin1 = new TextDecoder("latin1")
  * The server's response head, once all of it is in `bytes`: `undefined` while it is still coming, an error when it
  * is not an HTTP/1.1 response or is longer than `MAX_RESPONSE_HEAD`.
  */
-export const decodeUpgradeResponse = (
+/**
+ * The start line and headers of an HTTP/1.1 head, once all of it is in `bytes`: `undefined` while it is still
+ * coming, an error when it is longer than `MAX_RESPONSE_HEAD` or has a header line without a name.
+ */
+const splitHead = (
   bytes: Uint8Array
-): Result.Result<UpgradeResponse, WebSocketCodecError> | undefined => {
+):
+  | Result.Result<
+      { readonly start: string; readonly headers: ReadonlyMap<string, string>; readonly rest: Uint8Array },
+      WebSocketCodecError
+    >
+  | undefined => {
   let end = -1
   for (let i = 3; i < bytes.length && i < MAX_RESPONSE_HEAD; i++) {
     if (bytes[i - 3] === 13 && bytes[i - 2] === 10 && bytes[i - 1] === 13 && bytes[i] === 10) {
@@ -96,36 +105,44 @@ export const decodeUpgradeResponse = (
   }
   if (end < 0) {
     return bytes.length >= MAX_RESPONSE_HEAD
-      ? Result.fail(
-          new WebSocketCodecError({ message: `no end to the response head within ${MAX_RESPONSE_HEAD} bytes` })
-        )
+      ? Result.fail(new WebSocketCodecError({ message: `no end to the HTTP head within ${MAX_RESPONSE_HEAD} bytes` }))
       : undefined
   }
   const lines = latin1.decode(bytes.subarray(0, end - 4)).split("\r\n")
-  const statusLine = /^HTTP\/1\.1 (\d{3})(?: (.*))?$/.exec(lines[0] ?? "")
-  if (statusLine === null) {
-    return Result.fail(
-      new WebSocketCodecError({ message: `not an HTTP/1.1 response: ${JSON.stringify((lines[0] ?? "").slice(0, 80))}` })
-    )
-  }
   const headers = new Map<string, string>()
   for (const line of lines.slice(1)) {
     const colon = line.indexOf(":")
-    if (colon <= 0)
+    if (colon <= 0) {
       return Result.fail(
         new WebSocketCodecError({ message: `a header line without a name: ${JSON.stringify(line.slice(0, 80))}` })
       )
+    }
     const name = line.slice(0, colon).trim().toLowerCase()
     const value = line.slice(colon + 1).trim()
     const before = headers.get(name)
     headers.set(name, before === undefined ? value : `${before}, ${value}`)
   }
-  return Result.succeed({
-    status: Number(statusLine[1]),
-    reason: statusLine[2] ?? "",
-    headers,
-    rest: bytes.subarray(end)
-  })
+  return Result.succeed({ start: lines[0] ?? "", headers, rest: bytes.subarray(end) })
+}
+
+/**
+ * The server's response head, once all of it is in `bytes`: `undefined` while it is still coming, an error when it
+ * is not an HTTP/1.1 response or is longer than `MAX_RESPONSE_HEAD`.
+ */
+export const decodeUpgradeResponse = (
+  bytes: Uint8Array
+): Result.Result<UpgradeResponse, WebSocketCodecError> | undefined => {
+  const head = splitHead(bytes)
+  if (head === undefined) return undefined
+  if (Result.isFailure(head)) return Result.fail(head.failure)
+  const { start, headers, rest } = head.success
+  const statusLine = /^HTTP\/1\.1 (\d{3})(?: (.*))?$/.exec(start)
+  if (statusLine === null) {
+    return Result.fail(
+      new WebSocketCodecError({ message: `not an HTTP/1.1 response: ${JSON.stringify(start.slice(0, 80))}` })
+    )
+  }
+  return Result.succeed({ status: Number(statusLine[1]), reason: statusLine[2] ?? "", headers, rest })
 }
 
 const tokens = (value: string | undefined) =>
@@ -167,6 +184,73 @@ export const checkUpgradeResponse = (
   if (!expected.protocols.includes(protocol))
     return refuse(`the server chose subprotocol ${protocol}, which was not offered`)
   return Result.succeed(protocol)
+}
+
+// --- The server's side of the handshake (§4.2) ------------------------------
+
+export interface UpgradeRequestHead {
+  readonly path: string
+  /** The client's Sec-WebSocket-Key. */
+  readonly key: string
+  /** The subprotocols the client offered, in its order of preference. */
+  readonly protocols: ReadonlyArray<string>
+  /** The bytes after the head: the client's first frames, when it sent them at once. */
+  readonly rest: Uint8Array
+}
+
+/**
+ * A client's upgrade request, once all of its head is in `bytes`, checked as §4.2.1 asks of a server: a GET over
+ * HTTP/1.1 with `Upgrade: websocket`, `Connection: Upgrade`, version 13 and a key of 16 bytes.
+ */
+export const decodeUpgradeRequest = (
+  bytes: Uint8Array
+): Result.Result<UpgradeRequestHead, WebSocketCodecError> | undefined => {
+  const head = splitHead(bytes)
+  if (head === undefined) return undefined
+  if (Result.isFailure(head)) return Result.fail(head.failure)
+  const { start, headers, rest } = head.success
+  const refuse = (message: string) => Result.fail(new WebSocketCodecError({ message }))
+  const requestLine = /^GET (\S+) HTTP\/1\.1$/.exec(start)
+  if (requestLine === null) return refuse(`not a GET over HTTP/1.1: ${JSON.stringify(start.slice(0, 80))}`)
+  if (!tokens(headers.get("upgrade")).includes("websocket")) return refuse("no Upgrade: websocket")
+  if (!tokens(headers.get("connection")).includes("upgrade")) return refuse("no Connection: Upgrade")
+  if (headers.get("sec-websocket-version") !== "13") return refuse("not WebSocket version 13")
+  const key = headers.get("sec-websocket-key") ?? ""
+  if (!/^[A-Za-z0-9+/]{22}==$/.test(key)) return refuse("no Sec-WebSocket-Key of 16 bytes")
+  return Result.succeed({
+    path: requestLine[1] ?? "/",
+    key,
+    protocols: (headers.get("sec-websocket-protocol") ?? "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== ""),
+    rest
+  })
+}
+
+/** The server's 101 (§4.2.2): the accept value for the client's key and the subprotocol chosen. */
+export const encodeUpgradeResponse = (response: { readonly accept: string; readonly protocol: string }): Uint8Array =>
+  encoder.encode(
+    [
+      "HTTP/1.1 101 Switching Protocols",
+      "Upgrade: websocket",
+      "Connection: Upgrade",
+      `Sec-WebSocket-Accept: ${response.accept}`,
+      `Sec-WebSocket-Protocol: ${response.protocol}`,
+      "",
+      ""
+    ].join("\r\n")
+  )
+
+/** A refusal of the upgrade, with the reason as its body, after which the server closes the connection. */
+export const encodeHttpRefusal = (status: number, reason: string): Uint8Array => {
+  const body = encoder.encode(reason.replace(/[\r\n]/g, " "))
+  return new Uint8Array([
+    ...encoder.encode(
+      `HTTP/1.1 ${status} ${status === 400 ? "Bad Request" : "Refused"}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\n\r\n`
+    ),
+    ...body
+  ])
 }
 
 // --- Frames (§5.2) -----------------------------------------------------------
