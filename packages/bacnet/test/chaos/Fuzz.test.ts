@@ -7,6 +7,11 @@ import { fuzzFor, nightly, readCorpus, replayCorpus, type Target } from "@ot-gat
 import { Result } from "effect"
 import {
   decodeApdu,
+  decodeBvlcSc,
+  decodeUpgradeResponse,
+  encodeBvlcSc,
+  encodeWebSocketFrame,
+  makeWebSocketReader,
   decodeCovNotification,
   decodeErrorBody,
   decodeFrame,
@@ -87,7 +92,29 @@ const bodies: Array<Uint8Array> = [
   encodeReadPropertyMultiple([{ object: { objectType: 0, instance: 1 }, properties: [{ property: 85 }] }]),
   encodeErrorBody({ errorClass: 2, errorCode: 31 })
 ]
+const vmac = Uint8Array.of(2, 0x11, 0x22, 0x33, 0x44, 0x55)
 const frames: Array<Uint8Array> = [
+  encodeBvlcSc({
+    messageId: 1,
+    body: { _tag: "ConnectRequest", vmac, uuid: new Uint8Array(16).fill(7), maxBvlcLength: 1600, maxNpduLength: 1497 }
+  }),
+  encodeBvlcSc({
+    messageId: 2,
+    origin: vmac,
+    destinationOptions: [{ type: 31, mustUnderstand: true, data: Uint8Array.of(2, 43, 5) }],
+    dataOptions: [{ type: 1, mustUnderstand: false }],
+    body: { _tag: "EncapsulatedNpdu", npdu: Uint8Array.of(1, 0) }
+  }),
+  encodeBvlcSc({
+    messageId: 3,
+    body: {
+      _tag: "Result",
+      forFunction: 6,
+      nak: { errorHeaderMarker: 0, errorClass: 7, errorCode: 151, details: "dup" }
+    }
+  }),
+  encodeWebSocketFrame({ opcode: 0x2, payload: Uint8Array.of(1, 2, 3), fin: false }),
+  encodeWebSocketFrame({ opcode: 0x8, payload: Uint8Array.of(3, 0xe8, 0x41) }),
   encodeFrame({ _tag: "UnconfirmedRequest", service: 2, body: covBody }),
   encodeFrame(
     { _tag: "UnconfirmedRequest", service: 0, body: iAm },
@@ -118,8 +145,25 @@ const decoders: Array<[string, (bytes: Uint8Array) => unknown]> = [
   ["decodeWhoIs", decodeWhoIs],
   ["decodeSubscribeCov", decodeSubscribeCov],
   ["decodeErrorBody", decodeErrorBody],
-  ["decodeValues", decodeValues]
+  ["decodeValues", decodeValues],
+  ["decodeBvlcSc", decodeBvlcSc],
+  ["decodeUpgradeResponse", (bytes) => decodeUpgradeResponse(bytes) ?? Result.succeed("incomplete")],
+  // Every event a client's and a server's reader make of the bytes, up to the first Incomplete or the end.
+  ["WebSocketReader", (bytes) => Result.succeed([readWebSocket(bytes, false), readWebSocket(bytes, true)])]
 ]
+
+/** The events a WebSocket reader makes of `bytes`; a reader never takes more events than bytes plus one. */
+function readWebSocket(bytes: Uint8Array, masked: boolean) {
+  const reader = makeWebSocketReader({ maxMessageBytes: 4096, masked })
+  reader.push(bytes)
+  const tags: Array<string> = []
+  for (let i = 0; i <= bytes.length; i++) {
+    const event = reader.next()
+    tags.push(event._tag)
+    if (event._tag === "Incomplete" || event._tag === "Close" || event._tag === "Invalid") break
+  }
+  return tags
+}
 
 const mutate = (random: () => number, input: Uint8Array): Uint8Array => {
   const bytes = [...input]

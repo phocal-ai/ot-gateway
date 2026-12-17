@@ -4,21 +4,28 @@ Effect-native BACnet/IP, implemented in-house against ASHRAE 135. The codecs are
 
 ## Modules
 
-| Module         | Covers                                                                                                                        | Spec                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `Bvlc.ts`      | BACnet/IP virtual link header                                                                                                 | Annex J                            |
-| `Npdu.ts`      | network layer header, with routing (`destination`, `source`) and network messages                                             | 6.2                                |
-| `Apdu.ts`      | all eight APDU types. Segmented requests are refused; segmented acks are decoded but not reassembled                          | 20.1                               |
-| `Encoding.ts`  | application and context tags, every application data type, constructed values                                                 | 20.2                               |
-| `Services.ts`  | Who-Is / I-Am, ReadProperty, ReadPropertyMultiple, SubscribeCOV, COV notifications, Error PDU bodies                          | 13.6, 13.14, 15.5, 15.7, 16.10, 18 |
-| `Frame.ts`     | a whole datagram: BVLC + NPDU + APDU, including NPDUs a BBMD forwarded                                                        | Annex J.2                          |
-| `Enums.ts`     | object types, property identifiers, error classes and codes, by their hyphenated spec names (`analog-input`, `present-value`) | 21                                 |
-| `Simulator.ts` | a simulated device as pure request → response logic                                                                           |                                    |
-| `Client.ts`    | the UDP client: confirmed requests with retries, Who-Is discovery, COV subscriptions                                          | 5.4.4, 13.14, 16.10                |
-| `Server.ts`    | puts a simulated device on a UDP socket                                                                                       |                                    |
-| `Driver.ts`    | the pipeline driver: Who-Is, batched ReadPropertyMultiple, ReadProperty fallback, change of value                             | 13.14, 15.5, 15.7                  |
+| Module              | Covers                                                                                                                        | Spec                               |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `Bvlc.ts`           | BACnet/IP virtual link header                                                                                                 | Annex J                            |
+| `BvlcSc.ts`         | BACnet/SC virtual link messages: header, options, every function, the NAK a message that cannot be read gets                  | Annex AB.2, AB.3.1.5               |
+| `WebSocketCodec.ts` | the WebSocket opening handshake of a client, and frames both ways                                                             | RFC 6455                           |
+| `WebSocket.ts`      | a WebSocket client over a stream socket, and `dialWebSocket`: `wss://` with mutual TLS 1.3, the BACnet/SC transport           | AB.7, RFC 6455                     |
+| `Npdu.ts`           | network layer header, with routing (`destination`, `source`) and network messages                                             | 6.2                                |
+| `Apdu.ts`           | all eight APDU types. Segmented requests are refused; segmented acks are decoded but not reassembled                          | 20.1                               |
+| `Encoding.ts`       | application and context tags, every application data type, constructed values                                                 | 20.2                               |
+| `Services.ts`       | Who-Is / I-Am, ReadProperty, ReadPropertyMultiple, SubscribeCOV, COV notifications, Error PDU bodies                          | 13.6, 13.14, 15.5, 15.7, 16.10, 18 |
+| `Frame.ts`          | a whole datagram: BVLC + NPDU + APDU, including NPDUs a BBMD forwarded                                                        | Annex J.2                          |
+| `Enums.ts`          | object types, property identifiers, error classes and codes, by their hyphenated spec names (`analog-input`, `present-value`) | 21                                 |
+| `Simulator.ts`      | a simulated device as pure request → response logic                                                                           |                                    |
+| `Client.ts`         | the UDP client: confirmed requests with retries, Who-Is discovery, COV subscriptions                                          | 5.4.4, 13.14, 16.10                |
+| `Server.ts`         | puts a simulated device on a UDP socket                                                                                       |                                    |
+| `Driver.ts`         | the pipeline driver: Who-Is, batched ReadPropertyMultiple, ReadProperty fallback, change of value                             | 13.14, 15.5, 15.7                  |
 
 Character strings are written as UTF-8 (character set 0). They are read leniently: UTF-8 with invalid bytes replaced, UCS-2, UCS-4 and ISO 8859-1, and the older DBCS and JIS sets byte by byte. A garbled description must not cost the present value read in the same request. Integers are read up to 8 bytes (above 2^53 they lose precision), and reals as the shortest decimal for the same single-precision number (72.4, not 72.40000152587891). Constructed values nest at most 32 deep.
+
+## BACnet/SC
+
+BACnet Secure Connect is in progress: the codecs and the transport are here, the hub connection and the driver are not yet. `dialWebSocket` opens `wss://` with TLS 1.3 only, presents the node's operational certificate and takes a hub whose certificate chains to the site's CA; it does not match the hub's name, because an operational certificate names a device rather than an address (AB.7.4). The WebSocket client is written here rather than taken from Node because Node's `WebSocket` cannot present a client certificate. It answers pings, echoes a close, closes with 1002, 1003, 1007 or 1009 when the hub breaks the protocol, and holds at most 64 unread messages, so a slow reader slows the socket instead of growing memory.
 
 ## Simulator
 
