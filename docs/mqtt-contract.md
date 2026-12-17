@@ -52,13 +52,15 @@ A point in publish mode `change` is sent again when its `quality` or `text` chan
 
 One JSON Schema (draft 2020-12) per message, at a stable address:
 
-| Message          | Schema                                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `value`          | [value.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/value.schema.json)                   |
-| `meta`           | [meta.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/meta.schema.json)                     |
-| `health`         | [health.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/health.schema.json)                 |
-| `command`        | [command.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/command.schema.json)               |
-| `command-result` | [command-result.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/command-result.schema.json) |
+| Message          | Schema                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `value`          | [value.schema.json](https://ot-gateway.com/mqtt-contract/v2/value.schema.json)                   |
+| `meta`           | [meta.schema.json](https://ot-gateway.com/mqtt-contract/v2/meta.schema.json)                     |
+| `health`         | [health.schema.json](https://ot-gateway.com/mqtt-contract/v2/health.schema.json)                 |
+| `command`        | [command.schema.json](https://ot-gateway.com/mqtt-contract/v2/command.schema.json)               |
+| `command-result` | [command-result.schema.json](https://ot-gateway.com/mqtt-contract/v2/command-result.schema.json) |
+
+Each schema's `$id` names the same file at ot-gateway.vercel.app, which serves it too.
 
 The same files are in the repository under [`docs/mqtt-contract/v2/`](mqtt-contract/v2/), under the [Apache License 2.0](mqtt-contract/LICENSE) unlike the rest of OT Gateway, and the CLI prints them without a config or a broker:
 

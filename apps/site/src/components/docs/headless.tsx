@@ -221,7 +221,7 @@ export const HeadlessMap = () => (
       <Link labels={["reads", "publishes"]} />
       <Places
         places={[
-          { icon: Cpu, title: "Devices", detail: "Modbus TCP and BACnet/IP" },
+          { icon: Cpu, title: "Devices", detail: "Modbus TCP, BACnet/IP and BACnet/SC" },
           { icon: Radio, title: "Your MQTT broker", detail: "where the values go" }
         ]}
         title="The site's network"

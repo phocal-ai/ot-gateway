@@ -10,6 +10,7 @@ A quick test beats any table. `ot-gateway probe <host> <register>` reads a Modbu
 | ---------- | ------------------------------------------------ | ---------------------------------------- | -------------------------------------- |
 | Modbus TCP | coils, discrete inputs, holding, input registers | coils and holding registers              | a scan of an address range             |
 | BACnet/IP  | any property of any object, by poll or by COV    | present values, with a priority          | Who-Is on every network of the machine |
+| BACnet/SC  | the same as BACnet/IP, through the site's hub    | the same, to a device with a fixed VMAC  | Who-Is through the hub                 |
 | MQTT       | commands on `$set` topics                        | values, metadata and health, 5 and 3.1.1 | not applicable                         |
 
 Serial buses are out of scope for now. That means no Modbus RTU and no BACnet MS/TP on a serial port of the gateway's machine. A Modbus RTU device behind an RTU-to-TCP converter works, because the gateway talks Modbus TCP to the converter.
@@ -50,19 +51,36 @@ Any device that speaks BACnet/IP over UDP on the gateway's network works: a buil
 | Writes          | WriteProperty with a priority from 1 to 16, except 6. `null` releases the gateway's slot                                                                                                                                           |
 | Objects         | `discover` drafts analog, binary and multi-state inputs, outputs and values. The config takes any object type and any property, by name or number                                                                                  |
 | Values          | numbers, `true` or `false` for binary objects, and text for a character string. A multi-state object sends its state number, from 1, with the state's name. A value says when its object is in fault, overridden or out of service |
-| Other subnets   | a device at a fixed `address`, or forwarded by the BBMD that `bacnet.bbmdAddress` names                                                                                                                                            |
+| Other subnets   | a device at a fixed `address`, a BBMD that `bacnet.bbmdAddress` names, or registration with it as a foreign device (`bacnet.foreignDevice`)                                                                                        |
+| Behind a router | MS/TP controllers and devices on another BACnet network, by the router's `address`, the `network` and the device's `mac`                                                                                                           |
 | EDE files       | `ot-gateway import` reads the EDE export of a BACnet engineering tool as it is                                                                                                                                                     |
 
 Limits worth knowing:
 
-- **Devices behind a BACnet router are read-only, and only where Who-Is finds them.** A device on an MS/TP trunk or on another BACnet network number has no IP address of its own. The gateway reads one when its Who-Is reaches the router and the device answers. The config cannot name such a device by a fixed address, and a writable point needs one, so it takes no commands.
-- **The gateway does not register with a BBMD.** It accepts messages a BBMD forwards, but it does not sign up as a foreign device. So where no BBMD on the gateway's subnet passes broadcasts on, discovery finds devices on the gateway's own subnets only. A device on another subnet works once you give it a fixed `address`, and `bacnet.bbmdAddress` names the BBMD whose forwarded answers the gateway accepts.
+- **A routed device takes commands only with its full address.** A device behind a BACnet router that Who-Is found is read; with `network` and `mac` in the config it also takes commands ([devices on other subnets and behind routers](configuration.md#devices-on-other-subnets-and-behind-routers)).
 - **No segmentation.** An answer too large for one message makes the gateway ask for fewer properties at a time. It does not reassemble segmented answers.
 - The gateway is a client. It is not a BACnet server and holds no objects of its own for other systems to read.
 
-Work on routed devices and BBMD registration is under way. This page changes when each one ships, and the [changelog](../CHANGELOG.md) names the release.
-
 BACnet discovery needs broadcasts. On Linux the container runs on the host's network for that reason. Docker Desktop on macOS and Windows does not pass broadcasts to a container, so there the gateway runs on the machine itself. [Try BACnet with two machines](try-bacnet.md) shows the whole path with a simulated device.
+
+## BACnet/SC
+
+BACnet Secure Connect (ASHRAE 135-2020, Annex AB) carries BACnet over a WebSocket with TLS 1.3 to the site's hub, usually a supervisory controller. The gateway joins as a node, with an operational certificate from the site's CA, and reads, subscribes to and writes devices on the hub as it does on BACnet/IP.
+
+| What          | Supported                                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| Hub           | a primary and a failover hub (`wss://`), reconnects with backoff, heartbeats                              |
+| Certificates  | the site's CA, the gateway's certificate and key as PEM files; `doctor` warns 30 days before one runs out |
+| Discovery     | `ot-gateway discover sc`: Who-Is through the hub                                                          |
+| Reads, writes | as on BACnet/IP: ReadPropertyMultiple, change of value, WriteProperty with a priority                     |
+
+Limits worth knowing:
+
+- The gateway is a node, never the hub, and makes no direct connections between nodes.
+- A writable point needs the device's fixed `vmac`, because an answer through the hub may come from a network behind a router on it.
+- A renewed certificate is taken at the next restart.
+
+[bacnet.sc](configuration.md#bacnetsc) and [BACnet/SC devices](configuration.md#bacnetsc-devices) have the settings.
 
 ## MQTT brokers
 
