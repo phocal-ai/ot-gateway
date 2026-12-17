@@ -1,0 +1,3 @@
+# ASHRAE 135-2020 AB.2.2, AB.2.3: Encapsulated-NPDU to the Local Broadcast VMAC, a proprietary destination option
+# that must be understood (vendor 555, type 1) and a Secure Path data option, then an NPDU
+01 07 0001 ffffffffffff 7f 0004 022b0501 01 0100
