@@ -228,6 +228,7 @@ export const deviceNext = (device: Device, command: (name: string, rest?: string
   if (device.protocol === "bacnet-ip") {
     return command("discover", device.address === undefined ? "" : `--address ${shellArgument(device.address)}`)
   }
+  if (device.protocol === "bacnet-sc") return command("read", shellArgument(device.id))
   return undefined
 }
 
@@ -566,7 +567,19 @@ const askDevices = Effect.fnUntraced(function* (
   const simulated = config.devices.flatMap((device): ReadonlyArray<Finding> =>
     device.protocol === "simulator"
       ? [{ check: "device", status: "ok", subject: device.id, message: "simulated: nothing to reach" }]
-      : []
+      : device.protocol === "bacnet-sc"
+        ? [
+            {
+              check: "device",
+              status: "warn",
+              subject: device.id,
+              message: "on BACnet/SC, which doctor does not check yet",
+              code: "device-not-checked",
+              hint: "read asks the device once through the hub, with the gateway's certificate",
+              next: command("read", shellArgument(device.id))
+            }
+          ]
+        : []
   )
   // In config order, the port finding before the devices.
   const order = new Map(config.devices.map((device, index) => [device.id, index]))

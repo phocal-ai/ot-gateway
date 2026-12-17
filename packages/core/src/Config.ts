@@ -216,6 +216,61 @@ export const BacnetDevice = Schema.Struct({
 )
 export type BacnetDevice = typeof BacnetDevice.Type
 
+/** A BACnet/SC VMAC (Annex AB.1.5.2): six bytes in hex with colons, `02:4f:a1:00:13:9c`. */
+export const BacnetScVmac = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(new RegExp(`^${hexByte}(:${hexByte}){5}$`)),
+    // AB.1.5.2: all ones is the Local Broadcast VMAC, all zeros the unknown one; neither names a node.
+    Schema.makeFilter(
+      (vmac) =>
+        !/^(ff:){5}ff$|^(00:){5}00$/i.test(vmac) ||
+        "is the broadcast or the unknown VMAC, which name no node: give the node's own"
+    )
+  )
+)
+
+/**
+ * A device on BACnet/SC (Annex AB): reached through the hub of `bacnet.sc`, by its VMAC. Above the data link it is
+ * the same as a `bacnet-ip` device: the same points, objects, properties and change of value.
+ */
+export const BacnetScDevice = Schema.Struct({
+  protocol: Schema.Literal("bacnet-sc"),
+  id: Slug,
+  /** 22 bits on the wire (ASHRAE 135, clause 12.11.1); 4,194,303 means "any device". */
+  deviceInstance: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 4_194_302 }))),
+  /**
+   * The device's VMAC on the hub, when it keeps a fixed one. Without it the device is found by Who-Is through the
+   * hub. Required when any point is writable: an I-Am through the hub may come from behind a BACnet router on it,
+   * from a network without certificates, and would then take the writes.
+   */
+  vmac: Schema.optionalKey(BacnetScVmac),
+  /** Use change-of-value subscriptions where the device supports them. */
+  cov: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  pollIntervalMs,
+  cycleTimeoutMs: cycleTimeoutMsField,
+  publish: devicePublish,
+  points: pointsOf(BacnetPoint)
+}).check(
+  publishNotFasterThanPolling,
+  Schema.makeFilter(
+    (device) =>
+      device.vmac !== undefined ||
+      !device.points.some((point) => point.writable) || {
+        path: ["vmac"],
+        issue:
+          "a device with writable points needs a fixed vmac, so an I-Am relayed by a router on the hub cannot redirect its writes"
+      }
+  )
+)
+export type BacnetScDevice = typeof BacnetScDevice.Type
+
+/** A device read over BACnet, on BACnet/IP or BACnet/SC. */
+export type AnyBacnetDevice = BacnetDevice | BacnetScDevice
+
+/** Whether a device is read over BACnet, on either data link. */
+export const isBacnetDevice = (device: { readonly protocol: string }): device is AnyBacnetDevice =>
+  device.protocol === "bacnet-ip" || device.protocol === "bacnet-sc"
+
 export const SimulatorDevice = Schema.Struct({
   protocol: Schema.Literal("simulator"),
   id: Slug,
@@ -226,7 +281,7 @@ export const SimulatorDevice = Schema.Struct({
 }).check(publishNotFasterThanPolling)
 export type SimulatorDevice = typeof SimulatorDevice.Type
 
-export const Device = Schema.Union([ModbusDevice, BacnetDevice, SimulatorDevice])
+export const Device = Schema.Union([ModbusDevice, BacnetDevice, BacnetScDevice, SimulatorDevice])
 export type Device = typeof Device.Type
 
 /**
@@ -237,7 +292,7 @@ export type Device = typeof Device.Type
  * does not notify, are polled every `pollIntervalMs`.
  */
 export const covPointIds = (device: Device): ReadonlyArray<string> =>
-  device.protocol === "bacnet-ip" && device.cov
+  isBacnetDevice(device) && device.cov
     ? device.points
         .filter((point) => isPresentValue(point) && takesChangeOfValue(device.publish, point))
         .map((point) => point.id)
@@ -399,6 +454,65 @@ export const HistorySettings = Schema.Struct({
 })
 export type HistorySettings = typeof HistorySettings.Type
 
+const hubUri = Schema.String.pipe(
+  Schema.check(
+    Schema.isMaxLength(2_048),
+    Schema.makeFilter(
+      (uri) =>
+        (/^wss:\/\/[^\s/@#?]+(\/[^\s#]*)?$/.test(uri) && URL.canParse(uri)) ||
+        "must be a hub's secure WebSocket URI, wss://host:port/path (BACnet/SC is TLS only, AB.7.4)"
+    )
+  )
+)
+
+/**
+ * The gateway as a BACnet/SC node (Annex AB): a WebSocket over TLS 1.3 to the site's hub, both sides proving
+ * themselves with certificates from the site's CA, shared by every `bacnet-sc` device. Files, never inline PEM;
+ * relative paths are resolved against the config's folder.
+ */
+export const BacnetScSettings = Schema.Struct({
+  /** The hub's URI, `wss://host:port/path`, as the site's integrator gives it. */
+  primaryHubUri: hubUri,
+  /** The failover hub, taken while the primary is gone; the gateway goes back to the primary when it is there. */
+  failoverHubUri: Schema.optionalKey(hubUri),
+  /** PEM file with the site's CA certificates, the issuer the hub's certificate must chain to. */
+  caFile: FilePath,
+  /** PEM file with the gateway's operational certificate (and its chain), issued by the site's CA. */
+  certFile: FilePath,
+  /** PEM file with the certificate's private key, not encrypted. Left out, the key is read from `certFile`. */
+  keyFile: Schema.optionalKey(FilePath),
+  /**
+   * The gateway's device UUID (AB.1.5.3), the same for its whole life: `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+   * Left out, it is made from the site, building and gateway id, so it stays the same as long as they do.
+   */
+  uuid: Schema.optionalKey(
+    Schema.String.pipe(
+      Schema.check(Schema.isPattern(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/))
+    )
+  ),
+  /** A fixed VMAC for the gateway; a random one (AB.1.5.2) when left out, and always after the hub reports it taken. */
+  vmac: Schema.optionalKey(BacnetScVmac),
+  /**
+   * How long the hub connection may stay quiet before the gateway sends a heartbeat (AB.6.3). The default, 60 s, is
+   * the gateway's own choice, so that a hub that is gone is noticed within two minutes: a hub from which nothing
+   * arrives for twice this is taken as gone, and the gateway connects again.
+   */
+  heartbeatTimeoutSeconds: Schema.Int.pipe(
+    Schema.check(Schema.isBetween({ minimum: 10, maximum: 3_600 })),
+    Schema.withDecodingDefaultKey(Effect.succeed(60))
+  )
+}).check(
+  Schema.makeFilter(
+    (sc) =>
+      sc.failoverHubUri === undefined ||
+      sc.failoverHubUri !== sc.primaryHubUri || {
+        path: ["failoverHubUri"],
+        issue: "is the primary hub again: name another hub, or leave failoverHubUri out"
+      }
+  )
+)
+export type BacnetScSettings = typeof BacnetScSettings.Type
+
 /** The gateway's own BACnet/IP endpoint, shared by every `bacnet-ip` device. */
 export const BacnetSettings = Schema.Struct({
   /**
@@ -466,7 +580,9 @@ export const BacnetSettings = Schema.Struct({
   covLifetimeSeconds: Schema.Int.pipe(
     Schema.check(Schema.isBetween({ minimum: 10, maximum: 86_400 })),
     Schema.withDecodingDefaultKey(Effect.succeed(300))
-  )
+  ),
+  /** BACnet/SC: the hub the `bacnet-sc` devices are reached through, and the gateway's certificate. */
+  sc: Schema.optionalKey(BacnetScSettings)
 }).check(
   Schema.makeFilter(
     (settings) =>
@@ -558,7 +674,9 @@ const isOnThisMachine = (device: Device) =>
   device.protocol === "simulator" ||
   (device.protocol === "modbus-tcp"
     ? onThisMachine(device.host)
-    : device.address !== undefined && onThisMachine(device.address.split(":")[0] ?? ""))
+    : device.protocol === "bacnet-ip" &&
+      device.address !== undefined &&
+      onThisMachine(device.address.split(":")[0] ?? ""))
 
 const publicBrokerOnlyForLocalDevices = Schema.makeFilter<{
   readonly mqtt: { readonly url: string }
@@ -594,6 +712,25 @@ const resolvedPrefixFits = Schema.makeFilter<{
       ]
 )
 
+/** A `bacnet-sc` device is reached through the hub of `bacnet.sc`, so it needs one. */
+const scDevicesNeedHub = Schema.makeFilter<{
+  readonly bacnet: { readonly sc?: unknown }
+  readonly devices: ReadonlyArray<Device>
+}>((config) =>
+  config.bacnet.sc !== undefined
+    ? []
+    : config.devices.flatMap((device, index) =>
+        device.protocol === "bacnet-sc"
+          ? [
+              {
+                path: ["devices", index, "protocol"],
+                issue: `"${device.id}" is on BACnet/SC, which needs bacnet.sc: the hub's URI and the gateway's certificate`
+              }
+            ]
+          : []
+      )
+)
+
 export const GatewayConfig = Schema.Struct({
   site: Slug,
   building: Slug,
@@ -615,7 +752,7 @@ export const GatewayConfig = Schema.Struct({
   status: Schema.optionalKey(StatusSettings),
   bacnet: BacnetSettings.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
   devices: Schema.Array(Device).pipe(Schema.check(uniqueIds("device")))
-}).pipe(Schema.check(publicBrokerOnlyForLocalDevices, resolvedPrefixFits))
+}).pipe(Schema.check(publicBrokerOnlyForLocalDevices, resolvedPrefixFits, scDevicesNeedHub))
 export type GatewayConfig = typeof GatewayConfig.Type
 
 /**

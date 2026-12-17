@@ -201,6 +201,11 @@ export const identifiersOf = (config: GatewayConfig): ReadonlyArray<Identifier> 
   const hosts: Array<string> = []
   const brokerHost = hostOfUrl(config.mqtt.url)
   if (brokerHost !== undefined) hosts.push(brokerHost)
+  // A BACnet/SC hub named by DNS names the site as a broker does.
+  for (const hub of [config.bacnet.sc?.primaryHubUri, config.bacnet.sc?.failoverHubUri]) {
+    const host = hub === undefined ? undefined : hostOfUrl(hub)
+    if (host !== undefined) hosts.push(host)
+  }
   const pointIds: Array<string> = []
   const pointNames: Array<readonly [name: string, id: string]> = []
   config.devices.forEach((device, index) => {

@@ -292,6 +292,8 @@ export const targetOf = (device: Device) => {
       return `${endpointText(device)}, unit ${device.unitId}`
     case "bacnet-ip":
       return `device ${device.deviceInstance}${device.address === undefined ? " (found by broadcast)" : ` at ${device.address}${routedText(device)}`}`
+    case "bacnet-sc":
+      return `device ${device.deviceInstance} on the BACnet/SC hub${device.vmac === undefined ? "" : ` at ${device.vmac}`}`
     case "simulator":
       return "simulated"
   }
@@ -492,6 +494,18 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
                 : undefined
             return { read, note }
           }
+          case "bacnet-sc":
+            return {
+              read: {
+                _tag: "unreachable" as const,
+                error: {
+                  reason: "configuration",
+                  message:
+                    "the status page does not test BACnet/SC devices yet: save the device, or run ot-gateway read"
+                }
+              },
+              note: undefined
+            }
           case "simulator":
             return {
               read: { _tag: "unreachable" as const, error: undefinedSimulator(device.id) },

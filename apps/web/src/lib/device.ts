@@ -35,6 +35,12 @@ export const deviceAddress = (device: ConfigDevice): string | undefined => {
               : ` (network ${setting(device, "network")}, mac ${setting(device, "mac") ?? "?"})`
           }`
     }
+    case "bacnet-sc": {
+      const instance = setting(device, "deviceInstance")
+      if (instance === undefined) return undefined
+      const vmac = setting(device, "vmac")
+      return `device instance ${instance} on the BACnet/SC hub${vmac === undefined ? ", found by Who-Is" : ` at VMAC ${vmac}`}`
+    }
     case "simulator":
       return "simulated in the gateway"
     default:

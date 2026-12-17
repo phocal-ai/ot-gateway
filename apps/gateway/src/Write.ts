@@ -96,7 +96,7 @@ export const takes = (device: Device, point: AnyPoint) => {
   // config does not say, so the hint does not promise it.
   const objectType = "objectType" in point && typeof point.objectType === "string" ? point.objectType : ""
   const release =
-    device.protocol !== "bacnet-ip"
+    device.protocol !== "bacnet-ip" && device.protocol !== "bacnet-sc"
       ? ""
       : objectType.endsWith("-output")
         ? ", or null to release the priority slot"

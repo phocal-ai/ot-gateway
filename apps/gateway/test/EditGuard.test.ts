@@ -155,7 +155,7 @@ describe("describeConfigChange", () => {
       parseConfigSync(base),
       parseConfigSync({ ...base, bacnet: { port: 47820, broadcastAddress: "192.168.1.255" } })
     )
-    expect(change.changes).toEqual(["BACnet/IP: port, broadcastAddress"])
+    expect(change.changes).toEqual(["BACnet: port, broadcastAddress"])
     expect(change.restartNeeded).toEqual([])
   })
 

@@ -73,7 +73,7 @@ export type PointTest = typeof PointTest.Type
 /** A device's test read. `ok` when it answered and every point asked for was read. */
 export const ReadTest = Schema.Struct({
   device: Schema.String,
-  protocol: Schema.Literals(["modbus-tcp", "bacnet-ip", "simulator"]),
+  protocol: Schema.Literals(["modbus-tcp", "bacnet-ip", "bacnet-sc", "simulator"]),
   /** Where it was asked: `192.168.1.30:502, unit 1`, `device 2001 at 192.168.1.40`. */
   target: Schema.String,
   ok: Schema.Boolean,

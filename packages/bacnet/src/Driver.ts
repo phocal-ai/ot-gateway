@@ -46,7 +46,7 @@
  */
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import {
-  type BacnetDevice,
+  type AnyBacnetDevice,
   type BacnetSettings,
   DriverError,
   monotonicMillis,
@@ -68,7 +68,8 @@ import {
   type DeviceAddress,
   makeBacnetClient,
   formatLinkAddress,
-  type LinkAddress
+  type LinkAddress,
+  parseScNodeAddress
 } from "./Client.ts"
 import type { BacnetValue, ObjectId } from "./Encoding.ts"
 import { ErrorClass, ErrorCode, nameOf, ObjectType, objectTypeNumber, PropertyId, propertyNumber } from "./Enums.ts"
@@ -917,8 +918,33 @@ export interface BacnetDriverOptions {
  * A driver over an existing client. Fails with a `configuration` error when
  * a point names an unknown object type or property, or the address is invalid.
  */
+/**
+ * Where a device with a fixed address is asked, or undefined for one found by Who-Is. On BACnet/IP: its `address`,
+ * or the router there on its `network` at its `mac`. On BACnet/SC: its `vmac` on the hub.
+ */
+export const fixedTargetOf = (device: AnyBacnetDevice): Result.Result<DeviceAddress, string> | undefined => {
+  if (device.protocol === "bacnet-sc") {
+    if (device.vmac === undefined) return undefined
+    const address = parseScNodeAddress(device.vmac)
+    return address === undefined
+      ? Result.fail(`${device.vmac} is not a VMAC: six bytes in hex with colons, 02:4f:a1:00:13:9c`)
+      : Result.succeed({ address })
+  }
+  if (device.address === undefined) return undefined
+  const parsedAddress = parseDeviceAddress(device.address)
+  if (Result.isFailure(parsedAddress)) return Result.fail(parsedAddress.failure)
+  if (device.network === undefined || device.mac === undefined)
+    return Result.succeed({ address: parsedAddress.success })
+  const parsedMac = parseMac(device.mac)
+  if (Result.isFailure(parsedMac)) return Result.fail(parsedMac.failure)
+  return Result.succeed({
+    address: parsedAddress.success,
+    network: { network: device.network, address: parsedMac.success }
+  })
+}
+
 export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient")(function* (
-  device: BacnetDevice,
+  device: AnyBacnetDevice,
   client: BacnetClient,
   options: BacnetDriverOptions = {}
 ) {
@@ -930,19 +956,8 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
     if (Result.isFailure(resolved)) return yield* configurationError(`point ${point.id}: ${resolved.failure}`)
     points.push(resolved.success)
   }
-  const parsedAddress = device.address === undefined ? undefined : parseDeviceAddress(device.address)
-  if (parsedAddress !== undefined && Result.isFailure(parsedAddress)) {
-    return yield* configurationError(parsedAddress.failure)
-  }
-  const parsedMac = device.mac === undefined ? undefined : parseMac(device.mac)
-  if (parsedMac !== undefined && Result.isFailure(parsedMac)) return yield* configurationError(parsedMac.failure)
-  /** Where a device with an `address` is asked: there, or through the router there on its `network` at its `mac`. */
-  const fixedTarget: DeviceAddress | undefined =
-    parsedAddress === undefined
-      ? undefined
-      : device.network === undefined || parsedMac === undefined
-        ? { address: parsedAddress.success }
-        : { address: parsedAddress.success, network: { network: device.network, address: parsedMac.success } }
+  const fixedTarget = fixedTargetOf(device)
+  if (fixedTarget !== undefined && Result.isFailure(fixedTarget)) return yield* configurationError(fixedTarget.failure)
 
   // State of this device's one polling fiber; nothing else touches it.
   let location: Location | undefined
@@ -1236,7 +1251,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
    * only after several cycles timed out.
    */
   const locate: Effect.Effect<Location, BacnetTimeout | BacnetSocketError | DriverError> = Effect.gen(function* () {
-    if (fixedTarget !== undefined) return yield* locateFixed(fixedTarget)
+    if (fixedTarget !== undefined) return yield* locateFixed(fixedTarget.success)
     if (location === undefined || lostCycles >= LOST_AFTER_CYCLES) {
       const found = yield* broadcastLocate
       if (found !== undefined) {

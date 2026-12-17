@@ -310,7 +310,9 @@ const whereOf = (device: Device) =>
     ? `${device.host}:${device.port} unit ${device.unitId}`
     : device.protocol === "bacnet-ip"
       ? `device ${device.deviceInstance}${device.address === undefined ? ", found by broadcast" : ` at ${device.address}`}${device.network === undefined ? "" : ` (network ${device.network}, mac ${device.mac ?? ""})`}`
-      : "simulated"
+      : device.protocol === "bacnet-sc"
+        ? `device ${device.deviceInstance} on the BACnet/SC hub${device.vmac === undefined ? "" : ` at ${device.vmac}`}`
+        : "simulated"
 
 /** A device in a few words: `bacnet-ip device 1001 at 192.168.0.171, 3 points, COV, else every 5 s`. */
 const deviceText = (device: Device) => {

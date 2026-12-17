@@ -525,6 +525,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway status"
   },
   {
+    code: "device-not-checked",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning: "The device is on BACnet/SC, which doctor does not check yet: neither the hub nor the device was asked.",
+    fix: "Read the device once through the hub with read; the running gateway's status says whether the hub took it.",
+    next: "ot-gateway read"
+  },
+  {
     code: "device-not-loaded",
     area: "gateway",
     reportedBy: ["doctor"],

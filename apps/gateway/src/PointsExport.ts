@@ -42,6 +42,7 @@ export type ExportRow = Readonly<Record<string, string | number>>
 /** Why a part of the config is not in the list, in one key per kind, so `--json` readers can group them. */
 export type NotCarriedKind =
   | "simulator"
+  | "bacnet-sc"
   | "bit"
   | "property"
   | "writable"
@@ -296,6 +297,10 @@ const deviceRows = (device: Device, context: RowContext): ReadonlyArray<ExportRo
     notes.push({ kind: "simulator", device: device.id, detail: "a simulated device", skipped: true })
     return []
   }
+  if (device.protocol === "bacnet-sc") {
+    notes.push({ kind: "bacnet-sc", device: device.id, detail: "a BACnet/SC device", skipped: true })
+    return []
+  }
   if (slugify(device.id) !== device.id) {
     notes.push({
       kind: "id",
@@ -372,6 +377,7 @@ export const exportJson = (list: Pick<PointsExport, "rows">) => `${JSON.stringif
 /** What each kind of note means for the list, in one sentence, after the points it names. */
 const kindText: Readonly<Record<NotCarriedKind, string>> = {
   simulator: "simulated devices have no points list columns; left out",
+  "bacnet-sc": "a points list has no columns for BACnet/SC yet; the device stays in the config only",
   bit: "a bit of a register has no column; left out, as the row would read the whole register",
   property: "a property other than present-value has no column; left out, as the row would read the present value",
   writable: "import never makes a point writable: set writable and limits in the config again",

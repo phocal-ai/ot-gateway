@@ -13,7 +13,7 @@ const sectionTitles: Readonly<Record<string, string>> = {
   buffer: "Buffer",
   history: "History",
   status: "Status page",
-  bacnet: "BACnet/IP"
+  bacnet: "BACnet"
 }
 
 export const sectionTitle = (key: string) => sectionTitles[key] ?? words(key)
@@ -116,6 +116,10 @@ export const deviceAddress = (protocol: string, entries: ReadonlyArray<ConfigEnt
     // Behind a BACnet router the address is the router's: the network and MAC there say which device it is.
     const routed = get("network") === undefined ? "" : ` (network ${get("network")}, mac ${get("mac") ?? "?"})`
     return `device ${get("deviceInstance") ?? "?"}${address === undefined ? ", found by broadcast" : ` at ${address}${routed}`}`
+  }
+  if (protocol === "bacnet-sc") {
+    const vmac = get("vmac")
+    return `device ${get("deviceInstance") ?? "?"} on the BACnet/SC hub${vmac === undefined ? "" : ` at ${vmac}`}`
   }
   if (protocol === "simulator") return "on this gateway"
   return ""
