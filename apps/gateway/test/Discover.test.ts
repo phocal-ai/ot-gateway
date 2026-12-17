@@ -56,7 +56,7 @@ const found = (
   described: DescribedDevice,
   options: { readonly routed?: boolean; readonly conflicts?: ReadonlyArray<string> } = {}
 ) => {
-  const device: FoundDevice = {
+  const device: FoundDevice<NetAddress.InetAddress> = {
     instance,
     address: addressOf(at),
     maxApdu: 1476,

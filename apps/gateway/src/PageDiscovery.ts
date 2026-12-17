@@ -23,9 +23,9 @@ import {
   TestInvalid
 } from "@ot-gateway/api"
 import {
-  type BacnetClient,
+  type BacnetClient as LinkBacnetClient,
   describeDevice,
-  type DeviceAddress,
+  type DeviceAddress as LinkDeviceAddress,
   makeBacnetDriverFromClient,
   makeBacnetNetwork,
   ObjectType,
@@ -47,6 +47,10 @@ import {
   whoIsNetworks
 } from "./Networks.ts"
 import { networkInterfaces } from "node:os"
+
+/** Discovery here is BACnet/IP's: every address is an IP address and port. */
+type BacnetClient = LinkBacnetClient<NetAddress.InetAddress>
+type DeviceAddress = LinkDeviceAddress<NetAddress.InetAddress>
 
 /** How long reading the names of the devices that answered may take, after listening. */
 const NAMES_TIMEOUT = Duration.seconds(8)

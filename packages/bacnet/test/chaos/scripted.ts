@@ -6,7 +6,6 @@
 import type { BacnetDevice, BacnetPoint } from "@ot-gateway/core"
 import type { Clock } from "effect"
 import { Effect, Logger, Result } from "effect"
-import * as NetAddress from "effect/net/NetAddress"
 import { TestClock } from "effect/testing"
 import {
   AbortReason,
@@ -24,7 +23,8 @@ import {
   PropertyId,
   type ReadAccessResult,
   RejectReason,
-  type SubscribeCovRequest
+  type SubscribeCovRequest,
+  formatLinkAddress
 } from "../../src/index.ts"
 
 export const here = Result.getOrThrow(parseDeviceAddress("10.0.0.5"))
@@ -208,7 +208,7 @@ export const scriptedClient = () => {
     subscribeCov: (target, request) =>
       Effect.suspend((): Effect.Effect<void, BacnetRequestError> => {
         state.subscribes.push({
-          at: NetAddress.formatInet(target.address),
+          at: formatLinkAddress(target.address),
           instance: request.object.instance,
           cancel: request.lifetime === undefined
         })

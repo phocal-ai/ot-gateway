@@ -42,7 +42,8 @@ import {
   serveSimulatedDevice,
   serviceLabel,
   setPresentValue,
-  UnconfirmedService
+  UnconfirmedService,
+  formatLinkAddress
 } from "../src/index.ts"
 
 const loopback = { address: "127.0.0.1", port: 0 }
@@ -278,9 +279,7 @@ describe("BACnet/IP client", () => {
       const found = yield* client.discover()
       expect(found).toHaveLength(1)
       expect(found[0]).toMatchObject({ instance: 1001, maxApdu: 1476, segmentation: 3, vendorId: 260 })
-      expect(found[0] === undefined ? "" : NetAddress.formatInet(found[0].address)).toBe(
-        NetAddress.formatInet(target.address)
-      )
+      expect(found[0] === undefined ? "" : formatLinkAddress(found[0].address)).toBe(formatLinkAddress(target.address))
       expect(yield* client.discover({ range: { low: 2000, high: 3000 } })).toEqual([])
       expect(yield* client.locate(1001)).toMatchObject({ instance: 1001 })
       expect(yield* client.locate(1002).pipe(Effect.flip)).toMatchObject({
@@ -645,7 +644,7 @@ const discoverHearing = Effect.fnUntraced(function* (network: MemoryNetwork, fra
   return found.filter((device) => device.instance !== SENTINEL)
 })
 
-const sourceOf = (source: DeviceAddress) => ({ at: NetAddress.formatInet(source.address), network: source.network })
+const sourceOf = (source: DeviceAddress) => ({ at: formatLinkAddress(source.address), network: source.network })
 
 describe("discover with a quiet period", () => {
   /** Discover under the test clock while a peer sends one I-Am at each of `at` (milliseconds after Who-Is). */
@@ -913,7 +912,7 @@ describe("discover on an in-memory network", () => {
       expect([...byInstance.keys()].toSorted((left, right) => left - right)).toEqual([2001, 3001, 4001])
       const claimed = byInstance.get(2001)
       const sources = claimed === undefined ? [] : [claimed, ...claimed.conflicts]
-      expect(sources.map((source) => NetAddress.formatInet(source.address)).toSorted()).toEqual([
+      expect(sources.map((source) => formatLinkAddress(source.address)).toSorted()).toEqual([
         "10.0.2.1:47808",
         "10.0.2.2:47808"
       ])
@@ -1028,7 +1027,7 @@ describe("debug mode", () => {
       expect(requests.map((span) => span.attributes.get("bacnet.outcome"))).toEqual(["ok", "error"])
       expect(requests[1]?.attributes.get("bacnet.service")).toBe("read_property")
       expect(requests[1]?.attributes.get("bacnet.error_code")).toBe("unknown-property")
-      expect(requests[1]?.attributes.get("bacnet.peer")).toBe(NetAddress.formatInet(target.address))
+      expect(requests[1]?.attributes.get("bacnet.peer")).toBe(formatLinkAddress(target.address))
       expect([yield* counted("ok"), yield* counted("error")]).toEqual([1, 1])
     })
   )
@@ -1089,4 +1088,37 @@ describe("debug mode", () => {
     expect(serviceLabel(99)).toBe("99")
     expect(requestOutcome(undefined).outcome).toBe("ok")
   })
+})
+
+describe("BACnet/IP client while the socket takes no writes", () => {
+  it.effect("ends each blocked attempt as a timeout and resends, as a silent device", () =>
+    Effect.gen(function* () {
+      const opened = yield* NodeDatagramSocket.make({ bind: loopback })
+      let writes = 0
+      // The socket being reopened: a write waits and never completes.
+      const socket: DatagramSocket.DatagramSocket = {
+        ...opened,
+        writer: Effect.map(opened.writer, (writer) => ({
+          ...writer,
+          write: () =>
+            Effect.suspend(() => {
+              writes++
+              return Effect.never
+            })
+        }))
+      }
+      const here = NetAddress.inetAddressUnsafe(NetAddress.ipv4FromBytesUnsafe(Uint8Array.of(10, 0, 0, 9)), 47808)
+      const client = yield* makeBacnetClient(socket, {
+        broadcastAddress: here,
+        requestTimeout: "3 seconds",
+        retries: 2
+      })
+      const reading = yield* client
+        .readProperty({ address: here }, { object: supplyTemp, property: presentValue })
+        .pipe(Effect.flip, Effect.forkChild)
+      for (let i = 0; i < 10; i++) yield* TestClock.adjust("1 second")
+      const error = yield* Fiber.join(reading)
+      expect({ tag: error._tag, writes }).toEqual({ tag: "BacnetTimeout", writes: 3 })
+    }).pipe(Effect.scoped)
+  )
 })
