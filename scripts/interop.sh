@@ -10,6 +10,10 @@
 # - bacnet: the BACnet Stack demo server, bacserv (Docker, built from a pinned
 #   release in test/interop/bacnet), on its own bridge network so its
 #   broadcast I-Am reaches the test, which binds the BACnet port 47808.
+# - bacnet-sc: the BACnet Stack's BACnet/SC hub and its demo server on that hub
+#   (Docker, built from the same release in test/interop/bacnet-sc), with the
+#   test certificates in packages/bacnet/test/certs: mutual TLS 1.3 to a hub
+#   that is not ours.
 # - modbus: a pymodbus server (Python 3, a pinned version in a virtualenv).
 #
 # Everything started is stopped on exit. The tests are in
@@ -20,7 +24,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${INTEROP_DIR:-${TMPDIR:-/tmp}/ot-gateway-interop}
 mkdir -p "$work"
 peers=("$@")
-[[ ${#peers[@]} -eq 0 ]] && peers=(mqtt bacnet modbus)
+[[ ${#peers[@]} -eq 0 ]] && peers=(mqtt bacnet bacnet-sc modbus)
 wants() { [[ " ${peers[*]} " == *" $1 "* ]]; }
 
 containers=()
@@ -64,6 +68,15 @@ if wants bacnet; then
   export OT_GATEWAY_INTEROP_BACNET=172.30.0.10 OT_GATEWAY_INTEROP_BACNET_BROADCAST=172.30.0.255
 fi
 
+if wants bacnet-sc; then
+  docker build -q -t ot-gateway-interop-bacnet-sc "$repo/test/interop/bacnet-sc" >/dev/null
+  docker run -d --name ot-gateway-interop-bacnet-sc -p 127.0.0.1:50050:50050 \
+    -v "$repo/packages/bacnet/test/certs:/sc/certs:ro" ot-gateway-interop-bacnet-sc >/dev/null
+  containers+=(ot-gateway-interop-bacnet-sc)
+  wait_for_port 127.0.0.1 50050
+  export OT_GATEWAY_INTEROP_BACNET_SC=wss://127.0.0.1:50050
+fi
+
 if wants modbus; then
   [[ -x $work/venv/bin/python ]] || python3 -m venv "$work/venv"
   "$work/venv/bin/pip" install -q -r "$repo/test/interop/modbus/requirements.txt"
@@ -74,4 +87,11 @@ if wants modbus; then
 fi
 
 cd "$repo/apps/gateway"
-pnpm exec vitest run test/interop
+if ! pnpm exec vitest run test/interop; then
+  # The peers' own output, so a peer that died (the BACnet/SC hub, say) is not mistaken for a codec bug.
+  for container in "${containers[@]}"; do
+    echo "--- docker logs $container (last 50 lines)" >&2
+    docker logs --tail 50 "$container" >&2 2>&1 || true
+  done
+  exit 1
+fi

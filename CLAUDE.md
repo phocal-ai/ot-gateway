@@ -65,7 +65,7 @@ OT_GATEWAY_JSON=1 pnpm ot-gateway status    # --json on every command that takes
 pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)
-scripts/interop.sh [mqtt|bacnet|modbus]   # against Mosquitto, EMQX, the BACnet Stack server and pymodbus (Docker, Python)
+scripts/interop.sh [mqtt|bacnet|bacnet-sc|modbus]   # against Mosquitto, EMQX, the BACnet Stack server, its BACnet/SC hub and pymodbus (Docker, Python)
 evals/field/run.sh   # the field eval: debug analyze on recorded field-test cases against a person's verdicts (recall, noise share; --check against baseline.json, as CI does; new-case.sh makes a case from a session's shared copy; chaos.sh --seed N breaks the bench itself and holds the analysis to what it broke, as the Soak workflow does every night; evals/field/README.md)
 evals/setup/run.sh --runs 3   # the setup eval: an agent sets up a gateway from a request through the MCP server, graded by the CLI (--set train|held-out, a third held out; test.sh proves the tasks and the grader without a model, as CI does; evals/setup/README.md; on GitHub: the Setup eval workflow, by hand)
 test/tla/check.sh   # the TLA+ models (the outbox between sent and marked sent, upgrade with rollback, the config save and apply, BACnet invoke IDs, change of value and the foreign device registration) with TLC: each design passes, each planted bug is caught, each known gap (*-gap-*.cfg) still breaks its rule (Java, tla2tools.jar; test/tla/README.md; the map to the code: test/tla/models.json, docs/verification.md; /tla new|drift|check)
