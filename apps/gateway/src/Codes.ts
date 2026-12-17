@@ -525,12 +525,65 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway status"
   },
   {
-    code: "device-not-checked",
+    code: "sc-certificate-files",
     area: "device",
     reportedBy: ["doctor"],
-    meaning: "The device is on BACnet/SC, which doctor does not check yet: neither the hub nor the device was asked.",
-    fix: "Read the device once through the hub with read; the running gateway's status says whether the hub took it.",
-    next: "ot-gateway read"
+    meaning:
+      "A certificate file of bacnet.sc cannot be used: missing, unreadable, not PEM, an encrypted key or a key of another certificate.",
+    fix: "The message names the key and the file. bacnet.sc takes PEM files next to the config: caFile the site's CA, certFile and keyFile the gateway's certificate and its key, the key not encrypted.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "sc-certificate-untrusted",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning:
+      "The gateway's BACnet/SC certificate was not issued by the CA in bacnet.sc.caFile, so the hub will refuse it.",
+    fix: "Ask the site's integrator for a certificate from the site's CA, or for the CA that issued this one.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "sc-certificate-expiring",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning:
+      "The gateway's BACnet/SC certificate, or the site's CA, runs out within 30 days; after that the hub takes the gateway no more.",
+    fix: "Ask the site's integrator for a new certificate from the site's CA, put it in place of the old one and restart the gateway.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "sc-certificate-expired",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning:
+      "The gateway's BACnet/SC certificate, or the site's CA, has run out: the hub takes the gateway no more, and no BACnet/SC device is read.",
+    fix: "Ask the site's integrator for a new certificate from the site's CA, put it in place of the old one and restart the gateway.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "sc-certificate-not-yet-valid",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning: "The gateway's BACnet/SC certificate, or the site's CA, is valid only from a later day.",
+    fix: "Check this machine's clock first; otherwise the certificate was issued for later.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "sc-hub-unreachable",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning:
+      "The BACnet/SC hub did not take the gateway: it could not be reached, the TLS handshake failed, or it refused the connection.",
+    fix: "The message gives the reason. Check the hub URIs in bacnet.sc, a firewall on the hub's TCP port, and that the certificate and the CA are the site's.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "sc-hub-failover",
+    area: "device",
+    reportedBy: ["doctor"],
+    meaning: "The gateway is on the failover BACnet/SC hub, because the primary did not take it.",
+    fix: "Find out why the primary hub is down; the gateway goes back to it on its own when it answers again.",
+    next: "ot-gateway doctor"
   },
   {
     code: "device-not-loaded",

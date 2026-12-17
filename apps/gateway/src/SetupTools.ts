@@ -29,10 +29,11 @@ import {
   TestBusy,
   TestInvalid
 } from "@ot-gateway/api"
-import { makeBacnetDriverFromClient, makeBacnetNetwork } from "@ot-gateway/bacnet"
+import { makeBacnetDriverFromClient, makeBacnetNetwork, makeBacnetScNetwork } from "@ot-gateway/bacnet"
 import {
   applyScaling,
   type BacnetDevice,
+  type BacnetScDevice,
   type Device,
   type Driver,
   DriverError,
@@ -48,7 +49,8 @@ import { ConfigProvider, Duration, Effect, type FileSystem, Option, type Path, R
 import { dirname } from "node:path"
 import { checkBroker } from "./Broker.ts"
 import { type ConfigEditor, pageIssues, passwordIssue } from "./ConfigEditor.ts"
-import { resolveTlsPaths } from "./LoadConfig.ts"
+import { resolveConfigPaths, resolveTlsPaths } from "./LoadConfig.ts"
+import { hubHint, hubOutcome } from "./DoctorSc.ts"
 import { checkConfigText } from "./ConfigStore.ts"
 import { pointsListFromText } from "./Import.ts"
 import { checkPointsListByDevice, type PointsListDevice, profileNames } from "./PointsList.ts"
@@ -281,6 +283,62 @@ const testBacnet = Effect.fnUntraced(function* (
   return { read, onOwnPort }
 }, Effect.scoped)
 
+/** A test that reached no device, and why. */
+const unreachable = (reason: "configuration" | "connection", message: string) => ({
+  _tag: "unreachable" as const,
+  error: { reason, message }
+})
+
+/** How long the BACnet/SC test waits for the hub to take it: within READ_TEST_TIMEOUT, with time left to read. */
+const SC_HUB_WAIT = Duration.seconds(6)
+
+/**
+ * A BACnet/SC device read once through the hub of the candidate's `bacnet.sc`, as a node of its own (a UUID and a
+ * VMAC of its own: under the gateway's, the hub would take the test for the gateway connecting again and drop its
+ * connection). A hub that does not take the test is the read's error, with what to check.
+ */
+const testBacnetSc = Effect.fnUntraced(function* (
+  device: BacnetScDevice,
+  config: GatewayConfig,
+  network: Network | undefined
+) {
+  const sc = config.bacnet.sc
+  if (sc === undefined) {
+    return unreachable(
+      "configuration",
+      "a bacnet-sc device needs bacnet.sc in the config: the hub and the certificates"
+    )
+  }
+  const { uuid: _uuid, vmac: _vmac, ...own } = sc
+  const opened = yield* makeBacnetScNetwork(own, {
+    identity: { site: config.site, building: config.building, gateway: `${config.id}/test` },
+    requestTimeoutMs: config.bacnet.requestTimeoutMs,
+    retries: config.bacnet.retries,
+    // The gateway's hub metrics are its own node's: this test's connect and end would read as the gateway's.
+    metrics: false,
+    ...(network === undefined ? {} : { network })
+  }).pipe(
+    Effect.map((side) => Result.succeed(side)),
+    Effect.catchTags({
+      ScSettingsError: (error) => Effect.succeed(Result.fail(error.message)),
+      ScHubConfigInvalid: (error) => Effect.succeed(Result.fail(error.message)),
+      BacnetSocketError: (error) => Effect.succeed(Result.fail(error.message))
+    })
+  )
+  if (Result.isFailure(opened)) return unreachable("configuration", opened.failure)
+  const { client, connector } = opened.success
+  const outcome = yield* hubOutcome(connector, SC_HUB_WAIT)
+  if (outcome._tag === "off") {
+    return unreachable(
+      "connection",
+      `the BACnet/SC hub did not take the test: ${outcome.reason}; ${hubHint(outcome.reason)}`
+    )
+  }
+  // A test reads; it does not subscribe to changes.
+  const polled: BacnetScDevice = { ...device, cov: false }
+  return yield* readPoints(polled.points, (points) => makeBacnetDriverFromClient({ ...polled, points }, client))
+}, Effect.scoped)
+
 /** ` (network 2001, mac 12)` for a device behind a BACnet router, whose address is the router's. */
 const routedText = (device: { readonly network?: number | undefined; readonly mac?: string | undefined }) =>
   device.network === undefined ? "" : ` (network ${device.network}, mac ${device.mac ?? "?"})`
@@ -383,7 +441,9 @@ const empty = (format: ImportCheck["format"], notes: ReadonlyArray<string>, erro
 const listedAddress = (device: PointsListDevice) =>
   device.protocol === "modbus-tcp"
     ? `${device.host}${device.port === undefined ? "" : `:${device.port}`}, unit ${device.unitId ?? 1}`
-    : `device ${device.deviceInstance}${device.address === undefined ? "" : ` at ${device.address}${routedText(device)}`}`
+    : device.protocol === "bacnet-sc"
+      ? `device ${device.deviceInstance} at VMAC ${device.vmac} on the hub`
+      : `device ${device.deviceInstance}${device.address === undefined ? "" : ` at ${device.address}${routedText(device)}`}`
 
 export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
   readonly editor: ConfigEditor
@@ -494,18 +554,10 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
                 : undefined
             return { read, note }
           }
-          case "bacnet-sc":
-            return {
-              read: {
-                _tag: "unreachable" as const,
-                error: {
-                  reason: "configuration",
-                  message:
-                    "the status page does not test BACnet/SC devices yet: save the device, or run ot-gateway read"
-                }
-              },
-              note: undefined
-            }
+          case "bacnet-sc": {
+            const read = yield* testBacnetSc(device, resolveConfigPaths(config, dirname(deps.configPath)), deps.network)
+            return { read, note: undefined }
+          }
           case "simulator":
             return {
               read: { _tag: "unreachable" as const, error: undefinedSimulator(device.id) },

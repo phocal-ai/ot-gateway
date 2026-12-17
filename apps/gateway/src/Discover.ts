@@ -43,7 +43,7 @@ import {
   PropertyId
 } from "@ot-gateway/bacnet"
 import { parseConfig } from "@ot-gateway/core"
-import type { BacnetDevice, GatewayConfig, Network } from "@ot-gateway/core"
+import type { BacnetDevice, BacnetScDevice, GatewayConfig, Network } from "@ot-gateway/core"
 import { Console, Context, Effect, FileSystem, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { writeAtomically } from "./TempFile.ts"
@@ -159,7 +159,7 @@ const whereOf = (device: DraftDevice): Pick<BacnetDevice, "address" | "network" 
 }
 
 /** The objects a configured device has no point for; its points may name types by name or number. */
-const notConfigured = (configured: BacnetDevice, objects: ReadonlyArray<DescribedObject>) =>
+const notConfigured = (configured: Pick<BacnetDevice, "points">, objects: ReadonlyArray<DescribedObject>) =>
   objects.filter(
     (object) =>
       !configured.points.some(
@@ -168,12 +168,50 @@ const notConfigured = (configured: BacnetDevice, objects: ReadonlyArray<Describe
       )
   )
 
+/** A BACnet device of the config, on either data link, as far as a draft of its other points needs it. */
+type ConfiguredBacnet = Pick<BacnetDevice, "id" | "points" | "publish" | "pollIntervalMs">
+
+/**
+ * The id, interval and points of one device's draft, its id unique against `deviceIds` (which it joins): a device in
+ * the config keeps its id and interval and gets only the objects it has no point for.
+ */
+const draftEntry = (
+  instance: number,
+  described: DescribedDevice,
+  configured: ConfiguredBacnet | undefined,
+  deviceIds: Set<string>
+) => {
+  const deviceSlug = slugify(described.name)
+  const id = configured?.id ?? unique(deviceIds, deviceSlug || `device-${instance}`, String(instance))
+  const pointIds = new Set(configured?.points.map((point) => point.id))
+  const objects = configured === undefined ? described.objects : notConfigured(configured, described.objects)
+  // New points of a device in the config are sent as its others are when it says how (its `publish`), or when it is
+  // read less often than a drafted window, which may not be shorter than its interval.
+  const drafted =
+    configured === undefined ||
+    (configured.publish === undefined && configured.pollIntervalMs <= DRAFT_PUBLISH_INTERVAL_MS)
+  return {
+    id,
+    // A device in the config keeps its interval; only its new points are added.
+    ...(configured === undefined ? { pollIntervalMs: DRAFT_POLL_INTERVAL_MS } : {}),
+    points: objects.map((object) => {
+      const fallback = `${object.objectType}-${object.instance}`
+      return {
+        id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
+        name: object.name === "" ? fallback : printable(withoutDeviceName(object.name, described.name || id)),
+        ...(object.unit === undefined ? {} : { unit: object.unit }),
+        ...(drafted ? { publish: draftPublishFor(object.objectType, object.unit) } : {}),
+        objectType: object.objectType,
+        instance: object.instance
+      }
+    })
+  }
+}
+
 /** The config draft for described devices, ids unique across them and against `existing`. */
 export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: ReadonlyArray<string> = []) => {
   const deviceIds = new Set(existing)
   return found.map(({ device, described, configured }) => {
-    const deviceSlug = slugify(described.name)
-    const id = configured?.id ?? unique(deviceIds, deviceSlug || `device-${device.instance}`, String(device.instance))
     const where =
       configured === undefined
         ? whereOf(device)
@@ -182,31 +220,32 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
             ...(configured.network === undefined ? {} : { network: configured.network }),
             ...(configured.mac === undefined ? {} : { mac: configured.mac })
           }
-    const pointIds = new Set(configured?.points.map((point) => point.id))
-    const objects = configured === undefined ? described.objects : notConfigured(configured, described.objects)
-    // New points of a device in the config are sent as its others are when it says how (its `publish`), or when it is
-    // read less often than a drafted window, which may not be shorter than its interval.
-    const drafted =
-      configured === undefined ||
-      (configured.publish === undefined && configured.pollIntervalMs <= DRAFT_PUBLISH_INTERVAL_MS)
+    const { id, ...entry } = draftEntry(device.instance, described, configured, deviceIds)
+    return { protocol: "bacnet-ip" as const, id, deviceInstance: device.instance, ...where, ...entry }
+  })
+}
+
+/** One BACnet/SC device for the draft: its instance and VMAC, what it holds, and its config entry if it has one. */
+export interface ScDraftInput {
+  readonly instance: number
+  readonly described: DescribedDevice
+  readonly configured?: BacnetScDevice
+}
+
+/**
+ * The config draft for BACnet/SC devices found through the hub: found by Who-Is there, as a VMAC may change when a
+ * device restarts; one in the config keeps the vmac it has.
+ */
+export const draftScDevices = (found: ReadonlyArray<ScDraftInput>, existing: ReadonlyArray<string> = []) => {
+  const deviceIds = new Set(existing)
+  return found.map(({ instance, described, configured }) => {
+    const { id, ...entry } = draftEntry(instance, described, configured, deviceIds)
     return {
-      protocol: "bacnet-ip" as const,
+      protocol: "bacnet-sc" as const,
       id,
-      deviceInstance: device.instance,
-      ...where,
-      // A device in the config keeps its interval; only its new points are added.
-      ...(configured === undefined ? { pollIntervalMs: DRAFT_POLL_INTERVAL_MS } : {}),
-      points: objects.map((object) => {
-        const fallback = `${object.objectType}-${object.instance}`
-        return {
-          id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
-          name: object.name === "" ? fallback : printable(withoutDeviceName(object.name, described.name || id)),
-          ...(object.unit === undefined ? {} : { unit: object.unit }),
-          ...(drafted ? { publish: draftPublishFor(object.objectType, object.unit) } : {}),
-          objectType: object.objectType,
-          instance: object.instance
-        }
-      })
+      deviceInstance: instance,
+      ...(configured?.vmac === undefined ? {} : { vmac: configured.vmac }),
+      ...entry
     }
   })
 }
@@ -976,12 +1015,14 @@ export const overviewLines = (found: ReadonlyArray<FoundOverview>) =>
  * selection twice works. Fails naming what matched nothing, with the ids there are, so a mistyped id never saves
  * less than was meant.
  */
-export const selectDrafts = (
-  drafts: ReadonlyArray<Draft>,
+export const selectDrafts = <
+  D extends { readonly id: string; readonly deviceInstance: number; readonly points: ReadonlyArray<unknown> } = Draft
+>(
+  drafts: ReadonlyArray<D>,
   selection: string,
   configured: ReadonlySet<string> = new Set()
-): Result.Result<{ readonly picked: ReadonlyArray<Draft>; readonly unchanged: ReadonlyArray<string> }, string> => {
-  const saved = (draft: Draft) => draft.points.length === 0 && configured.has(draft.id)
+): Result.Result<{ readonly picked: ReadonlyArray<D>; readonly unchanged: ReadonlyArray<string> }, string> => {
+  const saved = (draft: D) => draft.points.length === 0 && configured.has(draft.id)
   const usable = drafts.filter((draft) => draft.points.length > 0)
   const wanted = selection
     .split(",")
@@ -993,7 +1034,7 @@ export const selectDrafts = (
   if (wanted.length === 1 && wanted[0] === "all") {
     return Result.succeed({ picked: usable, unchanged: drafts.filter(saved).map((draft) => draft.id) })
   }
-  const picked: Array<Draft> = []
+  const picked: Array<D> = []
   const unchanged: Array<string> = []
   const unknown: Array<string> = []
   const empty: Array<string> = []

@@ -71,6 +71,18 @@ const asImported = (device: Device) => ({
   points: device.points.map(({ semantics: _semantics, limits: _limits, ...point }) => ({ ...point, writable: false }))
 })
 
+/** A config on a BACnet/SC hub, with these devices. */
+const scConfig = (devices: ReadonlyArray<unknown>) =>
+  parseConfig(
+    JSON.stringify({
+      site: "s",
+      building: "b",
+      mqtt: { url: "mqtt://broker" },
+      bacnet: { sc: { primaryHubUri: "wss://hub.lan:4443", caFile: "ca.pem", certFile: "gw.pem" } },
+      devices
+    })
+  )
+
 describe("exportPointsList", () => {
   it.effect("round-trips with import, as CSV and as JSON", () =>
     Effect.gen(function* () {
@@ -83,6 +95,24 @@ describe("exportPointsList", () => {
         const again = yield* config(devices)
         expect(again.devices).toEqual(decoded.devices)
       }
+    })
+  )
+
+  it.effect("round-trips a BACnet/SC device by its vmac, and names one without a vmac", () =>
+    Effect.gen(function* () {
+      const points = [{ id: "supply", name: "Supply", objectType: "analog-input", instance: 1, unit: "unit:DEG_C" }]
+      const decoded = yield* scConfig([
+        { protocol: "bacnet-sc", id: "ahu", deviceInstance: 2001, vmac: "02:4f:a1:00:13:9c", points },
+        { protocol: "bacnet-sc", id: "found", deviceInstance: 2002, points }
+      ])
+      const list = exportPointsList(decoded, { protocol: "bacnet" })
+      expect(list.rows).toEqual([
+        expect.objectContaining({ device: "ahu", device_instance: 2001, vmac: "02:4f:a1:00:13:9c" })
+      ])
+      expect(list.notCarried).toEqual([expect.objectContaining({ kind: "bacnet-sc", device: "found", skipped: true })])
+      const devices = yield* devicesFromPointsList(exportCsv(list))
+      const again = yield* scConfig(devices)
+      expect(again.devices).toEqual(decoded.devices.slice(0, 1))
     })
   )
 

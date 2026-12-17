@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The certificates of the BACnet/SC tests (test/WebSocket.test.ts), made once and committed: a private CA as a
 # site's issuer, an operational certificate for a hub and one for a node, both signed by it, and a node certificate
-# of another CA the hub does not know. BACnet/SC authenticates both ends (AB.7.4), so each has client and server
+# of another CA the hub does not know, and a CA that ran out in 2021 (old-ca.pem, as a CA bundle keeps one after a
+# rollover). BACnet/SC authenticates both ends (AB.7.4), so each has client and server
 # use. They are test data for a hub on 127.0.0.1 and protect nothing. Valid for 100 years; run again to renew.
 #
 #   packages/bacnet/test/certs/generate.sh     (OpenSSL 3)
@@ -32,5 +33,14 @@ ca other-ca "Another test site CA"
 signed hub "test hub" ca
 signed node "test gateway" ca
 signed stranger "stranger" other-ca
+# A CA certificate that ran out long ago: openssl ca, which takes dates in the past.
+key "$work/old-ca.key"
+mkdir -p "$work/db" && touch "$work/db/index" && echo 01 >"$work/db/serial"
+printf '[ca]\ndefault_ca=d\n[d]\ndatabase=%s/db/index\nserial=%s/db/serial\nnew_certs_dir=%s/db\ndefault_md=sha256\npolicy=p\nx509_extensions=e\n[p]\ncommonName=supplied\n[e]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n' \
+  "$work" "$work" "$work" >"$work/ca.cnf"
+openssl req -new -key "$work/old-ca.key" -subj "/CN=Old test site CA" -out "$work/old-ca.csr"
+openssl ca -batch -config "$work/ca.cnf" -selfsign -keyfile "$work/old-ca.key" -in "$work/old-ca.csr" \
+  -startdate 20200101000000Z -enddate 20210101000000Z -out "$work/old-ca.full.pem" 2>/dev/null
+openssl x509 -in "$work/old-ca.full.pem" -out old-ca.pem
 # The CAs' keys signed what they had to: nobody needs them again.
 rm ca.key other-ca.key
