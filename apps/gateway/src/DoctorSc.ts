@@ -4,17 +4,23 @@
  * each `bacnet-sc` device through it. An expired certificate stops every value, so it is a warning weeks before.
  */
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import { awaitHub, makeBacnetScNetwork, parseScNodeAddress, readScTls, type ScHubStatus } from "@ot-gateway/bacnet"
+import {
+  awaitHub,
+  hubRoundWait,
+  makeBacnetScNetwork,
+  parseScNodeAddress,
+  readScTls,
+  type ScHubConnector,
+  type ScHubStatus
+} from "@ot-gateway/bacnet"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
-import { Clock, Effect, type Scope } from "effect"
+import { Clock, Duration, Effect, type Scope } from "effect"
 import { X509Certificate } from "node:crypto"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
 /** How many days before a certificate runs out doctor warns about it. */
 export const EXPIRY_WARNING_DAYS = 30
 const DAY_MS = 86_400_000
-/** How long doctor waits for the hub to take it. */
-const HUB_WAIT = "10 seconds"
 /** How long one device may take to answer through the hub. */
 const DEVICE_DEADLINE = "8 seconds"
 
@@ -26,6 +32,36 @@ const certificates = (text: string) =>
       return []
     }
   })
+
+/** Most certificates between the gateway's and the site's CA. */
+const MAX_CHAIN = 8
+
+/** Whether `issuer` signed `subject`: its name as the issuer, and its key verifies the signature. */
+const issuedBy = (subject: X509Certificate) => (issuer: X509Certificate) =>
+  subject.checkIssued(issuer) && subject.verify(issuer.publicKey)
+
+/**
+ * The certificates from the one above `leaf` up to an authority of `caFile`: intermediates from the certFile's own
+ * chain, each issued by the next, the last by the site's CA. Undefined when the chain does not end at the site's CA,
+ * however many certificates the certFile carries.
+ */
+const trustPath = (
+  leaf: X509Certificate,
+  chain: ReadonlyArray<X509Certificate>,
+  authorities: ReadonlyArray<X509Certificate>
+): ReadonlyArray<X509Certificate> | undefined => {
+  const path: Array<X509Certificate> = []
+  let current = leaf
+  for (let hop = 0; hop < MAX_CHAIN; hop++) {
+    const anchor = authorities.find(issuedBy(current))
+    if (anchor !== undefined) return [...path, anchor]
+    const next = chain.find((candidate) => !path.includes(candidate) && issuedBy(current)(candidate))
+    if (next === undefined) return undefined
+    path.push(next)
+    current = next
+  }
+  return undefined
+}
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
@@ -67,9 +103,8 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
   const authorities = certificates(read.success.ca)
   const findings: Array<Finding> = []
   if (leaf === undefined) return findings
-  const issuers = [...chain, ...authorities]
-  const issued = issuers.some((issuer) => leaf.checkIssued(issuer) && leaf.verify(issuer.publicKey))
-  if (!issued) {
+  const path = trustPath(leaf, chain, authorities)
+  if (path === undefined) {
     findings.push({
       check: "bacnet-sc",
       status: "fail",
@@ -95,16 +130,17 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
               : "ask the site's integrator for a new certificate from the site's CA, put it in place of the old one and restart the gateway"
         })
   })
-  for (const authority of authorities) {
+  // The authorities the certificate's chain goes through: an old CA left in the file for a rollover is not one.
+  for (const authority of path ?? []) {
     const validity = validityOf(authority, now)
     if (validity.status === "ok") continue
     findings.push({
       check: "bacnet-sc",
       status: validity.status,
       subject: "certificate",
-      message: `the site's CA in ${sc.caFile} ${validity.text}`,
+      message: `the CA that issued the gateway's certificate (${authority.subject.replaceAll("\n", ", ")}) ${validity.text}`,
       ...(validity.code === undefined ? {} : { code: validity.code }),
-      hint: "the hub's certificate is checked against it: ask the site's integrator for the CA's current certificate"
+      hint: "the hub checks the gateway's certificate against it: ask the site's integrator for a certificate from the CA's current one"
     })
   }
   return findings
@@ -120,8 +156,34 @@ export const hubHint = (failure: string): string =>
         ? "another node holds the gateway's VMAC or UUID: leave bacnet.sc.vmac out, or give another"
         : "is the hub up, does bacnet.sc.primaryHubUri name it (wss://host:port), and does a firewall let its TCP port through?"
 
-const failureOf = (status: ScHubStatus): string | undefined =>
-  status._tag === "Connected" ? undefined : (status.lastFailure ?? "no answer from the hub")
+/**
+ * Where a node of its own stands once it has waited for the hub: on it (primary or failover), or why not. Still
+ * connecting after the wait says so, with the primary's failure when it had one.
+ */
+export const hubOutcome = Effect.fn("hubOutcome")(function* (
+  connector: ScHubConnector,
+  within: Duration.Duration
+): Effect.fn.Return<
+  | { readonly _tag: "on"; readonly status: Extract<ScHubStatus, { readonly _tag: "Connected" }> }
+  | { readonly _tag: "off"; readonly reason: string }
+> {
+  yield* awaitHub(connector, within)
+  const status = yield* connector.status
+  switch (status._tag) {
+    case "Connected":
+      return { _tag: "on", status }
+    case "Disconnected":
+      return { _tag: "off", reason: status.lastFailure }
+    case "Connecting":
+      return {
+        _tag: "off",
+        reason:
+          status.lastFailure === undefined
+            ? `no answer from the hub within ${Duration.format(within)}`
+            : `${status.lastFailure}, and no other hub took it within ${Duration.format(within)}`
+      }
+  }
+})
 
 /**
  * The hub, then each device through it. Doctor joins the hub as a node of its own, with a UUID and VMAC of its own,
@@ -153,11 +215,9 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
     return { hub: [], devices: skipped("not asked: the BACnet/SC certificate files cannot be used") }
   }
   const { client, connector } = opened.success
-  yield* awaitHub(connector, HUB_WAIT)
-  const status = yield* connector.status
-  const failure = failureOf(status)
-  if (status._tag !== "Connected" || failure !== undefined) {
-    const reason = failure ?? "no answer from the hub"
+  const outcome = yield* hubOutcome(connector, hubRoundWait(sc))
+  if (outcome._tag === "off") {
+    const reason = outcome.reason
     return {
       hub: [
         {
@@ -172,6 +232,7 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
       devices: skipped("not asked: the gateway is not on the BACnet/SC hub")
     }
   }
+  const status = outcome.status
   const uri = status.hub === "primary" ? sc.primaryHubUri : (sc.failoverHubUri ?? sc.primaryHubUri)
   const hub: Finding = {
     check: "bacnet-sc",
@@ -180,10 +241,10 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
     message:
       status.hub === "primary"
         ? `on the hub at ${uri}`
-        : `on the failover hub at ${uri}: the primary did not take the gateway`,
+        : `on the failover hub at ${uri}: the primary did not take the gateway${status.primaryFailure === undefined ? "" : ` (${status.primaryFailure})`}`,
     ...(status.hub === "primary"
       ? {}
-      : { code: "sc-hub-failover", hint: hubHint(failureOf(status) ?? "the primary hub did not answer") })
+      : { code: "sc-hub-failover", hint: hubHint(status.primaryFailure ?? "the primary hub did not answer") })
   }
   const asked = yield* Effect.forEach(
     devices,

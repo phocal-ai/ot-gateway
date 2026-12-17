@@ -6,6 +6,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { type BacnetScDevice, makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { askBacnetSc, certificateFindings, hubHint, validityOf } from "../src/DoctorSc.ts"
@@ -76,6 +78,27 @@ describe("certificateFindings", () => {
     })
   )
 
+  it.effect("fails a full chain from another CA, and passes a CA bundle that keeps an expired old CA", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(at("2027-06-01"))
+      const folder = mkdtempSync(join(tmpdir(), "sc-chain-"))
+      const fullChain = join(folder, "stranger-chain.pem")
+      writeFileSync(
+        fullChain,
+        readFileSync(join(certs, "stranger.pem"), "utf8") + readFileSync(join(certs, "other-ca.pem"), "utf8")
+      )
+      const chained = yield* certificateFindings({ ...files("node.pem", "stranger.key"), certFile: fullChain })
+      expect(chained[0]).toMatchObject({ status: "fail", code: "sc-certificate-untrusted" })
+      const bundle = join(folder, "bundle.pem")
+      writeFileSync(
+        bundle,
+        readFileSync(join(certs, "old-ca.pem"), "utf8") + readFileSync(join(certs, "ca.pem"), "utf8")
+      )
+      const rolled = yield* certificateFindings({ ...files("node.pem", "node.key"), caFile: bundle })
+      expect(rolled.map((finding) => finding.status)).toEqual(["ok"])
+    })
+  )
+
   it.effect("warns weeks before the certificate runs out", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(at("2027-06-01"))
@@ -130,6 +153,30 @@ describe("askBacnetSc", () => {
         ["fixed", "ok", `bacnet-sc device 2001: answered from VMAC ${DEVICE_VMAC}`],
         ["gone", "fail", "device 9 not found through the hub: no I-Am answered"]
       ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("waits past a primary that drops packets for the failover, and says why the primary did not take it", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      yield* startSite(memory)
+      memory.partition("10.0.0.9", true)
+      const config = yield* parseConfig(
+        JSON.stringify({
+          site: "home",
+          building: "pi",
+          mqtt: { url: "mqtt://127.0.0.1" },
+          bacnet: { sc: { ...sc, primaryHubUri: "wss://10.0.0.9:4443", failoverHubUri: sc.primaryHubUri } },
+          devices: [room()]
+        })
+      )
+      const devices = config.devices.filter((device): device is BacnetScDevice => device.protocol === "bacnet-sc")
+      const asking = yield* askBacnetSc(config, devices, () => "next", memory.host("10.0.0.1")).pipe(Effect.forkChild)
+      for (let i = 0; i < 800; i++) yield* TestClock.adjust("100 millis")
+      const found = yield* Fiber.join(asking)
+      expect(found.hub).toEqual([expect.objectContaining({ status: "warn", code: "sc-hub-failover", subject: "hub" })])
+      expect(found.hub[0]?.message).toContain(`on the failover hub at ${sc.primaryHubUri}`)
+      expect(found.devices).toEqual([expect.objectContaining({ subject: "room", status: "ok" })])
     }).pipe(Effect.scoped)
   )
 

@@ -29,7 +29,7 @@ import {
   TestBusy,
   TestInvalid
 } from "@ot-gateway/api"
-import { awaitHub, makeBacnetDriverFromClient, makeBacnetNetwork, makeBacnetScNetwork } from "@ot-gateway/bacnet"
+import { makeBacnetDriverFromClient, makeBacnetNetwork, makeBacnetScNetwork } from "@ot-gateway/bacnet"
 import {
   applyScaling,
   type BacnetDevice,
@@ -50,7 +50,7 @@ import { dirname } from "node:path"
 import { checkBroker } from "./Broker.ts"
 import { type ConfigEditor, pageIssues, passwordIssue } from "./ConfigEditor.ts"
 import { resolveConfigPaths, resolveTlsPaths } from "./LoadConfig.ts"
-import { hubHint } from "./DoctorSc.ts"
+import { hubHint, hubOutcome } from "./DoctorSc.ts"
 import { checkConfigText } from "./ConfigStore.ts"
 import { pointsListFromText } from "./Import.ts"
 import { checkPointsListByDevice, type PointsListDevice, profileNames } from "./PointsList.ts"
@@ -314,6 +314,8 @@ const testBacnetSc = Effect.fnUntraced(function* (
     identity: { site: config.site, building: config.building, gateway: `${config.id}/test` },
     requestTimeoutMs: config.bacnet.requestTimeoutMs,
     retries: config.bacnet.retries,
+    // The gateway's hub metrics are its own node's: this test's connect and end would read as the gateway's.
+    metrics: false,
     ...(network === undefined ? {} : { network })
   }).pipe(
     Effect.map((side) => Result.succeed(side)),
@@ -325,11 +327,12 @@ const testBacnetSc = Effect.fnUntraced(function* (
   )
   if (Result.isFailure(opened)) return unreachable("configuration", opened.failure)
   const { client, connector } = opened.success
-  yield* awaitHub(connector, SC_HUB_WAIT)
-  const status = yield* connector.status
-  if (status._tag !== "Connected") {
-    const reason = status.lastFailure ?? "no answer from the hub"
-    return unreachable("connection", `the BACnet/SC hub did not take the test: ${reason}; ${hubHint(reason)}`)
+  const outcome = yield* hubOutcome(connector, SC_HUB_WAIT)
+  if (outcome._tag === "off") {
+    return unreachable(
+      "connection",
+      `the BACnet/SC hub did not take the test: ${outcome.reason}; ${hubHint(outcome.reason)}`
+    )
   }
   // A test reads; it does not subscribe to changes.
   const polled: BacnetScDevice = { ...device, cov: false }

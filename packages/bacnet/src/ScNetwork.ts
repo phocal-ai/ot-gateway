@@ -157,6 +157,8 @@ export interface BacnetScNetworkOptions {
    * no certificate files are read.
    */
   readonly network?: Pick<Network, "tcp">
+  /** Whether the node counts in the gateway's BACnet/SC metrics (default true); a node of its own beside it does not. */
+  readonly metrics?: boolean
 }
 
 const hubUrl = (setting: "primaryHubUri" | "failoverHubUri", text: string) =>
@@ -207,7 +209,8 @@ export const makeBacnetScNetwork = Effect.fn("makeBacnetScNetwork")(function* (
     disconnectWaitTimeout: "5 seconds",
     heartbeatTimeout: Duration.seconds(sc.heartbeatTimeoutSeconds),
     minimumReconnect: "2 seconds",
-    maximumReconnect: "5 minutes"
+    maximumReconnect: "5 minutes",
+    ...(options.metrics === undefined ? {} : { metrics: options.metrics })
   })
   const client = yield* makeBacnetScClient(connector, {
     requestTimeout: Duration.millis(options.requestTimeoutMs),
@@ -215,6 +218,16 @@ export const makeBacnetScNetwork = Effect.fn("makeBacnetScNetwork")(function* (
   })
   return { connector, client }
 })
+
+/** One dial's deadlines end to end: the TCP and TLS open, the WebSocket handshake and the Connect-Accept. */
+const DIAL_SECONDS = 10 + 10 + 10
+
+/**
+ * How long a node that has just started may wait for a whole round of attempts: past one dial's deadlines, and past
+ * both hubs' with a failover, so a primary that drops packets still leaves time for the failover to take the node.
+ */
+export const hubRoundWait = (sc: Pick<BacnetScSettings, "failoverHubUri">): Duration.Duration =>
+  Duration.seconds((sc.failoverHubUri === undefined ? 1 : 2) * DIAL_SECONDS + 2)
 
 /**
  * Wait, up to `within`, until the hub connector has an outcome: the hub took the node, or a whole round of attempts

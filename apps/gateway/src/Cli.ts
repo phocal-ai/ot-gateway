@@ -63,7 +63,7 @@ import type { ChildProcessSpawner } from "effect/process"
 import { Argument, CliOutput, Command, CommandSpec, Flag, Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { discoverScFound, scOverviewLines } from "./DiscoverSc.ts"
+import { discoverScFound, scLeftOutLines, scOverviewLines } from "./DiscoverSc.ts"
 import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
@@ -939,16 +939,20 @@ const discoverScCommand = Command.make(
       }
       const fileText = yield* fs.readFileString(config)
       const decoded = yield* loadConfig(config)
-      const { drafts, found } = yield* discoverScFound(decoded, { wait })
+      const { drafts, found, leftOut, more } = yield* discoverScFound(decoded, { wait })
       const argument = config === DEFAULT_CONFIG ? "" : ` ${shellArgument(config)}`
+      // What answered and is not drafted goes to stderr, so a person sees it and stdout stays the result.
+      if (!json) yield* Effect.forEach(scLeftOutLines(leftOut, more), (line) => Console.error(`  ${line}`))
       if (save === undefined) {
         const usable = drafts.filter((draft) => draft.points.length > 0)
         const next = usable.length === 0 ? [] : [`${cli} discover sc${argument} --save all`]
-        if (json) return yield* printJson({ ok: true, devices: drafts, found, next })
+        if (json) return yield* printJson({ ok: true, devices: drafts, found, leftOut, more, next })
         return yield* Console.log(
           [
             found.length === 0
-              ? "no BACnet/SC device answered Who-Is through the hub"
+              ? leftOut.length + more.length === 0
+                ? "no BACnet/SC device answered Who-Is through the hub"
+                : "no BACnet/SC device on the hub could be drafted (above: why)"
               : `${plural(found.length, "BACnet/SC device")} on the hub:`,
             ...scOverviewLines(found).map((line) => `  ${line}`),
             ...next.map((command) => `next: ${command}`)
@@ -983,6 +987,8 @@ const discoverScCommand = Command.make(
         unchanged,
         points: picked.reduce((total, device) => total + device.points.length, 0),
         devices: found.filter((device) => chosen.has(device.id)),
+        leftOut,
+        more,
         next
       }
       if (json) return yield* printJson(report)
@@ -1003,7 +1009,7 @@ const discoverScCommand = Command.make(
     }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "Find the BACnet/SC devices on the hub that bacnet.sc in the config names: Who-Is to every node through the hub, each device's name and objects, drafts at the VMAC each answered from (--json), saved into the config with --save all|<ids> (--dry-run)"
+    "Find the BACnet/SC devices on the hub that bacnet.sc in the config names: Who-Is to every node through the hub, each device's name and objects, drafts found by Who-Is through the hub (--json), saved into the config with --save all|<ids> (--dry-run)"
   ),
   Command.withExamples([
     { command: "ot-gateway discover sc", description: "The BACnet/SC devices on the config's hub" },

@@ -87,6 +87,8 @@ export type ScHubStatus =
       readonly maxNpduLength: number
       /** Monotonic milliseconds. */
       readonly since: number
+      /** On the failover hub: why the primary did not take the node. */
+      readonly primaryFailure?: string
     }
   /** Neither hub took the node; the next attempt is due at `retryAt` (monotonic milliseconds). */
   | { readonly _tag: "Disconnected"; readonly lastFailure: string; readonly retryAt: number }
@@ -119,6 +121,11 @@ export interface ScHubConnectorOptions {
   readonly heartbeatTimeout: Duration.Input
   readonly minimumReconnect: Duration.Input
   readonly maximumReconnect: Duration.Input
+  /**
+   * Whether this node counts in the gateway's BACnet/SC metrics (default true). A node of its own beside the gateway's
+   * (the status page's device test) leaves them alone: its connects and its end are not the gateway's.
+   */
+  readonly metrics?: boolean
 }
 
 export interface ScHubConnector {
@@ -186,6 +193,9 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   const minimumReconnect = millisOf(options.minimumReconnect)
   const maximumReconnect = millisOf(options.maximumReconnect)
   let status: ScHubStatus = { _tag: "Connecting" }
+  const counts = options.metrics !== false
+  const countConnect = (hub: ScHubRole, outcome: string) => (counts ? count(hub, outcome) : Effect.void)
+  const markConnected = (hub: ScHubRole, connected: boolean) => (counts ? setConnected(hub, connected) : Effect.void)
   let current: Session | undefined
   let vmac = options.vmac ?? (yield* randomVmac)
   let messageId = yield* Random.nextIntBetween(0, 0xff_ff)
@@ -238,7 +248,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         )
         if (Result.isSuccess(outcome)) return outcome.success
         const error = outcome.failure
-        yield* count(hub, error.reason)
+        yield* countConnect(hub, error.reason)
         if (error.reason !== "duplicate-vmac" || tries >= DUPLICATE_RETRIES) return yield* error
         const taken = formatVmac(vmac)
         vmac = yield* randomVmac
@@ -316,7 +326,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
             )
         })
       )
-      yield* count(hub, "ok")
+      yield* countConnect(hub, "ok")
       return {
         hub,
         scope,
@@ -402,7 +412,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
             npdu: body.npdu,
             broadcast: !unicast
           })
-          if (!taken) yield* Metric.update(bacnetScReceivedDropped, 1)
+          if (!taken && counts) yield* Metric.update(bacnetScReceivedDropped, 1)
           return undefined
         }
         case "HeartbeatRequest":
@@ -522,7 +532,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
     })
 
   /** The session that carries the traffic from now on. `quiet` while the hub keeps dropping the node. */
-  const connected = (session: Session, quiet: boolean) =>
+  const connected = (session: Session, quiet: boolean, primaryFailure?: string) =>
     Effect.gen(function* () {
       current = session
       vmac = session.vmac
@@ -533,9 +543,10 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         vmac: formatVmac(session.vmac),
         hubVmac: formatVmac(session.hubVmac),
         maxNpduLength: session.maxNpduLength,
-        since
+        since,
+        ...(session.hub === "failover" && primaryFailure !== undefined ? { primaryFailure } : {})
       }
-      yield* setConnected(session.hub, true)
+      yield* markConnected(session.hub, true)
       const line = `connected to the ${session.hub} BACnet/SC hub as ${formatVmac(session.vmac)}`
       yield* quiet ? Effect.logDebug(line) : Effect.log(line)
       return since
@@ -545,7 +556,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   const lost = (session: Session, why: string, quiet: boolean) =>
     Effect.gen(function* () {
       if (current === session) current = undefined
-      yield* setConnected(session.hub, false)
+      yield* markConnected(session.hub, false)
       const line = `lost the ${session.hub} BACnet/SC hub: ${why}`
       yield* quiet ? Effect.logDebug(line) : Effect.logWarning(line)
       yield* Scope.close(session.scope, Exit.void)
@@ -583,13 +594,15 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         }
         failures.set(hub, message)
         lastFailure = message
+        // Still in the round: whoever waits for an outcome can say why the primary did not take the node.
+        status = { _tag: "Connecting", lastFailure: message }
       }
       if (session === undefined) {
         yield* wait(lastFailure ?? "")
         continue
       }
       // Connected: run the session; on the failover, until the primary takes the node.
-      let since = yield* connected(session, flapping)
+      let since = yield* connected(session, flapping, failures.get("primary"))
       while (true) {
         const running: Session = session
         let reached: Session | undefined
@@ -626,7 +639,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         }
         // The primary took the node: it carries the traffic from now on, and the failover is let go beside it.
         const primary: Session = reached
-        yield* setConnected(running.hub, false)
+        yield* markConnected(running.hub, false)
         since = yield* connected(primary, flapping)
         if (why === undefined) {
           yield* Effect.log("the primary BACnet/SC hub is back; leaving the failover hub")
@@ -647,7 +660,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         const session = current
         current = undefined
         if (session !== undefined) {
-          yield* setConnected(session.hub, false)
+          yield* markConnected(session.hub, false)
           yield* Scope.close(session.scope, Exit.void)
         }
         status = {
@@ -670,7 +683,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
       const session = current
       current = undefined
       if (session !== undefined) {
-        yield* setConnected(session.hub, false)
+        yield* markConnected(session.hub, false)
         yield* disconnect(session)
       }
       yield* Scope.close(sessions, Exit.void)

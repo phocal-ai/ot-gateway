@@ -4,8 +4,8 @@
  * must answer.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { makeMemoryNetwork, type MemoryNetwork } from "@ot-gateway/core"
-import { Effect, Exit, Queue, Scope } from "effect"
+import { bacnetScConnected, bacnetScConnects, makeMemoryNetwork, type MemoryNetwork } from "@ot-gateway/core"
+import { Effect, Exit, Metric, Queue, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BROADCAST_VMAC,
@@ -120,12 +120,37 @@ describe("BACnet/SC hub connector", () => {
       const node = yield* connector(memory, "10.0.0.10", { hasFailover: true })
       expect(yield* until(5, () => connectedTo(node, "failover"))).toBe(true)
       expect(failover.control.nodes()).toHaveLength(1)
+      // Why the primary did not take the node stays on the status, for doctor to say.
+      expect(yield* node.status).toMatchObject({
+        hub: "failover",
+        primaryFailure: expect.stringContaining("ECONNREFUSED")
+      })
       yield* hubAt(memory, PRIMARY)
       // Tried again at the reconnect time (10 s, jittered down by up to half).
       expect(yield* until(11, () => connectedTo(node, "primary"))).toBe(true)
       // The failover connection was closed with Disconnect-Request.
       expect(yield* until(2, () => Effect.sync(() => failover.control.nodes().length === 0))).toBe(true)
       expect(failover.control.toHub.map((message) => message.body._tag)).toContain("DisconnectRequest")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the gateway's hub metrics alone with metrics false, as a node of its own beside it", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      yield* hubAt(memory, PRIMARY)
+      const connects = Metric.withAttributes(bacnetScConnects, { hub: "primary", outcome: "ok" })
+      const connected = Metric.withAttributes(bacnetScConnected, { hub: "primary" })
+      const gateway = yield* connector(memory, "10.0.0.10")
+      expect(yield* until(5, () => connectedTo(gateway, "primary"))).toBe(true)
+      const before = (yield* Metric.value(connects)).count
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const side = yield* connector(memory, "10.0.0.11", { metrics: false })
+          expect(yield* until(5, () => connectedTo(side, "primary"))).toBe(true)
+        })
+      )
+      expect((yield* Metric.value(connects)).count).toBe(before)
+      expect((yield* Metric.value(connected)).value).toBe(1)
     }).pipe(Effect.scoped)
   )
 

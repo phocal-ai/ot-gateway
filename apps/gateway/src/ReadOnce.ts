@@ -15,6 +15,7 @@ import {
   type BacnetClient,
   makeBacnetDriverFromClient,
   makeBacnetNetwork,
+  hubRoundWait,
   makeBacnetScNetwork
 } from "@ot-gateway/bacnet"
 import {
@@ -266,16 +267,13 @@ const openBacnet = (config: GatewayConfig, network: Pick<Network, "udp"> | undef
     )
   )
 
-/** How long a read waits for the BACnet/SC hub to take the gateway before it reads anyway (and says why it cannot). */
-const HUB_WAIT = Duration.seconds(10)
-
 /** The BACnet/SC side of a read: the client on the hub, or why the node could not start (a file of `bacnet.sc`). */
 type ScSide =
   | { readonly _tag: "ready"; readonly client: BacnetClient }
   | { readonly _tag: "failed"; readonly message: string }
 
 /**
- * The gateway's BACnet/SC node for a read: the certificate files checked, then up to `HUB_WAIT` for the hub to take
+ * The gateway's BACnet/SC node for a read: the certificate files checked, then up to a round of attempts (`hubRoundWait`) for the hub to take
  * it. A hub that does not is no error here: each device then fails with the connector's reason, as in the gateway.
  * The read joins the hub as a node of its own, with a UUID and a VMAC of its own: under the gateway's, a hub would
  * take it for the gateway connecting again and drop the running gateway's connection.
@@ -293,9 +291,10 @@ const openBacnetSc = (
     identity: { site: config.site, building: config.building, gateway: `${config.id}/read` },
     requestTimeoutMs: config.bacnet.requestTimeoutMs,
     retries: config.bacnet.retries,
+    metrics: false,
     ...(network === undefined ? {} : { network })
   }).pipe(
-    Effect.tap(({ connector }) => awaitHub(connector, HUB_WAIT)),
+    Effect.tap(({ connector }) => awaitHub(connector, hubRoundWait(sc))),
     Effect.map(({ client }): ScSide => ({ _tag: "ready", client })),
     Effect.catchTags({
       ScSettingsError: (error) => Effect.succeed<ScSide>({ _tag: "failed", message: error.message }),

@@ -300,7 +300,7 @@
       "sources": [
         {
           "file": "packages/bacnet/src/ScHubConnector.ts",
-          "sourcesHash": "878e6fb03c488bf432effd2d116ba9d7a538e704ebfd8149440c14bb8869107e"
+          "sourcesHash": "4acf2b18dffacdd2165febedbfcb916191f2ca2446b3b5e90256ab41fcfb3780"
         }
       ],
       "invariants": [

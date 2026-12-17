@@ -228,21 +228,23 @@ export const draftDevices = (found: ReadonlyArray<DraftInput>, existing: Readonl
 /** One BACnet/SC device for the draft: its instance and VMAC, what it holds, and its config entry if it has one. */
 export interface ScDraftInput {
   readonly instance: number
-  readonly vmac: string
   readonly described: DescribedDevice
   readonly configured?: BacnetScDevice
 }
 
-/** The config draft for BACnet/SC devices found through the hub: each at the VMAC it answered from. */
+/**
+ * The config draft for BACnet/SC devices found through the hub: found by Who-Is there, as a VMAC may change when a
+ * device restarts; one in the config keeps the vmac it has.
+ */
 export const draftScDevices = (found: ReadonlyArray<ScDraftInput>, existing: ReadonlyArray<string> = []) => {
   const deviceIds = new Set(existing)
-  return found.map(({ instance, vmac, described, configured }) => {
+  return found.map(({ instance, described, configured }) => {
     const { id, ...entry } = draftEntry(instance, described, configured, deviceIds)
     return {
       protocol: "bacnet-sc" as const,
       id,
       deviceInstance: instance,
-      vmac: configured === undefined ? vmac : (configured.vmac ?? vmac),
+      ...(configured?.vmac === undefined ? {} : { vmac: configured.vmac }),
       ...entry
     }
   })

@@ -41,31 +41,38 @@ const makeRoom = () =>
     ]
   })
 
+/** A node on the hub from `from`, at `vmac`, with a UUID of `uuidByte` repeated. */
+export const joinHub = (memory: MemoryNetwork, from: string, vmac: string, uuidByte: number) =>
+  makeScHubConnector({
+    dial: () =>
+      Effect.flatMap(memory.host(from).tcp({ host: HUB, port: 4443, openTimeout: "5 seconds" }), (socket) =>
+        openWebSocket(socket, {
+          host: "hub.test",
+          path: "/",
+          protocols: [BvlcScSubprotocol.Hub],
+          maxMessageBytes: 1600,
+          handshakeTimeout: "10 seconds"
+        })
+      ),
+    hasFailover: false,
+    uuid: new Uint8Array(16).fill(uuidByte),
+    vmac: Uint8Array.from(vmac.split(":"), (octet) => Number.parseInt(octet, 16)),
+    maxBvlcLength: 1600,
+    maxNpduLength: 1497,
+    connectWaitTimeout: "10 seconds",
+    disconnectWaitTimeout: "5 seconds",
+    heartbeatTimeout: "60 seconds",
+    minimumReconnect: "2 seconds",
+    maximumReconnect: "1 minute"
+  })
+
+/** Another node on the hub that says it is the room too (device 2001), at `vmac`, from 10.0.0.21. */
+export const startImpostor = (memory: MemoryNetwork, vmac: string) =>
+  Effect.flatMap(joinHub(memory, "10.0.0.21", vmac, 9), (node) => serveSimulatedScDevice(node, makeRoom()))
+
 /** The hub at 10.0.0.2:4443 and the room on it as a BACnet/SC node at `DEVICE_VMAC`, from 10.0.0.20. */
 export const startSite = (memory: MemoryNetwork) =>
   Effect.gen(function* () {
     yield* serveScHub(yield* memory.listen(HUB, 4443)).pipe(Effect.forkScoped)
-    const node = yield* makeScHubConnector({
-      dial: () =>
-        Effect.flatMap(memory.host("10.0.0.20").tcp({ host: HUB, port: 4443, openTimeout: "5 seconds" }), (socket) =>
-          openWebSocket(socket, {
-            host: "hub.test",
-            path: "/",
-            protocols: [BvlcScSubprotocol.Hub],
-            maxMessageBytes: 1600,
-            handshakeTimeout: "10 seconds"
-          })
-        ),
-      hasFailover: false,
-      uuid: new Uint8Array(16).fill(7),
-      vmac: Uint8Array.from(DEVICE_VMAC.split(":"), (octet) => Number.parseInt(octet, 16)),
-      maxBvlcLength: 1600,
-      maxNpduLength: 1497,
-      connectWaitTimeout: "10 seconds",
-      disconnectWaitTimeout: "5 seconds",
-      heartbeatTimeout: "60 seconds",
-      minimumReconnect: "2 seconds",
-      maximumReconnect: "1 minute"
-    })
-    yield* serveSimulatedScDevice(node, makeRoom())
+    yield* serveSimulatedScDevice(yield* joinHub(memory, "10.0.0.20", DEVICE_VMAC, 7), makeRoom())
   })
