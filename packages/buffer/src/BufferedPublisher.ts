@@ -491,14 +491,21 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
       const target = current
       if (!reachable) yield* Effect.sleep(retryDelay)
       else if (target !== undefined && target.pending === 0) {
-        yield* Effect.logInfo("buffer drained")
-        if (options.onDrained !== undefined) yield* options.onDrained
-        // Give the space back to the SD card: the file can be large after a long outage.
-        yield* target.database.outbox.vacuum.pipe(
-          Effect.catchTag("SqlError", (error) =>
-            Effect.logWarning("buffer could not shrink its file").pipe(Effect.annotateLogs({ error: error.message }))
-          ),
-          Semaphore.withPermit(bookkeeping)
+        // As one step: a shutdown that comes now waits for the event and the shrink rather than cutting either.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* Effect.logInfo("buffer drained")
+            if (options.onDrained !== undefined) yield* options.onDrained
+            // Give the space back to the SD card: the file can be large after a long outage.
+            yield* target.database.outbox.vacuum.pipe(
+              Effect.catchTag("SqlError", (error) =>
+                Effect.logWarning("buffer could not shrink its file").pipe(
+                  Effect.annotateLogs({ error: error.message })
+                )
+              ),
+              Semaphore.withPermit(bookkeeping)
+            )
+          })
         )
       }
     }

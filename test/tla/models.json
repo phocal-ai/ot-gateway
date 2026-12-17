@@ -9,7 +9,7 @@
       "sources": [
         {
           "file": "packages/buffer/src/BufferedPublisher.ts",
-          "sourcesHash": "c9e980205fa9d995621a1eab847437a3938f497e274f51391783b533fc5f01ca"
+          "sourcesHash": "20c5e66855a47b12ca5721821965e4ff25e3c4d5aef41d2a4542e89a02e939fe"
         },
         {
           "file": "packages/buffer/src/Outbox.ts",
