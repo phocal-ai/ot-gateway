@@ -1,7 +1,7 @@
 ---
 name: teardown-demo
 description: Undo setup-demo in the current folder, BACnet, Modbus or both, including a protocol added later. Stops the gateway it left running and, after the user confirms the list, removes the files it wrote there (the config, the outbox and history files, what else it made). Leaves the broker and every other file alone. Use for "/teardown-demo", "clean up the demo", "remove the demo gateway".
-license: MIT
+license: FSL-1.1-ALv2
 compatibility: Needs the ot-gateway MCP server (this plugin starts it with npx, so Node.js 22.18 or newer), or the CLI with npx -y ot-gateway.
 ---
 

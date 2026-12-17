@@ -5,6 +5,6 @@
   "author": { "name": "OT Gateway", "url": "https://github.com/phocal-ai/ot-gateway" },
   "homepage": "https://ot-gateway.com/docs/agents",
   "repository": "https://github.com/phocal-ai/ot-gateway",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "keywords": ["modbus", "bacnet", "mqtt", "ot", "building-automation", "iot", "mcp"]
 }

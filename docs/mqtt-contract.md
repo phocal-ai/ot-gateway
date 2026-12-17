@@ -60,7 +60,7 @@ One JSON Schema (draft 2020-12) per message, at a stable address:
 | `command`        | [command.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/command.schema.json)               |
 | `command-result` | [command-result.schema.json](https://ot-gateway.vercel.app/mqtt-contract/v2/command-result.schema.json) |
 
-The same files are in the repository under [`docs/mqtt-contract/v2/`](mqtt-contract/v2/), and the CLI prints them without a config or a broker:
+The same files are in the repository under [`docs/mqtt-contract/v2/`](mqtt-contract/v2/), under the [Apache License 2.0](mqtt-contract/LICENSE) unlike the rest of OT Gateway, and the CLI prints them without a config or a broker:
 
 ```bash
 ot-gateway contract                  # the topic table and each message in short

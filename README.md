@@ -1,6 +1,6 @@
 # OT Gateway
 
-**An open-source OT gateway for buildings and industrial sites, set up and debugged with your AI agent.**
+**A source-available OT gateway for buildings and industrial sites, set up and debugged with your AI agent.**
 
 OT Gateway reads the meters and controllers of a building or a plant over Modbus TCP and BACnet/IP and sends their values to your MQTT broker as clean, named values with units. It runs as one container on a Raspberry Pi, an industrial PC or any Linux machine with Docker, and it keeps values when the connection drops.
 
@@ -93,4 +93,4 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [C
 
 ## License
 
-[MIT](LICENSE)
+The [Functional Source License 1.1, with Apache 2.0 as the future license](LICENSE) (FSL-1.1-ALv2). You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it; LICENSE has the exact terms. Each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 were published under the MIT license and stay under it. Two parts others build on are under the [Apache License 2.0](packages/api/LICENSE) instead: the HTTP API's contract in `packages/api` and [the MQTT contract's JSON Schemas](docs/mqtt-contract/LICENSE) in `docs/mqtt-contract/`. The reference sources under `repos/` keep their own licenses.

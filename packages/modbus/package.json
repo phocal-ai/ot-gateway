@@ -2,7 +2,7 @@
   "name": "@ot-gateway/modbus",
   "version": "0.0.0",
   "description": "Effect-native Modbus TCP driver for OT Gateway.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

@@ -2,7 +2,11 @@
 
 What each release of OT Gateway changed, newest first. A release is a tag on `main` (`vX.Y.Z`), published as the container image `ghcr.io/phocal-ai/ot-gateway` and the npm package `ot-gateway`. Each release's entry is also its [GitHub Release](https://github.com/phocal-ai/ot-gateway/releases)'s notes. `ot-gateway upgrade --check` says whether a newer one is out, and `ot-gateway upgrade` moves a folder's gateway to it.
 
-When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so.
+When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so. What is on `dev` and not released yet is under Unreleased, and the next release's entry takes it in.
+
+## Unreleased
+
+- **The license moves from MIT to the Functional Source License 1.1 with Apache 2.0 as the future license (FSL-1.1-ALv2).** You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it. Each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 stay under the MIT license. The HTTP API's contract (`packages/api`, which imports the topic rules from the FSL core) and the MQTT contract's JSON Schemas (`docs/mqtt-contract/`) are under the Apache License 2.0. See [LICENSE](LICENSE) and [Open core and platform](docs/VISION.md#open-core-and-platform).
 
 ## v0.33.0 (2026-12-16)
 

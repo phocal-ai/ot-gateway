@@ -10,4 +10,4 @@ The contract of the gateway's local HTTP API (`/api/*`), as Effect `HttpApi` and
 
 The API answers times in Unix ms only; the CLI adds local times in its `--json`. [docs/operations.md](../../docs/operations.md#status-page) describes the page and the API.
 
-Part of [OT Gateway](../../README.md).
+Part of [OT Gateway](../../README.md). Unlike the rest of the repository, this package is under the [Apache License 2.0](LICENSE), so anyone can build a client of the API on it. It imports `@ot-gateway/core`, which is under the repository's [FSL-1.1-ALv2](../../LICENSE).

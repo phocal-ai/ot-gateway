@@ -2,7 +2,7 @@
   "name": "@ot-gateway/core",
   "version": "0.0.0",
   "description": "Core of OT Gateway: point model, config schema, normalization, topics and the polling pipeline.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -98,7 +98,7 @@ COPY scripts/soak.sh scripts/soak.sh
 ARG OT_GATEWAY_VERSION=dev
 LABEL org.opencontainers.image.title="OT Gateway" \
       org.opencontainers.image.source="https://github.com/phocal-ai/ot-gateway" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="FSL-1.1-ALv2" \
       org.opencontainers.image.version="$OT_GATEWAY_VERSION"
 RUN mkdir -p /etc/ot-gateway /var/lib/ot-gateway /opt/ot-gateway/compile-cache \
   && chown node:node /var/lib/ot-gateway /opt/ot-gateway/compile-cache && echo "$OT_GATEWAY_VERSION" > VERSION

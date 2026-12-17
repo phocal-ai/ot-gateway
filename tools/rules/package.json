@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The checks behind RULES.md: each one enforces a rule by its ID, in CI and in pnpm check. Never shipped.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

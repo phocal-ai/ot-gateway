@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The gateway's local status page: a Next.js static export the gateway serves.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
     "build": "next build && node scripts/compress.mjs",

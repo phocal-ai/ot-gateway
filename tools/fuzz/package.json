@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The codec fuzzers' shared parts: a seeded generator, the checked-in corpus, its replay on every test run and the long nightly run. Test-only, never shipped.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

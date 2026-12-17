@@ -101,5 +101,5 @@ An entry looks like this:
 - **Public copy names no controller or router brands and no customer** (R8.1).
   <!-- 2026-12-14: from CLAUDE.md and RULES.md. -->
 
-- **" · " joins short facts on one meta line** ("Modbus TCP · read every 10 s", "Open source · MIT"), on both surfaces. Never use it to join sentences or more than four facts.
+- **" · " joins short facts on one meta line** ("Modbus TCP · read every 10 s", "Source available · FSL"), on both surfaces. Never use it to join sentences or more than four facts.
   <!-- 2026-12-14: Lukas, on the review's open questions: "do all as recommended". -->
