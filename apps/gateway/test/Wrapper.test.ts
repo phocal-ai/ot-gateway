@@ -328,6 +328,18 @@ describe("packaging/ot-gateway", () => {
     expect(runCall(result.log)).toMatch(new RegExp(`--name ot-gateway-simulate-modbus ${image} simulate modbus$`))
   })
 
+  it("names the BACnet/SC hub on its own, and leaves --certs unnamed, so both run next to the BACnet one", () => {
+    const hub = runWrapper(["simulate", "sc"], { FAKE_IMAGE_PRESENT: "1", FAKE_RUNNING: "ot-gateway-simulate" })
+    expect(hub.status).toBe(0)
+    expect(runCall(hub.log)).toMatch(new RegExp(`--name ot-gateway-simulate-sc ${image} simulate sc$`))
+    const certs = runWrapper(["simulate", "sc", "--certs", "config/sc"], {
+      FAKE_IMAGE_PRESENT: "1",
+      FAKE_RUNNING: "ot-gateway-simulate-sc"
+    })
+    expect(certs.status).toBe(0)
+    expect(runCall(certs.log)).not.toContain("--name")
+  })
+
   it("leaves a simulate that only prints a points list unnamed: it works while a simulator runs", () => {
     const result = runWrapper(["simulate", "modbus", "--points-list", "192.0.2.10", "--output", "points.csv"], {
       FAKE_IMAGE_PRESENT: "1",

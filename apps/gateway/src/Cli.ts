@@ -4246,12 +4246,10 @@ const simulateScCommand = Command.make(
         return yield* new SimulateError({ message: `--port takes 1 to 65535, not ${port}` })
       }
       if (certs !== undefined) {
-        const fs = yield* FileSystem.FileSystem
         const written = yield* writeDemoCertificates(certs, force)
         for (const file of written) yield* printResult(`✓ ${file}`)
         // The config's folder: config/ as init writes it, or here for a folder with ot-gateway.json at the top.
-        const atTop = (yield* fs.exists("ot-gateway.json")) && !(yield* fs.exists(DEFAULT_CONFIG))
-        const sc = scBlock("<hub address>", port, configRelative(certs, process.cwd(), atTop ? "." : "config"))
+        const sc = scBlock("<hub address>", port, configRelative(certs, process.cwd(), dirname(DEFAULT_CONFIG)))
         yield* printResult(
           "The demo CA and a gateway certificate, the same in every copy of ot-gateway: for simulate sc only, never a site."
         )
@@ -4259,9 +4257,8 @@ const simulateScCommand = Command.make(
           "Into the config, with the hub's address that simulate sc prints (paths from the config's folder):"
         )
         const cli = yield* invocation
-        const configFlag = atTop ? " --config ot-gateway.json" : ""
-        yield* printResult(`next: ${cli} config set bacnet.sc ${shellArgument(JSON.stringify(sc))}${configFlag}`)
-        return yield* printResult(`next: ${cli} discover sc${atTop ? " ot-gateway.json" : ""} --save all`)
+        yield* printResult(`next: ${cli} config set bacnet.sc ${shellArgument(JSON.stringify(sc))}`)
+        return yield* printResult(`next: ${cli} discover sc --save all`)
       }
       if (force) {
         return yield* new SimulateError({ message: "--force goes with --certs <folder>" })
