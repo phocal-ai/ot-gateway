@@ -6,6 +6,10 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.35.0 (2026-12-18)
+
+BACnet/SC to try without a building: `simulate sc` is a hub with the demo room on it, and `/ot-gateway:setup-demo` takes it next to BACnet/IP and Modbus. The config and the MQTT contract are the same as in v0.34.0.
+
 - **`simulate sc`: a BACnet/SC site to try without a building.** A hub on TCP 47443 (TLS 1.3, mutual authentication) with the demo room of `simulate bacnet` on it as a node, device 1003 "Demo room SC" at a fixed VMAC, so `discover sc`, `read`, `doctor`, change of value and a guarded write go through a real hub from another machine. `simulate sc --certs <folder>` writes the demo CA and a gateway certificate for `bacnet.sc`; they are the same in every copy of ot-gateway, protect nothing, and are for the simulator only ([Try BACnet](docs/try-bacnet.md#bacnetsc-a-hub-and-the-room-on-it)). In Docker, publish the port (`-p 47443:47443`).
 - Claude Code plugin: `/ot-gateway:setup-demo` takes BACnet/SC too. With no protocol named it adds the demo room of `simulate sc` when a hub answers next to the other demo rooms, and `/ot-gateway:setup-demo sc` asks for it alone or adds it to a running demo.
 
