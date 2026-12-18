@@ -173,7 +173,7 @@ It prints a line each for the broker, buffer, history, status page and devices, 
 cd ~/ot-gateway && ot-gateway up
 ```
 
-`up` runs `docker compose up -d` and waits until every point has a value; when they do not come, it says which device fails and why, and the command to run next. Run the upgrade and config commands of [Install and upgrade](operations.md) from `~/ot-gateway`, where `compose.yaml` is (`ot-gateway upgrade` moves it to a new release, `ot-gateway restart` reads the config again).
+`up` runs `docker compose up -d` and waits until every point has a value; when they do not come, it says which device fails and why, and the command to run next. Run the upgrade commands of [Install and upgrade](operations.md) and the config commands of [Change the config](change-config.md) from `~/ot-gateway`, where `compose.yaml` is (`ot-gateway upgrade` moves it to a new release, `ot-gateway restart` reads the config again).
 
 The first start downloads the image, about a minute on Wi-Fi. The Compose file pins the release, restarts the gateway after a crash and at boot, caps its memory at 768 MB and keeps Docker's logs from filling the SD card. If Compose says `Your kernel does not support memory limit capabilities`, the memory step in part 5 is missing: do it, then recreate the container with `docker compose up -d --force-recreate`.
 

@@ -101,7 +101,7 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/operations.md",
     slug: "operations",
     description:
-      "Install a gateway on Linux with Docker Compose, the CLI or systemd, upgrade it, move it to new hardware and take it off again.",
+      "Install a gateway on Linux with Docker Compose, the CLI or systemd, upgrade it, and take it off again; where its outbox and history live.",
     group: "Running it"
   },
   {

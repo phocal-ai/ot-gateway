@@ -31,7 +31,7 @@ ot-gateway gateways status v1/site-1/building-b/main --broker mqtts://broker.exa
 ot-gateway gateways points v1/site-1/building-b/main --broker mqtts://broker.example:8883 --username viewer   # its points from their retained $meta: name, unit, writable
 ```
 
-`ot-gateway gateways export -o ~/Downloads/gateways.csv` writes the list as a CSV (or `--format json`), one row per gateway with its status, contract, start and last heartbeat, and devices by status ([Install and upgrade](operations.md)).
+`ot-gateway gateways export -o ~/Downloads/gateways.csv` writes the list as a CSV (or `--format json`), one row per gateway with its status, contract, start and last heartbeat, and devices by status ([Change the config](change-config.md)).
 
 `--broker` checks the broker's certificate against the CAs the system trusts and sends no client certificate. For a broker with a private CA or one that asks for client certificates, run the commands in a folder whose `ot-gateway.json` names the broker and its certificate files under [`mqtt.tls`](configuration.md#tls) (`"devices": []` is enough), or name that config with `--config`.
 

@@ -9,7 +9,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 Docs only: the gateway, its config and the MQTT contract are the same as in v0.35.0.
 
 - **[Recommended setup](docs/recommended-setup.md)**, a new page: how we recommend running a site unattended with the open core alone, one gateway per building. It covers the machine, the network, the broker, writes, the status page, monitoring and upgrades, with a checklist for leaving the site.
-- **Running a gateway is five short pages.** [Install and upgrade](docs/operations.md), [Change the config](docs/change-config.md), [The status page](docs/status-page.md), [Check on a gateway](docs/check-a-gateway.md) and [Telemetry and debug mode](docs/telemetry.md) replace the one long page. The notes on moving from Plenum and from the layout of v0.7.0 and earlier are gone.
+- **Running a gateway is five short pages.** [Install and upgrade](docs/operations.md), [Change the config](docs/change-config.md), [The status page](docs/status-page.md), [Check on a gateway](docs/check-a-gateway.md) and [Telemetry and debug mode](docs/telemetry.md) replace the one long page.
 - **The docs sidebar** goes from a first look to reference: Getting started, Guides, Running it, Reference and Background.
 - **The license, stated plainly:** FSL-1.1-ALv2, each release Apache 2.0 two years after it is published.
 

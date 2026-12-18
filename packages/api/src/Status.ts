@@ -305,7 +305,7 @@ const gatewayStatusFields = {
 /**
  * The gateway's status. A gateway sends every field; one of the previous minor release (v0.12) sends no
  * `configSince`, which then reads as `since`: it could not change its config while running, so its config started
- * with it. The CLI reads gateways one release older (docs/operations.md); `apps/gateway/test/fixtures/v0.12.0` keeps
+ * with it. The CLI reads gateways one release older (docs/check-a-gateway.md); `apps/gateway/test/fixtures/v0.12.0` keeps
  * their answers.
  */
 export const GatewayStatus = Schema.Struct({

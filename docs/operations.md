@@ -1,6 +1,6 @@
 # Install and upgrade
 
-How to install a gateway on Linux, upgrade it, move it and take it off again. [Recommended setup](recommended-setup.md) says which install we recommend and why; this page has every detail.
+How to install a gateway on Linux, upgrade it and take it off again, and where its outbox and history live. [Recommended setup](recommended-setup.md) says which install we recommend and why; this page has every detail.
 
 ## Install
 

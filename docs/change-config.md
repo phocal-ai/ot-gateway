@@ -2,7 +2,7 @@
 
 How to change a running gateway's config: by hand, key by key with `ot-gateway config`, and its secrets. [The status page](status-page.md) changes it in the browser, and [Configuration](configuration.md) lists every key.
 
-## By hand
+## Edit and check
 
 Edit, check, restart. A config that fails the check leaves the running gateway alone. Under systemd:
 
