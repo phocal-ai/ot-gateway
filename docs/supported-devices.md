@@ -80,7 +80,7 @@ Limits worth knowing:
 - A writable point needs the device's fixed `vmac`, because an answer through the hub may come from a network behind a router on it.
 - A renewed certificate is taken at the next restart.
 
-[bacnet.sc](configuration.md#bacnetsc) and [BACnet/SC devices](configuration.md#bacnetsc-devices) have the settings.
+[bacnet.sc](configuration.md#bacnetsc) and [BACnet/SC devices](configuration.md#bacnetsc-devices) have the settings. To try it without a site, `ot-gateway simulate sc` runs a hub with a simulated room on it ([Try BACnet](try-bacnet.md#bacnetsc-a-hub-and-the-room-on-it)).
 
 ## MQTT brokers
 

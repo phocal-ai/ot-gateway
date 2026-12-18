@@ -48,6 +48,11 @@ export interface ScHubControl {
   readonly sendTo: (vmac: Uint8Array, message: BvlcScMessage) => Effect.Effect<boolean>
   /** Messages nodes sent the hub itself (not forwarded): heartbeats, Disconnect-Requests, NAKs, Advertisements. */
   readonly toHub: Array<BvlcScMessage>
+  /**
+   * Whether `connects` and `toHub` are kept (default true, for tests). A hub that runs for days (`simulate sc`) keeps
+   * neither, so its memory does not grow with every heartbeat.
+   */
+  record: boolean
 }
 
 export const makeScHubControl = (): ScHubControl => {
@@ -59,7 +64,8 @@ export const makeScHubControl = (): ScHubControl => {
     silent: false,
     dropAll: () => Effect.void,
     sendTo: () => Effect.succeed(false),
-    toHub: []
+    toHub: [],
+    record: true
   }
   return control
 }
@@ -130,7 +136,7 @@ export const serveScHub = (
             if (body._tag === "ConnectRequest") {
               const vmac = formatVmac(body.vmac)
               const uuid = Buffer.from(body.uuid).toString("hex")
-              control.connects.push(vmac)
+              if (control.record) control.connects.push(vmac)
               const holder = nodes.get(vmac)
               const refusal =
                 control.refuseWith ??
@@ -161,10 +167,10 @@ export const serveScHub = (
                 }
               })
             } else if (body._tag === "HeartbeatRequest") {
-              control.toHub.push(message)
+              if (control.record) control.toHub.push(message)
               yield* send(ws, { messageId: message.messageId, body: { _tag: "HeartbeatAck" } })
             } else if (body._tag === "DisconnectRequest") {
-              control.toHub.push(message)
+              if (control.record) control.toHub.push(message)
               yield* send(ws, { messageId: message.messageId, body: { _tag: "DisconnectAck" } })
               return
             } else if (body._tag === "EncapsulatedNpdu") {
@@ -181,7 +187,7 @@ export const serveScHub = (
                 if (target !== undefined) yield* send(target.ws, { ...forwarded, origin })
               }
             } else {
-              control.toHub.push(message)
+              if (control.record) control.toHub.push(message)
             }
           }
         })

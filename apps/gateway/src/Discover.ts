@@ -532,7 +532,12 @@ const describeMoved = (clientFor: ClientFor, configured: BacnetDevice, address: 
     return { inputs, moved: [candidate] }
   })
 
-export class DiscoverError extends Schema.TaggedError<DiscoverError>()("DiscoverError", { message: Schema.String }) {}
+/** Discovery could not run or find anything; `code` and `hint` (Codes.ts) where a known cause has them. */
+export class DiscoverError extends Schema.TaggedError<DiscoverError>()("DiscoverError", {
+  message: Schema.String,
+  code: Schema.optionalKey(Schema.String),
+  hint: Schema.optionalKey(Schema.String)
+}) {}
 
 export interface DiscoverOptions {
   /**

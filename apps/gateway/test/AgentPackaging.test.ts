@@ -81,21 +81,28 @@ describe("the agent packages", () => {
     expect(skill.split("\n").length).toBeLessThan(30)
   })
 
-  it("the plugin's setup-demo skill takes both protocols, or the one named, and adds one to a running demo", () => {
+  it("the plugin's setup-demo skill takes every protocol, or the ones named, and adds one to a running demo", () => {
     const skill = read("plugins/ot-gateway/skills/setup-demo/SKILL.md")
     const description = frontmatterOf(skill).get("description") ?? ""
-    for (const asked of ["/setup-demo bacnet", "/setup-demo modbus", "add Modbus to the demo"]) {
+    const tools = mcpTools.map((tool) => tool.name)
+    for (const asked of ["/setup-demo bacnet", "/setup-demo modbus", "/setup-demo sc", "add Modbus to the demo"]) {
       expect(description).toContain(asked)
     }
-    // Plain /setup-demo is both; a protocol named is that one only.
-    expect(skill).toContain("both BACnet and Modbus when they name none")
+    // Plain /setup-demo is all three (BACnet/SC when a demo hub answers); a protocol named is that one only.
+    expect(skill).toContain("BACnet, Modbus and BACnet/SC when they name none")
+    // BACnet/SC: the simulator's demo certificates only, for its hub only, and saved by discover_save; a hub that is
+    // not there leaves no bacnet.sc behind.
+    expect(skill).toContain("simulate sc --certs config/sc")
+    expect(skill).toContain("never use them for any other hub")
+    expect(skill).toContain("`protocol` `bacnet-sc`, `save` `all`")
+    expect(skill).toContain("`unset` true")
+    expect(tools).toContain("config_set")
     // Modbus: the real path (a profile recognized), the machine's own networks only, saved by discover_save as BACnet is,
     // and what it left out named.
     expect(skill).toContain("`ot-gateway-demo-room`")
     expect(skill).toContain("`protocol` `modbus`, `save` `all`")
     expect(skill).toContain("`leftOut`")
     expect(skill).toContain("`none-to-save`")
-    const tools = mcpTools.map((tool) => tool.name)
     for (const tool of ["discover_save", "stop"]) {
       expect(skill).toContain(`\`${tool}\``)
       expect(tools).toContain(tool)

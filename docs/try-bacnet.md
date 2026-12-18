@@ -206,6 +206,26 @@ npx ot-gateway discover --bbmd 192.168.1.20           # on the laptop: that mach
 
 `discover` says `registered with the BBMD at 192.168.1.20:47808 as a foreign device`. For a running gateway the same is `"bacnet": { "bbmdAddress": "192.168.1.20", "foreignDevice": true }` ([Devices on other subnets and behind routers](configuration.md#devices-on-other-subnets-and-behind-routers)).
 
+## BACnet/SC: a hub and the room on it
+
+BACnet Secure Connect carries BACnet over a WebSocket with TLS 1.3 to the site's hub ([BACnet/SC](supported-devices.md#bacnetsc)). `simulate sc` is such a site in one process: a hub on TCP 47443 and the same room on it as a node, device 1003 "Demo room SC" at the fixed VMAC `02:00:00:00:03:eb`, with the same five objects as above.
+
+```bash
+docker run --rm -it -p 47443:47443 ghcr.io/phocal-ai/ot-gateway simulate sc   # on the device's machine
+npx ot-gateway simulate sc                                                    # or without Docker
+```
+
+A hub takes only nodes whose certificate its site's CA signed, and the gateway takes only a hub the same CA signed. The simulator brings a demo CA and a certificate for the gateway, the same in every copy of ot-gateway, so they protect nothing: use them for the simulator only, never on a site. On the laptop, in the gateway's folder:
+
+```bash
+npx ot-gateway simulate sc --certs config/sc      # ca.pem, gateway.pem and gateway.key in config/sc
+npx ot-gateway config set bacnet.sc '{"primaryHubUri": "wss://192.168.1.20:47443", "caFile": "sc/ca.pem", "certFile": "sc/gateway.pem", "keyFile": "sc/gateway.key"}'
+npx ot-gateway discover sc --save all             # demo-room-sc, found by Who-Is through the hub
+npx ot-gateway read
+```
+
+The hub's address is the one the simulator prints. `doctor` checks the certificate and the hub, and `read`, `run` and `write` go through the hub as they go to a BACnet/IP device. A writable setpoint needs the room's `vmac` in its entry: `npx ot-gateway config set devices.demo-room-sc.vmac 02:00:00:00:03:eb`, then `points allow-commands demo-room-sc/temperature-setpoint --min=15 --max=25` as in [step 5](#5-write-the-setpoint).
+
 ## When it does not work
 
 | Symptom                                                         | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
