@@ -32,6 +32,7 @@
  *   ot-gateway simulate bacnet      a simulated BACnet/IP device (a room, five objects) on the LAN, to try against
  *                                   (--network, --mac: behind a BACnet router; --bbmd: a BBMD for foreign devices)
  *   ot-gateway simulate modbus      the same room as a Modbus TCP device (--points-list <ip>: its points list)
+ *   ot-gateway simulate sc          a BACnet/SC hub with the same room on it (--certs <folder>: the demo certificates)
  *   ot-gateway mcp                  these commands as MCP tools over stdio, for agents without a shell (McpTools.ts)
  *
  * A config is a positional argument after the others, as `ot-gateway.json` in this folder when left out. `publish`
@@ -68,6 +69,7 @@ import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
+import { configRelative, SC_INSTANCE, SC_PORT, scBlock, simulateSc, writeDemoCertificates } from "./SimulateSc.ts"
 import {
   containerNetwork,
   isListenAddress,
@@ -4211,6 +4213,88 @@ const simulateModbusCommand = Command.make(
   ])
 )
 
+const simulateScCommand = Command.make(
+  "sc",
+  {
+    instance: Flag.Int("instance").pipe(
+      Flag.withDescription("The room's device instance, 0 to 4194302"),
+      Flag.withDefault(SC_INSTANCE)
+    ),
+    port: Flag.Int("port").pipe(
+      Flag.withDescription(`The hub's TCP port, wss://<this machine>:${SC_PORT} by default`),
+      Flag.withDefault(SC_PORT)
+    ),
+    listen: Flag.String("listen").pipe(
+      Flag.withDescription("The IP address the hub listens on: 0.0.0.0, every IPv4 interface"),
+      Flag.withDefault("0.0.0.0")
+    ),
+    certs: Flag.String("certs").pipe(
+      Flag.withDescription(
+        "Instead of running the hub, write the demo CA and a gateway certificate and key into this folder, for bacnet.sc on the gateway's machine"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
+    force: Flag.Boolean("force").pipe(
+      Flag.withDescription("With --certs: replace files there that are not the demo's"),
+      Flag.withDefault(false)
+    )
+  },
+  ({ instance, port, listen, certs, force }) =>
+    Effect.gen(function* () {
+      if (certs !== undefined) {
+        const written = yield* writeDemoCertificates(certs, force)
+        for (const file of written) yield* printResult(`✓ ${file}`)
+        const block = JSON.stringify(
+          { bacnet: { sc: scBlock("<hub address>", port, configRelative(certs, process.cwd())) } },
+          undefined,
+          2
+        )
+        yield* printResult(
+          "The demo CA and a gateway certificate, the same in every copy of ot-gateway: for simulate sc only, never a site."
+        )
+        yield* printResult(
+          "In the config (paths from the config's folder; the hub's address is the one simulate sc prints):"
+        )
+        yield* printResult(block)
+        return yield* printResult(`next: ${yield* invocation} discover sc`)
+      }
+      if (force) {
+        return yield* new SimulateError({ message: "--force goes with --certs <folder>" })
+      }
+      if (!Number.isInteger(instance) || instance < 0 || instance > 4_194_302) {
+        return yield* new SimulateError({ message: `--instance takes 0 to 4194302, not ${instance}` })
+      }
+      if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+        return yield* new SimulateError({ message: `--port takes 1 to 65535, not ${port}` })
+      }
+      if (!isListenAddress(listen)) {
+        return yield* new SimulateError({ message: `--listen takes an IP address, not ${listen}` })
+      }
+      return yield* simulateSc({ instance, port, listen })
+    }).pipe(
+      Effect.scoped,
+      // Nothing has run yet: one plain line, like a one-shot command's answer, not a log line.
+      Effect.catchTag("SimulateError", (error) =>
+        Console.error(failureLine(error.message)).pipe(Effect.andThen(Effect.sync(() => (process.exitCode = 1))))
+      )
+    )
+).pipe(
+  Command.withDescription(
+    "A simulated BACnet/SC site on this machine: a hub (TLS 1.3, demo certificates) with the room of simulate bacnet on it as a node, to discover, read and write through the hub from another machine"
+  ),
+  Command.withExamples([
+    {
+      command: "ot-gateway simulate sc",
+      description: `The hub on wss://<this machine>:${SC_PORT} and device ${SC_INSTANCE} on it`
+    },
+    {
+      command: "ot-gateway simulate sc --certs config/sc",
+      description: "On the gateway's machine: the demo CA and a gateway certificate for bacnet.sc"
+    }
+  ])
+)
+
 const doctorNetworkCommand = Command.make(
   "network",
   {
@@ -4807,7 +4891,7 @@ const upgradeCommand = Command.make(
 
 const simulate = Command.make("simulate").pipe(
   Command.withDescription("Simulated devices on the network, to try the gateway against without a building"),
-  Command.withSubcommands([simulateBacnetCommand, simulateModbusCommand])
+  Command.withSubcommands([simulateBacnetCommand, simulateModbusCommand, simulateScCommand])
 )
 
 /** The top of `--help`: what it is, then the short way through for agents, which read help first. */
@@ -5079,7 +5163,11 @@ const longRunning = new Set(["run", "demo", "simulate"])
 /** Whether `argv` (without node and the script) runs until stopped, the forms from before the subcommands too. */
 export const isLongRunning = (argv: ReadonlyArray<string>) => {
   const args = toCliArgs(argv)
-  // `simulate modbus --points-list` prints a points list and ends, as a one-shot command does.
-  const printsList = args.some((arg) => arg === "--points-list" || arg.startsWith("--points-list="))
+  // `simulate modbus --points-list` prints a points list and `simulate sc --certs` writes files, then each ends, as a
+  // one-shot command does.
+  const printsList = args.some(
+    (arg) =>
+      arg === "--points-list" || arg.startsWith("--points-list=") || arg === "--certs" || arg.startsWith("--certs=")
+  )
   return longRunning.has(args[0] ?? "") && !(args[0] === "simulate" && printsList)
 }

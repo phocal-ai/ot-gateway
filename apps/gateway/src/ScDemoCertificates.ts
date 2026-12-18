@@ -1,0 +1,73 @@
+/**
+ * The demo certificates of `ot-gateway simulate sc`, written by scripts/sc-demo-certificates.sh: a demo CA, and
+ * operational certificates for the simulated hub, the simulated room on it and a gateway that joins it, each signed
+ * by that CA (ASHRAE 135-2020, AB.7.4). Every copy of ot-gateway holds these keys, so they protect nothing: they
+ * are for the simulator alone, never for a site, where the CA and the keys come from the integrator.
+ */
+
+/** The demo CA's certificate (its key was thrown away once it had signed the three below). */
+export const DEMO_CA = `-----BEGIN CERTIFICATE-----
+MIIBpjCCAUygAwIBAgIUUHpp4ufu5rZhlpmn/rTp75JDXqowCgYIKoZIzj0EAwIw
+MDEuMCwGA1UEAwwlT1QgR2F0ZXdheSBkZW1vIHNpdGUgQ0EgKHNpbXVsYXRlIHNj
+KTAgFw0yNjEyMTgwNzI4MDVaGA8yMTI2MTEyNDA3MjgwNVowMDEuMCwGA1UEAwwl
+T1QgR2F0ZXdheSBkZW1vIHNpdGUgQ0EgKHNpbXVsYXRlIHNjKTBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABMd1Ovypjwps+jyFD41nkV8tGSluzTShqBihi7b2yFGi
+78SgAoDhk1OH1bFWSeGTV9m8Er5BYs8aB0Y5Sw/5rKyjQjBAMB0GA1UdDgQWBBT5
++T202FNUWjV8cylcj41ILv+h4TAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQE
+AwIBBjAKBggqhkjOPQQDAgNIADBFAiA1F4zv+KnK1uMKSr0e+hhpn7SJlTSSYtxF
+o27ARtYcqwIhALU+LrrHaGUdp1HzU7/5e/rnF/hd00HqRWesK52jBobl
+-----END CERTIFICATE-----\n`
+
+/** The hub's operational certificate and its key. */
+export const DEMO_HUB_CERT = `-----BEGIN CERTIFICATE-----
+MIIBgzCCASmgAwIBAgIUWzeqzr+B9h177h3mLw1iqOEFveswCgYIKoZIzj0EAwIw
+MDEuMCwGA1UEAwwlT1QgR2F0ZXdheSBkZW1vIHNpdGUgQ0EgKHNpbXVsYXRlIHNj
+KTAgFw0yNjEyMTgwNzI4MDVaGA8yMTI2MTEyNDA3MjgwNVowHjEcMBoGA1UEAwwT
+T1QgR2F0ZXdheSBkZW1vIGh1YjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMbX
+xVBDTm33kag9/XoKJj4bZ5AQQaqb/p/lO45qrVr8F4VOtkTAaOPtqHPVB4diPTE+
+PM94+/UxWjIOuw6ksySjMTAvMB0GA1UdJQQWMBQGCCsGAQUFBwMBBggrBgEFBQcD
+AjAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwIDSAAwRQIgZk8NHaE6VL6p2qYz
+ZuiO6hIR8jWZoT47koa1ACtLwU0CIQC6T1QFtbHx23JHREfPuYNQPxgvFi+uroiD
+aGdjP4u95w==
+-----END CERTIFICATE-----\n`
+export const DEMO_HUB_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgByUEvdOs15oMGQk+
+B4l7YxiN73XAgl71JEzT9g5fJ+ShRANCAATG18VQQ05t95GoPf16CiY+G2eQEEGq
+m/6f5TuOaq1a/BeFTrZEwGjj7ahz1QeHYj0xPjzPePv1MVoyDrsOpLMk
+-----END PRIVATE KEY-----\n`
+
+/** The room's operational certificate and its key. */
+export const DEMO_ROOM_CERT = `-----BEGIN CERTIFICATE-----
+MIIBhTCCASqgAwIBAgIUWzeqzr+B9h177h3mLw1iqOEFvewwCgYIKoZIzj0EAwIw
+MDEuMCwGA1UEAwwlT1QgR2F0ZXdheSBkZW1vIHNpdGUgQ0EgKHNpbXVsYXRlIHNj
+KTAgFw0yNjEyMTgwNzI4MDVaGA8yMTI2MTEyNDA3MjgwNVowHzEdMBsGA1UEAwwU
+T1QgR2F0ZXdheSBkZW1vIHJvb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQ3
+aWqrJ7d77Ifty7EQrhxMazhmcYmWL6TjGckG4xgcY/lrg3nIqdII+cQsflMo9WuB
+g6z64bl5idX43GBZ7IWKozEwLzAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUH
+AwIwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0kAMEYCIQDQDYhUykw/CLVA
+A42JEzrcwu6u8zWYuGh+0QSAJClsRgIhAI1L624907NCSHLpIhNstJe9WVHLRa0Y
++/8g+qVUpRaW
+-----END CERTIFICATE-----\n`
+export const DEMO_ROOM_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgaYx9olGr6+PmS7Ig
+fto8vo7Qq+ycKJ3OhMa4JJ4fiBChRANCAAQ3aWqrJ7d77Ifty7EQrhxMazhmcYmW
+L6TjGckG4xgcY/lrg3nIqdII+cQsflMo9WuBg6z64bl5idX43GBZ7IWK
+-----END PRIVATE KEY-----\n`
+
+/** The gateway's operational certificate and its key. */
+export const DEMO_GATEWAY_CERT = `-----BEGIN CERTIFICATE-----
+MIIBhjCCAS2gAwIBAgIUWzeqzr+B9h177h3mLw1iqOEFve0wCgYIKoZIzj0EAwIw
+MDEuMCwGA1UEAwwlT1QgR2F0ZXdheSBkZW1vIHNpdGUgQ0EgKHNpbXVsYXRlIHNj
+KTAgFw0yNjEyMTgwNzI4MDVaGA8yMTI2MTEyNDA3MjgwNVowIjEgMB4GA1UEAwwX
+T1QgR2F0ZXdheSBkZW1vIGdhdGV3YXkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AARBcHE2v94DLQrrl+OTVAPdvXwAeDm/M+Ywzm86hSP80bfmXz90blOVlCl7G5Br
+4s7JTl926IkM5cqXDFDGdU7YozEwLzAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYB
+BQUHAwIwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0cAMEQCIHSjKlA/aq21
+x9eaDxkH5q/vhNGPWutG9uwGlIyCsCTXAiBqG2ebl2wJOoA1xw2Abhwy1GVR1b8e
+eOBsbCgcKXJljw==
+-----END CERTIFICATE-----\n`
+export const DEMO_GATEWAY_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgfVosKEL5vzCCA5Ba
+Y/y4TyXg3dXI+PSPFyAZubddUAahRANCAARBcHE2v94DLQrrl+OTVAPdvXwAeDm/
+M+Ywzm86hSP80bfmXz90blOVlCl7G5Br4s7JTl926IkM5cqXDFDGdU7Y
+-----END PRIVATE KEY-----\n`
