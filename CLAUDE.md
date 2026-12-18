@@ -63,7 +63,7 @@ pnpm ot-gateway support                    # one redacted file for an issue repo
 pnpm ot-gateway report draft --title "…" --what "…"   # a bug in ot-gateway as a public issue text in a file: names, addresses and secrets replaced by placeholders, existing issues with the same fingerprint (report send <draft> --yes files it with gh, else prints the link; apps/gateway/src/Report.ts)
 pnpm ot-gateway mcp                        # the commands as MCP tools over stdio, each result the command's --json (the tools: apps/gateway/src/McpTools.ts), and the setup guide as the setup prompt and the setup_guide tool
 pnpm ot-gateway guide setup                # the setup guide (.claude/skills/setup/SKILL.md, shipped as guides/setup.md; apps/gateway/src/SetupGuide.ts)
-OT_GATEWAY_JSON=1 pnpm ot-gateway status    # --json on every command that takes it; a terminal gets the short view, a pipe the full text, --all expands (docs/operations.md, "People and agents")
+OT_GATEWAY_JSON=1 pnpm ot-gateway status    # --json on every command that takes it; a terminal gets the short view, a pipe the full text, --all expands (docs/check-a-gateway.md, "People and agents")
 pnpm --filter @ot-gateway/core test   # one package
 pnpm --filter @ot-gateway/gateway sim   # the whole gateway on an in-memory network under virtual time (SIM_SEEDS, SIM_HOURS)
 SOAK_SPEED=60 scripts/soak.sh 30m   # accelerated soak with broker, device and disk faults (see the script header)

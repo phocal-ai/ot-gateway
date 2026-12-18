@@ -1,6 +1,6 @@
 /**
  * Which release the running gateway is, for a CLI that may be newer: the CLI reads gateways of the previous minor
- * release (docs/operations.md). The status says the gateway's version (`host.version`: the release tag, or a `git
+ * release (docs/check-a-gateway.md). The status says the gateway's version (`host.version`: the release tag, or a `git
  * describe`); what an older gateway does not serve yet (`/api/events`, `/api/messages/window` before v0.13) is then
  * left out of a report, or refused in words that name both versions, instead of failing as an answer that does not
  * decode.

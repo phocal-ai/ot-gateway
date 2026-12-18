@@ -176,7 +176,7 @@ Or open the status page at <http://localhost:8080>. A device that stays `failing
 
 A gateway in a terminal stops when the terminal closes. Move the folder to a machine that stays on in the building:
 
-- **Linux with Docker** (a mini PC, an industrial PC, a server): `ot-gateway up` starts it under Docker Compose and waits until every point has a value. [Operations](operations.md) has the details.
+- **Linux with Docker** (a mini PC, an industrial PC, a server): `ot-gateway up` starts it under Docker Compose and waits until every point has a value. [Install and upgrade](operations.md) has the details.
 - **A Raspberry Pi:** [Install on a Raspberry Pi](raspberry-pi-install.md), from a blank SD card.
 - **A Mac:** `ot-gateway start` runs it in the background, because Docker Desktop reaches no device on the LAN. It does not come back after a reboot, so for a building a Linux machine is better.
 

@@ -56,18 +56,18 @@ npx ot-gateway read         # reads every point once
 npx ot-gateway run          # starts the gateway
 ```
 
-[Your first building](docs/first-building.md) walks through each step. When values flow, `ot-gateway up` runs the gateway under Docker Compose on a machine that stays on ([operations](docs/operations.md), [Raspberry Pi](docs/raspberry-pi-install.md)).
+[Your first building](docs/first-building.md) walks through each step. When values flow, `ot-gateway up` runs the gateway under Docker Compose on a machine that stays on ([Install and upgrade](docs/operations.md), [Raspberry Pi](docs/raspberry-pi-install.md)).
 
 ## Docs
 
-| To                                  | Read                                                                                                                                        |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Understand what it does             | [How it works](docs/how-it-works.md), [FAQ](docs/faq.md)                                                                                    |
-| Set up a first site                 | [Getting started](docs/getting-started.md), [Your first building](docs/first-building.md)                                                   |
-| Run it for good                     | [Recommended setup](docs/recommended-setup.md), [Operations](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
-| Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                                                                  |
-| Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)                                                          |
-| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                                                                |
+| To                                  | Read                                                                                                                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Understand what it does             | [How it works](docs/how-it-works.md), [FAQ](docs/faq.md)                                                                                             |
+| Set up a first site                 | [Getting started](docs/getting-started.md), [Your first building](docs/first-building.md)                                                            |
+| Run it for good                     | [Recommended setup](docs/recommended-setup.md), [Install and upgrade](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
+| Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                                                                           |
+| Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)                                                                   |
+| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                                                                         |
 
 ## How it is built
 

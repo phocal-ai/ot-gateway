@@ -77,7 +77,7 @@ npx ot-gateway read            # every point once, before anything runs for good
 npx ot-gateway up              # Docker Compose, until every point has a value
 ```
 
-On a machine without Node.js, [Operations](operations.md#docker-compose-recommended) installs the same command from the container image in one line. [Your first building](first-building.md) explains each step.
+On a machine without Node.js, [Install and upgrade](operations.md#docker-compose-recommended) installs the same command from the container image in one line. [Your first building](first-building.md) explains each step.
 
 Compose restarts the gateway after a crash and at boot, caps its memory and its log files, and runs it with a read-only file system and no Linux capabilities. The container can write only `config/`, never the `compose.yaml` beside it.
 
@@ -129,7 +129,7 @@ To open it from a phone on site, bind it to the network only with HTTPS (`status
 
 - **Alert on health.** Each gateway keeps a retained message on `v1/site/building/$gateway/<id>/health`: `online` with every device's status, or `offline` when it stops or loses the broker. Alert on that topic from whatever already reads your broker. [The MQTT contract](mqtt-contract.md) has its fields.
 - **Diagnose on the machine.** `ot-gateway doctor` runs every check in order and names the next command. `ot-gateway events --since 1d` says what broke, when, and when it came back.
-- **Telemetry, if you want it.** With the OpenTelemetry variables set, the gateway sends metrics, logs and traces to any OTLP endpoint; `ot-gateway telemetry grafana` sets them up for Grafana Cloud. Without them, nothing leaves the machine but MQTT. [Operations](operations.md#telemetry) has the details.
+- **Telemetry, if you want it.** With the OpenTelemetry variables set, the gateway sends metrics, logs and traces to any OTLP endpoint; `ot-gateway telemetry grafana` sets them up for Grafana Cloud. Without them, nothing leaves the machine but MQTT. [Telemetry and debug mode](telemetry.md) has the details.
 
 ## Upgrades
 
