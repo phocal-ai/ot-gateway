@@ -60,14 +60,14 @@ npx ot-gateway run          # starts the gateway
 
 ## Docs
 
-| To                                  | Read                                                                                        |
-| ----------------------------------- | ------------------------------------------------------------------------------------------- |
-| Understand what it does             | [How it works](docs/how-it-works.md), [FAQ](docs/faq.md)                                    |
-| Set up a first site                 | [Getting started](docs/getting-started.md), [Your first building](docs/first-building.md)   |
-| Run it for good                     | [Operations](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
-| Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                  |
-| Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)          |
-| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                |
+| To                                  | Read                                                                                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Understand what it does             | [How it works](docs/how-it-works.md), [FAQ](docs/faq.md)                                                                                    |
+| Set up a first site                 | [Getting started](docs/getting-started.md), [Your first building](docs/first-building.md)                                                   |
+| Run it for good                     | [Recommended setup](docs/recommended-setup.md), [Operations](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
+| Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                                                                  |
+| Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)                                                          |
+| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                                                                |
 
 ## How it is built
 
@@ -93,4 +93,4 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and [C
 
 ## License
 
-The [Functional Source License 1.1, with Apache 2.0 as the future license](LICENSE) (FSL-1.1-ALv2). You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it; LICENSE has the exact terms. Each release becomes Apache 2.0 two years after it is published. Releases up to v0.33.0 were published under the MIT license and stay under it. Two parts others build on are under the [Apache License 2.0](packages/api/LICENSE) instead: the HTTP API's contract in `packages/api` and [the MQTT contract's JSON Schemas](docs/mqtt-contract/LICENSE) in `docs/mqtt-contract/`. The reference sources under `repos/` keep their own licenses.
+The [Functional Source License 1.1](LICENSE) (FSL-1.1-ALv2). You may use, change and run OT Gateway for any purpose except making it available to others in a commercial product or service that competes with it, or with another product or service of ours built on it; LICENSE has the exact terms. Two years after a release is published, that release becomes Apache 2.0. Two parts others build on are under the [Apache License 2.0](packages/api/LICENSE) instead: the HTTP API's contract in `packages/api` and [the MQTT contract's JSON Schemas](docs/mqtt-contract/LICENSE) in `docs/mqtt-contract/`. The reference sources under `repos/` keep their own licenses.

@@ -46,17 +46,37 @@ export const pages: ReadonlyArray<PageSource> = [
       "What the gateway needs from you and how to give it: from your devices to values arriving on your broker, in five steps."
   },
   {
-    source: "docs/faq.md",
-    slug: "faq",
+    source: "docs/recommended-setup.md",
+    slug: "recommended-setup",
     description:
-      "Short answers on devices, data, hardware, AI agents, upgrades and what happens when the connection drops."
+      "The setup we recommend for a site that runs unattended: one gateway per building, its network, broker, writes, monitoring and upgrades, all in the open core."
+  },
+  {
+    source: "docs/agents.md",
+    slug: "agents",
+    title: "Set it up with any agent",
+    description:
+      "Claude Code, Cursor, VS Code, Codex or any other agent: one MCP server and one setup guide, a few lines of install for each.",
+    group: "Guides"
+  },
+  {
+    source: ".claude/skills/setup/SKILL.md",
+    slug: "setup-guide",
+    title: "Setup guide",
+    description:
+      "The steps an AI agent follows from nothing to your devices' values on your broker: the same guide the MCP server and the CLI serve."
+  },
+  {
+    source: "docs/raspberry-pi-install.md",
+    slug: "raspberry-pi-install",
+    title: "Install on a Raspberry Pi",
+    description: "From a blank SD card to a gateway publishing to MQTT."
   },
   {
     source: "docs/try-bacnet.md",
     slug: "try-bacnet",
     description:
-      "A simulated BACnet device on one machine, the gateway on another: discover it, read it and write a setpoint.",
-    group: "Guides"
+      "A simulated BACnet device on one machine, the gateway on another: discover it, read it and write a setpoint."
   },
   {
     source: "docs/try-modbus.md",
@@ -71,27 +91,6 @@ export const pages: ReadonlyArray<PageSource> = [
       "For scripts, CI and AI agents: eight commands, the JSON each one prints, and what to do when one fails."
   },
   {
-    source: "docs/agents.md",
-    slug: "agents",
-    title: "Set it up with any agent",
-    description:
-      "Claude Code, Cursor, VS Code, Codex or any other agent: one MCP server and one setup guide, a few lines of install for each."
-  },
-  {
-    source: ".claude/skills/setup/SKILL.md",
-    slug: "setup-guide",
-    title: "Setup guide",
-    description:
-      "The steps an AI agent follows from nothing to your devices' values on your broker: the same guide the MCP server and the CLI serve."
-  },
-  {
-    source: "docs/operations.md",
-    slug: "operations",
-    description:
-      "Install, change, upgrade, back up and watch a gateway on any Linux machine with Docker, or with systemd.",
-    group: "Running it"
-  },
-  {
     source: "docs/fleet.md",
     slug: "fleet",
     title: "See your whole fleet",
@@ -99,10 +98,11 @@ export const pages: ReadonlyArray<PageSource> = [
       "Every gateway, its devices and its points from any machine that reaches the broker, or from an AI agent: no database, no server."
   },
   {
-    source: "docs/raspberry-pi-install.md",
-    slug: "raspberry-pi-install",
-    title: "Install on a Raspberry Pi",
-    description: "From a blank SD card to a gateway publishing to MQTT."
+    source: "docs/operations.md",
+    slug: "operations",
+    description:
+      "Install, change, upgrade, back up and watch a gateway on any Linux machine with Docker, or with systemd.",
+    group: "Running it"
   },
   {
     source: "docs/security.md",
@@ -114,6 +114,12 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/troubleshooting.md",
     slug: "troubleshooting",
     description: "From a symptom on the status page or in the log to its cause and fix."
+  },
+  {
+    source: "docs/faq.md",
+    slug: "faq",
+    description:
+      "Short answers on devices, data, hardware, AI agents, upgrades and what happens when the connection drops."
   },
   {
     source: "docs/configuration.md",
@@ -139,10 +145,10 @@ export const pages: ReadonlyArray<PageSource> = [
     description: "What each release changed, newest first."
   },
   {
-    source: "docs/raspberry-pi-testing.md",
-    slug: "raspberry-pi-testing",
-    description:
-      "How to test a gateway on a Pi before it goes into a building, and what has to be true to call it ready.",
+    source: "docs/VISION.md",
+    slug: "vision",
+    title: "Vision",
+    description: "Why OT Gateway exists, who it is for, its design principles and the path to v1.0.",
     group: "Background"
   },
   {
@@ -152,10 +158,10 @@ export const pages: ReadonlyArray<PageSource> = [
       "How the gateway is checked: TLA+ models of the design tied to its code, a simulation under faults, chaos tests and soaks."
   },
   {
-    source: "docs/VISION.md",
-    slug: "vision",
-    title: "Vision",
-    description: "Why OT Gateway exists, who it is for, its design principles and the path to v1.0."
+    source: "docs/raspberry-pi-testing.md",
+    slug: "raspberry-pi-testing",
+    description:
+      "How to test a gateway on a Pi before it goes into a building, and what has to be true to call it ready."
   }
 ]
 
