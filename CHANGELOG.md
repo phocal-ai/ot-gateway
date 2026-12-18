@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.35.1 (2026-12-18)
+
 Docs only: the gateway, its config and the MQTT contract are the same as in v0.35.0.
 
 - **[Recommended setup](docs/recommended-setup.md)**, a new page: how we recommend running a site unattended with the open core alone, one gateway per building. It covers the machine, the network, the broker, writes, the status page, monitoring and upgrades, with a checklist for leaving the site.
