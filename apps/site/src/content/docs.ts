@@ -101,8 +101,33 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/operations.md",
     slug: "operations",
     description:
-      "Install, change, upgrade, back up and watch a gateway on any Linux machine with Docker, or with systemd.",
+      "Install a gateway on Linux with Docker Compose, the CLI or systemd, upgrade it, move it to new hardware and take it off again.",
     group: "Running it"
+  },
+  {
+    source: "docs/change-config.md",
+    slug: "change-config",
+    description:
+      "Change a running gateway's config by hand or key by key with ot-gateway config, check it first, and keep its secrets out of it."
+  },
+  {
+    source: "docs/status-page.md",
+    slug: "status-page",
+    description:
+      "The page every gateway serves: what works and what fails, every point's value and history, and settings that apply without a restart."
+  },
+  {
+    source: "docs/check-a-gateway.md",
+    slug: "check-a-gateway",
+    description:
+      "A running gateway from the command line and the broker: status, events, history, messages, logs, its health on MQTT and its machine."
+  },
+  {
+    source: "docs/telemetry.md",
+    slug: "telemetry",
+    title: "Telemetry and debug mode",
+    description:
+      "Metrics, logs and traces to any OpenTelemetry endpoint or Grafana Cloud, and debug mode, which records a field test for later."
   },
   {
     source: "docs/security.md",

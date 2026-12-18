@@ -111,7 +111,7 @@ Limits worth knowing:
 | macOS                              | `ot-gateway start` runs it in the background, for a trial. It does not come back after a reboot |
 | Windows                            | `ot-gateway run` in a terminal. `start` and `up` are not available                              |
 
-On a test Raspberry Pi with a few devices the gateway uses about 130 MB of memory and a few percent of CPU. [Operations](operations.md) has each install in full.
+On a test Raspberry Pi with a few devices the gateway uses about 130 MB of memory and a few percent of CPU. [Install and upgrade](operations.md) has each install in full.
 
 ## Not on the list?
 

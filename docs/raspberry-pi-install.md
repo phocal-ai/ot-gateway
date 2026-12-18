@@ -9,7 +9,7 @@ From a blank SD card to a gateway publishing to MQTT, in about 45 minutes. You n
 
 Nothing here needs a screen or keyboard on the Pi: you set everything up while writing the card, and log in over the network.
 
-[operations.md](operations.md) is the reference for running the gateway once it is installed; [raspberry-pi-testing.md](raspberry-pi-testing.md) is how to test a Pi before it goes into a building.
+The pages under "Running it" ([Install and upgrade](operations.md) first) are the reference for running the gateway once it is installed; [raspberry-pi-testing.md](raspberry-pi-testing.md) is how to test a Pi before it goes into a building.
 
 ## 1. Make an SSH key on your laptop
 
@@ -143,7 +143,7 @@ mkdir -p ~/.local/bin && curl -fsSL --retry 4 --retry-all-errors --retry-delay 2
 mkdir -p ~/ot-gateway && cd ~/ot-gateway
 ```
 
-The command always runs the image version that the folder's `compose.yaml` pins, so it upgrades with the gateway ([operations.md](operations.md#docker-compose-recommended) has the details).
+The command always runs the image version that the folder's `compose.yaml` pins, so it upgrades with the gateway ([Install and upgrade](operations.md#docker-compose-recommended) has the details).
 
 Then let it ask for the site, the broker and the devices, and write the folder:
 
@@ -173,7 +173,7 @@ It prints a line each for the broker, buffer, history, status page and devices, 
 cd ~/ot-gateway && ot-gateway up
 ```
 
-`up` runs `docker compose up -d` and waits until every point has a value; when they do not come, it says which device fails and why, and the command to run next. Run the upgrade and config commands of [operations.md](operations.md) from `~/ot-gateway`, where `compose.yaml` is (`ot-gateway upgrade` moves it to a new release, `ot-gateway restart` reads the config again).
+`up` runs `docker compose up -d` and waits until every point has a value; when they do not come, it says which device fails and why, and the command to run next. Run the upgrade and config commands of [Install and upgrade](operations.md) from `~/ot-gateway`, where `compose.yaml` is (`ot-gateway upgrade` moves it to a new release, `ot-gateway restart` reads the config again).
 
 The first start downloads the image, about a minute on Wi-Fi. The Compose file pins the release, restarts the gateway after a crash and at boot, caps its memory at 768 MB and keeps Docker's logs from filling the SD card. If Compose says `Your kernel does not support memory limit capabilities`, the memory step in part 5 is missing: do it, then recreate the container with `docker compose up -d --force-recreate`.
 
@@ -204,4 +204,4 @@ On a test Pi with a few devices, expect about 130 MB of memory, a few percent of
 
 On Raspberry Pi OS 13 (and any Raspberry Pi kernel from 6.12 on) the Pi lets the gateway see under-voltage (even a dip of a second), but not a capped frequency, throttling or the soft temperature limit. `host.throttled.watched` in `/api/status` is then `["under_voltage"]`. The gateway still warns when the SoC gets hot (80 °C), and on the Pi `vcgencmd get_throttled` shows the rest.
 
-From here on, [operations.md](operations.md) covers upgrades, logs and the outbox, and [raspberry-pi-testing.md](raspberry-pi-testing.md) the tests before a Pi goes into a building.
+From here on, [Install and upgrade](operations.md) covers upgrades and the outbox, [Check on a gateway](check-a-gateway.md) the logs and the health, and [raspberry-pi-testing.md](raspberry-pi-testing.md) the tests before a Pi goes into a building.

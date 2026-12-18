@@ -20,7 +20,7 @@ npx ot-gateway <command>        # Node.js, nothing installed
 npm i -g ot-gateway             # or install it once, then: ot-gateway <command>
 ```
 
-On a machine with Docker and no Node.js, such as a Raspberry Pi, a short script runs the same command from the container image. [Operations](operations.md#docker-compose-recommended) has its one-line install.
+On a machine with Docker and no Node.js, such as a Raspberry Pi, a short script runs the same command from the container image. [Install and upgrade](operations.md#docker-compose-recommended) has its one-line install.
 
 `ot-gateway --help` lists every command.
 
@@ -63,7 +63,7 @@ flowchart LR
   settings["<b>Settings</b><br/>What do I want to change?<br/>add, find or upload devices, test, save"]
 ```
 
-Click a device or a point to open its details in a side panel. [The status page](operations.md#status-page) in operations describes every tab.
+Click a device or a point to open its details in a side panel. [The status page](status-page.md) describes every tab.
 
 Stop the demo with Ctrl-C before the next step. It holds the BACnet port that discovery needs.
 
