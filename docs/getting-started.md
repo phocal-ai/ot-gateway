@@ -20,7 +20,7 @@ npx ot-gateway <command>        # Node.js, nothing installed
 npm i -g ot-gateway             # or install it once, then: ot-gateway <command>
 ```
 
-On a machine with Docker and no Node.js, such as a Raspberry Pi, a short script runs the same command from the container image. [Operations](operations.md#docker-compose-recommended) has its one-line install.
+On a machine with Docker and no Node.js, such as a Raspberry Pi, a short script runs the same command from the container image. [Install and upgrade](operations.md#docker-compose-recommended) has its one-line install.
 
 `ot-gateway --help` lists every command.
 
@@ -63,7 +63,7 @@ flowchart LR
   settings["<b>Settings</b><br/>What do I want to change?<br/>add, find or upload devices, test, save"]
 ```
 
-Click a device or a point to open its details in a side panel. [The status page](operations.md#status-page) in operations describes every tab.
+Click a device or a point to open its details in a side panel. [The status page](status-page.md) describes every tab.
 
 Stop the demo with Ctrl-C before the next step. It holds the BACnet port that discovery needs.
 
@@ -119,10 +119,13 @@ ot-gateway up        # Docker Compose on Linux: starts it and waits until every 
 ot-gateway upgrade   # later: move to the newest release, and back when values stop
 ```
 
-`up` writes `compose.yaml` when the folder has none. The container restarts after a crash and at boot. [Operations](operations.md) covers the install in full, and [Install on a Raspberry Pi](raspberry-pi-install.md) starts from a blank SD card. On macOS, `ot-gateway start` runs the gateway in the background instead, because Docker Desktop reaches no device on the LAN.
+`up` writes `compose.yaml` when the folder has none. The container restarts after a crash and at boot. On macOS, `ot-gateway start` runs the gateway in the background instead, because Docker Desktop reaches no device on the LAN.
+
+[Recommended setup](recommended-setup.md) is the whole picture for a site that runs unattended: the machine, the network, the broker, writes, monitoring and upgrades, with a checklist for the day you leave. [Install on a Raspberry Pi](raspberry-pi-install.md) starts from a blank SD card.
 
 ## Where to go next
 
+- [Recommended setup](recommended-setup.md): how we recommend running one gateway per building, unattended.
 - [Supported devices and brokers](supported-devices.md): what the gateway reads and writes today, and what it does not.
 - [The MQTT contract](mqtt-contract.md): what your software receives, with a JSON Schema for each message.
 - [Security](security.md): what the gateway opens on the network, and how writes to devices are guarded.

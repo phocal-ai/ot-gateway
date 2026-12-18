@@ -197,7 +197,7 @@ Three rules keep that line where it is.
 2. **The core never depends on a platform.** A gateway needs no account, shows no sign-in prompt and sends no usage data to anyone. The one question an installed CLI asks, whether a newer release is out, goes to the public package registry and can be turned off ([security](security.md#what-it-opens-on-the-network)). A platform may use only the core's public interfaces: the CLI and its `--json` results, the config file and its schema ([configuration](configuration.md)), the local HTTP API and [the MQTT contract](mqtt-contract.md). They are the same interfaces anyone can use to build management for their own gateways, and the MQTT contract's JSON Schemas and the HTTP API's contract are under the Apache License 2.0 for that reason.
 3. **Nothing moves backwards.** A feature in the open core stays there. A platform adds to the core; it never takes a feature out of it.
 
-**No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License with Apache 2.0 as the future license (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Each release becomes Apache 2.0 two years after it is published, and releases published under the MIT license stay under it ([license](../LICENSE)).
+**No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Two years after a release is published, that release becomes Apache 2.0 ([license](../LICENSE)).
 
 **Who self-hosting suits.** One site, or a team that wants to run its own broker, certificates, VPN and updates. For many gateways, keeping track of them, rolling out releases and managing access is then your own work. The public interfaces above are what you build it on.
 
@@ -248,13 +248,13 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 | v0.31 Hardening      | The status page over HTTPS, a read-only Compose folder, signed images, audit fixes               | Shipped |
 | v0.32 Field tests    | `run --debug` recordings, `debug analyze`, light telemetry to Grafana                            | Shipped |
 | v0.33 Docs site      | The docs at ot-gateway.com/docs                                                                  | Shipped |
-| v0.34 BACnet/SC      | BACnet/SC devices through the site's hub; the license moves to FSL-1.1-ALv2                      | Shipped |
+| v0.34 BACnet/SC      | BACnet/SC devices through the site's hub                                                         | Shipped |
 | v0.35 SC demo        | `simulate sc`: a BACnet/SC hub with the demo room on it, and SC in `/setup-demo`                 | Shipped |
 | v1.0 Production      | A measured first run on every release, status page UX, a first real building                     | Next    |
 
 ### Where we are (2026-12-18)
 
-v0.35.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and `simulate sc` lets anyone try it without a building, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
+v0.35.1 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and `simulate sc` lets anyone try it without a building, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 
@@ -300,7 +300,7 @@ After v1.0: a Brick or 223P exporter generated from the config, and loading the 
 | Monorepo         | pnpm workspaces + Turborepo                                                |                                                                            |
 | Web UI           | The local status page sets the gateway up too, before v1.0                 | Edits the config file, which stays the source of truth; applied in-process |
 | Project site     | Static site on Vercel, docs rendered from `docs/`                          | Hobby plan now, Pro with the first customer                                |
-| License          | FSL-1.1-ALv2, Apache 2.0 two years after each release                      | Up to v0.33.0 under MIT; the API and contract schemas under Apache 2.0     |
+| License          | FSL-1.1-ALv2, Apache 2.0 two years after each release                      | The API and contract schemas under Apache 2.0                              |
 | Semantic model   | Ontology-neutral core, optional Brick class and Haystack tags per point    | See below                                                                  |
 | Commands         | Live only on `.../point/$set`, one result each, never retained or replayed | Limits required on writable numeric points; BACnet priority 8              |
 

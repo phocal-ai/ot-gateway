@@ -97,7 +97,7 @@ Changing the config from the page goes through the edit guard:
 
 Every answer carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so another website cannot show the page in a hidden frame and trick a click on a save or a command, and `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
-A save writes the config through a temporary file, keeps the previous one as `.bak`, and rolls back when the new config does not start. [Editing in the status page](operations.md#editing-in-the-status-page) has the details.
+A save writes the config through a temporary file, keeps the previous one as `.bak`, and rolls back when the new config does not start. [Editing in the status page](status-page.md#editing-in-the-status-page) has the details.
 
 Give a page on the network a certificate with `status.tls` ([configuration](configuration.md#statustls)): it then serves the LAN over HTTPS only (TLS 1.2 or later), and plain HTTP stays on `127.0.0.1`. A certificate that cannot be read keeps the page on `127.0.0.1` rather than on the network in clear text. Without `status.tls`, the password, the cookie and the edit token cross the network unencrypted and the gateway warns at every start: on a network you do not trust, keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front.
 

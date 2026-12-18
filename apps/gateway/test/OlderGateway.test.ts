@@ -1,5 +1,5 @@
 /**
- * The CLI reads gateways of the previous minor release (docs/operations.md). `fixtures/v0.12.0` holds the answers
+ * The CLI reads gateways of the previous minor release (docs/check-a-gateway.md). `fixtures/v0.12.0` holds the answers
  * of a real v0.12.0 gateway (its demo), captured from the endpoints the CLI reads; a v0.12.0 gateway serves no
  * `/api/events` and no `/api/messages/window`. These tests serve them as that gateway did and run the current
  * decoders and reports against them, so a field made required again, or an endpoint asked for unconditionally,

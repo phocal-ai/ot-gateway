@@ -134,7 +134,7 @@ export const composeFix =
   "In compose.yaml, mount the gateway's config/ folder instead of the file: move ot-gateway.json and " +
   "ot-gateway.env into config/, replace the ot-gateway.json volume with `- ./config:/etc/ot-gateway` and add " +
   "`command: [/etc/ot-gateway/ot-gateway.json]` to the gateway service, then run docker compose up -d " +
-  "(docs/operations.md, “Editing in the status page”)."
+  "(docs/status-page.md, “Editing in the status page”)."
 
 /**
  * Why the file at `path` cannot be saved here, if it cannot: a read-only mount, a file or folder the gateway's user

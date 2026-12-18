@@ -4,7 +4,7 @@ description: Weekly review of the gateways running on sites, from their telemetr
 allowed-tools: mcp__grafana
 ---
 
-The gateways on sites send health metrics, logs from info up and sampled traces (every failed cycle, a tenth of the healthy ones) to Grafana Cloud when `ot-gateway telemetry grafana` set them up (`docs/operations.md`, "Telemetry"; `observability/README.md`). This skill turns a week of that into three things: what the people running a site should do, bugs in the gateway fixed by pull requests, and log lines that say nothing.
+The gateways on sites send health metrics, logs from info up and sampled traces (every failed cycle, a tenth of the healthy ones) to Grafana Cloud when `ot-gateway telemetry grafana` set them up (`docs/telemetry.md`, "Send telemetry"; `observability/README.md`). This skill turns a week of that into three things: what the people running a site should do, bugs in the gateway fixed by pull requests, and log lines that say nothing.
 
 It reads Grafana through the read-only Grafana MCP and never changes a site: no command to a device, no config edit, no restart, nothing published to a broker. `/health` is the daily check of the same data; this is the weekly one that looks for patterns and fixes them.
 
