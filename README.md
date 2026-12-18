@@ -60,14 +60,14 @@ npx ot-gateway run          # starts the gateway
 
 ## Docs
 
-| To                                  | Read                                                                                        |
-| ----------------------------------- | ------------------------------------------------------------------------------------------- |
-| Understand what it does             | [How it works](docs/how-it-works.md), [FAQ](docs/faq.md)                                    |
-| Set up a first site                 | [Getting started](docs/getting-started.md), [Your first building](docs/first-building.md)   |
-| Run it for good                     | [Operations](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
-| Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                  |
-| Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)          |
-| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                |
+| To                                  | Read                                                                                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Understand what it does             | [How it works](docs/how-it-works.md), [FAQ](docs/faq.md)                                                                                    |
+| Set up a first site                 | [Getting started](docs/getting-started.md), [Your first building](docs/first-building.md)                                                   |
+| Run it for good                     | [Recommended setup](docs/recommended-setup.md), [Operations](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
+| Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                                                                  |
+| Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)                                                          |
+| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                                                                |
 
 ## How it is built
 

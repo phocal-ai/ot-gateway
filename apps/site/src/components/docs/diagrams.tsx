@@ -7,6 +7,7 @@ import { InputsOverview, InputsRow } from "./inputs.tsx"
 import { StatusPageTabs } from "./status-page.tsx"
 import { HeadlessFailures, HeadlessMap, HeadlessPath } from "./headless.tsx"
 import { FleetMap } from "./fleet.tsx"
+import { RecommendedSetup } from "./recommended-setup.tsx"
 
 export const diagrams: Readonly<Record<string, React.ComponentType>> = {
   "inputs-overview": InputsOverview,
@@ -15,7 +16,8 @@ export const diagrams: Readonly<Record<string, React.ComponentType>> = {
   "headless-map": HeadlessMap,
   "headless-failures": HeadlessFailures,
   "status-page-tabs": StatusPageTabs,
-  "fleet-map": FleetMap
+  "fleet-map": FleetMap,
+  "recommended-setup": RecommendedSetup
 }
 
 export const Diagram = ({ name }: { readonly name: string }) => {

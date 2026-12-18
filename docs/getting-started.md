@@ -119,10 +119,13 @@ ot-gateway up        # Docker Compose on Linux: starts it and waits until every 
 ot-gateway upgrade   # later: move to the newest release, and back when values stop
 ```
 
-`up` writes `compose.yaml` when the folder has none. The container restarts after a crash and at boot. [Operations](operations.md) covers the install in full, and [Install on a Raspberry Pi](raspberry-pi-install.md) starts from a blank SD card. On macOS, `ot-gateway start` runs the gateway in the background instead, because Docker Desktop reaches no device on the LAN.
+`up` writes `compose.yaml` when the folder has none. The container restarts after a crash and at boot. On macOS, `ot-gateway start` runs the gateway in the background instead, because Docker Desktop reaches no device on the LAN.
+
+[Recommended setup](recommended-setup.md) is the whole picture for a site that runs unattended: the machine, the network, the broker, writes, monitoring and upgrades, with a checklist for the day you leave. [Install on a Raspberry Pi](raspberry-pi-install.md) starts from a blank SD card.
 
 ## Where to go next
 
+- [Recommended setup](recommended-setup.md): how we recommend running one gateway per building, unattended.
 - [Supported devices and brokers](supported-devices.md): what the gateway reads and writes today, and what it does not.
 - [The MQTT contract](mqtt-contract.md): what your software receives, with a JSON Schema for each message.
 - [Security](security.md): what the gateway opens on the network, and how writes to devices are guarded.
