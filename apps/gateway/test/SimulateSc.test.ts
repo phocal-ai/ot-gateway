@@ -22,6 +22,9 @@ import {
   writeDemoCertificates
 } from "../src/SimulateSc.ts"
 
+/** No networks to list: a test's banner says nothing of the machine it runs on. */
+const nowhere = () => ({ lans: [], containerNetwork: false })
+
 describe("the demo certificates", () => {
   it("chain to the demo CA, for both client and server use, for decades", () => {
     const ca = new X509Certificate(DEMO_CA)
@@ -42,11 +45,8 @@ describe("simulate sc", () => {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
       const listening = yield* Deferred.make<number>()
-      yield* simulateSc(
-        { instance: SC_INSTANCE, listen: "127.0.0.1", port: 0 },
-        () => [],
-        undefined,
-        (port) => Deferred.succeed(listening, port).pipe(Effect.asVoid)
+      yield* simulateSc({ instance: SC_INSTANCE, listen: "127.0.0.1", port: 0 }, nowhere, undefined, (port) =>
+        Deferred.succeed(listening, port).pipe(Effect.asVoid)
       ).pipe(Effect.forkScoped)
       const port = yield* Deferred.await(listening).pipe(Effect.timeout("30 seconds"))
 
@@ -56,7 +56,8 @@ describe("simulate sc", () => {
         `sc/${DEMO_FILES.certFile}`,
         `sc/${DEMO_FILES.keyFile}`
       ])
-      expect((yield* fs.stat(`${folder}/sc/${DEMO_FILES.keyFile}`)).mode & 0o077).toBe(0)
+      // Readable by the gateway's own user under Compose, who did not write it: the demo key protects nothing.
+      expect((yield* fs.stat(`${folder}/sc/${DEMO_FILES.keyFile}`)).mode & 0o044).toBe(0o044)
       const config = yield* parseConfig(
         JSON.stringify({
           site: "s",
@@ -66,7 +67,7 @@ describe("simulate sc", () => {
           devices: []
         })
       )
-      const { found, drafts } = yield* discoverScFound(config, { wait: 2 })
+      const { found, drafts } = yield* discoverScFound(config, { wait: 1 })
       expect(found).toEqual([
         {
           id: "demo-room-sc",
@@ -87,17 +88,24 @@ describe("simulate sc", () => {
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, TestConsole.layer]))
   )
 
+  it.live("listens on IPv6 loopback, and the room joins it there", () =>
+    Effect.gen(function* () {
+      const listening = yield* Deferred.make<number>()
+      yield* simulateSc({ instance: SC_INSTANCE, listen: "::1", port: 0 }, nowhere, undefined, (port) =>
+        Deferred.succeed(listening, port).pipe(Effect.asVoid)
+      ).pipe(Effect.forkScoped)
+      expect(yield* Deferred.await(listening).pipe(Effect.timeout("30 seconds"))).toBeGreaterThan(0)
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, TestConsole.layer]))
+  )
+
   it.live("says the hub's port is taken, and what to do", () =>
     Effect.gen(function* () {
       const listening = yield* Deferred.make<number>()
-      yield* simulateSc(
-        { instance: SC_INSTANCE, listen: "127.0.0.1", port: 0 },
-        () => [],
-        undefined,
-        (port) => Deferred.succeed(listening, port).pipe(Effect.asVoid)
+      yield* simulateSc({ instance: SC_INSTANCE, listen: "127.0.0.1", port: 0 }, nowhere, undefined, (port) =>
+        Deferred.succeed(listening, port).pipe(Effect.asVoid)
       ).pipe(Effect.forkScoped)
       const port = yield* Deferred.await(listening).pipe(Effect.timeout("30 seconds"))
-      const error = yield* Effect.flip(simulateSc({ instance: SC_INSTANCE, listen: "127.0.0.1", port }, () => []))
+      const error = yield* Effect.flip(simulateSc({ instance: SC_INSTANCE, listen: "127.0.0.1", port }, nowhere))
       expect(error.message).toContain(`TCP port ${port} is in use`)
       expect(error.message).toContain(`--port ${port + 1}`)
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, TestConsole.layer]))
@@ -121,22 +129,37 @@ describe("simulate sc --certs", () => {
   )
 
   it("names the files from the config's folder", () => {
-    expect(configRelative("config/sc", "/site")).toBe("sc")
-    expect(configRelative("/site/config/sc", "/site")).toBe("sc")
-    expect(configRelative("certs", "/site")).toBe("certs")
-    expect(configRelative("/elsewhere/sc", "/site")).toBe("/elsewhere/sc")
+    expect(configRelative("config/sc", "/site", "config")).toBe("sc")
+    expect(configRelative("/site/config/sc", "/site", "config")).toBe("sc")
+    expect(configRelative("config", "/site", "config")).toBe(".")
+    expect(scBlock("10.0.0.5", 47_443, ".").caFile).toBe("ca.pem")
+    // A config at the top of the folder: from there.
+    expect(configRelative("config/sc", "/site", ".")).toBe("config/sc")
+    expect(configRelative("certs", "/site", "config")).toBe("/site/certs")
+    expect(configRelative("/elsewhere/sc", "/site", "config")).toBe("/elsewhere/sc")
     expect(scBlock("fe80::1", 47_443, "sc").primaryHubUri).toBe("wss://[fe80::1]:47443")
   })
 })
 
 describe("the banner", () => {
   it("says where the hub is and how a gateway joins it", () => {
-    const lines = scStartBanner({ instance: SC_INSTANCE, listen: "0.0.0.0", port: 47_443 }, [
-      { name: "eth0", address: "192.168.1.20" }
-    ])
+    const lines = scStartBanner(
+      { instance: SC_INSTANCE, listen: "0.0.0.0", port: 47_443 },
+      { lans: [{ name: "eth0", address: "192.168.1.20" }], containerNetwork: false }
+    )
     expect(lines[0]).toBe("Simulated BACnet/SC hub on wss://0.0.0.0:47443 (TLS 1.3, the demo CA's certificates only)")
     expect(lines).toContain(`Simulated device ${SC_INSTANCE} "Demo room SC" on it at VMAC ${ROOM_VMAC}, 5 objects:`)
     expect(lines.join("\n")).toContain('"primaryHubUri": "wss://192.168.1.20:47443"')
     expect(lines).toContain("  npx ot-gateway discover sc")
+  })
+
+  it("in a container with a network of its own, names no container address", () => {
+    const lines = scStartBanner(
+      { instance: SC_INSTANCE, listen: "0.0.0.0", port: 47_443 },
+      { lans: [{ name: "eth0", address: "172.17.0.2" }], containerNetwork: true }
+    ).join("\n")
+    expect(lines).not.toContain("172.17.0.2")
+    expect(lines).toContain("docker run -p 47443:47443")
+    expect(lines).toContain('"primaryHubUri": "wss://<this machine\'s address>:47443"')
   })
 })

@@ -3,9 +3,10 @@
 # demo CA, the simulated hub's and the simulated room's operational certificates, and one for a gateway to join the
 # hub with, all signed by that CA. BACnet/SC authenticates both ends (AB.7.4), so each has client and server use.
 # Everyone who has the package has these keys: they protect nothing and are for the simulator alone, never a site.
-# Valid for 100 years; run again to renew.
+# Valid from 2020, so a Pi without a real-time clock that boots before NTP still takes them, for 100 years after
+# they are made; run again to renew.
 #
-#   scripts/sc-demo-certificates.sh     (OpenSSL 3)
+#   scripts/sc-demo-certificates.sh     (OpenSSL 3.4 or newer, for -not_before)
 set -euo pipefail
 out="$(cd "$(dirname "$0")/.." && pwd)/apps/gateway/src/ScDemoCertificates.ts"
 work=$(mktemp -d)
@@ -15,14 +16,14 @@ days=36500
 
 key() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1" 2>/dev/null; }
 key ca.key
-openssl req -x509 -new -key ca.key -days $days -subj "/CN=OT Gateway demo site CA (simulate sc)" -out ca.pem \
+openssl req -x509 -new -key ca.key -not_before 20200101000000Z -days $days -subj "/CN=OT Gateway demo site CA (simulate sc)" -out ca.pem \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
 signed() { # name, subject
   key "$1.key"
   openssl req -new -key "$1.key" -subj "/CN=$2" -out "$1.csr"
   printf 'extendedKeyUsage=serverAuth,clientAuth\nkeyUsage=critical,digitalSignature\n' >"$1.ext"
   openssl x509 -req -in "$1.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -CAserial ca.srl \
-    -days $days -extfile "$1.ext" -out "$1.pem" 2>/dev/null
+    -not_before 20200101000000Z -days $days -extfile "$1.ext" -out "$1.pem" 2>/dev/null
 }
 signed hub "OT Gateway demo hub"
 signed room "OT Gateway demo room"

@@ -16,6 +16,7 @@ import {
   BvlcScSubprotocol,
   dialWebSocket,
   makeScHubConnector,
+  makeScHubControl,
   parseWebSocketUrl,
   serveScHub,
   serveSimulatedScDevice
@@ -28,6 +29,7 @@ import { isIP } from "node:net"
 import { networkInterfaces } from "node:os"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { lanInterfaces } from "./Networks.ts"
+import type { BannerPlace } from "./SimulateModbus.ts"
 import {
   DEMO_CA,
   DEMO_GATEWAY_CERT,
@@ -38,7 +40,6 @@ import {
   DEMO_ROOM_KEY
 } from "./ScDemoCertificates.ts"
 import {
-  type BannerNetwork,
   bacnetRoom,
   HEATING_POWER_KW,
   makeRoomDevice,
@@ -57,6 +58,8 @@ export const SC_INSTANCE = 1003
 export const SC_ROOM_NAME = "Demo room SC"
 /** The room's fixed VMAC (AB.1.5.2: B'0010' in the first octet's low bits), which a writable point needs. */
 export const ROOM_VMAC = "02:00:00:00:03:eb"
+const PLACEHOLDER = "<this machine's address>"
+
 /** The files `--certs` writes, as `bacnet.sc` names them. */
 export const DEMO_FILES = { caFile: "ca.pem", certFile: "gateway.pem", keyFile: "gateway.key" } as const
 
@@ -79,25 +82,34 @@ export const roomUuid = (instance: number): Uint8Array => {
 const vmacBytes = (text: string) => Uint8Array.from(text.split(":"), (octet) => Number.parseInt(octet, 16))
 
 /** The `bacnet.sc` block for a gateway that joins the hub at `host:port` with the files `--certs` wrote in `folder`. */
-export const scBlock = (host: string, port: number, folder: string) => ({
-  primaryHubUri: `wss://${isIP(host) === 6 ? `[${host}]` : host}:${port}`,
-  caFile: `${folder}/${DEMO_FILES.caFile}`,
-  certFile: `${folder}/${DEMO_FILES.certFile}`,
-  keyFile: `${folder}/${DEMO_FILES.keyFile}`
-})
+export const scBlock = (host: string, port: number, folder: string) => {
+  const inFolder = (name: string) => (folder === "." ? name : `${folder}/${name}`)
+  return {
+    primaryHubUri: `wss://${hostPort(host, port)}`,
+    caFile: inFolder(DEMO_FILES.caFile),
+    certFile: inFolder(DEMO_FILES.certFile),
+    keyFile: inFolder(DEMO_FILES.keyFile)
+  }
+}
+
+/** `host:port`, an IPv6 address in brackets. */
+const hostPort = (host: string, port: number) => `${isIP(host) === 6 ? `[${host}]` : host}:${port}`
+
+/** Whether the hub listens on every interface. */
+const everyInterface = (listen: string) => listen === "0.0.0.0" || listen === "::"
 
 const isInside = (path: string) => path !== "" && !path.startsWith("..") && !isAbsolute(path)
 
 /**
- * `folder` as `bacnet.sc` names it, from the config's folder: from `config/` when it is inside the `config/` of `cwd`
- * (the layout `init` writes, which Compose mounts), else from `cwd`, where a config of its own would be.
+ * `folder` (from `cwd`) as `bacnet.sc` names it, from `configFolder`, the folder the config is in: a path inside it,
+ * or the folder itself as `.`, which `scBlock` leaves out of the file names; an absolute path for a folder elsewhere
+ * (which Compose, mounting only the config's folder, would not see).
  */
-export const configRelative = (folder: string, cwd: string): string => {
+export const configRelative = (folder: string, cwd: string, configFolder: string): string => {
   const absolute = resolve(cwd, folder)
-  const fromConfig = relative(resolve(cwd, "config"), absolute)
-  if (isInside(fromConfig)) return fromConfig.split(sep).join("/")
-  const fromCwd = relative(cwd, absolute)
-  return isInside(fromCwd) ? fromCwd.split(sep).join("/") : absolute
+  const fromConfig = relative(resolve(cwd, configFolder), absolute)
+  if (fromConfig === "") return "."
+  return isInside(fromConfig) ? fromConfig.split(sep).join("/") : absolute
 }
 
 /** The demo files `--certs` writes, by name: the CA and the gateway's certificate and key. */
@@ -130,36 +142,40 @@ export const writeDemoCertificates = Effect.fn("writeDemoCertificates")(function
     }
   }
   for (const [file, text] of targets) {
-    // The key is readable by its owner only, as a site's key would be, though the demo's protects nothing.
+    // Readable by all, unlike a site's key: the demo's protects nothing, and under Compose the gateway runs as another
+    // user (uid 1000) than the one who wrote it, which a key only its owner can read would stop.
     yield* fs
-      .writeFileString(file, text, file.endsWith(".key") ? { mode: 0o600 } : {})
+      .writeFileString(file, text, { mode: 0o644 })
       .pipe(Effect.mapError((error) => failed(`--certs: could not write ${file}: ${error.message}`)))
   }
   return targets.map(([file]) => file)
 })
 
 /** What the site prints on start: the hub, the room, and how a gateway on another machine joins it. */
-export const scStartBanner = (
-  options: SimulateScOptions,
-  lans: ReadonlyArray<BannerNetwork>
-): ReadonlyArray<string> => {
-  const everyInterface = options.listen === "0.0.0.0"
-  const here = everyInterface ? (lans[0]?.address ?? "<this machine's address>") : options.listen
+export const scStartBanner = (options: SimulateScOptions, place: BannerPlace): ReadonlyArray<string> => {
+  const { lans, containerNetwork } = place
+  const all = everyInterface(options.listen)
+  const here =
+    containerNetwork || !all ? (containerNetwork ? PLACEHOLDER : options.listen) : (lans[0]?.address ?? PLACEHOLDER)
   const block = JSON.stringify({ bacnet: { sc: scBlock(here, options.port, "sc") } }, undefined, 2)
   return [
-    `Simulated BACnet/SC hub on wss://${options.listen}:${options.port} (TLS 1.3, the demo CA's certificates only)`,
+    `Simulated BACnet/SC hub on wss://${hostPort(options.listen, options.port)} (TLS 1.3, the demo CA's certificates only)`,
     `Simulated device ${options.instance} "${SC_ROOM_NAME}" on it at VMAC ${ROOM_VMAC}, 5 objects:`,
     `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
     `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
     `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
     `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
     `  analog-input 3   Heating energy         kWh, a meter's counter`,
-    ...(everyInterface && lans.length > 0
+    ...(containerNetwork
       ? [
-          `This machine on ${lans.length === 1 ? "its network" : "its networks"}:`,
-          ...lans.map((lan) => `  ${lan.address} (${lan.name})`)
+          `It runs in a container with a network of its own: another machine reaches its published port (docker run -p ${options.port}:${options.port}) at the address of the machine Docker runs on, not the container's.`
         ]
-      : []),
+      : all && lans.length > 0
+        ? [
+            `This machine on ${lans.length === 1 ? "its network" : "its networks"}:`,
+            ...lans.map((lan) => `  ${lan.address} (${lan.name})`)
+          ]
+        : []),
     `Join it from the gateway's machine, in the gateway's folder:`,
     `  npx ot-gateway simulate sc --certs config/sc     (the demo CA and a gateway certificate, the same in every copy)`,
     `  then in config/ot-gateway.json (paths from the config's folder):`,
@@ -189,7 +205,7 @@ export type ListenTls = (
 /** Run the simulated hub and the room on it until interrupted; `onListening` hears the port the hub took. */
 export const simulateSc = Effect.fn("simulateSc")(function* (
   options: SimulateScOptions,
-  lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces()),
+  place: () => BannerPlace = () => ({ lans: lanInterfaces(networkInterfaces()), containerNetwork: false }),
   listenTls: ListenTls = NodeSocketServer.makeTls,
   onListening: (port: number) => Effect.Effect<void> = () => Effect.void
 ) {
@@ -210,10 +226,12 @@ export const simulateSc = Effect.fn("simulateSc")(function* (
   )
   const port = server.address._tag === "UnixPathAddress" ? options.port : server.address.port
   // Once Node's server listens, its `run` never fails (an error ends that connection only): a failure is a defect.
-  yield* Effect.orDie(serveScHub(server)).pipe(Effect.forkScoped)
+  // The hub runs for days: it keeps no record of connects and heartbeats, as a test's hub does.
+  yield* Effect.orDie(serveScHub(server, { ...makeScHubControl(), record: false })).pipe(Effect.forkScoped)
 
   // The room dials its own hub, on loopback when the hub listens everywhere.
-  const url = parseWebSocketUrl(`wss://${options.listen === "0.0.0.0" ? "127.0.0.1" : options.listen}:${port}`)
+  const dialed = options.listen === "0.0.0.0" ? "127.0.0.1" : options.listen === "::" ? "::1" : options.listen
+  const url = parseWebSocketUrl(`wss://${hostPort(dialed, port)}`)
   if (Result.isFailure(url)) return yield* new SimulateError({ message: `--listen: ${url.failure}` })
   const connector = yield* makeScHubConnector({
     dial: () =>
@@ -253,6 +271,6 @@ export const simulateSc = Effect.fn("simulateSc")(function* (
     })
   }
   yield* onListening(port)
-  for (const line of scStartBanner({ ...options, port }, lans())) yield* Console.log(line)
+  for (const line of scStartBanner({ ...options, port }, place())) yield* Console.log(line)
   return yield* runRoom(bacnetRoom(device))
 })

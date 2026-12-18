@@ -82,7 +82,9 @@ export const discoverScFound = (
     const outcome = yield* hubOutcome(connector, hubRoundWait(sc))
     if (outcome._tag === "off") {
       return yield* new DiscoverError({
-        message: `the BACnet/SC hub did not take the gateway: ${outcome.reason}; ${hubHint(outcome.reason)}`
+        message: `the BACnet/SC hub did not take the gateway: ${outcome.reason}; ${hubHint(outcome.reason)}`,
+        code: "sc-hub-unreachable",
+        hint: hubHint(outcome.reason)
       })
     }
     const seconds = options.wait ?? LISTEN_SECONDS
