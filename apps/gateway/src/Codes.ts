@@ -571,7 +571,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "sc-hub-unreachable",
     area: "device",
-    reportedBy: ["doctor"],
+    reportedBy: ["doctor", "discover"],
     meaning:
       "The BACnet/SC hub did not take the gateway: it could not be reached, the TLS handshake failed, or it refused the connection.",
     fix: "The message gives the reason. Check the hub URIs in bacnet.sc, a firewall on the hub's TCP port, and that the certificate and the CA are the site's.",

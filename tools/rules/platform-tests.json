@@ -16,6 +16,7 @@
     "apps/gateway/src/Report.ts": ["apps/gateway/test/Report.test.ts"],
     "apps/gateway/src/Simulate.ts": ["apps/gateway/test/Simulate.test.ts"],
     "apps/gateway/src/SimulateModbus.ts": ["apps/gateway/test/SimulateModbus.test.ts"],
+    "apps/gateway/src/SimulateSc.ts": ["apps/gateway/test/SimulateSc.test.ts"],
     "apps/gateway/src/Support.ts": ["apps/gateway/test/Support.test.ts"]
   }
 }

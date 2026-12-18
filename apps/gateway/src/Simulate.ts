@@ -117,11 +117,14 @@ const DEGREES_CELSIUS = 62
 const KILOWATTS = 48
 const KILOWATT_HOURS = 19
 
-/** The simulated room device, at `START`; `readPropertyOnly` makes it an older device (Simulator.ts). */
-export const makeRoomDevice = (instance: number, readPropertyOnly = false): SimulatedDevice =>
+/**
+ * The simulated room device, at `START`; `readPropertyOnly` makes it an older device (Simulator.ts). `name` is its
+ * object name, which discovery drafts its id from (`simulate sc` names its room apart from this one).
+ */
+export const makeRoomDevice = (instance: number, readPropertyOnly = false, name = "Demo room"): SimulatedDevice =>
   makeSimulatedDevice({
     instance,
-    name: "Demo room",
+    name,
     readPropertyOnly,
     objects: [
       {
@@ -306,8 +309,8 @@ export const runRoom = Effect.fn("runRoom")(function* (device: RoomDevice) {
   }).pipe(Effect.repeat(Schedule.spaced(TICK)))
 })
 
-/** The BACnet device as the room sees it. */
-const bacnetRoom = (device: SimulatedDevice): RoomDevice => ({
+/** The BACnet device as the room sees it, on BACnet/IP here and on BACnet/SC in SimulateSc.ts. */
+export const bacnetRoom = (device: SimulatedDevice): RoomDevice => ({
   setpoint: () => roomSetpoint(device),
   setSetpoint: (setpoint) => setPresentValue(device, ROOM_OBJECTS.setpoint, { type: "real", value: setpoint }),
   show: (state, energyKWh) => showRoom(device, state, energyKWh),
