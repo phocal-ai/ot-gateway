@@ -67,7 +67,7 @@ v1/site-1/building-b/main: 3 points on 2 devices
 
 A terminal lists only the failing devices and the writable points, the first few, and `--all` lists every one; a pipe and `--json` always do.
 
-`offline` comes with its reason: `shutdown` after a clean stop, or `connection-lost` when the broker sent the gateway's last will because the gateway, its machine or its network went away. Add `--json` to any of them for the same in JSON ([what each field is](check-a-gateway.md#every-gateway-on-a-broker)).
+`offline` comes with its reason: `shutdown` after a clean stop, or `connection-lost` when the broker sent the gateway's last will because the gateway, its machine or its network went away. Add `--json` to any of them for the same in JSON ([what each field is](health-and-machine.md#every-gateway-on-a-broker)).
 
 ## Why it needs nothing else
 

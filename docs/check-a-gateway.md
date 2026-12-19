@@ -1,25 +1,43 @@
 # Check on a gateway
 
-How to see what a running gateway is doing from the command line and the broker: its status, what broke and when, its history, its log, its health on MQTT and the machine under it. [Troubleshooting](troubleshooting.md) goes from a symptom to its fix.
+How to see what a running gateway is doing, from a terminal on its machine or from anywhere that reaches its broker. [Troubleshooting](troubleshooting.md) goes from a symptom to its fix.
 
-## What changed and when
+## Six questions, six commands
 
-`ot-gateway status`, `events`, `history` and `messages` ask the running gateway of a config: the one named (`ot-gateway status site-1/ot-gateway.json`, or `--config site-1/ot-gateway.json`), else `ot-gateway.json` in this folder, at the address its `status` block gives (`bindAddress`, asked on `127.0.0.1` when it is `0.0.0.0`, and `port`). `--url` asks elsewhere; with neither a config nor `--url` they ask `http://127.0.0.1:8080`, and say so on stderr (`no ./ot-gateway.json: asking http://127.0.0.1:8080`). Each names the gateway that answered first, and when the config was given and another gateway answers there (a second gateway on the machine, an old SSH tunnel), it says `WRONG GATEWAY` with both names and exits with 1 instead of reporting on the wrong building. When nothing answers there, the `--json` error has `code: "gateway-unreachable"`, the `url` it asked and a `hint`; an answer the CLI cannot read (another release) has `code: "gateway-unreadable"`. `status --json` puts what is wrong in one line first, as `problem` (`2 of 3 devices failing, broker not connected`), next to `ok: false`.
+Run them in the gateway's folder, in this order when something looks wrong:
 
-The CLI reads gateways of the previous minor release, so it can be updated before the gateway: against a v0.12 gateway `status`, `history` and `messages` leave out what it does not keep (its events, what reached the broker) and say so, and `events` and `messages --since` say `this gateway runs v0.12.0, the CLI is v0.13.0` with the two ways out: upgrade the gateway, or run the CLI at the gateway's version (`npx ot-gateway@0.12.0`).
+| Question                                     | Command                                   | Page                                                     |
+| -------------------------------------------- | ----------------------------------------- | -------------------------------------------------------- |
+| Is it healthy now?                           | `ot-gateway status`                       | [Status and events](status-and-events.md#status)         |
+| What broke, when, and when did it come back? | `ot-gateway events --since 1h`            | [Status and events](status-and-events.md#events)         |
+| What did a point do meanwhile?               | `ot-gateway history <device>/<point>`     | [History and messages](history-and-messages.md#history)  |
+| Did its values reach the broker?             | `ot-gateway messages`, `ot-gateway watch` | [History and messages](history-and-messages.md#messages) |
+| Why did it fail?                             | `ot-gateway logs --level warn`            | [Logs and bug reports](logs-and-reports.md)              |
+| Is every gateway on the broker up?           | `ot-gateway gateways list`                | [Health and the machine](health-and-machine.md)          |
 
-`ot-gateway status` prints one line for the gateway, its broker and buffer, and the devices counted. In a terminal it names only the devices that are not ok; `--all` (and a pipe) gives one line per device. A device says how often it is read (`every 5 s`); a failing one says since when and why, and below it the first thing to check for that failure (the status page's device panel has the rest); the broker says since when it is connected or away, with the last error and the failed connects since start. With `--all`:
+When you need help, `ot-gateway support` writes one redacted file for an issue report, and `ot-gateway report draft` turns a bug in ot-gateway into an issue text ([Logs and bug reports](logs-and-reports.md#a-bundle-for-an-issue-report)). Scripts read the same answers from the [HTTP API](http-api.md).
 
-```
-s/b gateway main, up 2 h (since 10:19:30)
-  broker mqtt://localhost:1883: connected since 10:19:31, 2 failed connects since start
-  2 devices, 1 failing
-    ventilation-1  ok       simulator, 0 points every 2 s, read 2 s ago
-    energy-meter   failing  modbus-tcp, 4 points every 5 s, failing since 12:18:20 (70 s): could not connect: connection refused by 127.0.0.1:5020
-                   check: Is the device switched on and its Modbus TCP server (or its network module) enabled?
-```
+## Which gateway a command asks
 
-### People and agents
+`status`, `events`, `history`, `messages` and `logs` ask a running gateway over its status port:
+
+- **The config you name**: `ot-gateway status site-1/ot-gateway.json`, or `--config site-1/ot-gateway.json`.
+- **Else `ot-gateway.json` in this folder.** The address is the config's `status` block: `bindAddress` (asked on `127.0.0.1` when it is `0.0.0.0`) and `port`.
+- **`--url`** asks a gateway elsewhere.
+- **Neither**: they ask `http://127.0.0.1:8080`, and say so on stderr (`no ./ot-gateway.json: asking http://127.0.0.1:8080`).
+
+Each names the gateway that answered first. When you gave a config and another gateway answers there (a second gateway on the machine, an old SSH tunnel), it says `WRONG GATEWAY` with both names and exits with 1, instead of reporting on the wrong building.
+
+When it goes wrong, the `--json` error says which way:
+
+- `gateway-unreachable`: nothing answers. The error has the `url` it asked and a `hint`.
+- `gateway-unreadable`: an answer the CLI cannot read, from another release.
+
+### An older gateway
+
+The CLI reads gateways of the previous minor release, so it can be updated before the gateway. Against a v0.12 gateway, `status`, `history` and `messages` leave out what it does not keep (its events, what reached the broker) and say so. `events` and `messages --since` say `this gateway runs v0.12.0, the CLI is v0.13.0` with the two ways out: upgrade the gateway, or run the CLI at the gateway's version (`npx ot-gateway@0.12.0`).
+
+## People and agents
 
 Every command follows one rule, so neither has to guess:
 
@@ -31,233 +49,18 @@ Every command follows one rule, so neither has to guess:
 
 Under a coding agent (`AI_AGENT`, `CLAUDECODE`, `CURSOR_AGENT`, `GEMINI_CLI` or `CODEX_SANDBOX` set), a failure and a command's `--help` end with a line pointing at `--json` and `ot-gateway mcp`. Nothing else changes: an agent gets what a pipe gets. `ot-gateway mcp` offers the commands as MCP tools, each result the command's `--json`.
 
-### Many devices
-
-A site has hundreds of devices and thousands of points, so in a terminal every command gives a summary, however few devices there are: it counts them and names only what needs a look, the first few. `status` says `215 devices: 200 ok, 15 failing`, lists the first five that are not ok (a check said once for devices failing the same way) and `and 10 more failing`. `doctor` sums the devices up in one `devices` line (`200 of 215 devices ok, 15 failing`) and names the first five failing ones. `check` prints one aligned line each for the config, broker, buffer, history, status page and devices, as `doctor` does, with the devices and points counted in total (`--all` lists each device with its protocol) and an invalid config's mistakes grouped by what is wrong. `read` prints how many points were read and what failed (`read <device>` shows a device's values), `diff` sums topics up per device, `messages` shows the totals and the topics whose messages did not all reach the broker, and `gateways status` and `gateways points` list the failing devices and the writable points. `--all` lists every device, point or topic there. A pipe, `--json` and the MCP tools always get every one, so scripts and agents see the whole site.
-
-When every device (two or more) stopped answering together, a line says so: called failing within 10 s of the others, or with their last good reads within 10 s of each other, before the first was called failing, each called failing within a minute of its last read (a refused connection is called failing at the next poll, a silent device only after its timeouts and retries). `all 3 devices stopped answering within 6 s of each other: likely a shared cause (power, a switch, the gateway's own network)`. When they all sit on one host (units behind one Modbus gateway, or two devices at one IP), the line names it instead, `both on 10.0.1.20: likely the host itself, its power or its network link`, and the first check under each is that host (`host` in `/api/status`, from the config's `host` or `address`). When the broker sits on that host too (`localhost`, `127.0.0.1` and `::1` are all this machine) and went away within 10 s of the first failure or of its last good read, it is named with them, `all 2 devices and the broker stopped answering within 6 s of each other, all on 127.0.0.1: …`; `events` and the status page's events say it the same way.
-
-A gateway that is fine now still says what happened lately, so an outage that is over is not missed: the alarm points (`alarmWhen` in the config, or a Brick class `Alarm` or `*_Alarm`, or the Haystack tag `alarm`) with the ones that are active or changed in the last 15 minutes (a flapping one with what to check: a fixed rhythm is usually wiring, a contact or a device cycling), and, from the events, each device failure of the last 15 minutes as the data saw it, from the last good read to the first read again, with when the gateway called it failing, the broker outages (each with its span, how long and the failed connects during it, so they read as one problem), and energy counters that went back or jumped:
-
-```
-plant-1/hall-a gateway main, up 6 h (since 08:02:11)
-  broker mqtt://broker.lan:1883: connected since 14:21:40
-  buffer: 0 of 100,000 messages waiting
-  3 devices
-    energy-meter  ok       modbus-tcp, 4 points every 5 s, read 3 s ago
-    pv-inverter   ok       modbus-tcp, 3 points every 5 s, read 1 s ago
-    ahu-1         ok       bacnet-ip, 6 points every 10 s, read 4 s ago
-  3 alarm points, 1 active
-    ahu-1/filter-alarm            ACTIVE since 14:24:02 (8 min), raised 1 time in the last 15 min
-    energy-meter/breaker-tripped  off since 14:22:30, raised 1 time in the last 15 min
-  2 devices failed in the last 15 min, see ot-gateway events:
-    energy-meter  no data 14:19:58–14:22:40 (2 min 42 s), detected 14:20:03
-    pv-inverter   no data 14:20:01–14:22:44 (2 min 43 s), detected 14:20:06
-  broker connection lost once in the last 15 min (14:20:01–14:21:40, 1 min 39 s, 6 retries), see ot-gateway events
-  energy-meter/energy-total at 14:22:41: counter went back from 12000.5 to 4270 kWh: meter reset or replaced?
-```
-
-A failure's data stops at the device's last good read, a poll or more before the gateway calls it failing (after its retries and timeouts), so `no data` starts at that read and `detected` says when the failure was noticed: the same span `history` shows as a gap. Events from a gateway before this have neither time, and `status` then prints the one summary line it printed before (`2 devices failed in the last 15 min (14:20:03–14:20:06: energy-meter, pv-inverter)`).
-
-An active alarm does not make `status` exit with 1: the exit code is about the gateway's health, and an alarm is the building's state. A script that acts on alarms adds `--fail-on-alarm`, which also exits with 1 while an alarm point is active (`error: 1 alarm active: ahu-1/filter-alarm` on stderr), or reads `alarmsActive` from `--json`.
-
-It exits with 1 while a device is `failing` or `late` (`ok`, but no read for three poll intervals and at least 15 s: a stuck polling cycle, as on the status page), or while the broker is not connected after a connection was lost or a connect failed or was refused. A gateway that has just started is fine: devices `starting`, and the broker line says `connecting (started 2 s ago)` until the first connect succeeds or fails. So a script or an agent can tell from the exit code alone. `--json` prints `/api/status` with `ok: true` or `false` and `alarmsActive` (how many alarm points are active now; `ok` does not count them) in front, each failing device with `hints`: `{meaning, checks}`, the checks most likely first, and `recent`: `{windowMs, failedDevices, from?, to?, brokerOutages, brokerOutageSpans?, outages?, counters?}` (`brokerOutageSpans`: `[{from, to?, downMs?, retries?}]`; `outages`: `[{device, lastReadAt?, detectedAt, recoveredAt?, noDataMs?}]`; `counters`: the counter events below). A device in `/api/status` has `host`, the host it is read at. In `/api/status`, a failing device has `failingSince`, `lastError` and `failures` (failed polling cycles in a row); `lastSuccess` is when the reads of the device's last successful polling cycle came back, and it stays while the device fails. A point's `ts` can be newer than `lastSuccess`: a change-of-value notification or a pushed value arrives between cycles. The broker has `disconnectedSince` and `lastError` while it is away, `connects` (successful connects) and `failedConnects` (dials that failed or were refused) since start. The broker line leaves `failedConnects` out when the outages listed below account for all of them (`retries` on their `broker-connected` events).
-
-`ot-gateway events` prints what changed, oldest first, in this machine's clock time, after the gateway's name. The gateway's start also says how the run before it ended: `the run before stopped cleanly at 03:12:40` (a `docker compose down`, an upgrade, Ctrl-C), or `the run before (started 01:00:02) did not stop cleanly: a crash, a power cut or the OOM killer` (`previousRun` in `--json`, without `stopped` for the second). The gateway keeps this in `ot-gateway-run.json` next to its outbox (or its history), two small writes per run, each given up after 5 seconds so a card that hangs cannot hold the gateway's start or stop; a gateway with neither cannot tell. When `--since` reaches back past the gateway's start, a first line says so, `the gateway started at 14:12:02: nothing is known before that`, and `--json` has `gatewayStarted` and `from` (where the events it lists can begin: the window's start, or the gateway's when that is later):
-
-```
-plant-1/hall-a gateway main at http://127.0.0.1:8080
-14:20:01  broker                        disconnected: connection closed by the peer
-14:20:03  energy-meter                  failing: no answer within 2000 ms (last read 14:19:58)
-                                        check: Is the unit id in the config the device's? Many answer only to theirs (often 1, sometimes 255 over TCP).
-14:20:06  pv-inverter                   failing: could not connect: host unreachable 10.0.4.21:502 (last read 14:20:01)
-                                        check: Is the device switched on and its network cable plugged in (link light)?
-                                        2 devices (energy-meter, pv-inverter) stopped answering within 3 s of each other: likely a shared cause (power, a switch, the gateway's own network)
-14:21:40  broker                        connected again after 99 s, 1,204 messages waiting in the buffer at reconnect
-14:22:30  energy-meter/breaker-tripped  alarm raised (value true)
-14:22:31  buffer                        drained: 1,266 messages delivered from the buffer since the broker came back: the 1204 waiting at reconnect and 62 queued behind them
-14:22:40  energy-meter                  answering again: no data 14:19:58–14:22:40 (2 min 42 s), detected 14:20:03
-14:22:41  energy-meter/energy-total     counter went back from 12000.5 to 4270 kWh: meter reset or replaced?
-14:22:44  pv-inverter                   answering again: no data 14:20:01–14:22:44 (2 min 43 s), detected 14:20:06
-14:23:30  energy-meter/breaker-tripped  alarm cleared after 60 s (value false)
-14:24:02  ahu-1/filter-alarm            alarm raised (value true)
-```
-
-Under each failure is what to check for it, by the device's protocol and the failure's reason, as `status` gives it for a device failing now; after several devices that stopped answering together (as `status` groups them), a line says they likely share a cause. A device that read fine earlier in this run (`answeredBefore` on its `device-failing` event, `lastSuccess` in the status), or one of such a group, gets power, the switch, the cable and a restart first and the config's checks last: its config worked. Only a device that never answered gets the config's checks first. A failure on its own, and the first of such a group, lists the first three checks (`check:`, then `then:`); the others in the group list only the first, since they share the cause. In `--json` each failure has `hint` (`{meaning, checks}`) and, in such a group, `sharedCause`. A BACnet device gets BACnet's checks: its device instance, BACnet/IP on UDP 47808 (or the port in its `address`), broadcasts that do not cross routers (a fixed `address`, or `bacnet.bbmdAddress`), a BACnet router in between, and a firewall on UDP 47808. Durations under 10 minutes are exact (`2 min 5 s`), longer ones rounded.
-
-A failure says when the device's data stopped (`lastReadAt`, its last good read) beside when the gateway called it failing (`at`); its recovery says how long there was no data (`noDataMs`, from that read to the first read again, the detection delay included), when it was detected (`failingSince`) and how long it was called failing (`downMs`, as before). A gateway from before this, or a device that never read, has only `downMs`, printed as `ok again after 3 min`.
-
-An energy counter (a point in Wh, kWh, MWh, GWh or J) only rises. When a read is lower than the one before (`counter-went-back`: the meter was reset or replaced, or another device answers at its address), or rises more than 10 times faster than the counter's fastest rise of the last hour, and by more than 1 kWh and 0.1 % of its reading (`counter-jumped`, with `elapsedMs` and `usualPerHour`), it becomes an event with the point, its unit and both readings; the value is published all the same. A counter is judged by its pace only after 5 minutes and 5 rises, so a gateway that just started does not guess, and an outage allows its own length at that pace (two minutes without reads, ten times two minutes' rise). Before that, a rise within an hour of more than 10 % of the reading itself is a jump too (without `usualPerHour`), when the reading is at least 100 kWh: a reading is everything the meter counted since it was installed, so adding a tenth of it within an hour means a meter installed or reset today, while a new meter near 0 is left alone. It reads `counter jumped from 12055 to 24936 kWh: rose by 12881 kWh in 1 min 33 s, 1.1× its reading: …`. A point whose id or name says it counts per day (`today`, `daily`) falls at midnight, which is not reported, and is not judged by its share of the reading, which is only today's use. One event per episode: further implausible reads of the point are counted, not listed, until it has read plausibly for 15 minutes, and all counters together list at most 30 events in 15 minutes. Every one is counted in `ot_gateway_counter_implausible` (by `kind`, `went-back` or `jumped`). They are in `/api/events` as `valueEvents`, beside `events` and in the same sequence of ids, so an older reader of `events` is not surprised by them.
-
-`--since 10m|2h|1d|all` sets how far back (default `1h`), `--json` gives `{ok, gateway, now, capacity, dropped, events}`, the counter events among them. `--follow` (`-f`) then prints each new event as it comes, asking every 2 s, until Ctrl-C or for `--seconds N`; with `--json` it prints one event per line (NDJSON). It says on stderr when the gateway stops answering and when it is back, and when the gateway restarted. The events are the gateway started, a device failing (with its reason and error) and ok again (with how long it was down), the broker lost (once per outage, with the error) and connected (with how long it was away and how many messages waited in the buffer at that moment), the buffer drained (with how many messages went from it to the broker since the broker came back, and how that adds up: the ones waiting at the reconnect, as its event said, plus the values queued behind them while they went out, less any the buffer dropped meanwhile; the status page says the same: `Buffer emptied: 1,266 values from it reached the broker, the 1,204 waiting at the reconnect and 62 read meanwhile`), and an alarm point raised (`first: true` when it was already active at its first read) or cleared (with how long it was active). An alarm point whose device stopped answering is not known to be off: when the device answers again, a value that differs from the last one before the outage is `alarm-raised` or `alarm-cleared` with `afterOutage: true` and `unknownMs`, how long its state was not seen (`alarm active when energy-meter answered again (value true), unknown during the 1 min 33 s without data`; the status page: `Alarm off when energy-meter answered again (unknown during the 1 min 33 s without data)`), the change happened at some time during the outage. Such a change is not counted as a raise or in the metrics, and the outage's time is left out of the alarm's on and off times. An alarm that chatters lists at most 6 changes in 15 minutes; then one `alarm-flapping` event says so, its changes are counted instead of listed, and `alarm-settled` comes once it has kept still for 5 minutes, with how many changes were counted. Both carry `pattern`, how it switched over its last 16 changes (`{onMs, offMs, raised, overMs}`: on and off on average, raised how often over how long), which the text gives as `on 30 s, off 30 s, 6 times in 6 min`; `status` shows it for a point while it flaps. All alarm points together list at most 60 events in 15 minutes, so a building full of chattering contacts cannot push the device failures out of the 500 events kept. Every alarm change is counted in `ot_gateway_alarm_changes` (by `transition`, `raised` or `cleared`), and `ot_gateway_alarms_active` is how many are active. The gateway keeps the latest 500 in memory, so they start over on a restart, and serves them as `GET /api/events` (`?after=<id>` for the ones after an event already seen, every one when the gateway has not given that id yet because it restarted; `?since=<ms epoch>` for those at or after a time). Durations are measured on the monotonic clock, so a clock step does not bend them. For more, read the log: `ot-gateway logs --level warn` (below), or `docker compose logs gateway --since 10m` in the gateway's folder.
-
-`ot-gateway history <device>/<point>` prints what a point did lately, from the gateway's history (`history` in the config; [The history](operations.md#the-history)): the last 10 minutes in about 10 buckets unless `--since 30s|10m|2h|1d` and `--buckets N` say otherwise, the range ending at the gateway's own clock. A device alone gives all of its points, and several are comma-separated (`meter/power,meter/energy`). Each bucket is a line in local time with the average and its unit, the minimum, the maximum and the number of reads; a stretch without reads is a line of its own: `no reads until the gateway started at 14:44:26` for the stretch before this run's start (why reads stopped in an earlier run, the history alone cannot tell), however the buckets fall, and, while the device was failing in this run, its error from the events (`no reads for 2 min 5 s, until 14:48:01: energy-meter failing: connection refused`). A point read by change of value (BACnet COV, `cov` in `/api/points`) arrives only when it changes, so a stretch without a read while its device answered is a stretch without a change, and says so: it is no change, not missing reads (`no change for 12 min, until 14:40:00 (it comes on change of value)`). A gap of such a point that a device failure overlaps is split: from the device's last good read to its recovery it is the failure's (`no reads for 2 min 13 s, until 18:35:20: heat-pump failing: …`), before and after it is no change. A gap runs from the last read before it to the first read after it, to the second, whatever the bucket width. Two buckets that both have reads hide a short outage between them (93 s across a minute boundary leaves both minutes with reads), so reads more than three poll intervals and 30 s apart from one bucket's last read to the next one's first are a gap too, with the same causes (`19:41:20  no reads for 1 min 33 s, until 19:42:53: energy-meter failing: …`); for a point read by change of value only where a device failure overlaps it. An outage inside one bucket stays hidden, as a bucket keeps only its first and last read: `--buckets` or a shorter `--since` makes them finer. Every bucket is labelled with its start, a whole multiple of its width; the gateway's start is the `no reads until the gateway started at …` line, or, when the range begins in the bucket it fell in, a line of its own after that bucket (`14:44:26  the gateway started, inside the bucket above`). Buckets fall on whole multiples of their width (15 s buckets at :00, :15, :30, :45), so two runs a few seconds apart give the same buckets; the first bucket can begin up to one width before the range asked for. The gateway's answer holds every read up to its `now`, the ones not yet written to its file too (`live: true` in `/api/history`), so the newest bucket is complete; a gateway from before this answered from its file alone and printed `not written yet` for its newest half minute. `--json` gives each gap a `cause` when it is known: `{kind: "gateway-start", started}`, `{kind: "device-failing", since, error}` or, for a point read by change of value, `{kind: "no-change"}`. The heading says whether the buckets come from every read (buckets finer than a minute, or a range of an hour or less, that starts within the last day: so the default 10 minutes end at now) or from the per-minute rollups. The newest bucket, when it reaches past the end of the range, is still filling and is marked `so far` (`soFar: true` in `--json`):
-
-```
-plant-1/hall-a gateway main at http://127.0.0.1:8080: the last 2m, until 18:06:53
-
-pv-inverter/ac-power (PV inverter AC power, kW): 12 s buckets from every read
-  18:04:48  no reads until the gateway started at 18:05:57
-  18:05:48  avg 3.398 kW  min 2.984  max 3.812  (2 reads)
-  18:06:00  avg 6.379 kW  min 4.649  max 7.746  (6 reads)
-  18:06:12  avg 7.486 kW  min 6.485  max 7.993  (6 reads)
-  18:06:24  avg 3.76 kW  min 1.779  max 5.777  (6 reads)
-  18:06:36  avg 0.366 kW  min 0.009  max 1.135  (6 reads)
-  18:06:48  avg 0.698 kW  min 0.464  max 0.932  (2 reads)  so far
-```
-
-A switch or an alarm (a point whose value is true or false) reads as on or off per bucket instead of an average, followed by when it changed, from every read (within the last day; the text lists the first 20, `--json` up to 200):
-
-```
-energy-meter/breaker-tripped (Breaker tripped): 1 min buckets from every read
-  14:22:10  on in 8 of 12 reads
-  14:23:10  on in 4 of 12 reads
-  14:24:10  off, all 12 reads
-  ...
-  14:31:10  off, all 5 reads
-  changes, from every read:
-    14:22:10  off at the first read in this range
-    14:22:30  switched on
-    14:23:30  switched off
-```
-
-`--json` gives `{ok, gateway, now, since, series}`, each series as `/api/history` returns it plus the point's `name`, `unit` and `unitLabel`, `boolean: true` for a switch, and its `gaps` (`[{from, to, emptyFrom, emptyTo, cause?}]`, Unix ms: `from` and `to` the last read before the gap and the first after it, `emptyFrom` and `emptyTo` the edges of the empty buckets). A gateway without a history, or a point it does not have, is said in words with what to do (the closest point id, or the `history` block to add).
-
-### What the numbers mean
-
-"Reached the broker" means one thing everywhere: `delivered` in `/api/messages`, per topic and in `ot-gateway messages`' total, and on the Messages tab. `broker.published` is not that number: it counts values sent on, also into the buffer, and no `$meta` or health. After an outage it can be lower than the messages' "reached the broker" (which counts `$meta` and health too) or higher (values still in the buffer); compare it with the messages' `values` instead.
-
-- **`broker.published`** (`/api/status`, gateway-wide): point values the pipeline sent on since start, to the broker or into the buffer; values only, and not "reached the broker". The status page's Broker card calls it "Values sent (to broker or buffer)". **`broker.publishFailures`**: publishes that failed with nothing keeping the message: health and `$meta` while the broker was away (retained, so never buffered; the latest goes out again on reconnect), values without a buffer or that the buffer could not store, and messages the broker refused. It is not a loss count: a failed polling cycle or `$meta` batch counts once, and the retained ones are sent again. `buffer.droppedBy.lost` is something else, rows lost with a corrupt or replaced buffer file. Per message, `/api/messages` tells these apart (`notSent`, `lost`).
-- **`buffer`**: `written` went into the outbox while the broker was away (or behind older rows), `delivered` came out of it to the broker, `dropped` were given up on, by reason in `droppedBy`; `rows` wait now.
-- **`/api/messages` `count`** (per topic): messages the gateway published on that topic since it started, also while the broker was down. **`delivered`**: of those, and of ones the buffer kept from before a restart, how many reached the broker (QoS 1 acknowledged by it, QoS 0 written to its connection), straight or from the buffer. **`notSent`**: retained messages (health, `$meta`) not sent because the broker was away. They are never buffered, and nothing is missing: the broker gets the latest when the gateway reconnects. **`lost`**: messages not sent and kept nowhere (a value without a buffer or one the buffer could not store, a command result, one the broker refused). The rest, `count - delivered - notSent - lost`, waits: in the buffer (or dropped by it, when `buffer.dropped` is above 0), or for the broker without a buffer. `ot-gateway messages` and the Messages tab say each part in words: `12 waiting in the buffer`, `5 not sent while the broker was away: retained, not buffered, the latest goes out on reconnect`, `2 lost: not sent, not buffered`. After an outage with a buffer, once it drained, only the `notSent` of health and `$meta` is left, and it is no loss.
-- **`broker-connected` `buffered`**: rows waiting at the moment of the reconnect. **`buffer-drained` `delivered`**: messages that went from the buffer to the broker since that reconnect; `buffered` repeats the reconnect's count and `queued` is how many values were stored behind them meanwhile, so `delivered = buffered + queued`, less any the buffer dropped. When the buffer fills and drains again on the same connection, the next event counts from the last drain (`buffered` 0).
-
-### The API's answers
-
-All times are Unix ms on the gateway's wall clock; `now` in an answer is the gateway's clock when it answered. The CLI's `--json` adds a local ISO string next to each (`atLocal`, see [The CLI from npm](operations.md#the-cli-from-npm)); the API does not.
-
-- `GET /api/status[?points=none][&alarms=recent|none]`: `{site, building, id, since, now, broker, buffer?, host?, devices: [{id, protocol, host?, status, pollIntervalMs, reason?, failingSince?, lastError?, failures?, lastSuccess?, pointCount, points: [{id, name, unit?, writable, value?, ts?, alarmWhen?, alarmActive?}]}], alarms?: [{device, point, alarmWhen, active?, since?, raised, flapping, pattern?}], commands}`; `alarms` lists every alarm point, also with `points=none` (not with `alarms=none`; `alarms=recent`, which the status page asks for its Alarms badge, lists only those active, flapping or raised in the last 15 minutes and needs a gateway of this release or later, which an older one answers with 400), `raised` counting the last 15 minutes.
-- `GET /api/points`: `{points: [{device, id, name, unit?, writable, topic, source, read, cov, publish, limits?, scaling?, brick?, haystack?}]}`, every configured point in config order.
-- `GET /api/values?points=device/point,...`: `{readings: [{device, point, value?, ts?}]}`.
-- `GET /api/messages`: `{messages: [{topic, payload, truncated, retained, at, count, delivered, notSent, lost}], droppedTopics}`, sorted by topic.
-- `GET /api/messages/window?since=<ms>`: the same, with `count`, `delivered`, `notSent` and `lost` from `since` to now in whole minutes (the minute `since` falls in counts whole, at most the last 60 minutes), only the topics with a message in it, and `window: {from, to}` where the counts start and end.
-- `GET /api/messages/topic?topic=<topic>&since=<ms>`: the messages the gateway keeps for one topic, newest first (`messages`: `payload`, `truncated`, `at`, `afterMs`: how long after the one kept before it, on the monotonic clock), from `since` when given (measured back from now on the monotonic clock), and `kept`, how many it keeps per topic right now (100 on a site of up to 200 topics, fewer on a larger one, at least 10). An unknown topic has none.
-- `GET /api/events[?after=<id>|since=<ms>]`: `{now, capacity, dropped, events: [{id, at, type, ...}], valueEvents?: [...]}`, oldest first; `type` is `gateway-started`, `device-failing` (`lastReadAt?`), `device-recovered` (`lastReadAt?`, `failingSince?`, `noDataMs?`), `broker-disconnected`, `broker-connected` (`retries?`: the dials that failed during the outage it ends), `buffer-drained`, `config-applied`, `config-apply-failed`, `alarm-raised`, `alarm-cleared` (both with `afterOutage?` and `unknownMs?`), `alarm-flapping` or `alarm-settled`; `valueEvents` (present when there are any) are `counter-went-back` and `counter-jumped` (`{device, point, unit?, from, to}`, the jump with `elapsedMs` and `usualPerHour?`, absent when the gateway did not know the counter's pace yet), in the same ring and the same sequence of ids.
-- `GET /api/logs[?level=info|warn|error&since=<ms>|after=<id>]`: `{now, lines: [{id, at, level, message, annotations?, cause?, cut?}], maxLines, maxBytes, dropped}`, oldest first: the gateway's recent log lines (below).
-- `GET /api/history?device=&point=[&from=&to=&buckets=&changes=true]`: `{device, point, from, to, stepMs, resolution: "read"|"minute", buckets: [{t, min, max, avg, count, first?, last?}], changes?: {list: [{t, value}], truncated}}`, buckets without a read left out, `first` and `last` the times of the bucket's first and last read (absent for minutes rolled up before the gateway kept them), `t` a whole multiple of `stepMs`; `changes` (asked for, and a range that starts within the last day) is the first read and every read whose value differed from the one before, at most 200; 404 without a history, 400 for a point the config does not have.
-
-`ot-gateway messages [device/point]` prints, per topic, how many messages the gateway published since it started and how many reached the broker (from `/api/messages`; [What the numbers mean](#what-the-numbers-mean)), with the last one's time and payload; a point's `$meta` line shows its publish mode (`publish: every read`, or `publish: on change of value (COV)` for a point read by change of value that sends every read) instead of the JSON, and `--json` adds `publish` to a point's topics. A last line adds the topics listed up: `total: 1434 sent (1,420 values, 0 $meta, 14 health), 1429 reached the broker (5 not sent while the broker was away: retained, not buffered, the latest goes out on reconnect)`, with command results and other topics as `other` when there are some; a topic's own line says the same for it, and what did not arrive is split as in [What the numbers mean](#what-the-numbers-mean) (waiting in the buffer, retained and not sent, lost). `--json` has the same as `totals` (`{values, meta, health, other, all, delivered, waiting, notSent, lost}`), with `--since` too. Without `--since` it counts since the gateway started, and says so; `--since 30s|10m|60m` counts only the last minutes (from `/api/messages/window`), up to an hour back, in whole minutes: the heading says where the window starts (`in the last 5m (from 14:27:00, in whole minutes)`), and only the topics with a message in it are listed. For that the gateway keeps a count per topic per minute for the last hour, about half a kilobyte per topic it keeps (at most 2,000), so at most 1.1 MB; `ot-gateway history` has a point's reads over any range. The config comes after the points (`ot-gateway messages meter site-1/ot-gateway.json`, or alone: `ot-gateway messages site-1/ot-gateway.json`), as with `status`, `events` and `history`; `--config` works too. `publish` is the one command whose config is only `--config`, since its arguments are the topic and the payload: it refuses a payload that is the path of a JSON file (`publish <topic> ot-gateway.json` would otherwise send the path, and with `--retain` keep it on the broker) and names `--config`.
-
-```
-plant-1/hall-a gateway main at http://127.0.0.1:8080: messages per topic since it started at 08:02:11 (6 h ago)
-  energy-meter/active-power        4380 sent, 4380 reached the broker,  last 14:32:08  {"value":12.4,"ts":1794403928000}
-  energy-meter/active-power/$meta     1 sent, 1 reached the broker,  last 08:02:12 retained  {"name":"Active power","unit":"unit:KiloW",…}
-```
-
-### The log, without Docker
-
-`ot-gateway logs` prints the running gateway's recent log lines, oldest first, in this machine's clock time: the warnings and errors behind `status` and `events` (a value that did not decode, a refused write, why a config saved from the page did not start) in detail, for an operator or an agent on the gateway's machine who cannot run `docker compose logs` (no access to the Docker socket). It asks the gateway of the config, as `status`, `events`, `history` and `messages` do (`[config]`, `--config` or `--url`).
-
-```
-plant-1/hall-a gateway main at http://127.0.0.1:8080: warnings and errors
-14:18:20  WARN   device failing  device=energy-meter reason=connection error="could not connect: connection refused by 10.0.1.1:502"
-14:20:01  ERROR  config from the status page did not start, running the previous one again  error="the broker at mqtt://10.0.0.5:1883 did not accept the connection within 10 seconds"
-```
-
-`--level info|warn|error` sets the least severe level (default `info`, everything kept), `--since 10m|2h|1d|all` how far back (default `1h`), `--json` gives `{ok, gateway, now, from, maxLines, maxBytes, dropped, lines}`, and `--follow` (`-f`) then prints each new line as it comes, asking every 2 s, until Ctrl-C or for `--seconds N` (NDJSON with `--json`), as `events --follow` does. A line's annotations follow its message as `key=value`; a failure's cause is under it, its first 4 lines (`--json` has what the gateway kept).
-
-The gateway keeps the lines in memory since it started, next to the log it writes to stdout (which `docker compose logs` reads and the telemetry exports), never instead of it: 300 warnings and errors in 160 KB, and apart from them 200 info lines in 96 KB, so a busy start cannot push a warning out. 500 lines and 256 KB at most, under half a megabyte of memory at its fullest. As the gateway logs a problem when it starts and when it ends, not on every read, that is days of warnings. Debug lines are not kept. A message is cut at 1,000 characters, a cause at 2,000 and an annotation at 200 (`cut: true` says so); `dropped` counts the lines let go. Secrets never reach it: a value the gateway holds as secret prints as `<redacted>` there as on stdout, and the broker password (`mqtt.passwordEnv`) and `OT_GATEWAY_EDIT_TOKEN` are replaced wherever they appear. A gateway older than the command answers `ot-gateway logs` with a line that says so and how to read its log instead.
-
 A command whose output is cut short by its reader (`ot-gateway watch | head`, `events --follow | head -5`) ends there with exit code 0, as a finished command, and closes its connections.
 
-`ot-gateway watch` says when it loses the broker and when it is back; with `--seconds` it exits with 1 when the broker was lost and did not come back. A watch that ends by itself (`--seconds` or `--until-values`) ends with a summary: how many of the config's points sent a value, which did not, which send only on change and have not changed yet, and which are sent less often than the watch lasted and were not due yet (`{"event": "summary", …}` with `--json`). `--until-values` stops as soon as every point due on a timer within the watch has sent a value, and exits with 1 naming the rest when they have not within `--seconds` (by default the slowest point due within two minutes and 30 s, at least 60 s). A point due only after the watch ends, and later than two minutes, is not waited for and not missing (`later`): a 15-minute value does not hold back the answer about every other point, and `status` shows what the gateway read for it; `--seconds` as long as its interval waits for it. A watch that saw no value because none was due exits with 1 and `values-not-due`. When `watch`, `broker` or `publish` cannot connect, the `--json` error has a `code` (`broker-unreachable`, `broker-timeout`, `broker-login-refused`, `broker-refused`; `password-unset` when the config's password variable is empty, `tls-file-unusable`, `broker-certificate` and `client-certificate` for an `mqtts://` broker ([tls](configuration.md#tls)), `no-round-trip` from `broker`, `broker-lost` from `watch`) and a `hint`, what to check. A retained message the broker keeps from another gateway, or for a device or point the config does not have (an older config's), is marked, `retained (from gateway old-pi)` or `retained (point not in this config)` (`"stale"` in `--json`), and the first one prints, once, how to clear it: `ot-gateway publish <topic> --retain`. The gateway clears the `$meta` of its own points that are gone by itself; the rest it leaves, as nothing says whose they are now.
+## Many devices
 
-### A bundle for an issue report
+A site has hundreds of devices and thousands of points. So in a terminal every command gives a summary, however few devices there are: it counts them and names only what needs a look, the first few.
 
-`ot-gateway support` in the gateway's folder writes one Markdown file, `ot-gateway-support-<date>-<time>.md`, with what a report needs first: the CLI's version and the host (OS, CPUs, memory, whether it runs in a container, the time zone), the config file and whether it is valid, which `OT_GATEWAY_*` and `OTEL_*` variables are set (names only), and from the running gateway its status, the events of the last 24 hours and every log line it keeps. A section it cannot fill says why (no config, the gateway not running), so it works while something is broken. `--output report.md` names the file, `--output -` prints it, `--url` asks a gateway elsewhere, `--json` says where it went and what each section holds.
+- **`status`** says `215 devices: 200 ok, 15 failing`, lists the first five that are not ok (a check said once for devices failing the same way) and `and 10 more failing`.
+- **`doctor`** sums the devices up in one `devices` line (`200 of 215 devices ok, 15 failing`) and names the first five failing ones.
+- **`check`** prints one aligned line each for the config, broker, buffer, history, status page and devices, as `doctor` does, with the devices and points counted in total (`--all` lists each device with its protocol) and an invalid config's mistakes grouped by what is wrong.
+- **`read`** prints how many points were read and what failed (`read <device>` shows a device's values).
+- **`diff`** sums topics up per device.
+- **`messages`** shows the totals and the topics whose messages did not all reach the broker.
+- **`gateways status`** and **`gateways points`** list the failing devices and the writable points.
 
-The broker password, `OT_GATEWAY_EDIT_TOKEN`, `OT_GATEWAY_PAGE_PASSWORD`, the values in `ot-gateway.env` whose names say they are secret (`*PASSWORD*`, `*TOKEN*`, `*SECRET*`, `*KEY*`), the OTLP headers, credentials in a URL and config keys that hold a secret are replaced by `<redacted>`. Device addresses, ids and names stay, as they are what the report is about: read the file before you attach it.
-
-### Report a bug
-
-When ot-gateway itself does something wrong, `ot-gateway report` turns it into an issue on GitHub. It is made for the agent that set the gateway up: the agent hits the bug, writes it up, shows you the text, and files it only after your yes. Nothing is sent on its own, there is no setting that files without asking, and ot-gateway sends no usage data.
-
-```bash
-ot-gateway report draft --title "read fails on a float64 input register" \
-  --what "$(cat output.txt)" --command "ot-gateway read meter/energy" --code invalid-response \
-  --ruled-out "the same register reads correctly with probe"
-ot-gateway report send ot-gateway-report-20261127-101500.md         # what it would file, and how
-ot-gateway report send ot-gateway-report-20261127-101500.md --yes   # file it
-```
-
-`report draft` writes the issue text to `ot-gateway-report-<date>-<time>.md` and files nothing. Besides `--title` and `--what` (the lines that show the failure) it takes `--expected`, `--steps`, `--ruled-out`, the failing `--command` with its `--code` and `--error`, and for a bug about one device `--device <id>` (its protocol is added) and `--model` (vendor, model, firmware). It adds the versions of ot-gateway and Node and the OS, and tells you three things before you file: whether a newer release is out, what the code means when it is one `explain` covers (most failures on a site are wiring, an address or the config, not a bug), and which issues carry the same fingerprint already.
-
-An issue is public, so the text is stricter than the support bundle's. Replaced by placeholders, in everything the draft holds:
-
-| What                                                                                                                              | Becomes                                                       |
-| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| the config's site, building, gateway id (unless `main`), device ids, point ids and names                                          | `site-1`, `building-1`, `gateway-1`, `device-1`, `point-1`    |
-| IP addresses (not loopback), MAC addresses                                                                                        | `ip-1`, `mac-1`                                               |
-| host names: the broker's, a device's, the status page's, this machine's, and any URL's host                                       | `host-1`, `this-machine`                                      |
-| the broker's login and client id, e-mail addresses                                                                                | `broker-login`, `client-id`, `email`                          |
-| the home folder in a path, and the folders below it but the last (a customer's, a site's); a file in the home folder itself stays | `~/…/data/buffer.sqlite`, `/home/user/…`, `~/ot-gateway.json` |
-| secrets, as in the support bundle, and a URL's credentials                                                                        | `[redacted]`                                                  |
-
-What stays is what a bug is about: the protocol, register addresses and types, BACnet object types and instances, the device's vendor and model, versions. A frame's bytes (`response 00:01:00:00:00:05:01:03`) and a version with four parts (`firmware 2.1.0.14`) are left as they are, although they look like addresses. A name the config does not hold (a person, a street, a customer in a sentence) cannot be found, which is why you read the text first. A word of yours that happens to be an id in the config is replaced too: a device called `meter` turns "the meter" into "the device-1".
-
-The fingerprint is twelve hex digits made from the code, the command and the error with numbers and placeholders taken out, so the same bug has the same fingerprint on another site. `draft` searches the repository's issues for it (the one request it makes, without a login) and lists what it finds; `report send <draft> --to <number>` then adds your report to that issue as a comment instead of opening a second one.
-
-`report send` runs the same replacements over the draft once more, so a line you added by hand is covered, and then:
-
-- with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) it says what it would file, where and under which account, and with `--yes` files it (when `gh` does not finish within 30 seconds, the code is `report-unconfirmed`: look at the repository's issues before sending again);
-- without it, or with `--link`, it prints a link that opens GitHub's issue form with the text filled in, for you to submit in a browser;
-- without a GitHub account, the file is the report: pass it on to whoever supports the gateway.
-
-The same two steps are the MCP tools `report_draft` and `report_send`, which files only with `confirmed: true`. The setup guide's "Report a bug" tells an agent when to offer a report and to ask first.
-
-## Logs
-
-```bash
-journalctl -u ot-gateway -f
-```
-
-The gateway logs transitions, not states: a device that stops answering logs once when it starts failing and once when it recovers, with the reason; a broker outage the same. A quiet log is a healthy gateway. Warnings and errors name the device or point.
-
-With Docker: `docker logs -f ot-gateway`.
-
-The first line names the build (`version` on the status page and in telemetry): the release tag in an image, `git describe` for `install.sh`, `dev` from a checkout.
-
-## Health on MQTT
-
-The gateway keeps a retained message on `v1/site/building/$gateway/<id>/health`: `online` with every device's status, last successful read and, for a failing device, `failingSince`, refreshed every `healthIntervalMs` and within a second of a device changing status (at most one such refresh a second), and `offline` (its MQTT last will) when it stops or loses the broker. Alert on that topic from whatever reads the broker.
-
-The `online` message also carries `host`, the machine's last sample (below): `memoryBytes`, `eventLoopLagMs`, `clockSteps`, and where the machine can tell, `temperatureC`, `throttled` with `throttledWatched` (the conditions the Pi lets the gateway see, below) and `diskFreeBytes`. So a fleet can be watched from the broker alone, without Grafana.
-
-### Every gateway on a broker
-
-`ot-gateway gateways` reads those retained messages back, from any machine that reaches the broker, with no config, status page or database: the topics are the source of truth. [See your whole fleet](fleet.md) shows it with example output and an AI agent.
-
-```bash
-export OT_GATEWAY_BROKER_URL=mqtts://broker.example:8883   # with OT_GATEWAY_BROKER_PASSWORD: the password goes to that broker only
-ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer   # every gateway: online or offline, its devices by status
-ot-gateway gateways status v1/site-1/building-a/main --broker mqtts://broker.example:8883 --username viewer   # one gateway: each device and why it fails, its machine
-ot-gateway gateways points main --broker mqtts://broker.example:8883 --username viewer --json             # its points from their retained $meta: topic, name, unit, writable
-```
-
-`list` reads every `{prefix}/$gateway/+/health` (one subscription per prefix depth, `+/$gateway/+/health` to `+/+/+/+/+/+/+/+/$gateway/+/health`; `v1/+/+/$gateway/+/health` with the default prefix) (one line per gateway: `online` with its devices, since when it runs and its last heartbeat, or `offline` with `shutdown` or `connection-lost`). `status` reads one gateway's health and exits with 1 when it is offline (`gateway-offline`), a device fails (`gateway-unhealthy`) or its health is not a message this CLI reads (`health-unreadable`: likely a newer release). `points` reads the retained `$meta` under the gateway's site and building that names it (or, from releases before `$meta` named its gateway, that belongs to one of its devices). A gateway is `v1/site/building/id`, or its id alone when no other gateway on the broker has it (`gateway-ambiguous` names the ones that do). The broker is `--broker`, or the one in `./ot-gateway.json` (`--config` for another); with `--username` the password is read from `OT_GATEWAY_BROKER_PASSWORD`, from `ot-gateway.env` too, never from a flag, and sent only to the broker `OT_GATEWAY_BROKER_URL` names (the same scheme, host and port; from an env file, the same file as the password): `--broker` naming another one fails with `broker-password-held` before it dials. They only subscribe, so a broker user that may read `v1/+/+/$gateway/+/health` and `+/+/+/+/$meta` is enough; a broker that refuses those subscriptions is `subscribe-refused`, not an empty list. Each waits `--wait` seconds (2 by default) for the retained messages after subscribing; `--json` gives `gateways[]` (`name`, `site`, `building`, `id`, `status`, `reason`, `contract`, `since`, `ts`, `devices[]`, `host`), `gateway` for `status`, and `points[]` (`topic`, `device`, `point`, `name`, `unit`, `writable`).
-
-## The machine
-
-Every 15 seconds the gateway samples itself and the machine under it, natively and in a container alike (it reads `/proc/self`, `/sys` and Node, needs no privileges and runs no commands). The status page's Machine card sums the machine up while it is fine (processor, memory, temperature); when the power supply is too weak, the Pi throttles, it runs at 80 °C or more, the disk has under 64 MB free or the gateway stalls or runs above 90 % CPU (after its first minute, which is busy with starting up), a notice at the top says so and what to do (the raw sample is in `/api/status`); telemetry exports it (`ot_gateway_process_*`, `ot_gateway_event_loop_lag_seconds`, `ot_gateway_host_*`, `ot_gateway_clock_steps_total`, `ot_gateway_buffer_disk_free_bytes`, and per device `ot_gateway_driver_request_seconds_total`); the health message carries the essentials. Each problem is logged when it starts and when it ends:
-
-| Log line                                    | What it means                                                                                                                                                                                                                                                                    |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event loop stalled`                        | Something blocked the gateway's one thread for a second or more: every device, keepalive and deadline waited. On a Pi, usually a slow SD card under a large outbox write, or swapping.                                                                                           |
-| `host reports a power or thermal condition` | The Raspberry Pi firmware reports under-voltage, a capped frequency, throttling or the soft temperature limit. Under-voltage is a weak power supply or cable, and the most common cause of a corrupted SD card: fix it before anything else. Cleared after a minute without one. |
-| `host is hot`                               | The SoC reached 80 °C (a Pi 4 throttles from there). Use a case with a heatsink, or a fan.                                                                                                                                                                                       |
-| `the outbox's disk is nearly full`          | Less than 64 MiB free where the outbox lives. The gateway keeps publishing directly while the broker takes values, but cannot buffer an outage.                                                                                                                                  |
-| `wall clock stepped`                        | NTP set the time: normal once after boot on a machine without a real-time clock. Timestamps jump with it; deadlines and retries do not. Steps without a reboot mean a flaky time source.                                                                                         |
-
-The gateway reads the firmware's flags every second, so a dip between two samples is not missed. What it can read depends on the kernel. The kernel's voltage driver asks the firmware every two seconds and clears what the firmware remembered each time, so neither the gateway nor `vcgencmd get_throttled` sees anything older than two seconds, on any Raspberry Pi kernel. Raspberry Pi kernel 6.12 and later (6.12 builds since March 2025, and so all of Raspberry Pi OS 13) also stopped showing programs the firmware's whole report, and pass on only the under-voltage alarm; 6.6 and older still show it, and the kernel logs a one-time `deprecated, use hwmon sysfs instead` warning with a backtrace when the gateway first reads it, which is harmless. There the gateway reports under-voltage alone (`throttled.watched` in the status and `throttledWatched` in the health message are `["under_voltage"]`; with `--log-level debug` the log also names the source the gateway found), and `ot_gateway_host_throttled` has no series for the other conditions rather than a 0. On every kernel the record since boot is the kernel log: `journalctl -k -g voltage`.
-
-[raspberry-pi-testing.md](raspberry-pi-testing.md) is how to test a gateway on a Pi before it goes into a building.
+`--all` lists every device, point or topic there. A pipe, `--json` and the MCP tools always get every one, so scripts and agents see the whole site.
