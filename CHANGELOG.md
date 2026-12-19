@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **Check on a gateway is split into short pages.** [Check on a gateway](docs/check-a-gateway.md) is now six questions and the command that answers each; [Status and events](docs/status-and-events.md), [History and messages](docs/history-and-messages.md), [Logs and bug reports](docs/logs-and-reports.md) and [Health and the machine](docs/health-and-machine.md) hold the detail in short sections and lists, and the API's answers moved to [HTTP API](docs/http-api.md) under Reference.
+
 ## v0.35.1 (2026-12-18)
 
 Docs only: the gateway, its config and the MQTT contract are the same as in v0.35.0.

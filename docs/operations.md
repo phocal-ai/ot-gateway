@@ -233,5 +233,5 @@ Then remove `/etc/ot-gateway` (config and secrets) and `/var/lib/ot-gateway` (th
 
 - [Change the config](change-config.md): by hand or key by key, checked first, and its secrets.
 - [The status page](status-page.md): opening it from a laptop or a phone, its tabs, and editing settings there.
-- [Check on a gateway](check-a-gateway.md): status, events, history, messages, logs, its health on MQTT and the machine.
+- [Check on a gateway](check-a-gateway.md): six questions and the command that answers each, then [Status and events](status-and-events.md), [History and messages](history-and-messages.md), [Logs and bug reports](logs-and-reports.md) and [Health and the machine](health-and-machine.md).
 - [Telemetry and debug mode](telemetry.md): metrics, logs and traces to OpenTelemetry, and recordings of a field test.

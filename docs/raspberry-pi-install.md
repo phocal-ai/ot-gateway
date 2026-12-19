@@ -204,4 +204,4 @@ On a test Pi with a few devices, expect about 130 MB of memory, a few percent of
 
 On Raspberry Pi OS 13 (and any Raspberry Pi kernel from 6.12 on) the Pi lets the gateway see under-voltage (even a dip of a second), but not a capped frequency, throttling or the soft temperature limit. `host.throttled.watched` in `/api/status` is then `["under_voltage"]`. The gateway still warns when the SoC gets hot (80 °C), and on the Pi `vcgencmd get_throttled` shows the rest.
 
-From here on, [Install and upgrade](operations.md) covers upgrades and the outbox, [Check on a gateway](check-a-gateway.md) the logs and the health, and [raspberry-pi-testing.md](raspberry-pi-testing.md) the tests before a Pi goes into a building.
+From here on, [Install and upgrade](operations.md) covers upgrades and the outbox, [Logs and bug reports](logs-and-reports.md) and [Health and the machine](health-and-machine.md) the logs and the health, and [raspberry-pi-testing.md](raspberry-pi-testing.md) the tests before a Pi goes into a building.

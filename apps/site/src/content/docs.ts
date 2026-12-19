@@ -120,7 +120,31 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/check-a-gateway.md",
     slug: "check-a-gateway",
     description:
-      "A running gateway from the command line and the broker: status, events, history, messages, logs, its health on MQTT and its machine."
+      "Six questions about a running gateway and the command that answers each, which gateway a command asks, and output for people and agents."
+  },
+  {
+    source: "docs/status-and-events.md",
+    slug: "status-and-events",
+    description:
+      "Is the gateway healthy now, and what broke lately: ot-gateway status and events, their exit codes, alarms and energy counters."
+  },
+  {
+    source: "docs/history-and-messages.md",
+    slug: "history-and-messages",
+    description:
+      "What a point did over time, and whether its values reached the broker: ot-gateway history, messages and watch, and what their numbers mean."
+  },
+  {
+    source: "docs/logs-and-reports.md",
+    slug: "logs-and-reports",
+    description:
+      "Read the gateway's log with or without Docker, write a redacted bundle for an issue report, and file a bug in ot-gateway itself."
+  },
+  {
+    source: "docs/health-and-machine.md",
+    slug: "health-and-machine",
+    description:
+      "The health every gateway keeps on the broker, every gateway on a broker from any machine, and how the gateway watches its own machine."
   },
   {
     source: "docs/telemetry.md",
@@ -157,6 +181,13 @@ export const pages: ReadonlyArray<PageSource> = [
     slug: "mqtt-contract",
     description:
       "Every topic the gateway publishes or listens on, each message's fields with a JSON Schema, and the rules for changing them."
+  },
+  {
+    source: "docs/http-api.md",
+    slug: "http-api",
+    title: "HTTP API",
+    description:
+      "The gateway's local HTTP API: status, points, values, messages, events, logs and history, each answer's fields."
   },
   {
     source: "docs/supported-devices.md",
