@@ -33,11 +33,11 @@ A gateway older than the command answers `ot-gateway logs` with a line that says
 
 ### With Docker or systemd
 
-The whole log, since the container or service started:
+The log the gateway writes to stdout, as far as Docker or journald kept it:
 
 ```bash
 docker compose logs -f gateway   # in the gateway's folder, under Docker Compose
-docker logs -f ot-gateway        # a container started without Compose
+docker logs -f ot-gateway        # the container, with or without Compose
 journalctl -u ot-gateway -f      # under systemd
 ```
 

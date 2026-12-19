@@ -7,7 +7,7 @@ Every gateway keeps its health on the broker, so a fleet can be watched from MQT
 The gateway keeps a retained message on `v1/site/building/$gateway/<id>/health`. Alert on that topic from whatever reads the broker.
 
 - **`online`** has every device's status, its last successful read and, for a failing device, `failingSince`. It is refreshed every `healthIntervalMs`, and within a second of a device changing status (at most one such refresh a second).
-- **`offline`** is the gateway's MQTT last will: the broker sends it when the gateway stops or loses the broker.
+- **`offline`** replaces it when the gateway stops (`shutdown`, published by the gateway itself) or loses the broker (`connection-lost`, its MQTT last will, sent by the broker).
 
 The `online` message also carries `host`, the machine's last sample ([below](#the-machine)): `memoryBytes`, `eventLoopLagMs`, `clockSteps`, and where the machine can tell, `temperatureC`, `throttled` with `throttledWatched` (the conditions the Pi lets the gateway see, below) and `diskFreeBytes`. So a fleet can be watched from the broker alone, without Grafana.
 
