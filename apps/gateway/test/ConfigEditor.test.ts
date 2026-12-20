@@ -46,13 +46,41 @@ const setup = (outcome: "fail" | "succeed") =>
     return { editor, read }
   })
 
-/** The file system is real, so wait in real time (up to 5 s) until the file holds `expected`. */
-const untilFileHolds = (read: Effect.Effect<string, unknown>, expected: string) =>
+/**
+ * Wait in real time (up to 2 s) until `ready` holds: the file system is real, so a write lands on its own time. Well
+ * under the test's 5 s, so a wait that fails says what it waited for rather than ending in a bare timeout.
+ */
+const until = (ready: Effect.Effect<boolean, unknown>) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      if ((yield* read) === expected) return
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (yield* ready) return true
       yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 25)))
     }
+    return false
+  })
+
+/**
+ * Wait until the slow apply sleeps on the test clock, its minute ending at `APPLY_ENDS`, next to the request's
+ * `SAVE_GIVES_UP` (the editor's 25 s apply timeout). The editor writes the file
+ * before it applies, so the new text in the file does not mean the apply started: moving the clock before it sleeps
+ * would start its minute after the move, and the later moves would never end it.
+ */
+const APPLY_ENDS = 60_000
+const SAVE_GIVES_UP = 25_000
+const untilApplying = () =>
+  Effect.gen(function* () {
+    const clock = yield* TestClock.testClockWith(Effect.succeed)
+    const deadlines = () => clock.stateUnsafe().sleeps.map(([deadline]) => deadline)
+    const sleeping = yield* until(
+      Effect.sync(() => deadlines().includes(APPLY_ENDS) && deadlines().includes(SAVE_GIVES_UP))
+    )
+    expect(sleeping, "the apply and the request's timeout sleep on the test clock").toBe(true)
+  })
+
+/** The file system is real, so wait in real time (up to 2 s) until the file holds `expected`. */
+const untilFileHolds = (read: Effect.Effect<string, unknown>, expected: string) =>
+  Effect.gen(function* () {
+    if (yield* until(Effect.map(read, (text) => text === expected))) return
     expect(yield* read).toBe(expected)
   })
 
@@ -62,6 +90,7 @@ describe("ConfigEditor.save", () => {
       const { editor, read } = yield* setup("fail")
       const request = yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
       yield* untilFileHolds(read, newText)
+      yield* untilApplying()
       yield* TestClock.adjust("26 seconds")
       const error = yield* Fiber.join(request).pipe(Effect.flip)
       expect(error._tag).toBe("ConfigApplyFailed")
@@ -123,6 +152,7 @@ describe("ConfigEditor.save", () => {
       const { editor, read } = yield* setup("fail")
       const request = yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
       yield* untilFileHolds(read, newText)
+      yield* untilApplying()
       yield* TestClock.adjust("1 second")
       yield* Fiber.interrupt(request)
       yield* TestClock.adjust("70 seconds")
@@ -135,6 +165,7 @@ describe("ConfigEditor.save", () => {
       const { editor, read } = yield* setup("succeed")
       yield* Effect.forkChild(editor.save(newText, etagOf(oldText)))
       yield* untilFileHolds(read, newText)
+      yield* untilApplying()
       yield* TestClock.adjust("70 seconds")
       yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
       expect(yield* read).toBe(newText)
