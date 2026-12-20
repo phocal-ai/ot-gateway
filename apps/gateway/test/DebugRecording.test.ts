@@ -103,6 +103,11 @@ describe("recordingLimit", () => {
     expect(recordingLimit(500, 2000)).toBe(500)
     expect(recordingLimit(500, 600)).toBe(300)
   })
+
+  it("leaves room for the recordings beside it: debug mode under Compose starts one at every boot", () => {
+    expect(recordingLimit(500, 10_000, 1800, 2000)).toBe(200)
+    expect(recordingLimit(500, 10_000, 2500, 2000)).toBe(0)
+  })
 })
 
 describe("makeDebugRecording", () => {

@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **Debug mode under Docker Compose.** `ot-gateway up --debug` (and `restart --debug`, with `--debug-hours`) runs a folder's gateway in debug mode for a field test on a Raspberry Pi: the flags go into `compose.yaml`'s command, so a reboot keeps debug mode, and `up` or `restart` without `--debug` ends it ([Telemetry and debug mode](docs/telemetry.md)).
+
 ## v0.35.2 (2026-12-19)
 
 Docs only: the gateway, its config and the MQTT contract are the same as in v0.35.1.

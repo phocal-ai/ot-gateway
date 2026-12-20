@@ -4711,14 +4711,52 @@ const hasCompose = Effect.fnUntraced(function* (target: string) {
   return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
 })
 
+/** `--debug-hours` as a hint repeats it: the hours given when they are allowed, the most there are when too many. */
+const debugHoursHint = (hours: number | undefined) =>
+  hours === undefined || !(hours > 0)
+    ? ""
+    : ` --debug-hours ${Number.isFinite(hours) && hours <= MAX_DEBUG_HOURS ? hours : MAX_DEBUG_HOURS}`
+
 const upOrRestart = (recreate: boolean) =>
   Command.make(
     recreate ? "restart" : "up",
-    { config: deployTarget, timeout: waitSeconds, noWait: noWaitFlag, force: forceFlag, json: jsonFlag },
-    ({ config, timeout, noWait, force, json }) =>
+    {
+      config: deployTarget,
+      timeout: waitSeconds,
+      noWait: noWaitFlag,
+      force: forceFlag,
+      debug: Flag.Boolean("debug").pipe(
+        Flag.withDescription(
+          "For a field test: run --debug (every BACnet request traced and recorded to debug/ next to the config, commands refused), written into compose.yaml so a reboot keeps it; up or restart without it ends it"
+        ),
+        Flag.withDefault(false)
+      ),
+      debugHours: Flag.Finite("debug-hours").pipe(
+        Flag.withDescription(
+          `How long --debug lasts after each start, in hours (default ${DEFAULT_DEBUG_HOURS}, at most ${MAX_DEBUG_HOURS})`
+        ),
+        Flag.optional
+      ),
+      json: jsonFlag
+    },
+    ({ config, timeout, noWait, force, debug, debugHours, json }) =>
       Effect.gen(function* () {
+        const hours = Option.getOrUndefined(debugHours)
+        const problem = debugFlagsProblem({ debug, hours, allowCommands: false })
         const context = yield* deployContext
-        const wait = { wait: !noWait, timeout: Duration.seconds(timeout) }
+        if (problem !== undefined) {
+          return yield* new UsageMistake({
+            code: "debug-flags",
+            message: problem,
+            missing: [],
+            hint: `${context.cli} ${recreate ? "restart" : "up"}${config === DEFAULT_CONFIG ? "" : ` ${shellArgument(config)}`} --debug${debugHoursHint(hours)}`
+          })
+        }
+        const wait = {
+          wait: !noWait,
+          timeout: Duration.seconds(timeout),
+          debugHours: debug ? (hours ?? DEFAULT_DEBUG_HOURS) : undefined
+        }
         // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
         // --force keeps asking for the container, as it does for up.
         // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
@@ -4744,7 +4782,11 @@ const upCommand = upOrRestart(false).pipe(
   ),
   Command.withExamples([
     { command: "ot-gateway up", description: "Start ./ot-gateway.json's gateway, wait for values" },
-    { command: "ot-gateway up site-1 --json", description: "The gateway of the folder site-1, the outcome as JSON" }
+    { command: "ot-gateway up site-1 --json", description: "The gateway of the folder site-1, the outcome as JSON" },
+    {
+      command: "ot-gateway up --debug --debug-hours 72",
+      description: "For a field test on a Pi: debug mode for 72 h after each start, recording to config/debug/"
+    }
   ])
 )
 
@@ -4752,7 +4794,9 @@ const restartCommand = upOrRestart(true).pipe(
   Command.withDescription(
     "Restart the gateway of this folder so it reads the config and ot-gateway.env again, and wait until every point has a value: its container is recreated under Docker Compose; the gateway that start runs in the background (the way on macOS) is stopped and started"
   ),
-  Command.withExamples([{ command: "ot-gateway restart", description: "After editing ot-gateway.env or the config" }])
+  Command.withExamples([
+    { command: "ot-gateway restart", description: "After editing ot-gateway.env or the config, or to end debug mode" }
+  ])
 )
 
 const downCommand = Command.make("down", { config: deployTarget, json: jsonFlag }, ({ config, json }) =>
@@ -4796,7 +4840,7 @@ const startBackgroundCommand = Command.make(
           code: "debug-flags",
           message: problem,
           missing: [],
-          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${hours === undefined ? "" : ` --debug-hours ${hours}`}`
+          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${debugHoursHint(hours)}`
         })
       }
       const context = yield* deployContext
