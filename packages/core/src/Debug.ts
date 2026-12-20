@@ -25,8 +25,11 @@ export const DebugMode = Context.Reference<DebugModeShape>("@ot-gateway/core/Deb
 })
 
 /** Why the command guard refused a command in read-only debug mode: the result's `message`, with reason `not-writable`. */
+/** How every release words the start of a command refused in debug mode. */
+export const READ_ONLY_PREFIX = "the gateway runs in debug mode"
+
 export const READ_ONLY_MESSAGE =
-  "the gateway runs in debug mode, which writes nothing: start it with --allow-commands to write"
+  "the gateway runs in debug mode for a field test, which writes nothing: end debug mode (under Docker Compose: ot-gateway up without --debug), or run it with --debug --allow-commands to write"
 
 /** Whether debug mode is on now: started and not yet past its end. */
 export const debugActive: Effect.Effect<boolean> = Effect.flatMap(DebugMode, ({ until }) =>

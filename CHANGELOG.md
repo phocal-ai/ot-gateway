@@ -6,6 +6,14 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.36.1 (2026-12-20)
+
+Fixes from a field-test rehearsal of v0.36.0 on a Raspberry Pi. The config and the MQTT contract are the same as in v0.36.0.
+
+- **`debug export` works on a gateway made by `init`.** The MQTT client id, which `init` builds from the site and the building, is replaced whole, so the copy no longer stops with names left in it. A machine named `ot-gateway` (as the Raspberry Pi install suggests) no longer turns `/var/lib/ot-gateway` into `/var/lib/host` in the copy.
+- **`restart` keeps debug mode under Docker Compose.** After a config change on site, `ot-gateway restart` starts the gateway again in debug mode with a new recording; `ot-gateway up` without `--debug` ends it, as before.
+- **A command refused in debug mode says how to end it** under Docker Compose, instead of naming `--allow-commands`, which `up` does not take.
+
 ## v0.36.0 (2026-12-20)
 
 For a field test on a Raspberry Pi. The config and the MQTT contract are the same as in v0.35.2.

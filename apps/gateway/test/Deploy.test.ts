@@ -539,10 +539,14 @@ describe("up", () => {
       const compose = () => readFileSync(join(directory, "compose.yaml"), "utf8")
       expect(on).toMatchObject({ debugHours: 72 })
       expect(composeDebugHours(compose(), 8)).toBe(72)
+      // A restart after a config change on site keeps the test going; only up without --debug ends it.
+      const kept = yield* up(directory, { ...options, recreate: true }).pipe(Effect.provide(docker.layer))
+      expect(kept).toMatchObject({ debugHours: 72 })
+      expect(composeDebugHours(compose(), 8)).toBe(72)
       const off = yield* up(directory, options).pipe(Effect.provide(docker.layer))
       expect(off).toMatchObject({ debugHours: null })
       expect(compose()).toBe(withComposeTag(composeText, pinned))
-      expect(docker.calls).toHaveLength(2)
+      expect(docker.calls).toHaveLength(3)
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

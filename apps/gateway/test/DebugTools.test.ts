@@ -296,6 +296,54 @@ describe("the shared copy", () => {
   )
 })
 
+describe("the shared copy of a gateway made by init on a Pi", () => {
+  it.effect(
+    "replaces the client id built from the site, and keeps the gateway's own paths under a generic host name",
+    () =>
+      Effect.gen(function* () {
+        const folder = join(mkdtempSync(join(tmpdir(), "debug-export-")), "2026-12-20-112136")
+        mkdirSync(folder)
+        const config = {
+          site: "acme-tower",
+          building: "north-wing",
+          mqtt: { url: "mqtt://127.0.0.1:1883", clientId: "ot-gateway-acme-tower-north-wing" },
+          devices: [{ id: "ahu-3", protocol: "bacnet-ip", points: [{ id: "supply-temp" }] }]
+        }
+        writeFileSync(
+          join(folder, "manifest.json"),
+          JSON.stringify({
+            version: "0.36.0",
+            host: { hostname: "ot-gateway" },
+            configPath: "/etc/ot-gateway/ot-gateway.json",
+            config
+          })
+        )
+        writeFileSync(
+          join(folder, "log.ndjson"),
+          `${JSON.stringify({
+            t: "2026-12-20T11:21:36.000+01:00",
+            level: "INFO",
+            message: "connected to MQTT broker as ot-gateway-acme-tower-north-wing",
+            annotations: { history: "/var/lib/ot-gateway/ot-gateway-history.sqlite" }
+          })}\n`
+        )
+        const report = yield* exportRecording(folder)
+        expect(report.leftovers).toEqual([])
+        const log = readFileSync(join(report.shared, "log.ndjson"), "utf8")
+        expect(log).not.toContain("acme-tower")
+        expect(log).toContain("connected to MQTT broker as client-1")
+        expect(log).toContain("/var/lib/ot-gateway/ot-gateway-history.sqlite")
+      }).pipe(Effect.provide(NodeServices.layer))
+  )
+  it("leaves a generic client id alone, as a generic host name", () => {
+    const names = namesOf({ site: "acme-tower", mqtt: { clientId: "ot-gateway" } })
+    expect([...names.keys()]).toEqual(["acme-tower"])
+    expect(makeNameReplacer(names)("/var/lib/ot-gateway: ot-gateway restart")).toBe(
+      "/var/lib/ot-gateway: ot-gateway restart"
+    )
+  })
+})
+
 describe("shareHomePaths", () => {
   it("keeps of a path under a home folder its last two parts, and never the first folder", () => {
     expect(shareHomePaths("/home/pi/customers/acme/site/data/history.sqlite")).toBe("/home/user/…/data/history.sqlite")
