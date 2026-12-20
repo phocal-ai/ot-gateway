@@ -16,6 +16,7 @@ import {
   type ConfigView,
   EDIT_HEADER,
   EDIT_HEADER_VALUE,
+  type DebugStatus,
   type DeviceStatus,
   EditingDisabled,
   type EditStatus,
@@ -80,6 +81,7 @@ import {
   bufferRows,
   bufferWritten,
   type CommandOutcome,
+  type DebugModeShape,
   deviceReadIntervalMs,
   type GatewayConfig,
   type HealthRegistry,
@@ -244,6 +246,25 @@ const alarmsField = (
   return listed.length === 0 ? {} : { alarms: listed }
 }
 
+/**
+ * The status's `debug`: when debug mode ends as wall time, taken from its monotonic end at each snapshot, so an NTP
+ * step after the start moves it with the clock. Absent outside debug mode.
+ */
+export const debugField = (
+  mode: DebugModeShape | undefined,
+  now: number,
+  monotonicNow: number
+): { readonly debug?: DebugStatus } =>
+  mode?.until === undefined
+    ? {}
+    : {
+        debug: {
+          until: Math.round(now + mode.until - monotonicNow),
+          active: monotonicNow < mode.until,
+          readOnly: mode.readOnly
+        }
+      }
+
 /** Where the page's host section comes from: the host monitor's last sample, when there is a monitor. */
 export interface StatusHost {
   readonly latest: () => HostSnapshot | undefined
@@ -260,7 +281,9 @@ export const makeStatusState = (
   /** The alarm points' states (Alarms.ts); without, the status has no `alarms`. */
   alarms?: { readonly snapshot: () => ReadonlyArray<AlarmStatus> },
   /** The monotonic clock in ms, for the messages per minute: the gateway's `Clock`, a test's `TestClock`. */
-  monotonicMs: () => number = () => performance.now()
+  monotonicMs: () => number = () => performance.now(),
+  /** Debug mode as the gateway runs it (`DebugMode`); its `until` is on `monotonicMs`'s clock. */
+  debugMode?: DebugModeShape
 ): StatusState => {
   const prefix = `${topicPrefixOf(config)}/`
   /** The gateway's own health topic: kept past `MAX_TOPICS`, so a full site still shows that the gateway is up. */
@@ -472,6 +495,7 @@ export const makeStatusState = (
             : { host: { version: host.version, node: process.versions.node, ...sample } }),
           devices,
           ...alarmsField(withAlarms, alarmPoints),
+          ...debugField(debugMode, now, monotonicMs()),
           commands: [...commands]
         }
       }),

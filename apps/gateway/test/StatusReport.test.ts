@@ -12,6 +12,7 @@ import {
   eventJson,
   eventsWithin,
   commandsWithin,
+  debugLine,
   formatCommands,
   formatEvents,
   formatStatus,
@@ -128,6 +129,25 @@ describe("status", () => {
       "  What changed and when: ot-gateway events",
       "  Its warnings and errors: ot-gateway logs --level warn (the whole log, in its folder: docker compose logs gateway --since 10m)"
     ])
+  })
+
+  it("says under the gateway's line until when debug mode lasts and whether commands are refused, also once it ended", () => {
+    const until = now + 3 * 3_600_000
+    const lines = formatStatus({ ...healthyGateway, debug: { until, active: true, readOnly: true } }).split("\n")
+    expect(lines[1]).toBe(`  debug mode until ${localTime(until, now)} (3 h left), commands refused (read-only)`)
+    expect(debugLine({ now, debug: { until, active: true, readOnly: false } })).toEqual([
+      `  debug mode until ${localTime(until, now)} (3 h left), commands written`
+    ])
+    const ended = now - 60_000
+    expect(debugLine({ now, debug: { until: ended, active: false, readOnly: true } })).toEqual([
+      `  debug mode ended at ${localTime(ended, now)}, commands still refused until the gateway stops`
+    ])
+    expect(debugLine({ now, debug: { until: ended, active: false, readOnly: false } })).toEqual([
+      `  debug mode ended at ${localTime(ended, now)}`
+    ])
+    expect(debugLine({ now })).toEqual([])
+    // A healthy gateway in debug mode is still healthy: the line is no failure.
+    expect(isHealthy({ ...healthyGateway, debug: { until, active: true, readOnly: true } })).toBe(true)
   })
 
   it("says since when the broker is connected, and ends without a hint when all is well", () => {

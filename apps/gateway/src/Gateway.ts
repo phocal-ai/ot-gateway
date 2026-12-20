@@ -15,6 +15,7 @@ import {
 import { BufferedPublisher, type BufferedPublisherOptions, openDatabase, type OutboxDatabase } from "@ot-gateway/buffer"
 import {
   commandFilter,
+  DebugMode,
   covPointIds,
   cycleTimeoutMs,
   type DriverRegistry,
@@ -681,7 +682,8 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
         { latest: latestHost, version: options.version ?? "unknown" },
         configSince,
         shared.alarms,
-        () => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n)
+        () => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n),
+        yield* DebugMode
       )
     : undefined
   const drivers = makeDriverRegistry()
