@@ -46,10 +46,13 @@ const setup = (outcome: "fail" | "succeed") =>
     return { editor, read }
   })
 
-/** Wait in real time (up to 5 s) until `ready` holds: the file system is real, so a write lands on its own time. */
+/**
+ * Wait in real time (up to 2 s) until `ready` holds: the file system is real, so a write lands on its own time. Well
+ * under the test's 5 s, so a wait that fails says what it waited for rather than ending in a bare timeout.
+ */
 const until = (ready: Effect.Effect<boolean, unknown>) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 200; attempt++) {
+    for (let attempt = 0; attempt < 80; attempt++) {
       if (yield* ready) return true
       yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 25)))
     }
@@ -57,21 +60,24 @@ const until = (ready: Effect.Effect<boolean, unknown>) =>
   })
 
 /**
- * Wait until the slow apply sleeps on the test clock, its minute ending at `APPLY_ENDS`. The editor writes the file
+ * Wait until the slow apply sleeps on the test clock, its minute ending at `APPLY_ENDS`, next to the request's
+ * `SAVE_GIVES_UP` (the editor's 25 s apply timeout). The editor writes the file
  * before it applies, so the new text in the file does not mean the apply started: moving the clock before it sleeps
  * would start its minute after the move, and the later moves would never end it.
  */
 const APPLY_ENDS = 60_000
+const SAVE_GIVES_UP = 25_000
 const untilApplying = () =>
   Effect.gen(function* () {
     const clock = yield* TestClock.testClockWith(Effect.succeed)
+    const deadlines = () => clock.stateUnsafe().sleeps.map(([deadline]) => deadline)
     const sleeping = yield* until(
-      Effect.sync(() => clock.stateUnsafe().sleeps.some(([deadline]) => deadline === APPLY_ENDS))
+      Effect.sync(() => deadlines().includes(APPLY_ENDS) && deadlines().includes(SAVE_GIVES_UP))
     )
-    expect(sleeping, "the apply sleeps on the test clock").toBe(true)
+    expect(sleeping, "the apply and the request's timeout sleep on the test clock").toBe(true)
   })
 
-/** The file system is real, so wait in real time (up to 5 s) until the file holds `expected`. */
+/** The file system is real, so wait in real time (up to 2 s) until the file holds `expected`. */
 const untilFileHolds = (read: Effect.Effect<string, unknown>, expected: string) =>
   Effect.gen(function* () {
     if (yield* until(Effect.map(read, (text) => text === expected))) return
