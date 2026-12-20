@@ -774,6 +774,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: "Edit its image line by hand, or start from the release's compose.yaml (move yours aside, then up writes one)."
   },
   {
+    code: "compose-no-command",
+    area: "deploy",
+    reportedBy: ["up", "restart"],
+    meaning:
+      "up --debug writes --debug into the gateway's command in compose.yaml, and this compose.yaml has no command: [...] on one line to write it into.",
+    fix: 'Add --debug, --debug-hours and the hours ("72") to the command by hand, or start from the release\'s compose.yaml (move yours aside, then up writes one).'
+  },
+  {
     code: "tag-overridden",
     area: "deploy",
     reportedBy: ["upgrade"],

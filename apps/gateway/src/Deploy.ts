@@ -45,6 +45,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { DEFAULT_DEBUG_HOURS } from "./DebugRun.ts"
 import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
 import {
   composeFolderOf,
@@ -85,6 +86,7 @@ export const DeployCode = Schema.Literals([
   "values-missing",
   "no-status-page",
   "compose-no-tag",
+  "compose-no-command",
   "tag-overridden",
   "release-lookup-failed",
   "pull-failed",
@@ -335,6 +337,48 @@ export const isPinnedRelease = (tag: string) => {
 
 /** compose.yaml with its release set to `tag`. */
 export const withComposeTag = (text: string, tag: string) => text.replace(tagPattern, `$1${tag}$3`)
+
+/** The gateway's `command:` in compose.yaml, a sequence on one line, as the release's template writes it. */
+const commandPattern = /^([ \t]*command:[ \t]*\[)([^\]\n]*)(\][ \t]*)$/m
+
+const unquoted = (item: string) => item.trim().replace(/^(["'])(.*)\1$/, "$2")
+
+/**
+ * The `--debug-hours` that compose.yaml's command runs the gateway with, the default when it gives `--debug` alone;
+ * undefined when it runs without `--debug` or has no command on one line.
+ */
+export const composeDebugHours = (text: string, defaultHours: number): number | undefined => {
+  const items = (commandPattern.exec(text)?.[2] ?? "").split(",").map(unquoted)
+  if (!items.includes("--debug")) return undefined
+  const at = items.indexOf("--debug-hours")
+  const given = at === -1 ? items.find((item) => item.startsWith("--debug-hours="))?.slice(14) : items[at + 1]
+  const hours = given === undefined ? defaultHours : Number(given)
+  return Number.isFinite(hours) ? hours : defaultHours
+}
+
+/**
+ * compose.yaml with its command running the gateway in debug mode for `hours` (`run --debug`, commands refused), or
+ * without debug mode when `hours` is undefined. `--allow-commands` goes too, since `run` refuses it without `--debug`.
+ * Undefined when the file has no `command: [...]` on one line to change.
+ */
+export const withComposeDebug = (text: string, hours: number | undefined): string | undefined => {
+  const match = commandPattern.exec(text)
+  if (match === null) return undefined
+  const items = (match[2] ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "")
+  const kept: Array<string> = []
+  for (let index = 0; index < items.length; index++) {
+    const item = unquoted(items[index] ?? "")
+    if (item === "--debug-hours") index++
+    else if (item !== "--debug" && item !== "--allow-commands" && !item.startsWith("--debug-hours=")) {
+      kept.push(items[index] ?? "")
+    }
+  }
+  const args = hours === undefined ? kept : [...kept, "--debug", "--debug-hours", `"${hours}"`]
+  return text.replace(commandPattern, (_line, start: string, _items, end: string) => `${start}${args.join(", ")}${end}`)
+}
 
 /** The image compose.yaml runs, without its tag: `ghcr.io/phocal-ai/ot-gateway`. */
 export const composeImage = (text: string) => /image:\s*["']?([^\s"'$]+):\$\{OT_GATEWAY_TAG/.exec(text)?.[1]
@@ -633,6 +677,32 @@ const readCompose = Effect.fn("readCompose")(function* (paths: DeployPaths, opti
   return yield* fs.readFileString(paths.compose)
 })
 
+/**
+ * compose.yaml, in or out of debug mode as `options.debugHours` says, written back when that changed it. A file
+ * whose command is not on one line is left as it is, unless debug mode was asked for: then up stops and says why.
+ */
+const composeDebug = Effect.fn("composeDebug")(function* (paths: DeployPaths, options: UpOptions) {
+  const text = yield* readCompose(paths, options)
+  const changed = withComposeDebug(text, options.debugHours)
+  if (changed === undefined) {
+    if (options.debugHours === undefined) return text
+    return yield* new DeployFailed({
+      code: "compose-no-command",
+      message: `${paths.compose} has no command: [...] on one line, so up cannot add --debug to it`,
+      hint: `Add --debug, --debug-hours and "${options.debugHours}" to the gateway's command by hand, or start from the release's compose.yaml (move yours aside, then up writes one)`,
+      next: `${options.cli} explain compose-no-command`
+    })
+  }
+  if (changed === text) return text
+  yield* replaceFile(paths.compose, changed)
+  yield* Console.log(
+    options.debugHours === undefined
+      ? `✓ debug mode off: took --debug out of ${paths.compose}`
+      : `✓ debug mode for ${plural(options.debugHours, "hour")} in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; it starts again after a reboot, and ${options.cli} ${options.recreate ? "restart" : "up"} without --debug ends it`
+  )
+  return changed
+})
+
 const logsCommand = (paths: DeployPaths, options: DeployOptions) =>
   composeCommand(paths, options.cwd, "logs --tail 50 gateway")
 
@@ -695,12 +765,24 @@ export interface UpReport {
   readonly values: ValuesFlowing | null
   /** The release an upgrade stopped halfway had moved away from, put back first; null when none was stopped. */
   readonly recovered: string | null
+  /** Debug mode's hours, as compose.yaml now runs the gateway; null without debug mode. */
+  readonly debugHours: number | null
   readonly warnings: ReadonlyArray<string>
   readonly next: string
 }
 
 /** `up` (or `restart`, which recreates the container): the folder's gateway under Compose, until values flow. */
-export const up = Effect.fn("up")(function* (target: string, options: DeployOptions & { readonly recreate: boolean }) {
+export interface UpOptions extends DeployOptions {
+  /** restart: the container recreated. */
+  readonly recreate: boolean
+  /**
+   * Debug mode for a field test (`run --debug`, commands refused) for this many hours, written into compose.yaml's
+   * command so a reboot keeps it; undefined takes it out again.
+   */
+  readonly debugHours?: number | undefined
+}
+
+export const up = Effect.fn("up")(function* (target: string, options: UpOptions) {
   const paths = yield* deployPaths(target)
   const config = yield* checkedConfig(paths, options)
   const composeWritten = yield* ensureCompose(paths)
@@ -720,11 +802,11 @@ export const up = Effect.fn("up")(function* (target: string, options: DeployOpti
 const startUp = Effect.fn("startUp")(function* (
   paths: DeployPaths,
   config: GatewayConfig,
-  options: DeployOptions & { readonly recreate: boolean },
+  options: UpOptions,
   composeWritten: boolean,
   recovered: string | null
 ) {
-  const text = yield* readCompose(paths, options)
+  const text = yield* composeDebug(paths, options)
   const tag = composeTag(text)
   const image = composeImage(text)
   const imageName = image === undefined || tag === undefined ? null : `${image}:${tag}`
@@ -748,6 +830,7 @@ const startUp = Effect.fn("startUp")(function* (
     url: config.status === undefined ? null : statusUrlOf(config.status),
     values,
     recovered,
+    debugHours: composeDebugHours(text, DEFAULT_DEBUG_HOURS) ?? null,
     warnings,
     next: `${options.cli} status`
   } satisfies UpReport

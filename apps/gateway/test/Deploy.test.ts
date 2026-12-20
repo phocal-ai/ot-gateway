@@ -35,6 +35,7 @@ import { join } from "node:path"
 import { afterEach } from "vitest"
 import {
   acquireUpgradeLock,
+  composeDebugHours,
   composeImage,
   composeTag,
   DeployFailed,
@@ -54,6 +55,7 @@ import {
   upgrade,
   upgradeLockName,
   waitForValues,
+  withComposeDebug,
   withComposeTag
 } from "../src/Deploy.ts"
 import { DEPLOY_FILE, DeployRecord } from "../src/DeployRecord.ts"
@@ -233,6 +235,45 @@ describe("compose.yaml's release", () => {
     const moved = withComposeTag(composeText, "v9.9.9")
     expect(composeTag(moved)).toBe("v9.9.9")
     expect(moved.replace("v9.9.9", pinned)).toBe(composeText)
+  })
+})
+
+/** compose.yaml's command line, trimmed. */
+const command = (text: string) => /^\s*command:.*$/m.exec(text)?.[0].trim()
+
+describe("compose.yaml's debug mode", () => {
+  it("adds --debug and its hours to the command, and takes them out again", () => {
+    expect(command(composeText)).toBe("command: [/etc/ot-gateway/ot-gateway.json]")
+    expect(composeDebugHours(composeText, 8)).toBeUndefined()
+    const debugged = withComposeDebug(composeText, 72) ?? ""
+    expect(command(debugged)).toBe('command: [/etc/ot-gateway/ot-gateway.json, --debug, --debug-hours, "72"]')
+    expect(composeDebugHours(debugged, 8)).toBe(72)
+    // Only the command line changes; the comments that mention it stay.
+    expect(debugged.replace(/^\s*command:.*$/m, "")).toBe(composeText.replace(/^\s*command:.*$/m, ""))
+    expect(withComposeDebug(debugged, undefined)).toBe(composeText)
+    expect(command(withComposeDebug(debugged, 4) ?? "")).toBe(
+      'command: [/etc/ot-gateway/ot-gateway.json, --debug, --debug-hours, "4"]'
+    )
+  })
+
+  it("reads and replaces the flags as a person wrote them", () => {
+    const byHand = composeText.replace(
+      "command: [/etc/ot-gateway/ot-gateway.json]",
+      'command: ["/etc/ot-gateway/ot-gateway.json", "--debug", "--debug-hours=12", "--allow-commands"]'
+    )
+    expect(composeDebugHours(byHand, 8)).toBe(12)
+    expect(command(withComposeDebug(byHand, undefined) ?? "")).toBe('command: ["/etc/ot-gateway/ot-gateway.json"]')
+    const alone = composeText.replace("ot-gateway.json]", "ot-gateway.json, --debug]")
+    expect(composeDebugHours(alone, 8)).toBe(8)
+  })
+
+  it("leaves a command over several lines alone", () => {
+    const block = composeText.replace(
+      "command: [/etc/ot-gateway/ot-gateway.json]",
+      "command:\n      - /etc/ot-gateway/ot-gateway.json"
+    )
+    expect(withComposeDebug(block, 72)).toBeUndefined()
+    expect(composeDebugHours(block, 8)).toBeUndefined()
   })
 })
 
@@ -464,6 +505,45 @@ describe("up", () => {
         Effect.provide(docker.layer)
       )
       expect(docker.calls[0]).toMatch(/ up -d --force-recreate$/)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("up --debug writes debug mode into compose.yaml, and up without it takes it out", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const docker = scriptedDocker()
+      const options = { ...context, cwd: directory, recreate: false, wait: false }
+      const on = yield* up(directory, { ...options, debugHours: 72 }).pipe(Effect.provide(docker.layer))
+      const compose = () => readFileSync(join(directory, "compose.yaml"), "utf8")
+      expect(on).toMatchObject({ debugHours: 72 })
+      expect(composeDebugHours(compose(), 8)).toBe(72)
+      const off = yield* up(directory, options).pipe(Effect.provide(docker.layer))
+      expect(off).toMatchObject({ debugHours: null })
+      expect(compose()).toBe(withComposeTag(composeText, pinned))
+      expect(docker.calls).toHaveLength(2)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("up --debug stops on a compose.yaml whose command it cannot change, and changes nothing", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const path = join(directory, "compose.yaml")
+      const block = readFileSync(path, "utf8").replace(
+        "command: [/etc/ot-gateway/ot-gateway.json]",
+        "command:\n      - /etc/ot-gateway/ot-gateway.json"
+      )
+      writeFileSync(path, block)
+      const docker = scriptedDocker()
+      const error = yield* up(directory, {
+        ...context,
+        cwd: directory,
+        recreate: false,
+        wait: false,
+        debugHours: 8
+      }).pipe(Effect.provide(docker.layer), Effect.flip)
+      expect(error).toMatchObject({ _tag: "DeployFailed", code: "compose-no-command" })
+      expect(readFileSync(path, "utf8")).toBe(block)
+      expect(docker.calls).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
