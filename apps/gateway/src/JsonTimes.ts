@@ -36,7 +36,8 @@ export const TIME_KEYS: ReadonlySet<string> = new Set([
   "stopped",
   "t",
   "to",
-  "ts"
+  "ts",
+  "until"
 ])
 
 /** Where a time key holds something else, by the `type` of the object it is in: a counter's readings. */
