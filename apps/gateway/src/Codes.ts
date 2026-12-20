@@ -1075,7 +1075,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: commandReporters,
     meaning:
       "The point lacks writable: true, or the gateway runs in read-only debug mode (run --debug, the message says so), so the guard refused the command before it reached the device.",
-    fix: "Allow commands on it with ot-gateway points allow-commands (with --min and --max for a number), or on the status page, and restart the gateway; in debug mode, start it again with --allow-commands next to --debug.",
+    fix: "Allow commands on it with ot-gateway points allow-commands (with --min and --max for a number), or on the status page, and restart the gateway; in debug mode, end it first (under Docker Compose: ot-gateway up without --debug), or run it with --allow-commands next to --debug.",
     next: "ot-gateway check"
   },
   {

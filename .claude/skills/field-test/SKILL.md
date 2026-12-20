@@ -21,7 +21,7 @@ Find out first which phase the person is in, from what they say or from what is 
 A Pi joins the building's network and stays there for a day or three; the gateway runs under Docker Compose as in `docs/raspberry-pi-install.md`.
 
 1. Install it at home and pin the release. Rehearse the whole loop on this Pi with `ot-gateway simulate bacnet` on another machine of the same LAN: `doctor network`, `discover`, `up --debug`, a `debug note`, a power cut, `debug analyze`, `debug export`.
-2. `ot-gateway up --debug --debug-hours 72` writes the flags into `compose.yaml` and starts it; the recording goes to `config/debug/`. A reboot starts debug mode again with a new recording. `ot-gateway up` without `--debug` ends it.
+2. `ot-gateway up --debug --debug-hours 72` writes the flags into `compose.yaml` and starts it; the recording goes to `config/debug/`. A reboot or `ot-gateway restart` starts debug mode again with a new recording. `ot-gateway up` without `--debug` ends it.
 3. Remote access (Tailscale or a VPN you already use) before you leave, never the status page open to the building's LAN. With a second uplink (a phone hotspot on Wi-Fi), set `bacnet.broadcastAddress` to the building subnet's broadcast: the default `255.255.255.255` leaves by the default route only. The Pi has no clock: check `timedatectl` on site before starting.
 4. Start gently on a live building: a few controllers, `pollIntervalMs` 30000 or more, `cov` false until the operator agrees (a COV subscription takes a slot in the controller's table).
 

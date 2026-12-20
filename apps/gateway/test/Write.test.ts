@@ -183,8 +183,11 @@ describe("findPoint and parseValue", () => {
     expect(outcomeHint("timeout", "room/setpoint", "v1/s/b/room/setpoint")).toContain("may have applied it")
     expect(outcomeHint("device-unavailable", "room/setpoint", "v1/s/b/room/setpoint")).toContain("ot-gateway status")
     expect(outcomeHint("not-writable", "room/setpoint", "v1/s/b/room/setpoint", READ_ONLY_MESSAGE)).toContain(
-      "--allow-commands"
+      "ot-gateway up without --debug"
     )
+    // A gateway of v0.36.0, whose words after the start differ.
+    const older = "the gateway runs in debug mode, which writes nothing: start it with --allow-commands to write"
+    expect(outcomeHint("not-writable", "room/setpoint", "v1/s/b/room/setpoint", older)).toContain("debug mode")
     expect(outcomeHint("not-writable", "room/setpoint", "v1/s/b/room/setpoint")).toContain("config differs")
   })
 })

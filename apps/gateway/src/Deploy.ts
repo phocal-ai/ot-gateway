@@ -722,6 +722,7 @@ const readCompose = Effect.fn("readCompose")(function* (paths: DeployPaths, opti
  */
 const composeDebug = Effect.fn("composeDebug")(function* (target: string, paths: DeployPaths, options: UpOptions) {
   const text = yield* readCompose(paths, options)
+  if (options.debugHours === undefined && options.recreate) return text
   const changed = withComposeDebug(text, options.debugHours)
   if (changed === undefined) {
     if (options.debugHours === undefined) return text
@@ -737,7 +738,7 @@ const composeDebug = Effect.fn("composeDebug")(function* (target: string, paths:
   yield* Console.log(
     options.debugHours === undefined
       ? `✓ debug mode off: took --debug out of ${paths.compose}`
-      : `✓ debug mode for ${plural(options.debugHours, "hour")} after each start in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; a reboot starts it again, and ${options.cli} ${options.recreate ? "restart" : "up"}${target === defaultConfigPath ? "" : ` ${shellArgument(target)}`} without --debug ends it`
+      : `✓ debug mode for ${plural(options.debugHours, "hour")} after each start in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; a reboot or a restart starts it again, and ${options.cli} up${target === defaultConfigPath ? "" : ` ${shellArgument(target)}`} without --debug ends it`
   )
   return changed
 })
@@ -816,7 +817,8 @@ export interface UpOptions extends DeployOptions {
   readonly recreate: boolean
   /**
    * Debug mode for a field test (`run --debug`, commands refused) for this many hours, written into compose.yaml's
-   * command so a reboot keeps it; undefined takes it out again.
+   * command so a reboot keeps it. Undefined: up takes it out again, and restart keeps compose.yaml as it is, so a
+   * restart after a config change on site does not end the test.
    */
   readonly debugHours?: number | undefined
 }
