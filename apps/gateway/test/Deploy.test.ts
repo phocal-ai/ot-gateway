@@ -267,6 +267,28 @@ describe("compose.yaml's debug mode", () => {
     expect(composeDebugHours(alone, 8)).toBe(8)
   })
 
+  it("changes only the gateway's command, keeps a comment after it and commas inside quotes", () => {
+    const withBroker = composeText.replace(
+      "services:\n",
+      'services:\n  broker:\n    image: eclipse-mosquitto\n    command: [mosquitto, -c, "/a,b.conf"]\n'
+    )
+    const debugged = withComposeDebug(withBroker, 8) ?? ""
+    expect(debugged).toContain('command: [mosquitto, -c, "/a,b.conf"]')
+    expect(command(debugged.slice(debugged.indexOf("  gateway:")))).toBe(
+      'command: [/etc/ot-gateway/ot-gateway.json, --debug, --debug-hours, "8"]'
+    )
+    const commented = composeText.replace(
+      "command: [/etc/ot-gateway/ot-gateway.json]",
+      'command: ["/etc/ot-gateway/ot-gateway.json", "--name=a,b", --debug] # field test'
+    )
+    expect(composeDebugHours(commented, 8)).toBe(8)
+    expect(command(withComposeDebug(commented, undefined) ?? "")).toBe(
+      'command: ["/etc/ot-gateway/ot-gateway.json", "--name=a,b"] # field test'
+    )
+    const allowed = composeText.replace("ot-gateway.json]", "ot-gateway.json, --allow-commands]")
+    expect(withComposeDebug(allowed, undefined)).toBe(composeText)
+  })
+
   it("leaves a command over several lines alone", () => {
     const block = composeText.replace(
       "command: [/etc/ot-gateway/ot-gateway.json]",

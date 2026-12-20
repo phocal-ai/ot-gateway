@@ -46,6 +46,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { DEFAULT_DEBUG_HOURS } from "./DebugRun.ts"
+import { defaultConfigPath } from "./Import.ts"
 import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
 import {
   composeFolderOf,
@@ -338,8 +339,48 @@ export const isPinnedRelease = (tag: string) => {
 /** compose.yaml with its release set to `tag`. */
 export const withComposeTag = (text: string, tag: string) => text.replace(tagPattern, `$1${tag}$3`)
 
-/** The gateway's `command:` in compose.yaml, a sequence on one line, as the release's template writes it. */
-const commandPattern = /^([ \t]*command:[ \t]*\[)([^\]\n]*)(\][ \t]*)$/m
+/** A `command: [...]` on one line, with a comment after it or not. */
+const commandLine = /^([ \t]*command:[ \t]*\[)([^\]\n]*)(\][ \t]*(?:#.*)?)$/
+
+const indentOf = (line: string) => /^[ \t]*/.exec(line)?.[0].length ?? 0
+
+/**
+ * Where the `gateway` service's command is in compose.yaml's lines, and its parts: only within that service's block,
+ * so another service's command (a broker beside it) is never taken for it. Undefined when that block has no
+ * `command: [...]` on one line.
+ */
+const gatewayCommand = (lines: ReadonlyArray<string>) => {
+  const service = lines.findIndex((line) => /^[ \t]+gateway:[ \t]*(?:#.*)?$/.test(line))
+  if (service === -1) return undefined
+  const indent = indentOf(lines[service] ?? "")
+  for (let index = service + 1; index < lines.length; index++) {
+    const line = lines[index] ?? ""
+    if (line.trim() === "" || line.trim().startsWith("#")) continue
+    if (indentOf(line) <= indent) return undefined
+    const match = commandLine.exec(line)
+    if (match !== null) return { index, start: match[1] ?? "", items: splitItems(match[2] ?? ""), end: match[3] ?? "" }
+    if (/^[ \t]*command:/.test(line)) return undefined
+  }
+  return undefined
+}
+
+/** A flow sequence's items, split on the commas outside quotes. */
+const splitItems = (text: string) => {
+  const items: Array<string> = []
+  let current = ""
+  let quote: string | undefined
+  for (const char of text) {
+    if (quote === undefined && char === ",") {
+      items.push(current.trim())
+      current = ""
+      continue
+    }
+    if (char === '"' || char === "'") quote = quote === undefined ? char : quote === char ? undefined : quote
+    current += char
+  }
+  items.push(current.trim())
+  return items.filter((item) => item !== "")
+}
 
 const unquoted = (item: string) => item.trim().replace(/^(["'])(.*)\1$/, "$2")
 
@@ -348,7 +389,7 @@ const unquoted = (item: string) => item.trim().replace(/^(["'])(.*)\1$/, "$2")
  * undefined when it runs without `--debug` or has no command on one line.
  */
 export const composeDebugHours = (text: string, defaultHours: number): number | undefined => {
-  const items = (commandPattern.exec(text)?.[2] ?? "").split(",").map(unquoted)
+  const items = (gatewayCommand(text.split("\n"))?.items ?? []).map(unquoted)
   if (!items.includes("--debug")) return undefined
   const at = items.indexOf("--debug-hours")
   const given = at === -1 ? items.find((item) => item.startsWith("--debug-hours="))?.slice(14) : items[at + 1]
@@ -357,27 +398,25 @@ export const composeDebugHours = (text: string, defaultHours: number): number | 
 }
 
 /**
- * compose.yaml with its command running the gateway in debug mode for `hours` (`run --debug`, commands refused), or
+ * compose.yaml with the gateway's command running it in debug mode for `hours` (`run --debug`, commands refused), or
  * without debug mode when `hours` is undefined. `--allow-commands` goes too, since `run` refuses it without `--debug`.
- * Undefined when the file has no `command: [...]` on one line to change.
+ * Undefined when the gateway service has no `command: [...]` on one line to change.
  */
 export const withComposeDebug = (text: string, hours: number | undefined): string | undefined => {
-  const match = commandPattern.exec(text)
-  if (match === null) return undefined
-  const items = (match[2] ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "")
+  const lines = text.split("\n")
+  const command = gatewayCommand(lines)
+  if (command === undefined) return undefined
   const kept: Array<string> = []
-  for (let index = 0; index < items.length; index++) {
-    const item = unquoted(items[index] ?? "")
+  for (let index = 0; index < command.items.length; index++) {
+    const item = unquoted(command.items[index] ?? "")
     if (item === "--debug-hours") index++
     else if (item !== "--debug" && item !== "--allow-commands" && !item.startsWith("--debug-hours=")) {
-      kept.push(items[index] ?? "")
+      kept.push(command.items[index] ?? "")
     }
   }
   const args = hours === undefined ? kept : [...kept, "--debug", "--debug-hours", `"${hours}"`]
-  return text.replace(commandPattern, (_line, start: string, _items, end: string) => `${start}${args.join(", ")}${end}`)
+  lines[command.index] = `${command.start}${args.join(", ")}${command.end}`
+  return lines.join("\n")
 }
 
 /** The image compose.yaml runs, without its tag: `ghcr.io/phocal-ai/ot-gateway`. */
@@ -681,7 +720,7 @@ const readCompose = Effect.fn("readCompose")(function* (paths: DeployPaths, opti
  * compose.yaml, in or out of debug mode as `options.debugHours` says, written back when that changed it. A file
  * whose command is not on one line is left as it is, unless debug mode was asked for: then up stops and says why.
  */
-const composeDebug = Effect.fn("composeDebug")(function* (paths: DeployPaths, options: UpOptions) {
+const composeDebug = Effect.fn("composeDebug")(function* (target: string, paths: DeployPaths, options: UpOptions) {
   const text = yield* readCompose(paths, options)
   const changed = withComposeDebug(text, options.debugHours)
   if (changed === undefined) {
@@ -698,7 +737,7 @@ const composeDebug = Effect.fn("composeDebug")(function* (paths: DeployPaths, op
   yield* Console.log(
     options.debugHours === undefined
       ? `✓ debug mode off: took --debug out of ${paths.compose}`
-      : `✓ debug mode for ${plural(options.debugHours, "hour")} in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; it starts again after a reboot, and ${options.cli} ${options.recreate ? "restart" : "up"} without --debug ends it`
+      : `✓ debug mode for ${plural(options.debugHours, "hour")} after each start in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; a reboot starts it again, and ${options.cli} ${options.recreate ? "restart" : "up"}${target === defaultConfigPath ? "" : ` ${shellArgument(target)}`} without --debug ends it`
   )
   return changed
 })
@@ -794,19 +833,20 @@ export const up = Effect.fn("up")(function* (target: string, options: UpOptions)
         cli: options.cli
       })
       const recovered = yield* recoverUpgrade(paths, options, lock.stale)
-      return yield* startUp(paths, config, options, composeWritten, recovered)
+      return yield* startUp(target, paths, config, options, composeWritten, recovered)
     })
   )
 })
 
 const startUp = Effect.fn("startUp")(function* (
+  target: string,
   paths: DeployPaths,
   config: GatewayConfig,
   options: UpOptions,
   composeWritten: boolean,
   recovered: string | null
 ) {
-  const text = yield* composeDebug(paths, options)
+  const text = yield* composeDebug(target, paths, options)
   const tag = composeTag(text)
   const image = composeImage(text)
   const imageName = image === undefined || tag === undefined ? null : `${image}:${tag}`

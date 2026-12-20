@@ -4711,6 +4711,12 @@ const hasCompose = Effect.fnUntraced(function* (target: string) {
   return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
 })
 
+/** `--debug-hours` as a hint repeats it: the hours given when they are allowed, the most there are when too many. */
+const debugHoursHint = (hours: number | undefined) =>
+  hours === undefined || !(hours > 0)
+    ? ""
+    : ` --debug-hours ${Number.isFinite(hours) && hours <= MAX_DEBUG_HOURS ? hours : MAX_DEBUG_HOURS}`
+
 const upOrRestart = (recreate: boolean) =>
   Command.make(
     recreate ? "restart" : "up",
@@ -4737,15 +4743,15 @@ const upOrRestart = (recreate: boolean) =>
       Effect.gen(function* () {
         const hours = Option.getOrUndefined(debugHours)
         const problem = debugFlagsProblem({ debug, hours, allowCommands: false })
+        const context = yield* deployContext
         if (problem !== undefined) {
           return yield* new UsageMistake({
             code: "debug-flags",
             message: problem,
             missing: [],
-            hint: `ot-gateway ${recreate ? "restart" : "up"}${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${hours === undefined ? "" : ` --debug-hours ${hours}`}`
+            hint: `${context.cli} ${recreate ? "restart" : "up"}${config === DEFAULT_CONFIG ? "" : ` ${shellArgument(config)}`} --debug${debugHoursHint(hours)}`
           })
         }
-        const context = yield* deployContext
         const wait = {
           wait: !noWait,
           timeout: Duration.seconds(timeout),
@@ -4834,7 +4840,7 @@ const startBackgroundCommand = Command.make(
           code: "debug-flags",
           message: problem,
           missing: [],
-          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${hours === undefined ? "" : ` --debug-hours ${hours}`}`
+          hint: `ot-gateway start${config === DEFAULT_CONFIG ? "" : ` ${config}`} --debug${debugHoursHint(hours)}`
         })
       }
       const context = yield* deployContext

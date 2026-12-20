@@ -131,7 +131,6 @@ const flagText = (description: string) => Schema.optionalKey(Schema.String.annot
 const count = (description: string, minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum })).annotate({ description })
 
-/** Changes what runs on this machine (Docker), and asks the gateway afterwards. */
 /** start, up and restart in debug mode for a field test. */
 const debugInput = {
   debug: Schema.optionalKey(
@@ -142,6 +141,7 @@ const debugInput = {
   debugHours: Schema.optionalKey(count("With debug: how many hours debug mode lasts (default 8)", 1, 72))
 }
 
+/** Changes what runs on this machine (Docker), and asks the gateway afterwards. */
 const deploys: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
