@@ -824,7 +824,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "up",
     title: "Start the gateway",
     description:
-      "Start the gateway of the config's folder with Docker Compose (writes compose.yaml when the folder has none) and wait until every point has a value. Linux with Docker only: on macOS use start. debug: true runs it in debug mode for a field test (every BACnet request traced and recorded to config/debug/, commands refused, for debugHours after each start, 8 by default), written into compose.yaml so a reboot keeps it; up or restart without debug ends it. Returns debugHours; isError with code, hint and next when values do not flow",
+      "Start the gateway of the config's folder with Docker Compose (writes compose.yaml when the folder has none) and wait until every point has a value. Linux with Docker only: on macOS use start. debug: true runs it in debug mode for a field test (every BACnet request traced and recorded to config/debug/, commands refused, for debugHours after each start, 8 by default), written into compose.yaml so a reboot and a restart keep it; up without debug ends it. Returns debugHours; isError with code, hint and next when values do not flow",
     input: { config: configArgument, timeout: Schema.optionalKey(waitSeconds), ...debugInput },
     annotations: deploys,
     argv: ({ config, timeout, debug, debugHours }) => [
@@ -887,7 +887,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "restart",
     title: "Restart the gateway",
     description:
-      "Restart the gateway so it reads the config and ot-gateway.env again, and wait until every point has a value: under Docker Compose its container is recreated; the gateway that start runs in the background (macOS) is stopped and started. Without debug: true it restarts without debug mode, as up does. Values stop for the seconds of the restart",
+      "Restart the gateway so it reads the config and ot-gateway.env again, and wait until every point has a value: under Docker Compose its container is recreated; the gateway that start runs in the background (macOS) is stopped and started. Under Docker Compose, debug mode stays as it is unless debug: true sets new hours; the background gateway (macOS) restarts without it unless debug: true. Values stop for the seconds of the restart",
     input: { config: configArgument, timeout: Schema.optionalKey(waitSeconds), ...debugInput },
     annotations: { ...deploys, destructiveHint: true },
     argv: ({ config, timeout, debug, debugHours }) => [

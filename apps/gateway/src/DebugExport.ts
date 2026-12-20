@@ -152,8 +152,16 @@ const NAMED: Readonly<Record<string, string>> = {
   description: "name",
   location: "name",
   objectName: "name",
-  mac: "mac"
+  mac: "mac",
+  // `init` builds it from the site and the building (`ot-gateway-<site>-<building>`), so it is replaced whole.
+  clientId: "client"
 }
+
+/**
+ * Host names that name no site: the one the Raspberry Pi install suggests, and the defaults of the usual images. They
+ * are also words of the gateway's own (`/var/lib/ot-gateway`), which replacing them would break.
+ */
+const GENERIC_HOSTS = new Set(["ot-gateway", "raspberrypi", "localhost", "ubuntu", "debian"])
 
 /** A term worth replacing: long enough not to hit ordinary words by chance, and not a number. */
 const worthReplacing = (term: string) => term.length >= 3 && !/^[\d.]+$/.test(term)
@@ -316,7 +324,9 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   const names = namesOf(manifest["config"])
   const host = manifest["host"]
   const hostName = typeof host === "object" && host !== null && "hostname" in host ? host.hostname : undefined
-  if (typeof hostName === "string" && worthReplacing(hostName)) names.set(hostName, "host")
+  if (typeof hostName === "string" && worthReplacing(hostName) && !GENERIC_HOSTS.has(hostName.toLowerCase())) {
+    names.set(hostName, "host")
+  }
   const replaceNames = makeNameReplacer(names)
   const addresses = makeAddressMap()
   const text = (value: string, key?: string) => shareHomePaths(redactText(addresses.text(replaceNames(value)), []), key)
