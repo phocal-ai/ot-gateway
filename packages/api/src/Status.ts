@@ -267,6 +267,20 @@ export type AlarmStatus = typeof AlarmStatus.Type
 /** The window the alarm counts (`raised`) and the alarm events' rate limit look back over: 15 minutes. */
 export const ALARM_WINDOW_MS = 15 * 60_000
 
+/**
+ * Debug mode (`run --debug`, `up --debug`), present while the gateway runs with it, also after it ended: commands
+ * stay refused and logs at debug level until the gateway stops.
+ */
+export const DebugStatus = Schema.Struct({
+  /** Unix ms when debug mode ends, or ended: no more traced cycles, timed requests or recording after it. */
+  until: Schema.Number,
+  /** Whether it is on now, before `until`. */
+  active: Schema.Boolean,
+  /** Commands are refused (no `--allow-commands`) until the gateway stops, also once debug mode ended. */
+  readOnly: Schema.Boolean
+})
+export type DebugStatus = typeof DebugStatus.Type
+
 const gatewayStatusFields = {
   site: Schema.String,
   building: Schema.String,
@@ -298,6 +312,8 @@ const gatewayStatusFields = {
    * `alarms=none` is asked; with `alarms=recent`, only those active, flapping or raised in the last 15 minutes.
    */
   alarms: Schema.optionalKey(Schema.Array(AlarmStatus)),
+  /** Absent outside debug mode, and from a gateway before v0.36.2. */
+  debug: Schema.optionalKey(DebugStatus),
   /** The most recent commands, newest first. */
   commands: Schema.Array(CommandStatus)
 }

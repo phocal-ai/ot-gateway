@@ -165,6 +165,40 @@ describe("status", () => {
     })
   )
 
+  it.effect(
+    "says until when debug mode lasts, as wall time from its monotonic end, and whether commands are refused",
+    () =>
+      Effect.gen(function* () {
+        const parsed = yield* parseConfig(
+          JSON.stringify({ site: "debug-site", building: "b", mqtt: { url: "mqtt://broker" }, devices: [] })
+        )
+        let monotonic = 1_000
+        const debugMode = { until: 1_000 + 3_600_000, readOnly: true }
+        const state = makeStatusState(
+          parsed,
+          makeHealthRegistry([]),
+          0,
+          undefined,
+          0,
+          undefined,
+          () => monotonic,
+          debugMode
+        )
+        // The TestClock's wall time is 0: debug mode ends an hour from now.
+        expect((yield* state.snapshot("none")).debug).toEqual({ until: 3_600_000, active: true, readOnly: true })
+        monotonic = 1_000 + 3_600_000
+        expect((yield* state.snapshot("none")).debug).toEqual({ until: 0, active: false, readOnly: true })
+        // Outside debug mode there is no `debug`.
+        expect((yield* makeStatusState(parsed, makeHealthRegistry([]), 0).snapshot("none")).debug).toBeUndefined()
+        expect(
+          (yield* makeStatusState(parsed, makeHealthRegistry([]), 0, undefined, 0, undefined, () => 0, {
+            until: undefined,
+            readOnly: false
+          }).snapshot("none")).debug
+        ).toBeUndefined()
+      })
+  )
+
   it.effect("says since when the broker is away and why, from the first failure of an outage until it is back", () =>
     Effect.gen(function* () {
       const parsed = yield* parseConfig(

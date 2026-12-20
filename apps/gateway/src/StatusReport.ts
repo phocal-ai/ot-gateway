@@ -581,6 +581,7 @@ export const formatStatus = (
   })
   return [
     `${status.site}/${status.building} gateway ${status.id}, up ${ago(status.now - status.since)} (since ${localTime(status.since, status.now)})`,
+    ...debugLine(status),
     `  broker ${status.broker.url}: ${brokerState(status.broker, status.now, status.since, recent)}`,
     ...(status.buffer === undefined
       ? []
@@ -598,6 +599,22 @@ export const formatStatus = (
     ...(servesEvents(status) ? [] : [noEventsLine(status)]),
     ...(isHealthy(status) ? [] : ["", ...failingHint])
   ].join("\n")
+}
+
+/**
+ * Under the gateway's line in debug mode: until when, and whether commands are refused; after it ended, that commands
+ * stay refused until the gateway stops.
+ */
+export const debugLine = (status: Pick<GatewayStatus, "debug" | "now">) => {
+  const debug = status.debug
+  if (debug === undefined) return []
+  if (!debug.active) {
+    const ended = `  debug mode ended at ${localTime(debug.until, status.now)}`
+    return [debug.readOnly ? `${ended}, commands still refused until the gateway stops` : ended]
+  }
+  return [
+    `  debug mode until ${localTime(debug.until, status.now)} (${ago(debug.until - status.now)} left), commands ${debug.readOnly ? "refused (read-only)" : "written"}`
+  ]
 }
 
 /** The state the devices left out share (`failing`), or `not ok` when they differ. */

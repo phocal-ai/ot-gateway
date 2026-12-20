@@ -6,6 +6,12 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.36.2 (2026-12-20)
+
+The config and the MQTT contract are the same as in v0.36.1.
+
+- **`status` shows debug mode.** Under the gateway's line, `ot-gateway status` says until when debug mode lasts and whether commands are refused, and after it ended that commands stay refused until the gateway stops; `/api/status` and `status --json` carry it as `debug` ([HTTP API](docs/http-api.md)).
+
 ## v0.36.1 (2026-12-20)
 
 Fixes from a field-test rehearsal of v0.36.0 on a Raspberry Pi. The config and the MQTT contract are the same as in v0.36.0.
