@@ -250,11 +250,12 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 | v0.33 Docs site      | The docs at ot-gateway.com/docs                                                                  | Shipped |
 | v0.34 BACnet/SC      | BACnet/SC devices through the site's hub                                                         | Shipped |
 | v0.35 SC demo        | `simulate sc`: a BACnet/SC hub with the demo room on it, and SC in `/setup-demo`                 | Shipped |
+| v0.36 Pi field test  | `up --debug`: debug mode under Docker Compose, recordings capped at 2 GB together                | Shipped |
 | v1.0 Production      | A measured first run on every release, status page UX, a first real building                     | Next    |
 
-### Where we are (2026-12-19)
+### Where we are (2026-12-20)
 
-v0.35.2 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and `simulate sc` lets anyone try it without a building, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
+v0.36.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and `simulate sc` lets anyone try it without a building, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 

@@ -29,7 +29,7 @@ import { DatagramTap, type DatagramRecord, type GatewayConfig } from "@ot-gatewa
 import { Context, Effect, Exit, FileSystem, Logger, Metric, Option, Redacted, Result, Schedule, Tracer } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { arch, homedir, hostname, networkInterfaces, platform, release } from "node:os"
-import { statfsSync } from "node:fs"
+import { readdirSync, statfsSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { localIsoTime } from "./Output.ts"
 import { GatewayLogs, knownSecrets } from "./LogRing.ts"
@@ -37,6 +37,8 @@ import { redactJson, redactText } from "./Support.ts"
 
 /** 500 MB: hours of a busy BACnet network, and still a file a laptop can hand on. */
 export const DEFAULT_MAX_BYTES = 500 * 1024 * 1024
+/** What all the recordings in debug/ may take together: past it, a new one records nothing and says so. */
+export const DEFAULT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 
 /** How often queued records are appended to their files. */
 const FLUSH_EVERY = "1 second"
@@ -347,11 +349,32 @@ const freeBytes = (folder: string) => {
 }
 
 /**
- * The recording's size limit: `wanted`, or half of what is free on its disk when that is less, so the outbox and the
- * history that share the disk keep room.
+ * What the recordings in `parent` take together, `own` left out. A gateway under Compose with debug mode in its
+ * command starts a recording at every start (a reboot, a crash), so their sum is what fills a disk. 0 when it cannot
+ * be told.
  */
-export const recordingLimit = (wanted: number, free: number | undefined) =>
-  free === undefined ? wanted : Math.max(0, Math.min(wanted, Math.floor(free / 2)))
+const earlierBytes = (parent: string, own: string) => {
+  let sum = 0
+  try {
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory() || join(parent, entry.name) === own) continue
+      const folder = join(parent, entry.name)
+      for (const file of readdirSync(folder, { withFileTypes: true })) {
+        if (file.isFile()) sum += statSync(join(folder, file.name)).size
+      }
+    }
+  } catch {
+    return sum
+  }
+  return sum
+}
+
+/**
+ * The recording's size limit: `wanted`, or half of what is free on its disk when that is less, so the outbox and the
+ * history that share the disk keep room, and no more than `total` less what the earlier recordings beside it take.
+ */
+export const recordingLimit = (wanted: number, free: number | undefined, earlier = 0, total = DEFAULT_TOTAL_BYTES) =>
+  Math.max(0, Math.min(wanted, total - earlier, free === undefined ? wanted : Math.floor(free / 2)))
 
 /** A secret value as text, whether it is `Redacted` or not. */
 const secretText = (secret: Redacted.Redacted | string) =>
@@ -380,7 +403,11 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     return undefined
   }
   const folder = made.success
-  const maxBytes = recordingLimit(options.maxBytes ?? DEFAULT_MAX_BYTES, freeBytes(folder))
+  const maxBytes = recordingLimit(
+    options.maxBytes ?? DEFAULT_MAX_BYTES,
+    freeBytes(folder),
+    earlierBytes(options.parent, folder)
+  )
   const path = (file: string) => join(folder, file)
   // Debug mode's own clock: monotonic, so a clock step at boot neither ends the recording early nor keeps it going.
   const endsAt = performance.now() + options.hours * 3_600_000
@@ -471,7 +498,11 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   // Uninterruptible: a batch taken out of `pending` is written whole, so a stop never leaves half a pcap record.
   const flush = Effect.uninterruptible(
     Effect.gen(function* () {
-      if (state.full) yield* sayOnce("full", "debug recording full: it stopped growing at its size limit")
+      if (state.full)
+        yield* sayOnce(
+          "full",
+          "debug recording full: it stopped growing at its size limit (500 MB, half the free space, or 2 GB for all the recordings in debug/ together: move older ones away)"
+        )
       if (state.behind) yield* sayOnce("behind", "debug recording falls behind the disk: records are left out")
       if (state.ended) yield* sayOnce("ended", "debug recording ended with debug mode")
       if (state.stopped !== undefined) return

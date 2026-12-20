@@ -6,6 +6,13 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.36.0 (2026-12-20)
+
+For a field test on a Raspberry Pi. The config and the MQTT contract are the same as in v0.35.2.
+
+- **Debug mode under Docker Compose.** `ot-gateway up --debug` (and `restart --debug`, with `--debug-hours`) runs a folder's gateway in debug mode for a field test on a Raspberry Pi: the flags go into `compose.yaml`'s command, so a reboot keeps debug mode, and `up` or `restart` without `--debug` ends it ([Telemetry and debug mode](docs/telemetry.md)).
+- **Debug recordings stop at 2 GB together.** Each recording still stops at 500 MB or half the free space; now all of them in `debug/` together stop at 2 GB, so a gateway that starts debug mode at every boot cannot fill an SD card.
+
 ## v0.35.2 (2026-12-19)
 
 Docs only: the gateway, its config and the MQTT contract are the same as in v0.35.1.
