@@ -335,6 +335,13 @@ describe("the shared copy of a gateway made by init on a Pi", () => {
         expect(log).toContain("/var/lib/ot-gateway/ot-gateway-history.sqlite")
       }).pipe(Effect.provide(NodeServices.layer))
   )
+  it("leaves a generic client id alone, as a generic host name", () => {
+    const names = namesOf({ site: "acme-tower", mqtt: { clientId: "ot-gateway" } })
+    expect([...names.keys()]).toEqual(["acme-tower"])
+    expect(makeNameReplacer(names)("/var/lib/ot-gateway: ot-gateway restart")).toBe(
+      "/var/lib/ot-gateway: ot-gateway restart"
+    )
+  })
 })
 
 describe("shareHomePaths", () => {

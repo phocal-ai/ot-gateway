@@ -4727,7 +4727,7 @@ const upOrRestart = (recreate: boolean) =>
       force: forceFlag,
       debug: Flag.Boolean("debug").pipe(
         Flag.withDescription(
-          "For a field test: run --debug (every BACnet request traced and recorded to debug/ next to the config, commands refused), written into compose.yaml so a reboot and a restart keep it; up without it ends it"
+          "For a field test: run --debug (every BACnet request traced and recorded to debug/ next to the config, commands refused), written into compose.yaml, so under Docker Compose a reboot and a restart keep it; up without it ends it"
         ),
         Flag.withDefault(false)
       ),
@@ -4797,7 +4797,7 @@ const restartCommand = upOrRestart(true).pipe(
   Command.withExamples([
     {
       command: "ot-gateway restart",
-      description: "After editing ot-gateway.env or the config (debug mode stays as it is)"
+      description: "After editing ot-gateway.env or the config (under Docker Compose, debug mode stays as it is)"
     }
   ])
 )

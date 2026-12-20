@@ -158,10 +158,10 @@ const NAMED: Readonly<Record<string, string>> = {
 }
 
 /**
- * Host names that name no site: the one the Raspberry Pi install suggests, and the defaults of the usual images. They
- * are also words of the gateway's own (`/var/lib/ot-gateway`), which replacing them would break.
+ * Host names and client ids that name no site: the host name the Raspberry Pi install suggests, and the defaults of
+ * the usual images. They are also words of the gateway's own (`/var/lib/ot-gateway`), which replacing them would break.
  */
-const GENERIC_HOSTS = new Set(["ot-gateway", "raspberrypi", "localhost", "ubuntu", "debian"])
+const GENERIC_NAMES = new Set(["ot-gateway", "gateway", "raspberrypi", "localhost", "ubuntu", "debian"])
 
 /** A term worth replacing: long enough not to hit ordinary words by chance, and not a number. */
 const worthReplacing = (term: string) => term.length >= 3 && !/^[\d.]+$/.test(term)
@@ -199,6 +199,8 @@ export const namesOf = (config: unknown) => {
       // The broker's url, and the BACnet/SC hubs (bacnet.sc.primaryHubUri, failoverHubUri), name hosts of the site.
       if ((key === "url" || key.endsWith("HubUri")) && typeof item === "string") add(urlHost(item), "host")
       const named = NAMED[key]
+      // A client id that is a generic word (`ot-gateway`) names no site, and replacing it would break the gateway's own.
+      if (named === "client" && typeof item === "string" && GENERIC_NAMES.has(item.toLowerCase())) continue
       if (named !== undefined) add(item, named)
       walk(item, key === "devices" ? "device" : key === "points" ? "point" : kind)
     }
@@ -324,7 +326,7 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   const names = namesOf(manifest["config"])
   const host = manifest["host"]
   const hostName = typeof host === "object" && host !== null && "hostname" in host ? host.hostname : undefined
-  if (typeof hostName === "string" && worthReplacing(hostName) && !GENERIC_HOSTS.has(hostName.toLowerCase())) {
+  if (typeof hostName === "string" && worthReplacing(hostName) && !GENERIC_NAMES.has(hostName.toLowerCase())) {
     names.set(hostName, "host")
   }
   const replaceNames = makeNameReplacer(names)

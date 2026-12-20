@@ -19,7 +19,7 @@ import {
   type GatewayConfig,
   monotonicMillis,
   pointTopic,
-  READ_ONLY_MESSAGE,
+  READ_ONLY_PREFIX,
   topicPrefixOf,
   valueRejection,
   writeKind,
@@ -184,8 +184,9 @@ export const outcomeHint = (reason: string, target: string, topic: string, messa
   if (refusedByDevice(reason, message)) {
     return `the device answered with an error and changed nothing: it does not take this value on ${target} (not writable there, a type it does not accept, or no priority array to release); ot-gateway logs --level warn shows the details (topic ${topic})`
   }
-  if (reason === "not-writable" && message === READ_ONLY_MESSAGE) {
-    return "the running gateway is in read-only debug mode: start it again with --allow-commands next to --debug, or without --debug"
+  // The start of the message, so a gateway of another release (whose words after it differ) is recognized too.
+  if (reason === "not-writable" && message.startsWith(READ_ONLY_PREFIX)) {
+    return "the running gateway is in read-only debug mode: end it (under Docker Compose: ot-gateway up without --debug), or run it with --allow-commands next to --debug"
   }
   switch (reason) {
     case "unknown-point":
