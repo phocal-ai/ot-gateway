@@ -24,7 +24,7 @@ import {
   type Range,
   ranges
 } from "@/lib/history"
-import { equipIsDevice, type LivePoint, pointTitle, titledById } from "@/lib/points"
+import { equipIsDevice, equipOf, type LivePoint, pointTitle, titledById } from "@/lib/points"
 import { clockTime, failureLabel, freshness, settle, unitLabel } from "@/lib/status"
 
 /** How often an open panel asks for history again: often for short ranges, rarely for a week of minutes. */
@@ -343,11 +343,14 @@ export const PointSheet = ({
             <Fact label="Source">{point.source}</Fact>
             {point.read === undefined ? null : <Fact label="Read">{point.read}</Fact>}
             <Fact label="Publishes">{point.publish}</Fact>
-            {point.equip === undefined || equipIsDevice(point) ? null : (
-              <Fact label="Equipment">
-                {point.equip.name} <span className="text-muted-foreground">({point.equip.id})</span>
-              </Fact>
-            )}
+            {/* Every point's machine, the same way whether its device is the machine (pv-inverter) or runs it
+                (ahu-1 on ahu-controller): its id, as the list shows it, and what it is; its name on hover. */}
+            <Fact label="Equipment">
+              <span title={equipIsDevice(point) ? undefined : equipOf(point).name}>{equipOf(point).id}</span>
+              {equipOf(point).brick === undefined ? null : (
+                <span className="text-muted-foreground">{` · ${equipOf(point).brick}`}</span>
+              )}
+            </Fact>
             {point.unit === undefined ? null : (
               <Fact label="Unit">
                 {unitLabel(point.unit)} <span className="text-muted-foreground">({point.unit})</span>
