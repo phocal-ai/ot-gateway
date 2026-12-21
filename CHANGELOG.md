@@ -6,6 +6,10 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.39.0 (2026-12-21)
+
+The MQTT contract is 2.2: `$meta` may carry a point's `description`, which a 2.1 consumer ignores; topics do not change. The config takes an optional `description` on every point and stays valid as it is. The demo's air handler points have new ids, and so new topics (below).
+
 - **A point can say what it is: `description`, and the name is the site's.** A point has an optional `description` (free text, `Duct sensor after the heating coil`), published on `$meta` as `description` (MQTT contract 2.2; a 2.1 consumer ignores it, topics do not change) and in `/api/points`. The `name` is what the site calls the point: its own key (an AKS code such as `=B01+L02-AHU01-B11`, a BACnet object name) or plain words, never parsed. A points list is the mapping: the key in `point` gives the id (`b01-l02-ahu01-b11`) and stays the name, and its new `description` column fills the description; `points export` writes it back. `discover` reads each BACnet object's Description (property 28) into the list's `description` column, `points from-ede` takes an EDE file's description column, and a simulated BACnet device serves its points' descriptions. The status page's points view shows the name with the description under it and the id in an ID column of its own; the point's panel shows the description under its title, and the search finds it. Nothing to change in an existing config.
 
 - **The demo's ids are kebab-case throughout.** The air handlers are `ahu-1` and `ahu-2` (were `ahu1`, `ahu2`), their points `ahu-1-supply-air-temp` and `ahu-1-supply-fan-running` (so their topics change), and every demo point's name says what it is, not whose (`Supply air temperature`, `AC power`): the Device and Equipment columns, and `$meta.equip`, say whose. A point's row shows its name and id, its Brick class only in its panel. `discover` and EDE files suggest `ahu-1` from `AHU1.SAT` and write `AHU1` as its `equip_name`. The points view shows equipment by its id, as it shows devices, with the name on hover,.
