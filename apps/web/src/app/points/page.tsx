@@ -74,7 +74,7 @@ const PointsHead = ({
           with its unit. The device waits for wider screens, so a tablet keeps room for the name; where a point is
           read and how it publishes are in its panel. */}
       <col />
-      <col className="hidden sm:table-column sm:w-32 lg:w-40 xl:w-52" />
+      <col className="hidden sm:table-column sm:w-32 lg:w-56" />
       <col className={device ? "hidden lg:table-column lg:w-36" : "hidden"} />
       <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
       <col className="w-40 sm:w-44" />

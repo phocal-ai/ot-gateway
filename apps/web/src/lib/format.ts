@@ -32,3 +32,31 @@ export const topicParts = (topic: string): ReadonlyArray<string> => topic.split(
  */
 export const middleParts = (text: string, keep = 8): { readonly head: string; readonly tail: string } =>
   text.length <= keep ? { head: text, tail: "" } : { head: text.slice(0, -keep), tail: text.slice(-keep) }
+
+/** Characters an id is split at, where a cut end reads as a word ("…-running" rather than "…unning"). */
+const separators = new Set(["-", "_", ".", "/", " ", ":"])
+
+/**
+ * `text` in at most `fit` characters, cut in the middle with one ellipsis and no gap: the start, "…", and the end,
+ * which keeps at least `keep` characters and starts at a separator near the middle when one is there. As it is when
+ * it fits; never shorter than the end it keeps.
+ */
+export const middleCut = (text: string, fit: number, keep = 6): string => {
+  if (text.length <= fit) return text
+  const room = Math.max(fit - 1, keep)
+  const plain = Math.min(Math.max(keep, Math.ceil(room / 2)), room)
+  const start = text.length - plain
+  let tailStart = start
+  for (let shift = 0; shift <= 3; shift++) {
+    const near = [start - shift, start + shift].find((at) => {
+      const tail = text.length - at
+      return at >= 1 && tail >= Math.min(keep, room) && tail <= room - 1 && separators.has(text.charAt(at))
+    })
+    if (near !== undefined) {
+      tailStart = near
+      break
+    }
+  }
+  const tail = text.slice(tailStart)
+  return `${text.slice(0, Math.max(0, room - tail.length))}…${tail}`
+}

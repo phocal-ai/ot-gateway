@@ -1,9 +1,13 @@
-import { middleParts } from "@/lib/format"
+"use client"
+
+import { useLayoutEffect, useRef, useState } from "react"
+import { middleCut } from "@/lib/format"
 
 /**
- * `text` cut in the middle when its cell is too narrow: the start gives way (with an ellipsis), the last `keep`
- * characters stay, as that is where ids that share a start differ ("vav-box-floor-12"). The whole text is read out as
- * one word. It never gets narrower than the end it keeps.
+ * `text` cut in the middle when its cell is too narrow: as many characters as fit, the start, one ellipsis and the
+ * end, which keeps at least `keep` characters and starts at a separator when one is near ("ahu-1-su…-running"), as
+ * that is where ids that share a start differ. Measured, so the cut sits right at the ellipsis with no gap. The whole
+ * text is read out as one word. It never gets narrower than the end it keeps.
  */
 export const MiddleCut = ({
   text,
@@ -14,20 +18,38 @@ export const MiddleCut = ({
   readonly keep?: number
   readonly className?: string
 }) => {
-  const { head, tail } = middleParts(text, keep)
+  const box = useRef<HTMLSpanElement>(null)
+  const whole = useRef<HTMLSpanElement>(null)
+  // How many characters fit, once measured; until then the text shows whole and the box clips it.
+  const [fit, setFit] = useState<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const outer = box.current
+    const full = whole.current
+    if (outer === null || full === null || text.length === 0) return
+    const measure = () => {
+      const fullWidth = full.getBoundingClientRect().width
+      const width = outer.getBoundingClientRect().width
+      // Ids are set in a monospace font: one character is the whole text's width over its length.
+      setFit(fullWidth <= width + 0.5 ? text.length : Math.floor((width / fullWidth) * text.length))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(outer)
+    return () => observer.disconnect()
+  }, [text])
   return (
-    // At least as wide as the end it keeps and the ellipsis before it (in ch: ids are set in a monospace font).
+    // As wide as the whole text where there is room (the invisible copy sizes it), narrower where the cell is.
     <span
-      className={`inline-flex max-w-full overflow-hidden ${className}`}
+      className={`relative inline-block max-w-full overflow-hidden align-bottom whitespace-nowrap ${className}`}
+      ref={box}
       style={{ minWidth: `${Math.min(text.length, keep + 1.5)}ch` }}
     >
-      {/* Read out whole: the two parts are flex items, which a screen reader would read with a space between. */}
       <span className="sr-only">{text}</span>
-      <span aria-hidden="true" className={tail === "" ? "min-w-0 truncate" : "min-w-[1.5ch] truncate"}>
-        {head}
+      <span aria-hidden="true" className="invisible" ref={whole}>
+        {text}
       </span>
-      <span aria-hidden="true" className="shrink-0">
-        {tail}
+      <span aria-hidden="true" className="absolute inset-0">
+        {fit === undefined ? text : middleCut(text, fit, keep)}
       </span>
     </span>
   )

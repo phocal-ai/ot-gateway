@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **The points view has no Source column, and every demo point a description.** The name with its description and the ID column beside it take the room the Source column left; where a point is read stays in its panel and in the search. Every point of the demo config says what it is in its `description`.
+- **The points view has no Source column, and every demo point a description.** The name with its description and the ID column beside it take the room the Source column left; where a point is read stays in its panel and in the search. Every point of the demo config says what it is in its `description`. A long id, device or equipment cut to fit its column is cut in the middle with one ellipsis and no gap, its end starting at a dash (`ahu-1-su…-running`), and the ID column is wide enough for a whole demo id from 1024 px up.
 
 ## v0.39.0 (2026-12-21)
 
