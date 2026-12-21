@@ -183,6 +183,12 @@ export const pages: ReadonlyArray<PageSource> = [
       "Every topic the gateway publishes or listens on, each message's fields with a JSON Schema, and the rules for changing them."
   },
   {
+    source: "docs/equipment-assets.md",
+    slug: "equipment-assets",
+    description:
+      "How software on the broker turns each point's equipment into assets: identity, regrouping, 2.0 gateways and what not to infer."
+  },
+  {
     source: "docs/http-api.md",
     slug: "http-api",
     title: "HTTP API",
