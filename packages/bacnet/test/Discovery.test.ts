@@ -83,7 +83,7 @@ describe("describeDevice", () => {
           devices: [
             {
               protocol: "bacnet-ip",
-              id: "heat-pump",
+              id: "heat-pump-1",
               deviceInstance: 2001,
               points: [
                 {

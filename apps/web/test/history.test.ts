@@ -159,7 +159,7 @@ describe("gatewayTime", () => {
   })
 })
 
-const event = (id: number, at: number, type: "device-failing" | "device-recovered", device = "energy-meter") =>
+const event = (id: number, at: number, type: "device-failing" | "device-recovered", device = "energy-meter-1") =>
   type === "device-failing"
     ? ({ id, at, type, device, reason: "timeout", error: "" } as const)
     : ({ id, at, type, device, downMs: 0 } as const)
@@ -170,12 +170,12 @@ describe("failuresOf", () => {
   it("pairs each failure with the next recovery of the same device, the last one open while it fails", () => {
     const events = [
       event(1, 100, "device-failing"),
-      event(2, 150, "device-failing", "heat-pump"),
+      event(2, 150, "device-failing", "heat-pump-1"),
       event(3, 200, "device-recovered"),
       event(4, 300, "device-failing")
     ]
-    expect(failuresOf(events, "energy-meter")).toEqual([{ from: 100, to: 200 }, { from: 300 }])
-    expect(failuresOf(events, "heat-pump")).toEqual([{ from: 150 }])
+    expect(failuresOf(events, "energy-meter-1")).toEqual([{ from: 100, to: 200 }, { from: 300 }])
+    expect(failuresOf(events, "heat-pump-1")).toEqual([{ from: 150 }])
     expect(failuresOf(events, "boiler")).toEqual([])
   })
 })
@@ -183,7 +183,7 @@ describe("failuresOf", () => {
 describe("chartGaps", () => {
   const step = 10_000
   const series = (buckets: ReadonlyArray<number>, from = 0, to = 300_000) => ({
-    device: "energy-meter",
+    device: "energy-meter-1",
     point: "power",
     from,
     to,
@@ -289,7 +289,7 @@ describe("chartGaps", () => {
     const down = 2 * wide - 160_000
     const back = 2 * wide + 13_000
     const day = {
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "power",
       from: 0,
       to: 5 * wide,
@@ -326,7 +326,7 @@ describe("chartGaps", () => {
 describe("gapSentence", () => {
   it("says when there were no reads and why", () => {
     const gap = { from: clock(15, 58), to: clock(16, 0), cause: { kind: "device-failing" } as const }
-    expect(gapSentence(gap, "energy-meter", clock(16, 10))).toBe("No reads 15:58–16:00: energy-meter not answering")
+    expect(gapSentence(gap, "energy-meter-1", clock(16, 10))).toBe("No reads 15:58–16:00: energy-meter-1 not answering")
     expect(
       gapSentence(
         { from: clock(9, 0), to: clock(9, 30), cause: { kind: "gateway-restart", at: clock(9, 30) } },
@@ -368,7 +368,7 @@ describe("gapSentence", () => {
 describe("a point read on change of value", () => {
   const step = 10_000
   const covSeries = (buckets: ReadonlyArray<number>, to = 300_000) => ({
-    device: "heat-pump",
+    device: "heat-pump-1",
     point: "supply-temp",
     from: 0,
     to,
@@ -414,8 +414,8 @@ describe("a point read on change of value", () => {
   it("takes the last good read from the failure or else its recovery", () => {
     const failing = { ...event(1, 100, "device-failing"), lastReadAt: 90 }
     const recovered = { ...event(2, 200, "device-recovered"), lastReadAt: 80 }
-    expect(failuresOf([failing, recovered], "energy-meter")).toEqual([{ from: 100, to: 200, lastReadAt: 90 }])
-    expect(failuresOf([event(1, 100, "device-failing"), recovered], "energy-meter")).toEqual([
+    expect(failuresOf([failing, recovered], "energy-meter-1")).toEqual([{ from: 100, to: 200, lastReadAt: 90 }])
+    expect(failuresOf([event(1, 100, "device-failing"), recovered], "energy-meter-1")).toEqual([
       { from: 100, to: 200, lastReadAt: 80 }
     ])
   })

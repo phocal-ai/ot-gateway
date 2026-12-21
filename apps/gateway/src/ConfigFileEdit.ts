@@ -36,7 +36,7 @@ export const configArgument = (path: string) => (path === defaultConfigPath ? ""
 export interface ConfigEdit<A> {
   /** The command as typed, to run again: `ot-gateway config set mqtt.url …`. */
   readonly again: string
-  /** What the change is called in a refusal: `heat-pump/setpoint cannot take commands`. */
+  /** What the change is called in a refusal: `heat-pump-1/setpoint cannot take commands`. */
   readonly refused: string
   /**
    * The new raw object and what the command reports about the config it makes, or why not. The report is made
@@ -72,7 +72,7 @@ const childOf = (value: unknown, key: string | number): unknown =>
 
 /**
  * An issue's path as `config set` takes it: a device or a point by its id, where the schema counts them
- * (`devices.1.points.0.unit` is `devices.heat-pump.points.setpoint.unit`). An entry without an id keeps its number.
+ * (`devices.1.points.0.unit` is `devices.heat-pump-1.points.setpoint.unit`). An entry without an id keeps its number.
  */
 export const pathByIds = (raw: unknown, path: IssuePath): IssuePath => {
   let at: unknown = raw

@@ -12,7 +12,7 @@ The gateway logs transitions, not states: a device that stops answering logs onc
 
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080: warnings and errors
-14:18:20  WARN   device failing  device=energy-meter reason=connection error="could not connect: connection refused by 10.0.1.1:502"
+14:18:20  WARN   device failing  device=energy-meter-1 reason=connection error="could not connect: connection refused by 10.0.1.1:502"
 14:20:01  ERROR  config from the status page did not start, running the previous one again  error="the broker at mqtt://10.0.0.5:1883 did not accept the connection within 10 seconds"
 ```
 

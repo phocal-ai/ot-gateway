@@ -190,7 +190,7 @@ describe("runHealthReporter", () => {
   it.effect("publishes soon after a device's status changes, not only every interval", () =>
     Effect.gen(function* () {
       const { messages, layer } = yield* makeMemoryPublisher
-      const registry = makeHealthRegistry(["meter", "heat-pump"])
+      const registry = makeHealthRegistry(["meter", "heat-pump-1"])
       const fiber = yield* runHealthReporter({
         topic: "t",
         intervalMs: 60_000,
@@ -205,11 +205,11 @@ describe("runHealthReporter", () => {
       // A read that keeps the status is not a change.
       yield* TestClock.adjust("2 seconds")
       registry.recordSuccess("meter", 2)
-      registry.recordSuccess("heat-pump", 2)
+      registry.recordSuccess("heat-pump-1", 2)
       yield* TestClock.adjust("2 seconds")
       expect(payloads()).toMatchObject([
-        { devices: { meter: { status: "ok" }, "heat-pump": { status: "starting" } } },
-        { devices: { meter: { status: "ok" }, "heat-pump": { status: "ok" } } }
+        { devices: { meter: { status: "ok" }, "heat-pump-1": { status: "starting" } } },
+        { devices: { meter: { status: "ok" }, "heat-pump-1": { status: "ok" } } }
       ])
       expect(messages.every((message) => message.retain)).toBe(true)
 

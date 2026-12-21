@@ -16,13 +16,14 @@
   "devices": [
     {
       "protocol": "simulator",
-      "id": "pv-inverter",
+      "id": "pv-inverter-1",
       "semantics": { "brick": "Photovoltaic_Inverter", "haystack": ["solar", "equip"] },
       "pollIntervalMs": 10000,
       "points": [
         {
           "id": "ac-power",
           "name": "AC power",
+          "description": "Output of the south roof inverter into the building",
           "unit": "unit:KiloW",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "waveform": "sine",
@@ -37,6 +38,7 @@
         {
           "id": "energy-today",
           "name": "Energy today",
+          "description": "Generated since midnight on the south roof",
           "unit": "unit:KiloW-HR",
           "publish": { "mode": "sample", "intervalMs": 60000 },
           "waveform": "daily",
@@ -50,8 +52,45 @@
       ]
     },
     {
+      "protocol": "simulator",
+      "id": "pv-inverter-2",
+      "semantics": { "brick": "Photovoltaic_Inverter", "haystack": ["solar", "equip"] },
+      "pollIntervalMs": 10000,
+      "points": [
+        {
+          "id": "ac-power",
+          "name": "AC power",
+          "description": "Output of the west roof inverter into the building",
+          "unit": "unit:KiloW",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "waveform": "sine",
+          "min": 0,
+          "max": 5,
+          "periodSeconds": 420,
+          "semantics": {
+            "brick": "Active_Power_Sensor",
+            "haystack": ["solar", "elec", "power", "active", "sensor"]
+          }
+        },
+        {
+          "id": "energy-today",
+          "name": "Energy today",
+          "description": "Generated since midnight on the west roof",
+          "unit": "unit:KiloW-HR",
+          "publish": { "mode": "sample", "intervalMs": 60000 },
+          "waveform": "daily",
+          "min": 0,
+          "max": 25,
+          "semantics": {
+            "brick": "Energy_Sensor",
+            "haystack": ["solar", "elec", "energy", "sensor"]
+          }
+        }
+      ]
+    },
+    {
       "protocol": "modbus-tcp",
-      "id": "energy-meter",
+      "id": "energy-meter-1",
       "semantics": { "brick": "Building_Electrical_Meter", "haystack": ["elec", "meter", "equip"] },
       "host": "127.0.0.1",
       "unitId": 1,
@@ -60,6 +99,7 @@
         {
           "id": "active-power",
           "name": "Active power",
+          "description": "Total drawn from the grid, all three phases",
           "unit": "unit:KiloW",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "table": "holding",
@@ -102,7 +142,7 @@
     },
     {
       "protocol": "bacnet-ip",
-      "id": "heat-pump",
+      "id": "heat-pump-1",
       "semantics": { "brick": "Packaged_Heat_Pump", "haystack": ["heatPump", "equip"] },
       "deviceInstance": 2001,
       "address": "127.0.0.1:47809",
@@ -124,6 +164,7 @@
         {
           "id": "return-temp",
           "name": "Return temperature",
+          "description": "Heating water coming back to the heat pump",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -136,6 +177,7 @@
         {
           "id": "compressor-running",
           "name": "Compressor running",
+          "description": "On while the heat pump compressor runs",
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 1,
@@ -174,6 +216,7 @@
         {
           "id": "ahu-1-return-air-temp",
           "name": "Return air temperature",
+          "description": "Duct sensor in the extract air",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -201,6 +244,7 @@
         {
           "id": "ahu-1-supply-fan-running",
           "name": "Supply fan running",
+          "description": "Feedback from the fan motor contactor",
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 1,
@@ -227,6 +271,7 @@
         {
           "id": "ahu-2-return-air-temp",
           "name": "Return air temperature",
+          "description": "Duct sensor in the extract air",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -254,6 +299,7 @@
         {
           "id": "ahu-2-supply-fan-running",
           "name": "Supply fan running",
+          "description": "Feedback from the fan motor contactor",
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 2,

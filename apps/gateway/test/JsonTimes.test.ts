@@ -157,7 +157,7 @@ const status: GatewayStatus = {
   },
   devices: [
     {
-      id: "energy-meter",
+      id: "energy-meter-1",
       protocol: "modbus-tcp",
       status: "failing",
       pollIntervalMs: 5000,
@@ -173,7 +173,7 @@ const status: GatewayStatus = {
   ],
   alarms: [
     {
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "fault",
       alarmWhen: "on",
       active: true,
@@ -183,7 +183,7 @@ const status: GatewayStatus = {
       pattern: { onMs: 2000, offMs: 3000, raised: 4, overMs: 900_000 }
     }
   ],
-  commands: [{ at: T - minutes(1), device: "energy-meter", point: "setpoint", status: "written" }]
+  commands: [{ at: T - minutes(1), device: "energy-meter-1", point: "setpoint", status: "written" }]
 }
 
 const at = (minutesAgo: number) => T - minutes(minutesAgo)
@@ -198,7 +198,7 @@ const log: EventLog = {
       id: 2,
       at: at(10),
       type: "device-failing",
-      device: "energy-meter",
+      device: "energy-meter-1",
       reason: "connection",
       error: "connection refused",
       answeredBefore: true,
@@ -208,7 +208,7 @@ const log: EventLog = {
       id: 3,
       at: at(8),
       type: "device-recovered",
-      device: "energy-meter",
+      device: "energy-meter-1",
       downMs: 120_000,
       lastReadAt: at(11),
       failingSince: at(10),
@@ -219,12 +219,12 @@ const log: EventLog = {
     { id: 6, at: at(6), type: "buffer-drained", delivered: 12, buffered: 12, queued: 0 },
     { id: 7, at: at(5), type: "config-applied", summary: "1 device" },
     { id: 8, at: at(5), type: "config-apply-failed", error: "bad port" },
-    { id: 9, at: at(5), type: "gateway-conflict", gateway: "other", devices: ["energy-meter"], sameId: false },
+    { id: 9, at: at(5), type: "gateway-conflict", gateway: "other", devices: ["energy-meter-1"], sameId: false },
     {
       id: 10,
       at: at(4),
       type: "alarm-raised",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "fault",
       value: true,
       first: true,
@@ -235,7 +235,7 @@ const log: EventLog = {
       id: 11,
       at: at(4),
       type: "alarm-cleared",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "fault",
       value: false,
       activeMs: 30_000,
@@ -246,7 +246,7 @@ const log: EventLog = {
       id: 12,
       at: at(3),
       type: "alarm-flapping",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "fault",
       raised: 6,
       pattern: { onMs: 2000, offMs: 3000, raised: 6, overMs: 900_000 }
@@ -255,7 +255,7 @@ const log: EventLog = {
       id: 13,
       at: at(2),
       type: "alarm-settled",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "fault",
       active: false,
       since: at(2),
@@ -268,7 +268,7 @@ const log: EventLog = {
       id: 14,
       at: at(1),
       type: "counter-went-back",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "energy",
       unit: "unit:KiloW-HR",
       from: 1200,
@@ -278,7 +278,7 @@ const log: EventLog = {
       id: 15,
       at: at(1),
       type: "counter-jumped",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "energy",
       unit: "unit:KiloW-HR",
       from: 1200,
@@ -290,12 +290,12 @@ const log: EventLog = {
 }
 
 const power: PointInfo = {
-  device: "energy-meter",
+  device: "energy-meter-1",
   id: "active-power",
   name: "Active power",
   unit: "unit:KiloW",
   writable: false,
-  topic: "plant-1/hall-a/energy-meter/active-power",
+  topic: "plant-1/hall-a/energy-meter-1/active-power",
   source: "holding 0 · float32 ABCD",
   read: "polled every 5 s",
   cov: false,
@@ -304,7 +304,7 @@ const power: PointInfo = {
 
 /** Ten minute buckets from 30 min ago; the gateway started in the second, the device failed from the sixth on. */
 const series: HistorySeries = {
-  device: "energy-meter",
+  device: "energy-meter-1",
   point: "active-power",
   from: at(30),
   to: T,
@@ -331,7 +331,7 @@ const series: HistorySeries = {
 
 const messages: ReadonlyArray<MessageStatus> = [
   {
-    topic: "plant-1/hall-a/energy-meter/active-power",
+    topic: "plant-1/hall-a/energy-meter-1/active-power",
     payload: `{"value":12.5,"ts":${T}}`,
     truncated: false,
     retained: false,

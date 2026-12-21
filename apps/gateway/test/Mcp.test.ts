@@ -357,19 +357,19 @@ describe("mcp tools", () => {
   })
 
   it("points_allow_commands only checks unless told otherwise, and passes limits as flags, negative ones too", () => {
-    expect(argvOf("points_allow_commands", { point: "heat-pump/setpoint", min: -5, max: 25 })).toEqual(
-      Exit.succeed(["points", "allow-commands", "heat-pump/setpoint", "--min=-5", "--max=25", "--dry-run"])
+    expect(argvOf("points_allow_commands", { point: "heat-pump-1/setpoint", min: -5, max: 25 })).toEqual(
+      Exit.succeed(["points", "allow-commands", "heat-pump-1/setpoint", "--min=-5", "--max=25", "--dry-run"])
     )
     expect(
       argvOf("points_allow_commands", { point: "plant/enable", config: "site/ot-gateway.json", dryRun: false })
     ).toEqual(Exit.succeed(["points", "allow-commands", "plant/enable", "site/ot-gateway.json"]))
     expect(Exit.isFailure(argvOf("points_allow_commands", { point: "--config=/etc/passwd" }))).toBe(true)
     // A dry run unless asked otherwise, as points_allow_commands is.
-    expect(argvOf("points_read_only", { point: "heat-pump/setpoint" })).toEqual(
-      Exit.succeed(["points", "read-only", "heat-pump/setpoint", "--dry-run"])
+    expect(argvOf("points_read_only", { point: "heat-pump-1/setpoint" })).toEqual(
+      Exit.succeed(["points", "read-only", "heat-pump-1/setpoint", "--dry-run"])
     )
-    expect(argvOf("points_read_only", { point: "heat-pump/setpoint", dryRun: false })).toEqual(
-      Exit.succeed(["points", "read-only", "heat-pump/setpoint"])
+    expect(argvOf("points_read_only", { point: "heat-pump-1/setpoint", dryRun: false })).toEqual(
+      Exit.succeed(["points", "read-only", "heat-pump-1/setpoint"])
     )
   })
 

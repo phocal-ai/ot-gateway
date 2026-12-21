@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { typedValue, valueText, writeResultText } from "../src/lib/write-test.ts"
 
-const base = { target: "heat-pump/setpoint", topic: "s/b/heat-pump/setpoint/$set" }
+const base = { target: "heat-pump-1/setpoint", topic: "s/b/heat-pump-1/setpoint/$set" }
 
 describe("the point panel's test write", () => {
   it("takes a plain decimal within the limits, and nothing that could read as another number", () => {

@@ -3,7 +3,7 @@
  * person or an agent does what the status page's forms do without editing JSON by hand.
  *
  * A key is named by its path, dots between: `mqtt.url`, `status.bindAddress`, and below `devices` by ids rather
- * than positions, `devices.heat-pump.pollIntervalMs`, `devices.heat-pump.points.setpoint.unit`. A value is JSON
+ * than positions, `devices.heat-pump-1.pollIntervalMs`, `devices.heat-pump-1.points.setpoint.unit`. A value is JSON
  * when it reads as JSON (`5000`, `true`, `{"factor": 0.1}`) and text otherwise. Every change passes the gateway's
  * schema before the file is written (ConfigFileEdit.ts), and none makes a point writable or changes what a command
  * may set: that is `points allow-commands`, the one door for writes.

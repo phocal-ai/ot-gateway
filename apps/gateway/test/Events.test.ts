@@ -32,18 +32,18 @@ describe("GatewayEvents", () => {
   it.effect("turns a device's ok-to-failing and failing-to-ok into events, with how long it was down", () =>
     Effect.gen(function* () {
       const events = yield* GatewayEvents
-      const registry = makeHealthRegistry(["energy-meter"])
+      const registry = makeHealthRegistry(["energy-meter-1"])
       registry.onChange(events.deviceChanged)
       // Starting to ok is no incident; nor is a read that keeps it ok.
-      registry.recordSuccess("energy-meter", 0)
-      registry.recordSuccess("energy-meter", 1)
+      registry.recordSuccess("energy-meter-1", 0)
+      registry.recordSuccess("energy-meter-1", 1)
       yield* TestClock.adjust("10 seconds")
-      registry.recordFailure("energy-meter", { reason: "connection", message: refused, at: 10_000 })
+      registry.recordFailure("energy-meter-1", { reason: "connection", message: refused, at: 10_000 })
       yield* TestClock.adjust("5 seconds")
       // Still failing, even for another reason: no new event.
-      registry.recordFailure("energy-meter", { reason: "timeout", message: "no response", at: 15_000 })
+      registry.recordFailure("energy-meter-1", { reason: "timeout", message: "no response", at: 15_000 })
       yield* TestClock.adjust("85 seconds")
-      registry.recordSuccess("energy-meter", 100_000)
+      registry.recordSuccess("energy-meter-1", 100_000)
       const { events: kept } = yield* events.log()
       expect(kept).toEqual([
         // It read fine before it failed: its config worked, which the hint takes into account.
@@ -51,7 +51,7 @@ describe("GatewayEvents", () => {
           id: 1,
           at: 10_000,
           type: "device-failing",
-          device: "energy-meter",
+          device: "energy-meter-1",
           reason: "connection",
           error: refused,
           answeredBefore: true,
@@ -63,7 +63,7 @@ describe("GatewayEvents", () => {
           id: 2,
           at: 100_000,
           type: "device-recovered",
-          device: "energy-meter",
+          device: "energy-meter-1",
           downMs: 90_000,
           lastReadAt: 1,
           failingSince: 10_000,

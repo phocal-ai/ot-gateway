@@ -53,8 +53,8 @@ Modbus devices carry no names, so their points come from a **points list**: a CS
 
 ```csv
 device,point,unit,host,register,type
-Energy meter,Active power,kW,192.168.1.50,100,float32
-Energy meter,Energy,kWh,192.168.1.50,102,uint32
+Energy meter 1,Active power,kW,192.168.1.50,100,float32
+Energy meter 1,Energy,kWh,192.168.1.50,102,uint32
 ```
 
 Rows with the same `device` are one device. The fields you need:

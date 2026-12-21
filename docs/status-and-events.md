@@ -16,7 +16,7 @@ s/b gateway main, up 2 h (since 10:19:30)
   broker mqtt://localhost:1883: connected since 10:19:31, 2 failed connects since start
   2 devices, 1 failing
     ventilation-1  ok       simulator, 0 points every 2 s, read 2 s ago
-    energy-meter   failing  modbus-tcp, 4 points every 5 s, failing since 12:18:20 (70 s): could not connect: connection refused by 127.0.0.1:5020
+    energy-meter-1   failing  modbus-tcp, 4 points every 5 s, failing since 12:18:20 (70 s): could not connect: connection refused by 127.0.0.1:5020
                    check: Is the device switched on and its Modbus TCP server (or its network module) enabled?
 ```
 
@@ -49,20 +49,20 @@ plant-1/hall-a gateway main, up 6 h (since 08:02:11)
   broker mqtt://broker.lan:1883: connected since 14:21:40
   buffer: 0 of 100,000 messages waiting
   3 devices
-    energy-meter  ok       modbus-tcp, 4 points every 5 s, read 3 s ago
-    pv-inverter   ok       modbus-tcp, 3 points every 5 s, read 1 s ago
+    energy-meter-1  ok       modbus-tcp, 4 points every 5 s, read 3 s ago
+    pv-inverter-1   ok       modbus-tcp, 3 points every 5 s, read 1 s ago
     ahu-1         ok       bacnet-ip, 6 points every 10 s, read 4 s ago
   3 alarm points, 1 active
     ahu-1/filter-alarm            ACTIVE since 14:24:02 (8 min), raised 1 time in the last 15 min
-    energy-meter/breaker-tripped  off since 14:22:30, raised 1 time in the last 15 min
+    energy-meter-1/breaker-tripped  off since 14:22:30, raised 1 time in the last 15 min
   2 devices failed in the last 15 min, see ot-gateway events:
-    energy-meter  no data 14:19:58–14:22:40 (2 min 42 s), detected 14:20:03
-    pv-inverter   no data 14:20:01–14:22:44 (2 min 43 s), detected 14:20:06
+    energy-meter-1  no data 14:19:58–14:22:40 (2 min 42 s), detected 14:20:03
+    pv-inverter-1   no data 14:20:01–14:22:44 (2 min 43 s), detected 14:20:06
   broker connection lost once in the last 15 min (14:20:01–14:21:40, 1 min 39 s, 6 retries), see ot-gateway events
-  energy-meter/energy-total at 14:22:41: counter went back from 12000.5 to 4270 kWh: meter reset or replaced?
+  energy-meter-1/energy-total at 14:22:41: counter went back from 12000.5 to 4270 kWh: meter reset or replaced?
 ```
 
-A failure's data stops at the device's last good read, a poll or more before the gateway calls it failing (after its retries and timeouts), so `no data` starts at that read and `detected` says when the failure was noticed: the same span `history` shows as a gap. Events from a gateway before this have neither time, and `status` then prints the one summary line it printed before (`2 devices failed in the last 15 min (14:20:03–14:20:06: energy-meter, pv-inverter)`).
+A failure's data stops at the device's last good read, a poll or more before the gateway calls it failing (after its retries and timeouts), so `no data` starts at that read and `detected` says when the failure was noticed: the same span `history` shows as a gap. Events from a gateway before this have neither time, and `status` then prints the one summary line it printed before (`2 devices failed in the last 15 min (14:20:03–14:20:06: energy-meter-1, pv-inverter-1)`).
 
 ### Exit code and JSON
 
@@ -98,18 +98,18 @@ In `/api/status` itself:
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080
 14:20:01  broker                        disconnected: connection closed by the peer
-14:20:03  energy-meter                  failing: no answer within 2000 ms (last read 14:19:58)
+14:20:03  energy-meter-1                  failing: no answer within 2000 ms (last read 14:19:58)
                                         check: Is the unit id in the config the device's? Many answer only to theirs (often 1, sometimes 255 over TCP).
-14:20:06  pv-inverter                   failing: could not connect: host unreachable 10.0.4.21:502 (last read 14:20:01)
+14:20:06  pv-inverter-1                   failing: could not connect: host unreachable 10.0.4.21:502 (last read 14:20:01)
                                         check: Is the device switched on and its network cable plugged in (link light)?
-                                        2 devices (energy-meter, pv-inverter) stopped answering within 3 s of each other: likely a shared cause (power, a switch, the gateway's own network)
+                                        2 devices (energy-meter-1, pv-inverter-1) stopped answering within 3 s of each other: likely a shared cause (power, a switch, the gateway's own network)
 14:21:40  broker                        connected again after 99 s, 1,204 messages waiting in the buffer at reconnect
-14:22:30  energy-meter/breaker-tripped  alarm raised (value true)
+14:22:30  energy-meter-1/breaker-tripped  alarm raised (value true)
 14:22:31  buffer                        drained: 1,266 messages delivered from the buffer since the broker came back: the 1204 waiting at reconnect and 62 queued behind them
-14:22:40  energy-meter                  answering again: no data 14:19:58–14:22:40 (2 min 42 s), detected 14:20:03
-14:22:41  energy-meter/energy-total     counter went back from 12000.5 to 4270 kWh: meter reset or replaced?
-14:22:44  pv-inverter                   answering again: no data 14:20:01–14:22:44 (2 min 43 s), detected 14:20:06
-14:23:30  energy-meter/breaker-tripped  alarm cleared after 60 s (value false)
+14:22:40  energy-meter-1                  answering again: no data 14:19:58–14:22:40 (2 min 42 s), detected 14:20:03
+14:22:41  energy-meter-1/energy-total     counter went back from 12000.5 to 4270 kWh: meter reset or replaced?
+14:22:44  pv-inverter-1                   answering again: no data 14:20:01–14:22:44 (2 min 43 s), detected 14:20:06
+14:23:30  energy-meter-1/breaker-tripped  alarm cleared after 60 s (value false)
 14:24:02  ahu-1/filter-alarm            alarm raised (value true)
 ```
 
@@ -169,8 +169,8 @@ The gateway keeps the latest 500 events in memory, so they start over on a resta
 
 An alarm point whose device stopped answering is not known to be off. When the device answers again, a value that differs from the last one before the outage is `alarm-raised` or `alarm-cleared` with `afterOutage: true` and `unknownMs`, how long its state was not seen: the change happened at some time during the outage.
 
-- The CLI says `alarm active when energy-meter answered again (value true), unknown during the 1 min 33 s without data`.
-- The status page says `Alarm off when energy-meter answered again (unknown during the 1 min 33 s without data)`.
+- The CLI says `alarm active when energy-meter-1 answered again (value true), unknown during the 1 min 33 s without data`.
+- The status page says `Alarm off when energy-meter-1 answered again (unknown during the 1 min 33 s without data)`.
 
 Such a change is not counted as a raise or in the metrics, and the outage's time is left out of the alarm's on and off times.
 

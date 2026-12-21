@@ -216,7 +216,7 @@ const gatewayJson = (port: number) =>
     devices: [
       {
         protocol: "modbus-tcp",
-        id: "energy-meter",
+        id: "energy-meter-1",
         host: "10.0.1.1",
         points: [
           { id: "active-power", name: "Power", unit: "unit:KiloW", table: "holding", address: 0, dataType: "float32" }
@@ -232,14 +232,14 @@ describe("against a running status page", () => {
       Effect.gen(function* () {
         const port = yield* freePort
         const config = yield* parseConfig(gatewayJson(port))
-        const state = makeStatusState(config, makeHealthRegistry(["energy-meter"]), Date.now())
+        const state = makeStatusState(config, makeHealthRegistry(["energy-meter-1"]), Date.now())
         const events = makeGatewayEvents(yield* Effect.clockWith(Effect.succeed))
         const logs = makeGatewayLogs()
         logs.addSecrets(["hunter2"])
         yield* Effect.gen(function* () {
           yield* Effect.logInfo("gateway started").pipe(Effect.annotateLogs({ devices: 1 }))
-          yield* Effect.logWarning("energy-meter failing").pipe(
-            Effect.annotateLogs({ device: "energy-meter", error: "password hunter2 refused" })
+          yield* Effect.logWarning("energy-meter-1 failing").pipe(
+            Effect.annotateLogs({ device: "energy-meter-1", error: "password hunter2 refused" })
           )
         }).pipe(intoRing(logs))
         const server = yield* serveStatus(
@@ -261,7 +261,7 @@ describe("against a running status page", () => {
         expect(printed).toHaveLength(2)
         expect(printed[0]).toMatch(/^\S+ {2}INFO {3}gateway started {2}devices=1$/)
         expect(printed[1]).toMatch(
-          /^\S+ {2}WARN {3}energy-meter failing {2}device=energy-meter error="password <redacted> refused"$/
+          /^\S+ {2}WARN {3}energy-meter-1 failing {2}device=energy-meter-1 error="password <redacted> refused"$/
         )
 
         yield* logsReport(target, { since: "1h", sinceMs: 3_600_000, level: "warn", json: true })
@@ -271,7 +271,9 @@ describe("against a running status page", () => {
           gateway: { site: "plant-1", building: "hall-a", id: "main" },
           maxLines: 500,
           dropped: 0,
-          lines: [{ id: 2, level: "WARN", message: "energy-meter failing", annotations: { device: "energy-meter" } }]
+          lines: [
+            { id: 2, level: "WARN", message: "energy-meter-1 failing", annotations: { device: "energy-meter-1" } }
+          ]
         })
         expect(JSON.stringify(json)).not.toContain("hunter2")
         expect(json).toHaveProperty("timeZone")
