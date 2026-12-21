@@ -42,6 +42,16 @@ export const noFilter: PointFilter = { query: "", device: "", equip: "" }
 export const equipOf = (point: PointInfo): PointEquip => point.equip ?? { id: point.device, name: point.device }
 
 /**
+ * Whether a point's machine is its device itself (a heat pump read on its own): the gateway then names the device
+ * as its equipment, id and name alike. Equipment of a device may share the device's id ("boiler" on device
+ * "boiler") and is still its own piece when it has a name of its own.
+ */
+export const equipIsDevice = (point: PointInfo) => {
+  const equip = equipOf(point)
+  return equip.id === point.device && equip.name === point.device
+}
+
+/**
  * Whether a point matches: every word of the query is found somewhere in its id, name, device, topic, source, unit,
  * Brick class or Haystack tags, or its equipment's id, name or Brick class (case ignored), so "ahu temp" finds the
  * AHU's temperatures.
@@ -173,7 +183,7 @@ export const devicesOf = (catalog: PointCatalog): ReadonlyArray<CatalogDevice> =
     devices.set(point.device, device)
     device.points += 1
     const equip = equipOf(point)
-    if (equip.id === point.device) continue
+    if (equipIsDevice(point)) continue
     const piece = device.equipment.get(equip.id) ?? { equip, points: 0 }
     device.equipment.set(equip.id, { equip: piece.equip, points: piece.points + 1 })
   }

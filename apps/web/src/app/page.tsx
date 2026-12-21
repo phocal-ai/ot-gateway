@@ -70,7 +70,7 @@ import {
   sharedCauseNotes,
   sharedFailure
 } from "@/lib/events"
-import { pointKey } from "@/lib/points"
+import { equipIsDevice, pointKey } from "@/lib/points"
 import {
   addSample,
   type BufferSample,
@@ -173,11 +173,9 @@ const listedDevices = (status: GatewayStatus, limit: number) => ({
  * The machines a device runs when it is not one itself (a controller with two air handlers): "runs AHU 1, AHU 2",
  * the first three and how many more; empty for a device that is its own machine.
  */
-const runsLine = (device: string, points: ReadonlyArray<PointInfo>) => {
+const runsLine = (points: ReadonlyArray<PointInfo>) => {
   const names = [
-    ...new Set(
-      points.flatMap((point) => (point.equip === undefined || point.equip.id === device ? [] : [point.equip.name]))
-    )
+    ...new Set(points.flatMap((point) => (point.equip === undefined || equipIsDevice(point) ? [] : [point.equip.name])))
   ]
   if (names.length === 0) return ""
   const shown = names.slice(0, 3).join(", ")
@@ -293,7 +291,7 @@ const Devices = ({
       <ul className="divide-y">
         {listed.map((device) => {
           const state = freshness(device, status.now)
-          const runs = glance === undefined ? "" : runsLine(device.id, glance.byDevice.get(device.id) ?? [])
+          const runs = glance === undefined ? "" : runsLine(glance.byDevice.get(device.id) ?? [])
           return (
             <li key={device.id}>
               <button

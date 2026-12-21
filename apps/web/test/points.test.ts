@@ -9,6 +9,7 @@ import {
   devicesOf,
   filterFromSearch,
   filterToSearch,
+  equipIsDevice,
   equipOf,
   matches,
   matchesWords,
@@ -184,5 +185,15 @@ describe("the equipment filter", () => {
     expect(matches(other, filter)).toBe(false)
     expect(equipOf(point({ device: "meter" }))).toEqual({ id: "meter", name: "meter" })
     expect(matches(point({ device: "meter" }), { query: "", device: "meter", equip: "meter" })).toBe(true)
+  })
+
+  it("takes equipment that shares its device's id for a piece of its own when it has its own name", () => {
+    const boiler = point({ device: "boiler", equip: { id: "boiler", name: "Boiler" } })
+    expect(equipIsDevice(boiler)).toBe(false)
+    expect(equipIsDevice(point({ device: "boiler", equip: { id: "boiler", name: "boiler" } }))).toBe(true)
+    expect(equipIsDevice(point({ device: "boiler" }))).toBe(true)
+    expect(devicesOf({ points: [boiler] })).toEqual([
+      { id: "boiler", points: 1, equipment: [{ equip: { id: "boiler", name: "Boiler" }, points: 1 }] }
+    ])
   })
 })

@@ -24,7 +24,7 @@ import {
   type Range,
   ranges
 } from "@/lib/history"
-import { type LivePoint, pointTitle, titledById } from "@/lib/points"
+import { equipIsDevice, type LivePoint, pointTitle, titledById } from "@/lib/points"
 import { clockTime, failureLabel, freshness, settle, unitLabel } from "@/lib/status"
 
 /** How often an open panel asks for history again: often for short ranges, rarely for a week of minutes. */
@@ -343,7 +343,7 @@ export const PointSheet = ({
             <Fact label="Source">{point.source}</Fact>
             {point.read === undefined ? null : <Fact label="Read">{point.read}</Fact>}
             <Fact label="Publishes">{point.publish}</Fact>
-            {point.equip === undefined || point.equip.id === point.device ? null : (
+            {point.equip === undefined || equipIsDevice(point) ? null : (
               <Fact label="Equipment">
                 {point.equip.name} <span className="text-muted-foreground">({point.equip.id})</span>
               </Fact>

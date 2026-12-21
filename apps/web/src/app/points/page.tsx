@@ -37,10 +37,10 @@ import {
   devicesOf,
   filterFromSearch,
   filterToSearch,
+  equipIsDevice,
   equipOf,
   type LivePoint,
   matches,
-  type PointEquip,
   type PointFilter,
   pointKey,
   pointTitle
@@ -93,11 +93,11 @@ const PointsHead = ({
   </>
 )
 
-/** The skeleton's cells, hidden where the header's are. */
-const skeletonCells = [
+/** The skeleton's cells, hidden where the header's are: Equipment and Connection also when the filter names them. */
+const skeletonCells = (connection: boolean, equipment: boolean) => [
   "pl-4",
-  "hidden md:table-cell",
-  "hidden lg:table-cell",
+  equipment ? "hidden md:table-cell" : "hidden",
+  connection ? "hidden lg:table-cell" : "hidden",
   "text-right",
   "hidden text-right sm:table-cell",
   "hidden pr-4 xl:table-cell"
@@ -158,16 +158,23 @@ const HealthDot = ({ device, now }: { readonly device: DeviceStatus | undefined;
  * A point's machine: its name, or, when the device is the machine (a heat pump read on its own), the device's id, in
  * mono as ids always are.
  */
-const EquipmentName = ({ device, equip }: { readonly device: string; readonly equip: PointEquip }) =>
-  equip.id === device ? (
-    <span className="flex min-w-0 font-mono text-muted-foreground" title={device}>
-      <MiddleCut text={device} />
-    </span>
-  ) : (
-    <span className="block truncate" title={`${equip.name} (${equip.id})`}>
+const EquipmentName = ({ point }: { readonly point: PointInfo }) => {
+  if (equipIsDevice(point))
+    return (
+      <span className="flex min-w-0 font-mono text-muted-foreground" title={point.device}>
+        <MiddleCut text={point.device} />
+      </span>
+    )
+  const equip = equipOf(point)
+  return (
+    <span
+      className="block truncate"
+      title={`${equip.name} (${equip.id})${equip.brick === undefined ? "" : ` · ${equip.brick}`}`}
+    >
       {equip.name}
     </span>
   )
+}
 
 const pointCount = (count: number) => `${formatNumber(count)} ${count === 1 ? "point" : "points"}`
 
@@ -346,8 +353,13 @@ const PointsList = () => {
           emptyText="No connection or equipment found."
           label="Connection or equipment"
           onChange={(picked) => {
-            const [device = "", equip = ""] = picked.split("/")
-            setFilter({ device, equip })
+            // "device/equip": a device id is one topic level, so it has no "/"; the equipment's id is the rest.
+            const slash = picked.indexOf("/")
+            setFilter(
+              slash < 0
+                ? { device: picked, equip: "" }
+                : { device: picked.slice(0, slash), equip: picked.slice(slash + 1) }
+            )
           }}
           options={deviceOptions}
           searchPlaceholder="Search connections and equipment…"
@@ -367,7 +379,7 @@ const PointsList = () => {
       <>
         {controls}
         <TableSkeleton
-          cells={skeletonCells}
+          cells={skeletonCells(filter.device === "", filter.equip === "")}
           head={<PointsHead connection={filter.device === ""} equipment={filter.equip === ""} />}
           rowHeight={ROW_HEIGHT}
           rows={SKELETON_ROWS}
@@ -445,7 +457,7 @@ const PointsList = () => {
                         </p>
                       </TableCell>
                       <TableCell className={`hidden ${filter.equip === "" ? "md:table-cell" : ""}`}>
-                        <EquipmentName device={point.device} equip={equipOf(point)} />
+                        <EquipmentName point={point} />
                       </TableCell>
                       <TableCell
                         className={`hidden font-mono text-muted-foreground ${filter.device === "" ? "lg:table-cell" : ""}`}
