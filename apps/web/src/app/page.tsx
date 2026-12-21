@@ -834,12 +834,13 @@ const useGlance = (
     const sheet = opened === undefined ? [] : (byDevice.get(opened) ?? []).slice(0, SHEET_POINTS).map(pointKey)
     return [...new Set([...glanceKeys(catalog.points, listedIds.split(",")), ...sheet])]
   }, [catalog, listedIds, opened, byDevice])
-  const { readings, answered, hasAnswered } = useValuesLoad(keys)
+  const { readings, answered, hasAnswered, failing } = useValuesLoad(keys)
   if (catalog === undefined) return undefined
   return {
     answered,
     glance: { byDevice, readings, unreachable },
     hasAnswered,
+    valuesFailing: failing,
     points: catalog.points
   }
 }
@@ -1338,6 +1339,7 @@ const StatusView = () => {
           position={index < 0 ? undefined : { index: index + 1, total: listed.length }}
           readings={glance?.glance.readings ?? new Map()}
           hasAnswered={glance?.hasAnswered ?? (() => false)}
+          valuesFailing={glance?.valuesFailing ?? false}
           unreachable={unreachable}
         />
       )}

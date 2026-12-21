@@ -85,10 +85,14 @@ export const readLabel = (ts: number | undefined, now: number, stale: boolean, o
 
 /**
  * Whether a point has no value only because the gateway has not been asked for it yet: a device's sheet asks for its
- * points past the row's first few when it opens, and they are on their way, not "nothing read yet".
+ * points past the row's first few when it opens, and they are on their way, not "nothing read yet". Not while the
+ * gateway is unreachable or the last request for values failed: then nothing is on its way.
  */
-export const awaitingFirstAnswer = (value: PointReading | undefined, answered: boolean) =>
-  value === undefined && !answered
+export const awaitingFirstAnswer = (
+  value: PointReading | undefined,
+  answered: boolean,
+  request: { readonly unreachable: boolean; readonly failing: boolean }
+) => value === undefined && !answered && !request.unreachable && !request.failing
 
 /** Points a device row on the Status tab shows before "+n more". */
 export const GLANCE_POINTS = 4

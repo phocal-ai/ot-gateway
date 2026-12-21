@@ -145,11 +145,18 @@ describe("readLabel", () => {
 describe("awaitingFirstAnswer", () => {
   const reading: PointReading = { device: "ahu-controller", point: "ahu2-supply-air-temp", value: 21.5, ts: 1 }
 
+  const asking = { unreachable: false, failing: false }
+
   it("is a point with no value that the gateway has not answered for yet: on its way, not never read", () => {
-    expect(awaitingFirstAnswer(undefined, false)).toBe(true)
-    expect(awaitingFirstAnswer(undefined, true)).toBe(false)
-    expect(awaitingFirstAnswer(reading, false)).toBe(false)
-    expect(awaitingFirstAnswer(reading, true)).toBe(false)
+    expect(awaitingFirstAnswer(undefined, false, asking)).toBe(true)
+    expect(awaitingFirstAnswer(undefined, true, asking)).toBe(false)
+    expect(awaitingFirstAnswer(reading, false, asking)).toBe(false)
+    expect(awaitingFirstAnswer(reading, true, asking)).toBe(false)
+  })
+
+  it("is never one while the gateway is unreachable or the last request for values failed", () => {
+    expect(awaitingFirstAnswer(undefined, false, { unreachable: true, failing: false })).toBe(false)
+    expect(awaitingFirstAnswer(undefined, false, { unreachable: false, failing: true })).toBe(false)
   })
 })
 
