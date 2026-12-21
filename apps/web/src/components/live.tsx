@@ -88,6 +88,9 @@ const CACHE_FRESH_MS = 60_000
 
 const cacheFresh = () => performance.now() - lastAnswerAt < CACHE_FRESH_MS
 
+/** Whether the gateway has answered for `key` (`device/point`) since the page loaded, with a value or without. */
+const hasAnswered = (key: string) => everAnswered.has(key)
+
 /** Wait this long after the keys change before asking: a scroll changes the shown rows many times a second. */
 const SETTLE_MS = 80
 
@@ -96,7 +99,8 @@ const SETTLE_MS = 80
  * once (after `SETTLE_MS`) when the shown points change. What was read before stays known, so a row scrolled back
  * into view has its value while the next answer is on its way. While the gateway does not answer, the last reads
  * are kept; the status poll says it is unreachable. `answered` says the keys asked for now have had an answer (always
- * true for none), so a page can wait for its first values rather than lay out without them and again with them.
+ * true for none), so a page can wait for its first values rather than lay out without them and again with them;
+ * `hasAnswered` says it of one key, so a point not asked for yet reads as on its way rather than as never read.
  */
 export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   const wanted = keys.join(",")
@@ -129,7 +133,8 @@ export const useValuesLoad = (keys: ReadonlyArray<string>) => {
   }, [wanted])
   return {
     readings,
-    answered: wanted === "" || answered === wanted || (cacheFresh() && keys.every((key) => everAnswered.has(key)))
+    answered: wanted === "" || answered === wanted || (cacheFresh() && keys.every((key) => everAnswered.has(key))),
+    hasAnswered
   }
 }
 

@@ -83,6 +83,13 @@ export const readLabel = (ts: number | undefined, now: number, stale: boolean, o
     ? "nothing read yet"
     : `${stale ? (onChange ? "last change" : "last read") : "read"} ${clockTime(ts, now)}`
 
+/**
+ * Whether a point has no value only because the gateway has not been asked for it yet: a device's sheet asks for its
+ * points past the row's first few when it opens, and they are on their way, not "nothing read yet".
+ */
+export const awaitingFirstAnswer = (value: PointReading | undefined, answered: boolean) =>
+  value === undefined && !answered
+
 /** Points a device row on the Status tab shows before "+n more". */
 export const GLANCE_POINTS = 4
 

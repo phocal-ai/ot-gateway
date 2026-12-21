@@ -7,6 +7,7 @@ import {
   activeAlarms,
   alarmActive,
   alarmWhen,
+  awaitingFirstAnswer,
   glanceKeys,
   glancePoints,
   isAlarm,
@@ -138,6 +139,17 @@ describe("readLabel", () => {
 
   it("says when nothing was read", () => {
     expect(readLabel(undefined, sameDay, true)).toBe("nothing read yet")
+  })
+})
+
+describe("awaitingFirstAnswer", () => {
+  const reading: PointReading = { device: "ahu-controller", point: "ahu2-supply-air-temp", value: 21.5, ts: 1 }
+
+  it("is a point with no value that the gateway has not answered for yet: on its way, not never read", () => {
+    expect(awaitingFirstAnswer(undefined, false)).toBe(true)
+    expect(awaitingFirstAnswer(undefined, true)).toBe(false)
+    expect(awaitingFirstAnswer(reading, false)).toBe(false)
+    expect(awaitingFirstAnswer(reading, true)).toBe(false)
   })
 })
 
