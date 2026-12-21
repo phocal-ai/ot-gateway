@@ -120,9 +120,20 @@ let loaded: ReturnType<typeof loadVocabulary> | undefined
 
 /**
  * The pinned vocabularies, read from their files once. A missing or broken file is a defect of the install (the
- * image and the package carry them; their smoke tests check a config with semantics), not of the config.
+ * image and the package carry them; their smoke tests check a config with semantics), not of the config: callers
+ * ask `vocabularyMissing` first, so `check` and `doctor` still say everything else.
  */
 export const vocabulary = () => (loaded ??= loadVocabulary())
+
+/** Why the vocabularies cannot be read, one line with what to do; undefined when they can. */
+export const vocabularyMissing = (): string | undefined => {
+  try {
+    vocabulary()
+    return undefined
+  } catch {
+    return `the Brick and Haystack vocabularies in ${vocabularyFolder} cannot be read: install ot-gateway again`
+  }
+}
 
 /** The pinned versions, for `check` and `doctor` to name: `Brick 1.5.0, Haystack 4.0.0`. */
 export const vocabularyVersions = () => {
@@ -403,6 +414,7 @@ const semanticsFindings = (
 
 /** What the config's semantics say that the vocabularies do not, one warning per class or tag, in config order. */
 export const semanticsWarnings = (config: Pick<GatewayConfig, "devices">): ReadonlyArray<SemanticsWarning> => {
+  if (vocabularyMissing() !== undefined) return []
   const found = config.devices.flatMap((device) => [
     ...semanticsFindings(device.semantics, "equipment", `devices.${device.id}.semantics`),
     ...(device.equipment ?? []).flatMap((piece) =>
