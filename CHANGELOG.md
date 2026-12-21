@@ -6,6 +6,15 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.38.0 (2026-12-21)
+
+The config and the MQTT contract are the same as in v0.37.0.
+
+- **The demo shows equipment.** `ot-gateway demo` adds a simulated BACnet controller, `ahu-controller`, that runs two air handlers: its points carry `equip` (`ahu1`, `ahu2`) and object names with the air handler as a prefix (`AHU1.Supply air temperature`), as `discover` groups them. The simulated air temperatures stay between 17 and 26 °C and the fans run steadily. The demo also listens on UDP 47819.
+- **The examples pass `check` with their semantics.** `examples/industrial.json` uses `Water_Level_Sensor` for its tank (`Level_Sensor` is not in Brick 1.5.0) and a compressor station that runs two compressors; `examples/building.json` has a heating plant with a boiler and a pump; every device that is one machine says what it is; `examples/points.csv` carries `equip_brick` and `equip_haystack`; and `examples/building.ede.csv` has a controller whose object names suggest `ahu1` and `ahu2` to `points from-ede --equipment`.
+- **No did-you-mean for another measurement.** `check` no longer suggests a Brick class with a word more or less (`CO_Level_Sensor` for `Level_Sensor`): that is a different measurement, not a typo.
+- **A device's panel no longer says "nothing read yet" for points it is still asking for.** Opening a device with more than four points on the status page showed its other points as never read until the next answer; they now say `reading…` for that moment.
+
 ## v0.37.0 (2026-12-21)
 
 The MQTT contract moves to 2.1: `$meta` gains `equip`, which a 2.0 consumer ignores. Topics do not change. The config gains optional `semantics` and `equipment` on a device and `equip` on a point; every config of before stays valid. v0.36 and earlier refuse a config that uses them, so take them out (`config unset`, or `config undo` right after) before going back to an older release.

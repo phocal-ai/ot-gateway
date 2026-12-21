@@ -5,10 +5,10 @@
 //   node page.mjs <url> <evidence-prefix> [--expect ok|broker-down]
 //
 // 1. Status: the header names the gateway, the Broker card says connected (or, with --expect broker-down, not
-//    connected and values waiting in the Buffer card), the Devices card 3/3 answering, one row per device. Then the
-//    Alarms badge opens its dialog, the Devices card its dialog (3 answering), and Recent events' "Show all" the
+//    connected and values waiting in the Buffer card), the Devices card all answering, one row per device. Then the
+//    Alarms badge opens its dialog, the Devices card its dialog (all answering), and Recent events' "Show all" the
 //    Events dialog, whose search says when nothing matches.
-// 2. A device: opening the config's last device (heat-pump) shows its dialog, Answering, with its points; Esc closes it.
+// 2. A device: opening heat-pump (the config's last device when it has none) shows its dialog, Answering, with its points; Esc closes it.
 // 3. Points: the nav link opens the points table with a row per point of the config.
 // 4. Messages: the nav link opens the topics table with the retained health topic and every $meta.
 //
@@ -171,8 +171,8 @@ try {
   } else step("events dialog", false, "no Show all button on Recent events")
 
   // 2. A device's dialog
-  // The last device of the config (heat-pump in examples/gateway.json).
-  const opening = config.devices.at(-1)
+  // heat-pump, which the run's config gives a writable setpoint; the config's last device when it has none.
+  const opening = config.devices.find((device) => device.id === "heat-pump") ?? config.devices.at(-1)
   await page.getByRole("button", { name: new RegExp(`^${opening.id} `) }).click()
   const dialog = page.getByRole("dialog", { name: opening.id })
   const opened = await visible(dialog)

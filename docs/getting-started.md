@@ -36,7 +36,7 @@ Or, with Node.js:
 npx ot-gateway demo
 ```
 
-The demo is a small site on your computer. It simulates an energy meter on Modbus, a heat pump on BACnet and a PV inverter, runs the gateway against them and starts a test broker to receive what the gateway sends. Nothing leaves your machine. The terminal prints every message the broker receives:
+The demo is a small site on your computer. It simulates an energy meter on Modbus, a heat pump on BACnet, a BACnet controller that runs two air handlers (each point's `$meta` names its air handler in `equip`) and a PV inverter, runs the gateway against them and starts a test broker to receive what the gateway sends. Nothing leaves your machine. The terminal prints every message the broker receives:
 
 ```text
 [retained] v1/demo-site/building-a/heat-pump/flow-temp/$meta {"name":"Heat pump flow temperature","unit":"unit:DEG_C",...}

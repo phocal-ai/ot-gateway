@@ -1,3 +1,6 @@
 # repos/ holds read-only reference subtrees (see CLAUDE.md, "Reference repos").
 # Mark them vendored so GitHub's language stats and diffs treat them as such.
 repos/** linguist-vendored
+
+# EDE files arrive from engineering tools with CRLF line endings; the example keeps them, so Ede.ts reads them in tests.
+*.ede.csv -text

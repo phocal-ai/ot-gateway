@@ -97,7 +97,11 @@ if "$root/evals/field/new-case.sh" "$recording" healthy --public >/dev/null 2>&1
 # labels of a round where nothing was broken do not, and a quiet recording passes those.
 chaos="$root/evals/field/chaos.sh"
 # The recorded cases are shared copies, where the bench's devices are device-2 and device-3.
-chaos_labels() { "$chaos" --labels "$@" | sed -e 's/energy-meter/device-2/' -e 's/heat-pump/device-3/'; }
+# They were recorded before the bench had ahu-controller, so its label is left out of them.
+chaos_labels() {
+  "$chaos" --labels "$@" | sed -e 's/energy-meter/device-2/' -e 's/heat-pump/device-3/' |
+    jq '.expected |= map(select(.subject != "ahu-controller"))'
+}
 rounds="$work/rounds"
 mkdir -p "$rounds/devices" "$rounds/broker" "$rounds/quiet"
 cp -R "$root/evals/field/cases/devices-away/recording" "$rounds/devices/recording"

@@ -5,7 +5,7 @@ This directory is the maintained source for verifying what a person sees of OT G
 ## Baseline preconditions
 
 - A run started with `$S launch` from `examples/gateway.json` (plus a writable `heat-pump/setpoint` for commands): the MQTT test broker, the simulated devices and the gateway as three processes on ports and a data dir this run owns (`.verify/<run-id>/run.env` names them).
-- `$S doctor` passes: the three PIDs alive, the status page on this run's port answering as this run's gateway, the broker connected, `pv-inverter`, `energy-meter` and `heat-pump` ok.
+- `$S doctor` passes: the three PIDs alive, the status page on this run's port answering as this run's gateway, the broker connected, `pv-inverter`, `energy-meter`, `heat-pump` and `ahu-controller` ok.
 - A minute after launch for anything that counts value topics: the aggregated points publish once a minute.
 - Never drive a gateway this run did not start, and never stop a process by name.
 
