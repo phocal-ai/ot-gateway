@@ -344,11 +344,11 @@ export const PointSheet = ({
             {point.read === undefined ? null : <Fact label="Read">{point.read}</Fact>}
             <Fact label="Publishes">{point.publish}</Fact>
             {/* Every point's machine, the same way whether its device is the machine (pv-inverter) or runs it
-                (ahu-1 on ahu-controller): its id, as the list shows it, and what it is; its name on hover. */}
+                (ahu-1 on ahu-controller): its id, as the list shows it, and what it is in brackets, as Unit has its QUDT unit; its name on hover. */}
             <Fact label="Equipment">
               <span title={equipIsDevice(point) ? undefined : equipOf(point).name}>{equipOf(point).id}</span>
               {equipOf(point).brick === undefined ? null : (
-                <span className="text-muted-foreground">{` · ${equipOf(point).brick}`}</span>
+                <span className="text-muted-foreground">{` (${equipOf(point).brick})`}</span>
               )}
             </Fact>
             {point.unit === undefined ? null : (
