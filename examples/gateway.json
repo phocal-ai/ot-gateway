@@ -150,8 +150,8 @@
       "address": "127.0.0.1:47819",
       "pollIntervalMs": 10000,
       "equipment": [
-        { "id": "ahu1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } },
-        { "id": "ahu2", "name": "AHU 2", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
+        { "id": "ahu-1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } },
+        { "id": "ahu-2", "name": "AHU 2", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
       ],
       "points": [
         {
@@ -161,7 +161,7 @@
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
           "instance": 1,
-          "equip": "ahu1",
+          "equip": "ahu-1",
           "semantics": {
             "brick": "Supply_Air_Temperature_Sensor",
             "haystack": ["discharge", "air", "temp", "sensor"]
@@ -174,7 +174,7 @@
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
           "instance": 2,
-          "equip": "ahu1",
+          "equip": "ahu-1",
           "semantics": {
             "brick": "Return_Air_Temperature_Sensor",
             "haystack": ["return", "air", "temp", "sensor"]
@@ -187,7 +187,7 @@
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-output",
           "instance": 1,
-          "equip": "ahu1",
+          "equip": "ahu-1",
           "semantics": {
             "brick": "Valve_Command",
             "haystack": ["hot", "water", "valve", "cmd"]
@@ -199,7 +199,7 @@
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 1,
-          "equip": "ahu1",
+          "equip": "ahu-1",
           "semantics": {
             "brick": "Fan_Status",
             "haystack": ["discharge", "fan", "run", "sensor"]
@@ -212,7 +212,7 @@
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
           "instance": 3,
-          "equip": "ahu2",
+          "equip": "ahu-2",
           "semantics": {
             "brick": "Supply_Air_Temperature_Sensor",
             "haystack": ["discharge", "air", "temp", "sensor"]
@@ -225,7 +225,7 @@
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
           "instance": 4,
-          "equip": "ahu2",
+          "equip": "ahu-2",
           "semantics": {
             "brick": "Return_Air_Temperature_Sensor",
             "haystack": ["return", "air", "temp", "sensor"]
@@ -238,7 +238,7 @@
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-output",
           "instance": 2,
-          "equip": "ahu2",
+          "equip": "ahu-2",
           "semantics": {
             "brick": "Valve_Command",
             "haystack": ["hot", "water", "valve", "cmd"]
@@ -250,7 +250,7 @@
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 2,
-          "equip": "ahu2",
+          "equip": "ahu-2",
           "semantics": {
             "brick": "Fan_Status",
             "haystack": ["discharge", "fan", "run", "sensor"]

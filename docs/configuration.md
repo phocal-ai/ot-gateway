@@ -491,12 +491,12 @@ A device is the connection the gateway reads: a BACnet or Modbus controller, the
   "id": "ahu-controller",
   "deviceInstance": 1001,
   "equipment": [
-    { "id": "ahu1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } },
-    { "id": "ahu2", "name": "AHU 2", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
+    { "id": "ahu-1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } },
+    { "id": "ahu-2", "name": "AHU 2", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
   ],
   "points": [
-    { "id": "ahu1-sat", "name": "AHU 1 supply air", "objectType": "analog-input", "instance": 1, "equip": "ahu1" },
-    { "id": "ahu2-sat", "name": "AHU 2 supply air", "objectType": "analog-input", "instance": 2, "equip": "ahu2" }
+    { "id": "ahu1-sat", "name": "AHU 1 supply air", "objectType": "analog-input", "instance": 1, "equip": "ahu-1" },
+    { "id": "ahu2-sat", "name": "AHU 2 supply air", "objectType": "analog-input", "instance": 2, "equip": "ahu-2" }
   ]
 }
 ```
@@ -509,4 +509,4 @@ A device is the connection the gateway reads: a BACnet or Modbus controller, the
 
 With an `equipment` list, every point names one in `equip` (the check names each that does not, or names one the list does not have). A device without one is itself the equipment, and its own `semantics` say what it is (a heat pump, a meter). Each point's retained `$meta` carries `equip: { id, name, semantics? }`: the piece it names, or the device (its id as the name). Equipment is no topic level, on purpose: grouping is a judgement people and agents revise, and regrouping changes `$meta` only, never a topic, a dashboard or a retained value. Spaces, zones and what feeds or meters what stay with the building model upstream.
 
-A points list carries equipment in its `equip`, `equip_name`, `equip_brick` and `equip_haystack` columns (`ot-gateway points schema`). `discover` and EDE translation propose equipment from object-name prefixes (`AHU1.SAT`, `AHU1.RAT`: `ahu1`) and show it, never apply it: `points from-ede --equipment` writes it as the list's `equip` column for you to read before `import`. The status page's points view shows each point's equipment in its Equipment column, beside the device it is read through, and filters by either.
+A points list carries equipment in its `equip`, `equip_name`, `equip_brick` and `equip_haystack` columns (`ot-gateway points schema`). `discover` and EDE translation propose equipment from object-name prefixes (`AHU1.SAT`, `AHU1.RAT`: `ahu-1`) and show it, never apply it: `points from-ede --equipment` writes it as the list's `equip` column for you to read before `import`. The status page's points view shows each point's equipment in its Equipment column, beside the device it is read through, and filters by either.

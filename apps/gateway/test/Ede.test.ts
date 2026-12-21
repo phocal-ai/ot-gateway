@@ -38,7 +38,7 @@ describe("edeToPointsList", () => {
       expect(translation.equipment).toEqual([
         expect.objectContaining({
           device: "Ventilation controller",
-          equipment: [expect.objectContaining({ id: "ahu1" }), expect.objectContaining({ id: "ahu2" })],
+          equipment: [expect.objectContaining({ id: "ahu-1" }), expect.objectContaining({ id: "ahu-2" })],
           ungrouped: ["Operating mode"]
         })
       ])

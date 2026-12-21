@@ -357,8 +357,8 @@ describe("equipment suggested from object names", () => {
     expect(suggestEquipment("ctl", ["AHU1.SAT", "AHU1.RAT", "AHU2.SAT", "Outside air"])).toEqual({
       device: "ctl",
       equipment: [
-        { id: "ahu1", name: "AHU1", points: ["AHU1.SAT", "AHU1.RAT"] },
-        { id: "ahu2", name: "AHU2", points: ["AHU2.SAT"] }
+        { id: "ahu-1", name: "AHU1", points: ["AHU1.SAT", "AHU1.RAT"] },
+        { id: "ahu-2", name: "AHU2", points: ["AHU2.SAT"] }
       ],
       ungrouped: ["Outside air"]
     })
@@ -381,13 +381,13 @@ describe("equipment suggested from object names", () => {
       ].join("\n")
       const shown = yield* edeToPointsList(ede)
       expect(shown.equipment.map((suggestion) => suggestion.equipment.map((piece) => piece.id))).toEqual([
-        ["ahu1", "ahu2"]
+        ["ahu-1", "ahu-2"]
       ])
       expect(shown.list.split("\n")[0]).not.toContain("equip")
       const written = yield* edeToPointsList(ede, { equipment: true })
       const [device] = yield* devicesFromPointsList(written.list)
-      expect(device?.equipment?.map((piece) => piece.id)).toEqual(["ahu1", "ahu2", "controller"])
-      expect(device?.points.map((point) => point.equip)).toEqual(["ahu1", "ahu1", "ahu2", "controller"])
+      expect(device?.equipment?.map((piece) => piece.id)).toEqual(["ahu-1", "ahu-2", "controller"])
+      expect(device?.points.map((point) => point.equip)).toEqual(["ahu-1", "ahu-1", "ahu-2", "controller"])
     })
   )
 })

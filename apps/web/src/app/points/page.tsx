@@ -163,24 +163,15 @@ const HealthDot = ({ device, now }: { readonly device: DeviceStatus | undefined;
   )
 }
 
-/**
- * A point's machine: its name, or, when the device is the machine (a heat pump read on its own), the device's id, in
- * mono as ids always are.
- */
+/** A point's machine by its id, in mono as the device beside it, with its name (AHU 1) on hover. */
 const EquipmentName = ({ point }: { readonly point: PointInfo }) => {
-  if (equipIsDevice(point))
-    return (
-      <span className="flex min-w-0 font-mono text-muted-foreground" title={point.device}>
-        <MiddleCut text={point.device} />
-      </span>
-    )
   const equip = equipOf(point)
+  const title = equipIsDevice(point)
+    ? point.device
+    : `${equip.name} (${equip.id})${equip.brick === undefined ? "" : ` · ${equip.brick}`}`
   return (
-    <span
-      className="block truncate text-muted-foreground"
-      title={`${equip.name} (${equip.id})${equip.brick === undefined ? "" : ` · ${equip.brick}`}`}
-    >
-      {equip.name}
+    <span className="flex min-w-0 font-mono text-muted-foreground" title={title}>
+      <MiddleCut text={equip.id} />
     </span>
   )
 }
@@ -229,9 +220,9 @@ const PointsList = () => {
       { value: "", label: "All equipment", detail: pointCount(total) },
       ...shown.map((piece) => ({
         value: piece.key,
-        label: piece.equip.name,
+        label: piece.equip.id,
         detail: pointCount(piece.points),
-        keywords: [piece.equip.id, piece.device, piece.equip.brick ?? ""].join(" ")
+        keywords: [piece.equip.name, piece.device, piece.equip.brick ?? ""].join(" ")
       }))
     ]
   }, [equipment, filter.device])
