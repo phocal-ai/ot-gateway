@@ -49,7 +49,7 @@ import { ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
 import { probe, type ProbeFailure } from "./Probe.ts"
-import { brickVersion, haystackVersion, semanticsWarnings, taggedCount, warningLine } from "./SemanticsCheck.ts"
+import { semanticsWarnings, taggedCount, vocabularyMissing, vocabularyVersions, warningLine } from "./SemanticsCheck.ts"
 import { fetchStatusFor, unhealthySummary } from "./StatusReport.ts"
 
 export type DoctorCheck =
@@ -1132,8 +1132,11 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
  */
 export const semanticsFindings = (config: GatewayConfig, cli: string, path: string): ReadonlyArray<Finding> => {
   if (taggedCount(config) === 0) return []
+  const missing = vocabularyMissing()
+  if (missing !== undefined) return [{ check: "semantics", status: "warn", message: `not checked: ${missing}` }]
   const warnings = semanticsWarnings(config)
   if (warnings.length === 0) {
+    const { brickVersion, haystackVersion } = vocabularyVersions()
     return [
       {
         check: "semantics",

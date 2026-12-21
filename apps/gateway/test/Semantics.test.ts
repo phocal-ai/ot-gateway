@@ -20,9 +20,10 @@ import {
   closestBrickClass,
   closestHaystackTag,
   frontDecoded,
-  semanticsWarnings
+  semanticsWarnings,
+  vocabulary,
+  vocabularyVersions
 } from "../src/SemanticsCheck.ts"
-import { brickEquipment, brickPoints } from "../src/vocabulary/Brick.ts"
 
 const config = (devices: ReadonlyArray<unknown>) =>
   parseConfig(JSON.stringify({ site: "s", building: "b", mqtt: { url: "mqtt://broker" }, devices }))
@@ -64,10 +65,11 @@ describe("semantics against Brick and Haystack", () => {
       "Air_Flow_Setpoint",
       "Air_Temperature"
     ])
-    const points = frontDecoded(brickPoints)
+    const points = [...vocabulary().brick.point]
     expect(points.length).toBeGreaterThan(900)
     expect(points.every((name) => /^[A-Z][A-Za-z0-9_]*$/.test(name))).toBe(true)
-    expect(frontDecoded(brickEquipment)).toContain("Air_Handling_Unit")
+    expect(vocabulary().brick.equipment).toContain("Air_Handling_Unit")
+    expect(vocabularyVersions()).toEqual({ brickVersion: "1.5.0", haystackVersion: "4.0.0" })
   })
 
   it("knows the classes and tags of the pinned versions, and what part of Brick a class is under", () => {

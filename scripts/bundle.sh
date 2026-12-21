@@ -10,7 +10,7 @@
 # because it reads one file and strips no types.
 #
 # Put it at apps/gateway/src/ next to the repository's layout: the paths the
-# gateway computes from import.meta.url (Version.ts, Demo.ts, Status.ts,
+# gateway computes from import.meta.url (Version.ts, Demo.ts, Status.ts, SemanticsCheck.ts,
 # Folder.ts, Profile.ts) are relative to that folder. The target is the oldest
 # Node the package supports; main.ts's shebang (with --max-semi-space-size)
 # stays at the top.

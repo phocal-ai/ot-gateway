@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The pinned Brick and Project Haystack vocabularies, written as compact class and tag lists into
-# apps/gateway/src/vocabulary/ (scripts/vocabulary.ts says how and what). check and doctor warn on a Brick class or
+# apps/gateway/src/vocabulary/brick.json and haystack.json (scripts/vocabulary.ts says how and what). check and doctor warn on a Brick class or
 # a Haystack tag that is not in them (apps/gateway/src/SemanticsCheck.ts).
 #
 #   scripts/vocabulary.sh
