@@ -122,10 +122,10 @@ As CSV, which a person can open in a spreadsheet:
 
 ```csv
 device,point,unit,interval_s,host,register,table,type,device_instance,object_type,object_instance
-Energy meter,Active power,kW,5,192.168.1.50,100,holding,float32,,,
-Energy meter,Energy,kWh,5,192.168.1.50,0,input,uint32,,,
-Heat pump,Flow temperature,°C,30,,,,,2001,analog-input,1
-Heat pump,Compressor running,,30,,,,,2001,binary-input,1
+Energy meter 1,Active power,kW,5,192.168.1.50,100,holding,float32,,,
+Energy meter 1,Energy,kWh,5,192.168.1.50,0,input,uint32,,,
+Heat pump 1,Flow temperature,°C,30,,,,,2001,analog-input,1
+Heat pump 1,Compressor running,,30,,,,,2001,binary-input,1
 ```
 
 Or the same columns as JSON, which a program writes without CSV's quoting traps:
@@ -211,7 +211,7 @@ ot-gateway init site-1 --json \
 | Flag                           | What it sets                                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `site-1` (the argument)        | the folder, created if missing; `.` for the current one                                                |
-| `--site`, `--building`         | in every topic, after `v1`: `v1/site-1/main/energy-meter/active-power`                                 |
+| `--site`, `--building`         | in every topic, after `v1`: `v1/site-1/main/energy-meter-1/active-power`                               |
 | `--broker`                     | the broker's URL                                                                                       |
 | `--username`, `--password-env` | the broker login; the password's variable name, `MQTT_PASSWORD` unless you say otherwise               |
 | `--points`                     | the points list from step 3                                                                            |
@@ -335,9 +335,9 @@ This is the test that the setup is done. It subscribes at your broker, prints ev
   "missing": 0,
   "later": 0,
   "devices": [
-    { "id": "energy-meter", "arrived": ["active-power", "energy"], "missing": [], "onChange": [], "later": [] },
+    { "id": "energy-meter-1", "arrived": ["active-power", "energy"], "missing": [], "onChange": [], "later": [] },
     {
-      "id": "heat-pump",
+      "id": "heat-pump-1",
       "arrived": ["flow-temperature", "compressor-running"],
       "missing": [],
       "onChange": [],
@@ -354,7 +354,7 @@ When a point stays silent it waits for the slowest point due within two minutes 
   "ok": false,
   "error": "2 of 4 points sent no value within 60 s",
   "code": "values-missing",
-  "missing": ["energy-meter/active-power", "energy-meter/energy"],
+  "missing": ["energy-meter-1/active-power", "energy-meter-1/energy"],
   "hint": "ot-gateway status says why a device fails (it must be running: ot-gateway run, or docker compose up -d); a point that never changes and publishes on change only sends its first value at start"
 }
 ```
@@ -398,7 +398,7 @@ ot-gateway logs --level warn --json   # in detail: the warnings and errors
   "problem": "1 of 2 devices failing",
   "devices": [
     {
-      "id": "energy-meter",
+      "id": "energy-meter-1",
       "status": "failing",
       "reason": "connection",
       "lastError": "could not connect: connection refused by 192.168.1.50:502",

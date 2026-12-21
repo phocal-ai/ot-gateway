@@ -560,7 +560,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     description:
       "Make one point writable in the config: it then takes commands on its $set topic, a number only within min and max. Use it only when the user asked for this point by name, and with the limits the user gave: never guess limits, ask. Nothing is sent to the device; the running gateway takes it with restart. dryRun defaults to true: only check and return what would change (point, source, setTopic, limits, changed, next)",
     input: {
-      point: text("One point as device/point, as in the config: heat-pump/setpoint"),
+      point: text("One point as device/point, as in the config: heat-pump-1/setpoint"),
       min: Schema.optionalKey(
         Schema.Finite.annotate({
           description:
@@ -590,7 +590,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     description:
       "Make one point read-only again in the config (writable and its limits taken out): the gateway refuses commands on it after restart. A dry run unless dryRun is false. Returns point, source, changed and next",
     input: {
-      point: text("One point as device/point, as in the config: heat-pump/setpoint"),
+      point: text("One point as device/point, as in the config: heat-pump-1/setpoint"),
       config: configArgument,
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({
@@ -608,7 +608,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       "Set one key of the config (value), or take it out so its default applies (unset: true), checked with the gateway's schema before the file is written; the previous file is kept and config_undo puts it back. It never makes a point writable (points_allow_commands does). dryRun defaults to true: only check and return before, after, effective, changes and next. The running gateway takes a saved change with restart",
     input: {
       key: text(
-        "The key by its path, dots between, devices and points by id: mqtt.url, devices.heat-pump.points.setpoint.unit"
+        "The key by its path, dots between, devices and points by id: mqtt.url, devices.heat-pump-1.points.setpoint.unit"
       ),
       value: Schema.optionalKey(
         Schema.Json.annotate({
@@ -646,7 +646,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     description:
       "Take a device, or one point of a device (device/point), out of the config. Its topics go silent after restart, and diff names the retained messages left on the broker. dryRun defaults to true: only check and return what would change",
     input: {
-      target: text("A device, or one of its points as device/point: heat-pump, heat-pump/return-temp"),
+      target: text("A device, or one of its points as device/point: heat-pump-1, heat-pump-1/return-temp"),
       config: configArgument,
       dryRun: Schema.optionalKey(
         Schema.Boolean.annotate({ description: "Only check and return what would change (default true)" })

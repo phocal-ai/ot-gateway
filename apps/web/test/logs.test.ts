@@ -84,9 +84,9 @@ describe("mergeLogs", () => {
 
 const lines = [
   line(1, "INFO", "MQTT publisher started", { annotations: { broker: "10.0.0.2:1883", tls: "false" } }),
-  line(2, "WARN", "device failing", { annotations: { device: "heat-pump", error: "no reply in 2 s" } }),
+  line(2, "WARN", "device failing", { annotations: { device: "heat-pump-1", error: "no reply in 2 s" } }),
   line(3, "ERROR", "the buffer could not be opened", { cause: "SQLITE_CANTOPEN\n  at open" }),
-  line(4, "INFO", "device recovered", { annotations: { device: "heat-pump" } })
+  line(4, "INFO", "device recovered", { annotations: { device: "heat-pump-1" } })
 ]
 
 describe("filterLogs", () => {
@@ -97,7 +97,7 @@ describe("filterLogs", () => {
   })
 
   it("searches the message, the annotations and the cause, every word, in any case", () => {
-    expect(filterLogs(lines, "info", "heat-pump").map((each) => each.id)).toEqual([4, 2])
+    expect(filterLogs(lines, "info", "heat-pump-1").map((each) => each.id)).toEqual([4, 2])
     expect(filterLogs(lines, "info", "HEAT-PUMP reply").map((each) => each.id)).toEqual([2])
     expect(filterLogs(lines, "info", "cantopen").map((each) => each.id)).toEqual([3])
     expect(filterLogs(lines, "warn", "recovered")).toEqual([])
@@ -113,14 +113,14 @@ describe("filterLogs", () => {
 
 describe("the lines as text", () => {
   it("quotes an annotation with a space, and leaves a plain one as it is", () => {
-    expect(annotationText(lines[1] ?? line(0, "INFO", ""))).toBe('device=heat-pump error="no reply in 2 s"')
+    expect(annotationText(lines[1] ?? line(0, "INFO", ""))).toBe('device=heat-pump-1 error="no reply in 2 s"')
     expect(annotationText({})).toBe("")
   })
 
   it("writes them oldest first with the time in UTC, a cause indented below its line", () => {
     expect(logsAsText(filterLogs(lines, "warn", ""))).toBe(
       [
-        '2026-11-24T13:00:02.000Z WARN  device failing device=heat-pump error="no reply in 2 s"',
+        '2026-11-24T13:00:02.000Z WARN  device failing device=heat-pump-1 error="no reply in 2 s"',
         "2026-11-24T13:00:03.000Z ERROR the buffer could not be opened",
         "    SQLITE_CANTOPEN",
         "      at open"

@@ -320,7 +320,7 @@ describe("the status of alarm points", () => {
 })
 
 describe("alarm points by semantics", () => {
-  // As examples/gateway.json's energy-meter/breaker-tripped: no alarmWhen, but Brick and Haystack say alarm.
+  // As examples/gateway.json's energy-meter-1/breaker-tripped: no alarmWhen, but Brick and Haystack say alarm.
   const breaker = {
     id: "breaker",
     name: "Breaker tripped",

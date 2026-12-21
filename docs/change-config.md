@@ -35,12 +35,12 @@ Under systemd, you can also run `install.sh` again with the new file: it checks 
 The file does not have to be edited by hand. `ot-gateway config` changes it key by key, for a person in a terminal and for an AI agent alike:
 
 ```bash
-ot-gateway config get devices.heat-pump.pollIntervalMs          # what the file says, or the default it runs with
-ot-gateway config set devices.heat-pump.pollIntervalMs 10000    # a key by its path, devices and points by their id
+ot-gateway config get devices.heat-pump-1.pollIntervalMs          # what the file says, or the default it runs with
+ot-gateway config set devices.heat-pump-1.pollIntervalMs 10000    # a key by its path, devices and points by their id
 ot-gateway config set mqtt.url mqtts://broker.example:8883 --dry-run   # only check it and say what it would change
-ot-gateway config set devices.heat-pump.points.flow.scaling '{"factor": 0.1}'   # a value is JSON when it reads as JSON, text otherwise
-ot-gateway config unset devices.heat-pump.pollIntervalMs        # take a key out: its default applies again
-ot-gateway config remove heat-pump/return-temp                  # a point, or a whole device (config remove heat-pump)
+ot-gateway config set devices.heat-pump-1.points.flow.scaling '{"factor": 0.1}'   # a value is JSON when it reads as JSON, text otherwise
+ot-gateway config unset devices.heat-pump-1.pollIntervalMs        # take a key out: its default applies again
+ot-gateway config remove heat-pump-1/return-temp                  # a point, or a whole device (config remove heat-pump-1)
 ot-gateway config undo                                          # the previous file back; again, and the change is back
 ```
 

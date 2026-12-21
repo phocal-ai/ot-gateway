@@ -158,8 +158,8 @@ describe("devicesOf", () => {
 
 describe("matchesWords", () => {
   it("needs every word somewhere in the text, in any order and case", () => {
-    expect(matchesWords("heat-pump BACnet/IP", "bacnet heat")).toBe(true)
-    expect(matchesWords("heat-pump BACnet/IP", "modbus")).toBe(false)
+    expect(matchesWords("heat-pump-1 BACnet/IP", "bacnet heat")).toBe(true)
+    expect(matchesWords("heat-pump-1 BACnet/IP", "modbus")).toBe(false)
     expect(matchesWords("anything", "")).toBe(true)
   })
 })

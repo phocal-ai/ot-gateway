@@ -357,7 +357,7 @@ const gapTime = (at: number, now: number, seconds: boolean) => {
 }
 
 /**
- * A gap in words, for the line under the chart and the hover: "No reads 15:58–16:00: energy-meter not answering";
+ * A gap in words, for the line under the chart and the hover: "No reads 15:58–16:00: energy-meter-1 not answering";
  * "No reads since 15:58" while it lasts (it reaches the end of the range); "No reads 15:40–15:58, until the gateway
  * restarted at 15:58" for one that ends at the gateway's start.
  */

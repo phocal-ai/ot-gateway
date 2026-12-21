@@ -59,7 +59,7 @@ Yes, one point at a time and only after you allow it with limits. Every command 
 ### What does a message look like?
 
 ```text
-v1/site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
+v1/site-1/building-a/heat-pump-1/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
 ```
 
 `ts` is when the device was read, in Unix milliseconds. Units are [QUDT](https://qudt.org) names. [The MQTT contract](mqtt-contract.md) has every topic and field, and a JSON Schema for each message.

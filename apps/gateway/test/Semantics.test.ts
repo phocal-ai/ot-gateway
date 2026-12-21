@@ -295,7 +295,7 @@ describe("equipment in the points list and the catalog", () => {
     Effect.gen(function* () {
       const heatPump = {
         protocol: "modbus-tcp",
-        id: "heat-pump",
+        id: "heat-pump-1",
         host: "10.0.1.40",
         semantics: { brick: "Packaged_Heat_Pump", haystack: ["heatPump", "equip"] },
         points: [{ id: "flow-temp", name: "Flow temp", table: "input", address: 0, dataType: "int16" }]

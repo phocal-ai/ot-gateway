@@ -24,7 +24,7 @@ import {
 const devices = [
   {
     protocol: "modbus-tcp",
-    id: "heat-pump",
+    id: "heat-pump-1",
     host: "10.0.0.5",
     points: [
       { id: "setpoint", name: "Room setpoint", table: "holding", address: 10, dataType: "int16" },
@@ -59,9 +59,9 @@ const config = (change: (draft: typeof base) => unknown) => parseConfig(JSON.str
 
 describe("paths and values", () => {
   it("reads a path as its keys and a value as JSON, or as text when it is not", () => {
-    expect(parsePath("devices.heat-pump.points.setpoint.unit")).toEqual([
+    expect(parsePath("devices.heat-pump-1.points.setpoint.unit")).toEqual([
       "devices",
-      "heat-pump",
+      "heat-pump-1",
       "points",
       "setpoint",
       "unit"
@@ -93,7 +93,7 @@ describe("paths and values", () => {
     // A device or point is not made by naming it.
     expect(withValue(base, parsePath("devices.nope.host"), "1.2.3.4")).toMatchObject({
       code: "unknown-key",
-      hint: "it has heat-pump, meter"
+      hint: "it has heat-pump-1, meter"
     })
     expect(withValue(base, parsePath("site.name"), "x")).toMatchObject({ code: "unknown-key" })
     expect(withValue(base, [], "x")).toMatchObject({ code: "unknown-key" })
@@ -106,12 +106,12 @@ describe("paths and values", () => {
         Object.assign(draft.devices[0]?.points[0] ?? {}, { writable: true, limits: { min: 1, max: 2 } })
         return draft
       })
-      expect(writesTouched(before, allowed)).toEqual(["heat-pump/setpoint"])
+      expect(writesTouched(before, allowed)).toEqual(["heat-pump-1/setpoint"])
       const limitsOnly = yield* config((draft) => {
         Object.assign(draft.devices[0]?.points[0] ?? {}, { limits: { min: 1, max: 2 } })
         return draft
       })
-      expect(writesTouched(before, limitsOnly)).toEqual(["heat-pump/setpoint"])
+      expect(writesTouched(before, limitsOnly)).toEqual(["heat-pump-1/setpoint"])
       const renamed = yield* config((draft) => {
         Object.assign(draft.devices[0] ?? {}, { id: "hp" })
         return draft
@@ -132,7 +132,7 @@ describe("paths and values", () => {
           move(draft)
           return draft
         })
-        expect(writesTouched(before, moved)).toEqual(["heat-pump/enable"])
+        expect(writesTouched(before, moved)).toEqual(["heat-pump-1/enable"])
       }
       // What a command does not depend on may change: a name, how often the device is read.
       const renamedPoint = yield* config((draft) => {
@@ -151,33 +151,33 @@ describe("config set and unset", () => {
     run(
       Effect.gen(function* () {
         const { fs, path } = yield* folder
-        const report = yield* setConfigValue(path, "devices.heat-pump.pollIntervalMs", { set: "10000" }, write)
+        const report = yield* setConfigValue(path, "devices.heat-pump-1.pollIntervalMs", { set: "10000" }, write)
         expect(report).toMatchObject({
           ok: true,
-          key: "devices.heat-pump.pollIntervalMs",
+          key: "devices.heat-pump-1.pollIntervalMs",
           before: null,
           after: 10_000,
           effective: 10_000,
           changed: true,
-          changes: ["device heat-pump changed"],
+          changes: ["device heat-pump-1 changed"],
           backup: `${path}.bak`
         })
         expect(report.next.map((step) => step.command)).toEqual([
           `ot-gateway diff ${path}`,
           `ot-gateway restart ${path}`
         ])
-        expect(formatConfigChange(report)).toContain("devices.heat-pump.pollIntervalMs: not set → 10000")
+        expect(formatConfigChange(report)).toContain("devices.heat-pump-1.pollIntervalMs: not set → 10000")
         expect(yield* fs.readFileString(`${path}.bak`)).toBe(text)
         const saved = yield* parseConfig(yield* fs.readFileString(path))
         expect(saved.devices[0]?.pollIntervalMs).toBe(10_000)
 
         // The same again writes nothing.
-        const again = yield* setConfigValue(path, "devices.heat-pump.pollIntervalMs", { set: "10000" }, write)
+        const again = yield* setConfigValue(path, "devices.heat-pump-1.pollIntervalMs", { set: "10000" }, write)
         expect(again).toMatchObject({ changed: false, next: [] })
         expect(again.backup).toBeUndefined()
 
         // Taken out, the default applies again.
-        const unset = yield* setConfigValue(path, "devices.heat-pump.pollIntervalMs", { unset: true }, write)
+        const unset = yield* setConfigValue(path, "devices.heat-pump-1.pollIntervalMs", { unset: true }, write)
         expect(unset).toMatchObject({ before: 10_000, after: null, effective: 5000, changed: true })
         expect(yield* fs.readFileString(path)).toBe(text)
       })
@@ -272,16 +272,18 @@ describe("config set and unset", () => {
       Effect.gen(function* () {
         const { fs, path } = yield* folder
         const refused = yield* Effect.flip(
-          setConfigValue(path, "devices.heat-pump.pollIntervalMs", { set: "fast" }, write)
+          setConfigValue(path, "devices.heat-pump-1.pollIntervalMs", { set: "fast" }, write)
         )
         expect(refused).toMatchObject({
           _tag: "ConfigEditFailed",
           code: "invalid-config",
-          issues: [{ path: "devices.heat-pump.pollIntervalMs" }]
+          issues: [{ path: "devices.heat-pump-1.pollIntervalMs" }]
         })
         // A key one typo away from one the device has: named by the device's id, with the key that was meant.
-        const typo = yield* Effect.flip(setConfigValue(path, "devices.heat-pump.pollIntervall", { set: "5000" }, write))
-        expect(typo.message).toContain("devices.heat-pump.pollIntervall")
+        const typo = yield* Effect.flip(
+          setConfigValue(path, "devices.heat-pump-1.pollIntervall", { set: "5000" }, write)
+        )
+        expect(typo.message).toContain("devices.heat-pump-1.pollIntervall")
         expect(typo.message).toContain("did you mean pollIntervalMs?")
         // A key the schema knows, set to a value it refuses, is no typo: no key is suggested.
         expect(refused.message).not.toContain("did you mean")
@@ -299,30 +301,30 @@ describe("config set and unset", () => {
         const { fs, path } = yield* folder
         for (const [key, value] of [
           ["devices.meter.points.power.writable", "true"],
-          ["devices.heat-pump.points.setpoint.limits", '{"min": 0, "max": 90}'],
+          ["devices.heat-pump-1.points.setpoint.limits", '{"min": 0, "max": 90}'],
           [
-            "devices.heat-pump.points.setpoint",
+            "devices.heat-pump-1.points.setpoint",
             '{"id":"setpoint","name":"S","table":"holding","address":10,"dataType":"int16","writable":true,"limits":{"min":0,"max":1}}'
           ],
-          ["devices.heat-pump.id", "hp"],
-          ["devices.heat-pump.host", "10.0.0.99"],
-          ["devices.heat-pump.points.enable.address", "40"]
+          ["devices.heat-pump-1.id", "hp"],
+          ["devices.heat-pump-1.host", "10.0.0.99"],
+          ["devices.heat-pump-1.points.enable.address", "40"]
         ] as const) {
           const refused = yield* Effect.flip(setConfigValue(path, key, { set: value }, write))
           expect(["writes-not-here", "invalid-config"]).toContain("code" in refused ? refused.code : key)
         }
         const limits = yield* Effect.flip(
-          setConfigValue(path, "devices.heat-pump.points.setpoint.limits", { set: '{"min": 0, "max": 90}' }, write)
+          setConfigValue(path, "devices.heat-pump-1.points.setpoint.limits", { set: '{"min": 0, "max": 90}' }, write)
         )
         expect(limits).toMatchObject({ code: "writes-not-here" })
         expect(limits).toHaveProperty("hint", expect.stringContaining("points allow-commands"))
         expect(yield* fs.readFileString(path)).toBe(text)
         // Less may always be written.
-        const off = yield* setConfigValue(path, "devices.heat-pump.points.enable.writable", { unset: true }, write)
-        expect(off.changes).toContain("writes turned off: heat-pump/enable")
+        const off = yield* setConfigValue(path, "devices.heat-pump-1.points.enable.writable", { unset: true }, write)
+        expect(off.changes).toContain("writes turned off: heat-pump-1/enable")
         // And then the device takes another id.
-        const renamed = yield* setConfigValue(path, "devices.heat-pump.id", { set: "hp" }, write)
-        expect(renamed).toMatchObject({ before: "heat-pump", after: "hp", effective: "hp", changed: true })
+        const renamed = yield* setConfigValue(path, "devices.heat-pump-1.id", { set: "hp" }, write)
+        expect(renamed).toMatchObject({ before: "heat-pump-1", after: "hp", effective: "hp", changed: true })
       })
     )
   )
@@ -353,24 +355,24 @@ describe("config remove", () => {
     run(
       Effect.gen(function* () {
         const { fs, path } = yield* folder
-        const point = yield* removeFromConfig(path, "heat-pump/setpoint", write)
-        expect(point).toMatchObject({ key: "heat-pump/setpoint", after: null, removed: true, changed: true })
-        expect(formatConfigChange(point)).toContain("heat-pump/setpoint was taken out")
+        const point = yield* removeFromConfig(path, "heat-pump-1/setpoint", write)
+        expect(point).toMatchObject({ key: "heat-pump-1/setpoint", after: null, removed: true, changed: true })
+        expect(formatConfigChange(point)).toContain("heat-pump-1/setpoint was taken out")
         const device = yield* removeFromConfig(path, "meter", { dryRun: true })
         expect(device).toMatchObject({ dryRun: true, changes: ["device meter removed"] })
         expect(device.next.map((step) => step.command)).toEqual([`ot-gateway config remove meter --config=${path}`])
         const saved = yield* parseConfig(yield* fs.readFileString(path))
         expect(saved.devices.map((each) => [each.id, each.points.map((p) => p.id)])).toEqual([
-          ["heat-pump", ["enable"]],
+          ["heat-pump-1", ["enable"]],
           ["meter", ["power"]]
         ])
-        expect(yield* Effect.flip(removeFromConfig(path, "heat-pump/nope", write))).toMatchObject({
+        expect(yield* Effect.flip(removeFromConfig(path, "heat-pump-1/nope", write))).toMatchObject({
           code: "unknown-key",
           hint: "it has enable"
         })
         expect(yield* Effect.flip(removeFromConfig(path, "nope", write))).toMatchObject({
           code: "unknown-key",
-          hint: "it has heat-pump, meter"
+          hint: "it has heat-pump-1, meter"
         })
         // A device keeps at least one point: remove the device instead.
         expect(yield* Effect.flip(removeFromConfig(path, "meter/power", write))).toMatchObject({

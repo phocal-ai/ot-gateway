@@ -18,9 +18,9 @@
       "address": "10.0.4.20",
       "pollIntervalMs": 30000,
       "equipment": [
-        { "id": "boiler", "name": "Boiler", "semantics": { "brick": "Boiler", "haystack": ["boiler", "equip"] } },
+        { "id": "boiler-1", "name": "Boiler", "semantics": { "brick": "Boiler", "haystack": ["boiler", "equip"] } },
         {
-          "id": "heating-pump",
+          "id": "heating-pump-1",
           "name": "Heating pump",
           "semantics": { "brick": "Hot_Water_Pump", "haystack": ["hot", "water", "pump", "equip"] }
         }
@@ -37,7 +37,7 @@
             "brick": "Leaving_Hot_Water_Temperature_Sensor",
             "haystack": ["leaving", "hot", "water", "temp", "sensor"]
           },
-          "equip": "boiler"
+          "equip": "boiler-1"
         },
         {
           "id": "return-temp",
@@ -50,7 +50,7 @@
             "brick": "Entering_Hot_Water_Temperature_Sensor",
             "haystack": ["entering", "hot", "water", "temp", "sensor"]
           },
-          "equip": "boiler"
+          "equip": "boiler-1"
         },
         {
           "id": "pump-running",
@@ -61,7 +61,7 @@
             "brick": "Pump_Status",
             "haystack": ["hot", "water", "pump", "run", "sensor"]
           },
-          "equip": "heating-pump"
+          "equip": "heating-pump-1"
         }
       ]
     },

@@ -157,7 +157,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "The change would make a point writable, set the limits of what a command may write, or move a point that takes commands (another id, register, object, scaling or device address), which config set never does.",
     fix: "Allow commands on one named point with points allow-commands, on purpose; to rename or move a device or point that takes commands, make it read-only first, change it, and allow commands again.",
-    next: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25"
+    next: "ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25"
   },
   {
     code: "path-not-here",
@@ -1121,7 +1121,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "A point that takes a number needs the lowest and the highest value a command may set, lowest first; a switch takes none.",
     fix: "Name both with --min and --max in the point's unit, as the person who runs the building gave them; leave both out for a switch.",
-    next: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25"
+    next: "ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25"
   },
   {
     code: "config-not-saved",

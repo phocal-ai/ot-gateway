@@ -11,7 +11,7 @@ import { formatPointCommands, setPointCommands, withPointCommands } from "../src
 const devices = [
   {
     protocol: "modbus-tcp",
-    id: "heat-pump",
+    id: "heat-pump-1",
     host: "10.0.0.5",
     points: [
       { id: "setpoint", name: "Room setpoint", unit: "unit:DEG_C", table: "holding", address: 10, dataType: "int16" },
@@ -86,16 +86,16 @@ describe("setPointCommands", () => {
         const { fs, path } = yield* folder
         const report = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "setpoint" },
+          { device: "heat-pump-1", point: "setpoint" },
           { allow: true, min: 15, max: 25 },
           { dryRun: false }
         )
         expect(report).toMatchObject({
           ok: true,
-          point: "heat-pump/setpoint",
+          point: "heat-pump-1/setpoint",
           source: "holding 10 · int16 ABCD",
-          topic: "v1/s/b/heat-pump/setpoint",
-          setTopic: "v1/s/b/heat-pump/setpoint/$set",
+          topic: "v1/s/b/heat-pump-1/setpoint",
+          setTopic: "v1/s/b/heat-pump-1/setpoint/$set",
           writable: true,
           limits: { min: 15, max: 25 },
           takes: "number",
@@ -105,22 +105,22 @@ describe("setPointCommands", () => {
         expect(report.next.map((step) => step.command)).toEqual([
           `ot-gateway diff ${path}`,
           `ot-gateway restart ${path}`,
-          `ot-gateway write heat-pump/setpoint <value> ${path}`
+          `ot-gateway write heat-pump-1/setpoint <value> ${path}`
         ])
         expect(formatPointCommands(report)).toContain("takes commands now: a number, 15 to 25")
         const saved = yield* fs.readFileString(path)
-        expect(yield* pointOf(saved, "heat-pump", "setpoint")).toMatchObject({
+        expect(yield* pointOf(saved, "heat-pump-1", "setpoint")).toMatchObject({
           writable: true,
           limits: { min: 15, max: 25 }
         })
         // No other point changed.
-        expect(yield* pointOf(saved, "heat-pump", "enable")).toMatchObject({ writable: false })
+        expect(yield* pointOf(saved, "heat-pump-1", "enable")).toMatchObject({ writable: false })
         expect(yield* fs.readFileString(`${path}.bak`)).toBe(text)
 
         // Again without limits: the ones it has stay, and nothing is written.
         const again = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "setpoint" },
+          { device: "heat-pump-1", point: "setpoint" },
           { allow: true },
           { dryRun: false }
         )
@@ -130,7 +130,7 @@ describe("setPointCommands", () => {
         // And read-only again: both keys leave the file.
         const back = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "setpoint" },
+          { device: "heat-pump-1", point: "setpoint" },
           { allow: false },
           { dryRun: false }
         )
@@ -154,14 +154,14 @@ describe("setPointCommands", () => {
         yield* fs.writeFileString(path, byHand)
         const allowed = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "enable" },
+          { device: "heat-pump-1", point: "enable" },
           { allow: true },
           { dryRun: false }
         )
         expect(allowed).toMatchObject({ writable: true, changed: false, next: [] })
         const readOnly = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "power" },
+          { device: "heat-pump-1", point: "power" },
           { allow: false },
           { dryRun: false }
         )
@@ -179,7 +179,7 @@ describe("setPointCommands", () => {
         const refused = yield* Effect.flip(
           setPointCommands(
             path,
-            { device: "heat-pump", point: "enable" },
+            { device: "heat-pump-1", point: "enable" },
             { allow: true, min: 0, max: 1 },
             { dryRun: false }
           )
@@ -187,13 +187,15 @@ describe("setPointCommands", () => {
         expect(refused).toMatchObject({ _tag: "ConfigEditFailed", code: "invalid-limits" })
         const report = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "enable" },
+          { device: "heat-pump-1", point: "enable" },
           { allow: true },
           { dryRun: false }
         )
         expect(report).toMatchObject({ writable: true, takes: "binary", changed: true })
         expect(report.limits).toBeUndefined()
-        expect(yield* pointOf(yield* fs.readFileString(path), "heat-pump", "enable")).toMatchObject({ writable: true })
+        expect(yield* pointOf(yield* fs.readFileString(path), "heat-pump-1", "enable")).toMatchObject({
+          writable: true
+        })
       })
     )
   )
@@ -202,13 +204,13 @@ describe("setPointCommands", () => {
     run(
       Effect.gen(function* () {
         const { fs, path } = yield* folder
-        const target = { device: "heat-pump", point: "setpoint" }
+        const target = { device: "heat-pump-1", point: "setpoint" }
         for (const change of [{ allow: true }, { allow: true, min: 15 }, { allow: true, min: 25, max: 15 }] as const) {
           const refused = yield* Effect.flip(setPointCommands(path, target, change, { dryRun: false, command: "otg" }))
           expect(refused).toMatchObject({ _tag: "ConfigEditFailed", code: "invalid-limits" })
           expect(refused).toHaveProperty(
             "hint",
-            expect.stringContaining("otg points allow-commands heat-pump/setpoint")
+            expect.stringContaining("otg points allow-commands heat-pump-1/setpoint")
           )
         }
         expect(yield* fs.readFileString(path)).toBe(text)
@@ -228,7 +230,7 @@ describe("setPointCommands", () => {
         expect(withLimits).not.toBe(text)
         yield* fs.writeFileString(path, withLimits)
         const refused = yield* Effect.flip(
-          setPointCommands(path, { device: "heat-pump", point: "setpoint" }, { allow: true }, { dryRun: false })
+          setPointCommands(path, { device: "heat-pump-1", point: "setpoint" }, { allow: true }, { dryRun: false })
         )
         expect(refused).toMatchObject({ code: "invalid-limits" })
         expect(yield* fs.readFileString(path)).toBe(withLimits)
@@ -243,7 +245,7 @@ describe("setPointCommands", () => {
         const input = yield* Effect.flip(
           setPointCommands(
             path,
-            { device: "heat-pump", point: "power" },
+            { device: "heat-pump-1", point: "power" },
             { allow: true, min: 0, max: 9 },
             { dryRun: false }
           )
@@ -251,7 +253,7 @@ describe("setPointCommands", () => {
         expect(input).toMatchObject({
           code: "invalid-config",
           // By id, as the command names the device and the point.
-          issues: [{ path: "devices.heat-pump.points.power.writable", message: "input registers are read-only" }]
+          issues: [{ path: "devices.heat-pump-1.points.power.writable", message: "input registers are read-only" }]
         })
         // A BACnet device found by broadcast: a spoofed I-Am could redirect its writes.
         const bacnet = yield* Effect.flip(
@@ -270,13 +272,13 @@ describe("setPointCommands", () => {
         const device = yield* Effect.flip(
           setPointCommands(path, { device: "nope", point: "setpoint" }, { allow: false }, { dryRun: false })
         )
-        expect(device).toMatchObject({ code: "unknown-point", hint: "its devices: heat-pump, ahu" })
+        expect(device).toMatchObject({ code: "unknown-point", hint: "its devices: heat-pump-1, ahu" })
         const point = yield* Effect.flip(
-          setPointCommands(path, { device: "heat-pump", point: "nope" }, { allow: false }, { dryRun: false })
+          setPointCommands(path, { device: "heat-pump-1", point: "nope" }, { allow: false }, { dryRun: false })
         )
         expect(point).toMatchObject({
           code: "unknown-point",
-          hint: "its points: heat-pump/setpoint, heat-pump/enable, heat-pump/power"
+          hint: "its points: heat-pump-1/setpoint, heat-pump-1/enable, heat-pump-1/power"
         })
       })
     )
@@ -288,13 +290,13 @@ describe("setPointCommands", () => {
         const { fs, path } = yield* folder
         const report = yield* setPointCommands(
           path,
-          { device: "heat-pump", point: "setpoint" },
+          { device: "heat-pump-1", point: "setpoint" },
           { allow: true, min: 15, max: 25 },
           { dryRun: true }
         )
         expect(report).toMatchObject({ dryRun: true, writable: true, changed: true })
         expect(report.next.map((step) => step.command)).toEqual([
-          `ot-gateway points allow-commands heat-pump/setpoint ${path} --min=15 --max=25`
+          `ot-gateway points allow-commands heat-pump-1/setpoint ${path} --min=15 --max=25`
         ])
         expect(formatPointCommands(report)).toContain("would take commands")
         expect(yield* fs.readFileString(path)).toBe(text)

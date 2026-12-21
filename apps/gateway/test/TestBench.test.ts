@@ -171,9 +171,9 @@ describe("benchEnergyOf", () => {
 
 describe("covSubscriptionsLine", () => {
   it("says how many COV subscriptions a simulated device holds when the number changes, and nothing otherwise", () => {
-    expect(covSubscriptionsLine("heat-pump", 0, 3)).toBe(
-      "BACnet simulator for heat-pump: 3 COV subscription(s) held (was 0)"
+    expect(covSubscriptionsLine("heat-pump-1", 0, 3)).toBe(
+      "BACnet simulator for heat-pump-1: 3 COV subscription(s) held (was 0)"
     )
-    expect(covSubscriptionsLine("heat-pump", 3, 3)).toBeUndefined()
+    expect(covSubscriptionsLine("heat-pump-1", 3, 3)).toBeUndefined()
   })
 })

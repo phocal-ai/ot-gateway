@@ -321,8 +321,8 @@ export const watchSummary = (
 }
 
 /**
- * The summary on the terminal: `-- 6 of 8 points sent a value in 10 s (20 messages); none from heat-pump:
- * flow-temp; on change only, unchanged so far: heat-pump: running`.
+ * The summary on the terminal: `-- 6 of 8 points sent a value in 10 s (20 messages); none from heat-pump-1:
+ * flow-temp; on change only, unchanged so far: heat-pump-1: running`.
  */
 export const formatSummary = (summary: WatchSummary) => {
   // A few devices by name, each with its first points, or `all` of them: a site of 300 devices stays one line.

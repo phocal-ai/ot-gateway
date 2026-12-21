@@ -2357,7 +2357,7 @@ const topicsCommand = Command.make("topics").pipe(
 )
 
 const commandsTarget = Argument.String("point").pipe(
-  Argument.withDescription("One point as device/point, as in the config: heat-pump/setpoint"),
+  Argument.withDescription("One point as device/point, as in the config: heat-pump-1/setpoint"),
   Argument.filter(
     (text) => parseTarget(text) !== undefined,
     () => "name one device/point"
@@ -2401,12 +2401,12 @@ const allowCommandsCommand = Command.make(
   ),
   Command.withExamples([
     {
-      command: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25",
+      command: "ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25",
       description: "A setpoint, 15 to 25 in its unit"
     },
     { command: "ot-gateway points allow-commands plant/pump-enable", description: "A switch: on or off, no limits" },
     {
-      command: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25 --dry-run --json",
+      command: "ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25 --dry-run --json",
       description: "Only check it, for agents"
     }
   ])
@@ -2430,7 +2430,7 @@ const readOnlyCommand = Command.make(
     "Make one point read-only again: takes writable and its limits out of the config, so the gateway refuses commands on it after a restart"
   ),
   Command.withExamples([
-    { command: "ot-gateway points read-only heat-pump/setpoint", description: "No more commands on the setpoint" }
+    { command: "ot-gateway points read-only heat-pump-1/setpoint", description: "No more commands on the setpoint" }
   ])
 )
 
@@ -2441,7 +2441,7 @@ const configFileFlag = Flag.String("config").pipe(
 
 const configKey = Argument.String("key").pipe(
   Argument.withDescription(
-    "A key by its path, dots between; devices and points by id: mqtt.url, devices.heat-pump.pollIntervalMs, devices.heat-pump.points.setpoint.unit"
+    "A key by its path, dots between; devices and points by id: mqtt.url, devices.heat-pump-1.pollIntervalMs, devices.heat-pump-1.points.setpoint.unit"
   )
 )
 
@@ -2466,7 +2466,7 @@ const configGetCommand = Command.make(
   Command.withExamples([
     { command: "ot-gateway config get mqtt.url", description: "The broker" },
     {
-      command: "ot-gateway config get devices.heat-pump.pollIntervalMs --json",
+      command: "ot-gateway config get devices.heat-pump-1.pollIntervalMs --json",
       description: "How often a device is read, its default when the file does not say"
     }
   ])
@@ -2520,7 +2520,7 @@ const configSetCommand = Command.make(
   Command.withExamples([
     { command: "ot-gateway config set mqtt.url mqtts://broker.example:8883", description: "Another broker" },
     {
-      command: "ot-gateway config set devices.heat-pump.pollIntervalMs 10000",
+      command: "ot-gateway config set devices.heat-pump-1.pollIntervalMs 10000",
       description: "Read a device every 10 s"
     },
     {
@@ -2528,7 +2528,7 @@ const configSetCommand = Command.make(
       description: "A BACnet controller behind a router: its network and MAC, which only go in together"
     },
     {
-      command: "ot-gateway config set devices.heat-pump.points.setpoint.unit unit:DEG_C --dry-run --json",
+      command: "ot-gateway config set devices.heat-pump-1.points.setpoint.unit unit:DEG_C --dry-run --json",
       description: "Only check a point's unit, for agents"
     }
   ])
@@ -2545,7 +2545,7 @@ const configUnsetCommand = Command.make(
 ).pipe(
   Command.withDescription("Take one key out of the config, so its default applies again"),
   Command.withExamples([
-    { command: "ot-gateway config unset devices.heat-pump.pollIntervalMs", description: "Back to every 5 s" }
+    { command: "ot-gateway config unset devices.heat-pump-1.pollIntervalMs", description: "Back to every 5 s" }
   ])
 )
 
@@ -2553,7 +2553,7 @@ const configRemoveCommand = Command.make(
   "remove",
   {
     target: Argument.String("target").pipe(
-      Argument.withDescription("A device, or one of its points as device/point: heat-pump, heat-pump/setpoint")
+      Argument.withDescription("A device, or one of its points as device/point: heat-pump-1, heat-pump-1/setpoint")
     ),
     config: configFileFlag,
     dryRun: configDryRun,
@@ -2569,8 +2569,8 @@ const configRemoveCommand = Command.make(
     "Take a device, or one point of a device, out of the config (the previous file is kept as .bak). Its topics go silent after the restart; diff names the retained messages left on the broker"
   ),
   Command.withExamples([
-    { command: "ot-gateway config remove heat-pump/return-temp", description: "One point" },
-    { command: "ot-gateway config remove heat-pump --dry-run", description: "A device, only checked" }
+    { command: "ot-gateway config remove heat-pump-1/return-temp", description: "One point" },
+    { command: "ot-gateway config remove heat-pump-1 --dry-run", description: "A device, only checked" }
   ])
 )
 
@@ -2948,7 +2948,7 @@ const watchCommand = Command.make(
   Command.withDescription("Print what arrives at the config's broker under its topic prefix, as it arrives"),
   Command.withExamples([
     { command: "ot-gateway watch", description: "Watch the broker in ot-gateway.json" },
-    { command: "ot-gateway watch --topic 'v1/site-1/building-a/heat-pump/#'", description: "Only one device" },
+    { command: "ot-gateway watch --topic 'v1/site-1/building-a/heat-pump-1/#'", description: "Only one device" },
     { command: "ot-gateway watch --seconds 10", description: "Ten seconds of it, then stop" },
     { command: "ot-gateway watch --seconds 10 --json", description: "The same as JSON lines, for scripts and agents" },
     { command: "ot-gateway watch --until-values --json", description: "Wait until every point sent a value" },
@@ -3482,7 +3482,7 @@ const historyCommand = Command.make(
   {
     points: Argument.String("points").pipe(
       Argument.withDescription(
-        "device/point, a device for all its points, or several of either comma-separated: energy-meter/active-power"
+        "device/point, a device for all its points, or several of either comma-separated: energy-meter-1/active-power"
       ),
       Argument.filter(
         (text) => parseSelection(text) !== undefined,
@@ -3521,9 +3521,9 @@ const historyCommand = Command.make(
     "What points did lately, from the running gateway's history: per bucket the average with its unit, minimum, maximum and reads, and the gaps, in local time"
   ),
   Command.withExamples([
-    { command: "ot-gateway history energy-meter/active-power", description: "The last 10 minutes, a line a minute" },
-    { command: "ot-gateway history energy-meter --since 1h --buckets 4", description: "Every point of a device" },
-    { command: "ot-gateway history energy-meter/active-power --json", description: "The series as JSON" }
+    { command: "ot-gateway history energy-meter-1/active-power", description: "The last 10 minutes, a line a minute" },
+    { command: "ot-gateway history energy-meter-1 --since 1h --buckets 4", description: "Every point of a device" },
+    { command: "ot-gateway history energy-meter-1/active-power --json", description: "The series as JSON" }
   ])
 )
 
@@ -3578,10 +3578,13 @@ const messagesCommand = Command.make(
   ),
   Command.withExamples([
     { command: "ot-gateway messages", description: "Every topic under the gateway's topic prefix" },
-    { command: "ot-gateway messages energy-meter/active-power", description: "One point's value and $meta topics" },
-    { command: "ot-gateway messages energy-meter --json", description: "A device's topics as JSON" },
+    { command: "ot-gateway messages energy-meter-1/active-power", description: "One point's value and $meta topics" },
+    { command: "ot-gateway messages energy-meter-1 --json", description: "A device's topics as JSON" },
     { command: "ot-gateway messages --since 5m", description: "Only the last 5 minutes, in whole minutes" },
-    { command: "ot-gateway messages energy-meter site-1/ot-gateway.json", description: "The gateway of another config" }
+    {
+      command: "ot-gateway messages energy-meter-1 site-1/ot-gateway.json",
+      description: "The gateway of another config"
+    }
   ])
 )
 

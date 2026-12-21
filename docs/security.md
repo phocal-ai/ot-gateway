@@ -25,7 +25,7 @@ An installed `ot-gateway` CLI asks the npm registry at most once a day whether a
 
 Reading is all a gateway does until you say otherwise. A command from MQTT reaches a device only through the command guard, and the guard refuses it unless every one of these holds:
 
-- You made the point writable, by name. `ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25` does it for one point per call. No points list, device profile or discovery makes a point writable, and neither does `config set`.
+- You made the point writable, by name. `ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25` does it for one point per call. No points list, device profile or discovery makes a point writable, and neither does `config set`.
 - A number lies within the point's limits. Every writable numeric point must have a minimum and a maximum.
 - The value has the point's type.
 - The command is live. The guard refuses a retained command every time it sees one, and the gateway's clean MQTT session means a command sent while it was offline never arrives later.
@@ -42,9 +42,9 @@ The status page sends no commands by itself. It can allow a point to take comman
 A point takes commands only after you allow it, one point at a time:
 
 ```bash
-ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25   # a number: the lowest and highest value a command may set
+ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25   # a number: the lowest and highest value a command may set
 ot-gateway points allow-commands plant/pump-enable                      # a switch: on or off
-ot-gateway points read-only heat-pump/setpoint                          # no more commands
+ot-gateway points read-only heat-pump-1/setpoint                          # no more commands
 ot-gateway restart                                                      # the running gateway reads the config again
 ```
 

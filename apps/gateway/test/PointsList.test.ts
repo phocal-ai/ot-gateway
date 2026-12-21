@@ -164,7 +164,7 @@ describe("devicesFromPointsList", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const devices = yield* devicesFromPointsList(yield* fs.readFileString(examplePoints))
-      expect(devices.map((device) => device.id)).toEqual(["energy-meter", "pv-inverter", "heat-pump"])
+      expect(devices.map((device) => device.id)).toEqual(["energy-meter-1", "pv-inverter-1", "heat-pump-1"])
       expect(devices[0]).toMatchObject({
         protocol: "modbus-tcp",
         host: "192.168.1.50",
@@ -468,7 +468,11 @@ describe("importPointsList", () => {
       yield* fs.writeFileString(configPath, JSON.stringify(original))
 
       const result = yield* importPointsList(examplePoints, configPath, { dryRun: false })
-      expect(result.config?.devices.map((device) => device.id)).toEqual(["energy-meter", "pv-inverter", "heat-pump"])
+      expect(result.config?.devices.map((device) => device.id)).toEqual([
+        "energy-meter-1",
+        "pv-inverter-1",
+        "heat-pump-1"
+      ])
       const written = yield* fs.readFileString(configPath)
       expect(written).toContain('"healthIntervalMs": 30000')
 
@@ -494,7 +498,7 @@ describe("importPointsList", () => {
       const list = yield* fs.readFileString(examplePoints)
 
       const checked = yield* importPointsList("-", configPath, { dryRun: true, text: list })
-      expect(checked.added.map((device) => device.id)).toEqual(["energy-meter", "pv-inverter", "heat-pump"])
+      expect(checked.added.map((device) => device.id)).toEqual(["energy-meter-1", "pv-inverter-1", "heat-pump-1"])
       const rows = JSON.stringify([
         { device: "Meter 2", point: "Power", host: "192.168.1.20", register: 100, type: "float32" }
       ])
@@ -570,9 +574,9 @@ describe("importPointsList with replace", () => {
       // In its old place, the other devices untouched.
       expect(result.config?.devices.map((device) => device.id)).toEqual([
         "meter",
-        "energy-meter",
-        "pv-inverter",
-        "heat-pump"
+        "energy-meter-1",
+        "pv-inverter-1",
+        "heat-pump-1"
       ])
       const written = yield* fs.readFileString(configPath)
       expect(written).toContain('"address": 4200')

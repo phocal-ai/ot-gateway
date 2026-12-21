@@ -109,7 +109,7 @@ Set the password with `ot-gateway secret set broker-password`. It asks without s
 A gateway reads and nothing else until you say otherwise. Leave it that way unless your software has to send setpoints. Then allow commands one point at a time, with limits:
 
 ```bash
-ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25
+ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25
 ot-gateway restart
 ```
 
