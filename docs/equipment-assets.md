@@ -41,11 +41,11 @@ Grouping points into equipment is a judgement that people and agents revise. A r
 - If you need to know what belonged to what at a given time, record each membership change with the time its `$meta` arrived. The `$meta` carries no time of its own.
 - `equip.name` and `equip.semantics` repeat on every point of the asset. While a new config is being published they can differ for a moment; take the latest.
 
-A device that leaves the config keeps its points' retained `$meta` on the broker ([Change the config](change-config.md)). The online health message lists the gateway's current devices under `devices`, so drop points whose device a gateway no longer lists.
+A device that leaves the config keeps its points' retained `$meta` on the broker until someone clears it (`ot-gateway diff` lists each such topic with the `publish --retain` that clears it, [Change the config](change-config.md)). The online health message lists every configured device under `devices`, so a point whose device the gateway no longer lists is a leftover. Compare a point only with the health of the gateway its `$meta.gateway` names, since several gateways can share a prefix, and only while that gateway is online: the offline message has no `devices`. Leave a point alone when its `$meta` names no gateway.
 
 ## 2.0 gateways
 
-A 2.0 gateway sends `$meta` without `equip`, and its health message says `"contract": "2.0"`. Treat each of its devices as its own equipment, exactly as a 2.1 device without an equipment list: `id` and `name` the device id, no semantics. When that gateway is upgraded and its devices list no equipment, the asset keeps its id and only gains semantics. When a device gains an equipment list, its points move to the new assets as in any regrouping.
+A 2.0 gateway sends `$meta` without `equip`, and its health message says `"contract": "2.0"`. Treat each of its devices as its own equipment, exactly as a 2.1 device without an equipment list: `id` and `name` the device id, no semantics. When that gateway is upgraded and its devices list no equipment, the asset keeps its id, and gains semantics when the device's config gives them. When a device gains an equipment list, its points move to the new assets as in any regrouping.
 
 A consumer checks the major version in the health message and ignores fields it does not know ([Versioning](mqtt-contract.md#versioning)), so the same code reads 2.0 and 2.1.
 
