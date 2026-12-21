@@ -3880,7 +3880,7 @@ const debugExportCommand = Command.make(
       yield* json ? printJson({ ok: report.leftovers.length === 0, ...report }) : Console.log(formatExport(report))
       if (report.leftovers.length > 0) {
         return yield* new DebugFailed({
-          message: `the shared copy in ${report.shared} still holds ${report.leftovers.length} of the site's names or addresses`,
+          message: `the copy in ${report.shared} still holds ${report.leftovers.length} of the site's names or addresses`,
           code: "debug-export-leftovers",
           hint: "replace them by hand in the copy, or leave that file out, before it leaves this machine"
         })
@@ -3894,7 +3894,7 @@ const debugExportCommand = Command.make(
     )
 ).pipe(
   Command.withDescription(
-    "A copy of a debug recording that can leave the building: the config's names, every IPv4 address and the text in BACnet answers replaced, the key back kept in the recording (export-map.json). Exit 1 when a name is left in it. --json: shared, map, names, addresses, strings, files, leftovers"
+    "A copy of a debug recording that can leave the building: the config's names, every IPv4 address and the text in BACnet answers replaced, the key back kept in the recording (export-map.json). Exit 1 when a name is left in it, and the copy stays as <folder>-shared.not-ready. --json: shared, shareAs, map, names, addresses, strings, files, leftovers"
   ),
   Command.withExamples([
     { command: "ot-gateway debug export", description: "The newest recording, as <folder>-shared beside it" },

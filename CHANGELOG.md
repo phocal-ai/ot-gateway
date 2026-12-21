@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **`debug export` never leaves names under the shared name.** A copy in which it still finds a name or an address of the site is kept as `<recording>-shared.not-ready` and gets the name `<recording>-shared` only once nothing is left; `--json` adds `shareAs`, the name it gets when ready. Text from the network printed to a terminal now has its line and paragraph separators (U+2028, U+2029) shown as `?` too.
+
 ## v0.36.2 (2026-12-20)
 
 The config and the MQTT contract are the same as in v0.36.1.

@@ -179,7 +179,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "debug-export-exists",
     area: "config",
     reportedBy: ["debug export"],
-    meaning: "The shared copy's folder is there already, from an export before; nothing was written over it.",
+    meaning:
+      "The shared copy's folder, or its .not-ready copy, is there already, from an export before; nothing was written over it.",
     fix: "Remove the old copy, or name another folder with --output.",
     next: "ot-gateway debug export <recording> --output <folder>"
   },
@@ -188,9 +189,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "config",
     reportedBy: ["debug export"],
     meaning:
-      "The shared copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
-    fix: "Replace the names it lists by hand in the copy, or leave that file out, before the copy leaves this machine.",
-    next: "ot-gateway debug export <recording> --json"
+      "The copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
+    fix: "The copy is kept beside the recording with .not-ready after its name, never under the shared name. Replace the names it lists by hand in it, or leave that file out, then take .not-ready off its name before it leaves this machine.",
+    next: "mv <recording>-shared.not-ready <recording>-shared"
   },
   {
     code: "debug-fixture-not-shared",

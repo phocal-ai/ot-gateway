@@ -252,9 +252,10 @@ export const draftScDevices = (found: ReadonlyArray<ScDraftInput>, existing: Rea
 
 /**
  * Text from the network as it may be printed to a terminal: every control and format character (C0, C1,
- * escape sequences, bidi overrides) becomes `?`. Also used by `watch` for what the broker sends.
+ * escape sequences, bidi overrides) and line or paragraph separator (U+2028, U+2029) becomes `?`. Also used by
+ * `watch` for what the broker sends.
  */
-export const withoutControls = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, "?")
+export const withoutControls = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")
 
 /**
  * A device-supplied name as it may be printed to a terminal: anyone on the

@@ -143,7 +143,7 @@ for round in $(seq "$rounds"); do
   [ -n "$faults" ] || sleep 30
   "$control" cleanup >/dev/null
   launched=false
-  recording=$(find "$root/.verify/$id/debug" -mindepth 1 -maxdepth 1 -type d ! -name '*-shared' | sort | tail -n 1)
+  recording=$(find "$root/.verify/$id/debug" -mindepth 1 -maxdepth 1 -type d ! -name '*-shared*' ! -name '*.writing-*' | sort | tail -n 1)
   [ -n "$recording" ] || die "round $round left no recording in .verify/$id/debug"
   mkdir -p "$cases/round-$round"
   cp -R "$recording" "$cases/round-$round/recording"

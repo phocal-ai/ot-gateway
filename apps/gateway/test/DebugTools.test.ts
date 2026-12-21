@@ -17,11 +17,12 @@ import { Effect, Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { analyze, analyzeFolder, parseLines } from "../src/DebugAnalyze.ts"
 import {
   addNote,
   exportRecording,
+  formatExport,
   makeAddressMap,
   makeNameReplacer,
   namesOf,
@@ -292,6 +293,57 @@ describe("the shared copy", () => {
 
       const again = yield* exportRecording(folder).pipe(Effect.flip)
       expect(again).toMatchObject({ code: "debug-export-exists" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})
+
+describe("a copy that still holds a name", () => {
+  it.effect("stays as <folder>-shared.not-ready, never under the shared name", () =>
+    Effect.gen(function* () {
+      const folder = join(mkdtempSync(join(tmpdir(), "debug-export-")), "2026-12-15-062059")
+      mkdirSync(folder)
+      writeFileSync(
+        join(folder, "manifest.json"),
+        JSON.stringify({ version: "0.9.0", config: { site: "acme-tower", devices: [{ id: "ahu-3", points: [] }] } })
+      )
+      // Joined to another word by a hyphen, a name is not replaced (not-ahu-3 may be a name of its own), but it is found.
+      writeFileSync(
+        join(folder, "log.ndjson"),
+        `${JSON.stringify({ level: "WARN", message: "not-ahu-3 timed out" })}\n`
+      )
+
+      const report = yield* exportRecording(folder)
+      expect(report.leftovers).toEqual(["ahu-3 (log.ndjson)"])
+      expect(report.shareAs).toBe(`${folder}-shared`)
+      expect(report.shared).toBe(`${folder}-shared.not-ready`)
+      expect(readdirSync(dirname(folder)).toSorted()).toEqual([
+        "2026-12-15-062059",
+        "2026-12-15-062059-shared.not-ready"
+      ])
+      expect(formatExport(report)).toContain(`rename the folder to ${folder}-shared`)
+
+      const again = yield* exportRecording(folder).pipe(Effect.flip)
+      expect(again).toMatchObject({ code: "debug-export-exists" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("gets the shared name when nothing is left, and leaves no folder of its own behind", () =>
+    Effect.gen(function* () {
+      const folder = join(mkdtempSync(join(tmpdir(), "debug-export-")), "2026-12-15-062059")
+      mkdirSync(folder)
+      writeFileSync(
+        join(folder, "manifest.json"),
+        JSON.stringify({ version: "0.9.0", config: { site: "acme-tower", devices: [{ id: "ahu-3", points: [] }] } })
+      )
+      const report = yield* exportRecording(folder)
+      expect(report.leftovers).toEqual([])
+      expect(report.shared).toBe(`${folder}-shared`)
+      expect(readdirSync(dirname(folder)).toSorted()).toEqual(["2026-12-15-062059", "2026-12-15-062059-shared"])
+
+      const output = join(dirname(folder), "for-the-issue")
+      const named = yield* exportRecording(folder, `${output}/`)
+      expect(named.shared).toBe(output)
+      expect(readdirSync(output)).toContain("manifest.json")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 })

@@ -866,7 +866,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "debug_export",
     title: "Make a debug recording shareable",
     description:
-      "Write a copy of a run --debug recording (the newest next to the config unless recording names one) beside it as <folder>-shared, with the site's names, every IPv4 address and the text of BACnet answers replaced; the key back stays in the recording. Read the copy before it leaves the machine. Returns shared, map, names, addresses, strings, files and leftovers (names still in it: not ready to share)",
+      "Write a copy of a run --debug recording (the newest next to the config unless recording names one) beside it as <folder>-shared, with the site's names, every IPv4 address and the text of BACnet answers replaced; the key back stays in the recording. Read the copy before it leaves the machine. Returns shared, shareAs, map, names, addresses, strings, files and leftovers (names still in it: not ready to share, and the copy stays as <shareAs>.not-ready)",
     input: {
       recording: optionalText("The recording's folder (default: the newest in debug/ next to the config)"),
       config: configArgument
