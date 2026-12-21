@@ -864,6 +864,34 @@ describe("draftPointsList", () => {
       expect(broken.message).toContain("mac")
     }).pipe(Effect.runSync))
 
+  it("writes the objects' Description after the point, which import reads back, and only then has the column", () =>
+    Effect.gen(function* () {
+      const drafts = draftDevices([
+        found(2001, "10.0.0.5", {
+          name: "Boiler",
+          listed: 2,
+          objects: [
+            {
+              objectType: "analog-input",
+              instance: 1,
+              name: "Flow temperature",
+              description: "After the boiler\u0007 "
+            },
+            { objectType: "analog-input", instance: 2, name: "Return temperature" }
+          ]
+        })
+      ])
+      const list = draftPointsList(drafts)
+      expect(list.split("\n")[0]).toBe(
+        "device,point,description,unit,interval_s,publish,publish_s,device_instance,address,object_type,object_instance"
+      )
+      const [device] = yield* devicesFromPointsList(list)
+      expect(device?.points.map((point) => [point.id, point.description])).toEqual([
+        ["flow-temperature", "After the boiler?"],
+        ["return-temperature", undefined]
+      ])
+    }).pipe(Effect.runSync))
+
   it("writes one row per object that import turns back into the same devices and point ids", () =>
     Effect.gen(function* () {
       const drafts = draftDevices([

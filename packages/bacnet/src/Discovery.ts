@@ -80,6 +80,8 @@ export interface DescribedObject {
   readonly instance: number
   /** Its object-name, or empty when the device would not say. */
   readonly name: string
+  /** Its Description (property 28), when it has one: optional in ASHRAE 135, many devices leave it empty. */
+  readonly description?: string
   /** QUDT, for an analog object whose units are known here. */
   readonly unit?: string
 }
@@ -137,6 +139,15 @@ export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
           // A device that refuses to name an object (unknown-property) still has the object.
           Effect.catchTag("BacnetDeviceError", () => Effect.succeed(""))
         )
+        const description = yield* read(id, PropertyId.description).pipe(
+          Effect.map((values) => text(values).trim()),
+          // Description is optional (ASHRAE 135 12.x): a device without it answers unknown-property, and some stay
+          // silent instead. Neither costs the device its place in the draft.
+          Effect.catchTags({
+            BacnetDeviceError: () => Effect.succeed(""),
+            BacnetTimeout: () => Effect.succeed("")
+          })
+        )
         const units = objectType.startsWith("analog-")
           ? yield* read(id, PropertyId.units).pipe(
               Effect.map(([value]) => (value?.type === "enumerated" ? (qudtUnits.get(value.value) ?? "") : "")),
@@ -147,6 +158,7 @@ export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
           objectType,
           instance: id.instance,
           name: objectName,
+          ...(description === "" ? {} : { description }),
           ...(units === "" ? {} : { unit: units })
         }
         return object

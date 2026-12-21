@@ -73,6 +73,7 @@
         {
           "id": "energy",
           "name": "Energy counter",
+          "description": "Imported active energy since commissioning",
           "unit": "unit:KiloW-HR",
           "publish": { "mode": "sample", "intervalMs": 60000 },
           "table": "input",
@@ -86,6 +87,7 @@
         {
           "id": "breaker-tripped",
           "name": "Main breaker tripped",
+          "description": "Auxiliary contact of the main breaker",
           "publish": { "mode": "change" },
           "table": "discrete",
           "address": 0,
@@ -109,6 +111,7 @@
         {
           "id": "flow-temp",
           "name": "Flow temperature",
+          "description": "Heating water leaving the heat pump",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -157,6 +160,7 @@
         {
           "id": "ahu-1-supply-air-temp",
           "name": "Supply air temperature",
+          "description": "Duct sensor after the heating coil",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -183,6 +187,7 @@
         {
           "id": "ahu-1-heating-valve",
           "name": "Heating valve",
+          "description": "0 % closed, 100 % open",
           "unit": "unit:PERCENT",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-output",
@@ -208,6 +213,7 @@
         {
           "id": "ahu-2-supply-air-temp",
           "name": "Supply air temperature",
+          "description": "Duct sensor after the heating coil",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -234,6 +240,7 @@
         {
           "id": "ahu-2-heating-valve",
           "name": "Heating valve",
+          "description": "0 % closed, 100 % open",
           "unit": "unit:PERCENT",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-output",

@@ -75,7 +75,7 @@ export interface WritableTopic {
 
 export interface MetaChange {
   readonly topic: string
-  /** The retained `$meta` fields that change: name, unit, publish, cov, alarmWhen, brick, haystack, equip, gateway. */
+  /** The retained `$meta` fields that change: name, description, unit, publish, cov, alarmWhen, brick, haystack, equip, gateway. */
   readonly fields: ReadonlyArray<string>
 }
 
@@ -112,7 +112,7 @@ const key = (point: { readonly device: string; readonly id: string }) => `${poin
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** What a point's retained `$meta` says (Pipeline.ts, `metaPayload`), as the catalog has it; writable apart. */
-const metaFields = ["name", "unit", "publish", "cov", "alarmWhen", "brick", "haystack", "equip"] as const
+const metaFields = ["name", "description", "unit", "publish", "cov", "alarmWhen", "brick", "haystack", "equip"] as const
 /** What is not in `$meta` but changes what a topic's values mean. */
 const valueFields = ["source", "scaling"] as const
 

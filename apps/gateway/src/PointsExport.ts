@@ -101,6 +101,7 @@ export const commonColumnNames: ReadonlyArray<string> = [
   "device",
   "point",
   "name",
+  "description",
   "protocol",
   "unit",
   "writable",
@@ -178,6 +179,7 @@ const commonColumns = (
     device: device.id,
     point: point.id,
     ...(!details && point.name === readableName(point.id) ? {} : { name: point.name }),
+    ...(point.description === undefined ? {} : { description: point.description }),
     ...(point.unit === undefined ? {} : { unit: point.unit }),
     ...(!details && device.pollIntervalMs === DEFAULT_POLL_MS ? {} : { interval_s: seconds(device.pollIntervalMs) }),
     ...(publish === undefined

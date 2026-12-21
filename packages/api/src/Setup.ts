@@ -187,6 +187,8 @@ export const DiscoveredObject = Schema.Struct({
   name: Schema.String,
   /** A point id from the name, unique within the device. */
   id: Schema.String,
+  /** Its Description (property 28), printable characters only, when it has one. */
+  description: Schema.optionalKey(Schema.String),
   /** QUDT, for an analog object whose units the gateway knows. */
   unit: Schema.optionalKey(Schema.String),
   /** Its present value, when it was read. */
@@ -359,6 +361,7 @@ export const pointsListColumnNames = [
   "device",
   "point",
   "name",
+  "description",
   "unit",
   "interval_s",
   "publish",

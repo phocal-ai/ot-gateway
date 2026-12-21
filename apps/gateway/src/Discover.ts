@@ -199,6 +199,9 @@ const draftEntry = (
       return {
         id: unique(pointIds, withoutPrefix(slugify(object.name), deviceSlug) || fallback, String(object.instance)),
         name: object.name === "" ? fallback : printable(withoutDeviceName(object.name, described.name || id)),
+        ...(object.description === undefined || printable(object.description).trim() === ""
+          ? {}
+          : { description: printable(object.description).trim() }),
         ...(object.unit === undefined ? {} : { unit: object.unit }),
         ...(drafted ? { publish: draftPublishFor(object.objectType, object.unit) } : {}),
         objectType: object.objectType,
@@ -1167,25 +1170,39 @@ export const draftColumns = [
   "object_instance"
 ]
 
+/** Whether a draft has a point whose object has a Description, which the list then has a column for. */
+const anyDescribed = (drafts: ReadonlyArray<Draft>) =>
+  drafts.some((draft) => draft.points.some((point) => point.description !== undefined))
+
 /** Whether a draft is of a device behind a BACnet router, which has a network and a MAC address to write. */
 const anyRouted = (drafts: ReadonlyArray<Draft>) => drafts.some((draft) => draft.network !== undefined)
 
 /**
- * The columns of a list of `drafts`: `draftColumns`, with `network` and `mac` after `address` when a device among
- * them is behind a BACnet router. A site without one keeps the shorter list.
+ * The columns of a list of `drafts`: `draftColumns`, with `description` after `point` when an object among them has
+ * one, and `network` and `mac` after `address` when a device among them is behind a BACnet router. A site without
+ * either keeps the shorter list.
  */
-export const draftColumnsFor = (drafts: ReadonlyArray<Draft>) =>
-  anyRouted(drafts)
-    ? draftColumns.flatMap((column) => (column === "address" ? [column, "network", "mac"] : [column]))
-    : draftColumns
+export const draftColumnsFor = (drafts: ReadonlyArray<Draft>) => {
+  const described = anyDescribed(drafts)
+  const routed = anyRouted(drafts)
+  return draftColumns.flatMap((column) =>
+    column === "point" && described
+      ? [column, "description"]
+      : column === "address" && routed
+        ? [column, "network", "mac"]
+        : [column]
+  )
+}
 
 /** The drafts as points list rows, fields in the order of `draftColumnsFor(drafts)`. */
 export const draftRows = (drafts: ReadonlyArray<Draft>) => {
+  const described = anyDescribed(drafts)
   const routed = anyRouted(drafts)
   return drafts.flatMap((draft) =>
     draft.points.map((point) => [
       draft.id,
       pointColumn(point),
+      ...(described ? [point.description ?? ""] : []),
       point.unit ?? "",
       draft.pollIntervalMs === undefined ? "" : String(draft.pollIntervalMs / 1000),
       point.publish?.mode ?? "",

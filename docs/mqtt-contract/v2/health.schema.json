@@ -141,5 +141,5 @@
   ],
   "title": "Gateway health",
   "description": "The payload on {prefix}/$gateway/<id>/health, retained with QoS 1: online on connect, after a device's status changes and on every heartbeat (health.intervalMs), offline on a clean stop or as the last will.",
-  "x-ot-gateway-contract": "2.1"
+  "x-ot-gateway-contract": "2.2"
 }

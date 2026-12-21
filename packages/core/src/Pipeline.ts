@@ -119,6 +119,7 @@ const metaPayload = (
 ): string =>
   JSON.stringify({
     name: point.name,
+    ...(point.description === undefined ? {} : { description: point.description }),
     unit: point.unit,
     writable: point.writable,
     publish,

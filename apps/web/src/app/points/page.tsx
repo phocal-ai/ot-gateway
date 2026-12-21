@@ -74,6 +74,7 @@ const PointsHead = ({
           device and the source wait for wider screens, so a tablet keeps room for the name; how a point publishes
           is in its panel. */}
       <col />
+      <col className="hidden sm:table-column sm:w-32 lg:w-40 xl:w-52" />
       <col className={device ? "hidden lg:table-column lg:w-36" : "hidden"} />
       <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
       <col className="w-40 sm:w-44" />
@@ -83,6 +84,9 @@ const PointsHead = ({
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
         <TableHead className="pl-4">Point</TableHead>
+        <TableHead className="hidden sm:table-cell" title="The id the point's topic ends in">
+          ID
+        </TableHead>
         {/* The device a point is read through (the controller or meter the gateway talks to), then the machine it
             belongs to, which is that device itself unless one controller runs several. */}
         <TableHead
@@ -105,6 +109,7 @@ const PointsHead = ({
 /** The skeleton's cells, hidden where the header's are: Device and Equipment also when a filter names one. */
 const skeletonCells = (device: boolean, equipment: boolean) => [
   "pl-4",
+  "hidden sm:table-cell",
   device ? "hidden lg:table-cell" : "hidden",
   equipment ? "hidden md:table-cell" : "hidden",
   "text-right",
@@ -350,7 +355,7 @@ const PointsList = () => {
             // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
             className={`h-9 w-full rounded-md border bg-background px-3 text-base outline-none focus-visible:ring-2 md:text-sm focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none ${filter.query === "" ? "" : "pr-20"}`}
             onChange={(event) => setFilter({ query: event.target.value })}
-            placeholder="Search by id, name, topic, register, Brick class…"
+            placeholder="Search by name, description, id, topic, register, Brick class…"
             type="search"
             value={filter.query}
           />
@@ -463,13 +468,33 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        {/* Until the Device column shows, the device leads the id, cut first, so points of devices
-                            that share a start still differ. */}
-                        <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
-                          <MiddleCut className="font-mono lg:hidden" keep={4} text={`${point.device}/`} />
-                          {/* The id the topic ends in; its Brick class is in the panel, and the search finds it. */}
-                          <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
+                        {/* The name is the site's (its own key, or words); the description says what it is. Until the
+                            Equipment column shows, the device and the id stand here instead, and until the Device
+                            column shows when there is no description: points of devices that share a name and a
+                            description still differ. The panel has the description on a phone. */}
+                        <p
+                          className={`flex min-w-0 pl-4 text-xs text-muted-foreground ${
+                            point.description === undefined ? "lg:hidden" : "md:hidden"
+                          }`}
+                          title={key}
+                        >
+                          <MiddleCut className="font-mono" keep={4} text={point.device} />
+                          <span className="max-w-full shrink-0 truncate font-mono sm:hidden">/{point.id}</span>
                         </p>
+                        {point.description === undefined ? null : (
+                          <p
+                            className="hidden truncate pl-4 text-xs text-muted-foreground md:block"
+                            title={point.description}
+                          >
+                            {point.description}
+                          </p>
+                        )}
+                      </TableCell>
+                      <TableCell className="hidden font-mono text-muted-foreground sm:table-cell">
+                        {/* The id the topic ends in, cut in the middle: ids that share a start differ at the end. */}
+                        <span className="flex min-w-0" title={point.id}>
+                          <MiddleCut text={point.id} />
+                        </span>
                       </TableCell>
                       <TableCell
                         className={`hidden font-mono text-muted-foreground ${oneDevice ? "" : "lg:table-cell"}`}
