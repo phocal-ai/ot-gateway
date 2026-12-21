@@ -73,7 +73,7 @@ const PointsHead = ({
           its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. The device
           waits for wider screens, so a tablet keeps room for the name; where a point is read and how it publishes
           are in its panel. */}
-      <col className="hidden sm:table-column sm:w-36 lg:w-44 xl:w-52" />
+      <col className="hidden sm:table-column sm:w-32 lg:w-40 xl:w-52" />
       <col />
       <col className={device ? "hidden lg:table-column lg:w-36" : "hidden"} />
       <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
