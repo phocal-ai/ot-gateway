@@ -37,6 +37,7 @@ import {
   devicesOf,
   filterFromSearch,
   filterToSearch,
+  groupByEquipment,
   type LivePoint,
   matches,
   type PointFilter,
@@ -179,18 +180,31 @@ const PointsList = () => {
       })
     ]
   }, [devices, deviceHealth, now])
-  const found = useMemo(
-    () => (catalog === undefined ? [] : catalog.points.filter((point) => matches(point, filter))),
+  // A device that runs several pieces of equipment lists its points under a heading for each (groupByEquipment).
+  const {
+    points: found,
+    items,
+    itemOf
+  } = useMemo(
+    () => groupByEquipment(catalog === undefined ? [] : catalog.points.filter((point) => matches(point, filter))),
     [catalog, filter]
   )
   useListCount(catalog?.points.length, filtered ? found.length : undefined, "point")
   const opened = open === undefined ? undefined : catalog?.points.find((point) => pointKey(point) === open)
   const openedIndex = opened === undefined ? -1 : found.indexOf(opened)
-  const { body, range, rowHeight, reveal } = useWindowRows(found.length, ROW_HEIGHT)
-  const rows = found.slice(range.start, range.end)
+  const { body, range, rowHeight, reveal: revealLine } = useWindowRows(items.length, ROW_HEIGHT)
+  /** Scroll a point (by its place among the points) into the drawn lines. */
+  const reveal = (index: number) => revealLine(itemOf[index] ?? index)
+  const lines = items.slice(range.start, range.end)
   // Values only for the rows drawn and the open point: not every point's, every poll.
   const readings = useValues(
-    useMemo(() => [...rows.map(pointKey), ...(open === undefined ? [] : [open])], [rows, open])
+    useMemo(
+      () => [
+        ...lines.flatMap((line) => (line.kind === "point" ? [pointKey(line.point)] : [])),
+        ...(open === undefined ? [] : [open])
+      ],
+      [lines, open]
+    )
   )
   const live = (point: PointInfo): LivePoint => ({
     value: readings.get(pointKey(point)),
@@ -342,7 +356,7 @@ const PointsList = () => {
             </div>
           ) : (
             <Table
-              aria-rowcount={found.length + 1}
+              aria-rowcount={items.length + 1}
               // Fixed columns: the rows drawn change as the list scrolls or filters, and the values every two seconds;
               // sized by their content, the columns would change width with them and move the whole table sideways.
               className="table-fixed"
@@ -353,14 +367,37 @@ const PointsList = () => {
               <PointsHead />
               <TableBody ref={body}>
                 {range.start === 0 ? null : <tr aria-hidden="true" style={{ height: range.start * rowHeight }} />}
-                {rows.map((point, offset) => {
-                  const index = range.start + offset
+                {lines.map((line, offset) => {
+                  const lineIndex = range.start + offset
+                  if (line.kind === "equipment") {
+                    return (
+                      <TableRow
+                        aria-rowindex={lineIndex + 2}
+                        className="h-14 bg-muted/40 hover:bg-muted/40"
+                        key={`${line.device}/${line.equip.id}/equipment`}
+                      >
+                        <TableCell className="pl-4" colSpan={6}>
+                          <div className="flex min-w-0 items-baseline gap-2">
+                            <span className="truncate font-medium" title={line.equip.name}>
+                              {line.equip.name}
+                            </span>
+                            <span className="shrink-0 text-xs text-muted-foreground">{pointCount(line.points)}</span>
+                          </div>
+                          <p className="truncate font-mono text-xs text-muted-foreground">
+                            {`${line.device}/${line.equip.id}`}
+                            {line.equip.brick === undefined ? "" : ` · ${line.equip.brick}`}
+                          </p>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  }
+                  const { point, index } = line
                   const key = pointKey(point)
                   const current = live(point)
                   const read = pointFreshness(point, current, now, unreachable)
                   return (
                     <TableRow
-                      aria-rowindex={index + 2}
+                      aria-rowindex={lineIndex + 2}
                       aria-selected={key === open}
                       className="h-14 cursor-pointer focus-visible:-outline-offset-2 aria-selected:bg-muted"
                       data-row={index}
@@ -427,8 +464,8 @@ const PointsList = () => {
                     </TableRow>
                   )
                 })}
-                {range.end === found.length ? null : (
-                  <tr aria-hidden="true" style={{ height: (found.length - range.end) * rowHeight }} />
+                {range.end === items.length ? null : (
+                  <tr aria-hidden="true" style={{ height: (items.length - range.end) * rowHeight }} />
                 )}
               </TableBody>
             </Table>

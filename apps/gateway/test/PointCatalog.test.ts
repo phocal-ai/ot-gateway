@@ -98,6 +98,7 @@ describe("point catalog", () => {
       expect(points[0]).toEqual({
         device: "meter",
         id: "power",
+        equip: { id: "meter", name: "meter" },
         name: "Power",
         unit: "unit:KiloW",
         writable: false,

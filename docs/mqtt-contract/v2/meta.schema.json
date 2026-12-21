@@ -90,7 +90,43 @@
           }
         }
       },
-      "additionalProperties": true
+      "additionalProperties": true,
+      "description": "What the point itself is: a Brick class (brick) and Haystack marker tags (haystack), as the config says. Never inherited from its equipment."
+    },
+    "equip": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "maxLength": 64,
+          "description": "The equipment's id, unique within the device: one of the device's equipment, or the device's own id when the device is itself the equipment."
+        },
+        "name": {
+          "type": "string",
+          "description": "The equipment's name, for people (the device's id for a device)."
+        },
+        "semantics": {
+          "type": "object",
+          "properties": {
+            "brick": {
+              "type": "string"
+            },
+            "haystack": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true,
+          "description": "What the equipment is: a Brick class (AHU) and Haystack tags (ahu, equip)."
+        }
+      },
+      "required": ["id", "name"],
+      "additionalProperties": true,
+      "title": "Equipment",
+      "description": "The piece of equipment the point belongs to. The device in the topic is the connection the gateway reads; one device can run several pieces of equipment, and a device without an equipment list is itself the equipment. Equipment is no topic level: regrouping points changes this field, never a topic. Since 2.1."
     },
     "alarmWhen": {
       "type": "string",
@@ -108,5 +144,5 @@
   "additionalProperties": true,
   "title": "Point metadata",
   "description": "A point's description on {prefix}/device/point/$meta. Published retained with QoS 1 when the gateway starts; an empty retained message clears it when the point leaves the config.",
-  "x-ot-gateway-contract": "2.0"
+  "x-ot-gateway-contract": "2.1"
 }

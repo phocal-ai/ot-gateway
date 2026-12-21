@@ -136,5 +136,5 @@
   ],
   "title": "Value message",
   "description": "The payload on {prefix}/device/point. Its point's $meta says which form: publish.mode aggregate sends the aggregate form, sample and change the plain one.",
-  "x-ot-gateway-contract": "2.0"
+  "x-ot-gateway-contract": "2.1"
 }

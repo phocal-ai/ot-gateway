@@ -3,7 +3,7 @@
  * can live in a file, in a database, or be edited by a web app.
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
-import { BacnetPoint, isPresentValue, ModbusPoint, SimulatedPoint, Slug } from "./Point.ts"
+import { BacnetPoint, Equipment, isPresentValue, ModbusPoint, Semantics, SimulatedPoint, Slug } from "./Point.ts"
 import { maxTopicPrefixLength, TopicPrefix, topicPrefixOf } from "./Topic.ts"
 import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
 
@@ -17,7 +17,7 @@ const pollIntervalMs = Schema.Int.pipe(
  * the same id would publish to the same topic. Each duplicate is reported at
  * its own path, naming the id.
  */
-const uniqueIds = (what: "device" | "point") =>
+const uniqueIds = (what: "device" | "point" | "equipment") =>
   Schema.makeFilter<ReadonlyArray<{ readonly id: string }>>((items) => {
     const seen = new Set<string>()
     const duplicates: Array<Schema.FilterIssue> = []
@@ -80,6 +80,74 @@ const publishNotFasterThanPolling = Schema.makeFilter<{
 })
 
 /**
+ * What the device is, when it is one piece of equipment (a heat pump, a meter): its Brick class and Haystack tags. A
+ * device with an `equipment` list describes each piece there instead. Never defaults for its points' own classes.
+ */
+const deviceSemantics = Schema.optionalKey(Semantics)
+
+/** The equipment a device runs (two air handlers on one controller), each with an id unique within the device. */
+const equipmentList = Schema.optionalKey(
+  Schema.Array(Equipment).pipe(Schema.check(Schema.isMinLength(1), uniqueIds("equipment")))
+)
+
+/**
+ * A device with an `equipment` list puts every point in one of them (`equip`); a device without one is itself the
+ * equipment, so its points name none. Each point that breaks this is named at its own `equip`.
+ */
+const pointsInEquipment = Schema.makeFilter<{
+  readonly equipment?: ReadonlyArray<{ readonly id: string }>
+  readonly points: ReadonlyArray<{ readonly equip?: string }>
+}>((device) => {
+  const listed = device.equipment?.map((piece) => piece.id)
+  const ids = listed?.join(", ") ?? ""
+  return device.points.flatMap((point, index): ReadonlyArray<Schema.FilterIssue> => {
+    const path = ["points", index, "equip"]
+    if (listed === undefined) {
+      return point.equip === undefined
+        ? []
+        : [{ path, issue: `names equipment "${point.equip}", but the device has no equipment list` }]
+    }
+    if (point.equip === undefined) {
+      return [{ path, issue: `the device lists equipment, so every point names one of it (${ids})` }]
+    }
+    return listed.includes(point.equip)
+      ? []
+      : [{ path, issue: `"${point.equip}" is not in the device's equipment (${ids})` }]
+  })
+})
+
+/** What a point belongs to, as its `$meta` says (`equip`): the piece of equipment it names, or else its device. */
+export interface EquipOf {
+  readonly id: string
+  readonly name: string
+  readonly semantics?: Semantics
+}
+
+/**
+ * The equipment of each point of a device, by point id: the piece its `equip` names, or the device itself (its id
+ * as the name, its own `semantics`) when it lists none.
+ */
+export const equipOfPoints = (device: {
+  readonly id: string
+  readonly semantics?: Semantics
+  readonly equipment?: ReadonlyArray<Equipment>
+  readonly points: ReadonlyArray<{ readonly id: string; readonly equip?: string }>
+}): ReadonlyMap<string, EquipOf> => {
+  const itself: EquipOf = {
+    id: device.id,
+    name: device.id,
+    ...(device.semantics === undefined ? {} : { semantics: device.semantics })
+  }
+  const pieces = new Map((device.equipment ?? []).map((piece) => [piece.id, piece] as const))
+  return new Map(
+    device.points.map((point) => {
+      const piece = point.equip === undefined ? undefined : pieces.get(point.equip)
+      return [point.id, piece ?? itself] as const
+    })
+  )
+}
+
+/**
  * How long one polling cycle (reading the device, retries included, and
  * publishing its values) may take before it is abandoned as hung. Optional:
  * the default depends on `pollIntervalMs` (see `cycleTimeoutMs`), so it
@@ -131,8 +199,10 @@ export const ModbusDevice = Schema.Struct({
     Schema.check(Schema.isBetween({ minimum: 1, maximum: 2_000 })),
     Schema.withDecodingDefaultKey(Effect.succeed(2_000))
   ),
+  semantics: deviceSemantics,
+  equipment: equipmentList,
   points: pointsOf(ModbusPoint)
-}).check(publishNotFasterThanPolling)
+}).check(publishNotFasterThanPolling, pointsInEquipment)
 export type ModbusDevice = typeof ModbusDevice.Type
 
 const octet = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
@@ -183,9 +253,12 @@ export const BacnetDevice = Schema.Struct({
   pollIntervalMs,
   cycleTimeoutMs: cycleTimeoutMsField,
   publish: devicePublish,
+  semantics: deviceSemantics,
+  equipment: equipmentList,
   points: pointsOf(BacnetPoint)
 }).check(
   publishNotFasterThanPolling,
+  pointsInEquipment,
   // Found by broadcast, a device is wherever an I-Am says it is, and anyone on the LAN can send one.
   // Reads from the wrong host are wrong values; writes to it are commands to someone else's equipment.
   Schema.makeFilter(
@@ -249,9 +322,12 @@ export const BacnetScDevice = Schema.Struct({
   pollIntervalMs,
   cycleTimeoutMs: cycleTimeoutMsField,
   publish: devicePublish,
+  semantics: deviceSemantics,
+  equipment: equipmentList,
   points: pointsOf(BacnetPoint)
 }).check(
   publishNotFasterThanPolling,
+  pointsInEquipment,
   Schema.makeFilter(
     (device) =>
       device.vmac !== undefined ||
@@ -277,8 +353,10 @@ export const SimulatorDevice = Schema.Struct({
   pollIntervalMs,
   cycleTimeoutMs: cycleTimeoutMsField,
   publish: devicePublish,
+  semantics: deviceSemantics,
+  equipment: equipmentList,
   points: pointsOf(SimulatedPoint)
-}).check(publishNotFasterThanPolling)
+}).check(publishNotFasterThanPolling, pointsInEquipment)
 export type SimulatorDevice = typeof SimulatorDevice.Type
 
 export const Device = Schema.Union([ModbusDevice, BacnetDevice, BacnetScDevice, SimulatorDevice])

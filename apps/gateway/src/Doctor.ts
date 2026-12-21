@@ -49,6 +49,7 @@ import { ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
 import { probe, type ProbeFailure } from "./Probe.ts"
+import { brickVersion, haystackVersion, semanticsWarnings, taggedCount, warningLine } from "./SemanticsCheck.ts"
 import { fetchStatusFor, unhealthySummary } from "./StatusReport.ts"
 
 export type DoctorCheck =
@@ -62,6 +63,7 @@ export type DoctorCheck =
   | "disk"
   | "clock"
   | "telemetry"
+  | "semantics"
 export type FindingStatus = "ok" | "warn" | "fail" | "skip"
 
 export interface Finding {
@@ -83,6 +85,10 @@ export interface Finding {
    * A `network` finding's network as fields, for a script or an agent that scans it (`discover modbus
    * <address>/<prefix>`): `kind` is `lan`, `link-local` (a direct cable) or `point-to-point` (a VPN, no broadcast).
    */
+  /** A `semantics` finding's places in the config, as `config get` paths. */
+  readonly paths?: ReadonlyArray<string>
+  /** A `semantics` finding's class or tag most likely meant. */
+  readonly didYouMean?: string
   readonly network?: {
     readonly address: string
     readonly prefix: number
@@ -1113,10 +1119,50 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
   findings.push(
     ...(yield* diskFindings(config, path, platform)),
     yield* clockCheck(path, platform),
-    telemetryFinding(options.env ?? process.env, command, grafanaCommand(cli, path))
+    telemetryFinding(options.env ?? process.env, command, grafanaCommand(cli, path)),
+    ...semanticsFindings(config, cli, path)
   )
   return report(path, findings)
 })
+
+/**
+ * The config's semantics against the pinned Brick and Haystack vocabularies (SemanticsCheck.ts): a warning per class
+ * or tag they do not have, the `config set` that fixes its first place as next when one is close; nothing when the
+ * config has no semantics.
+ */
+export const semanticsFindings = (config: GatewayConfig, cli: string, path: string): ReadonlyArray<Finding> => {
+  if (taggedCount(config) === 0) return []
+  const warnings = semanticsWarnings(config)
+  if (warnings.length === 0) {
+    return [
+      {
+        check: "semantics",
+        status: "ok",
+        message: `every Brick class and Haystack tag is in Brick ${brickVersion} and Haystack ${haystackVersion}`
+      }
+    ]
+  }
+  return warnings.map((warning): Finding => {
+    const [fix] = warning.fixes
+    return {
+      check: "semantics",
+      status: "warn",
+      message: warningLine(warning),
+      code: warning.code,
+      hint: warning.hint,
+      paths: warning.paths,
+      ...(warning.didYouMean === undefined ? {} : { didYouMean: warning.didYouMean }),
+      next:
+        fix === undefined
+          ? commandFor(cli, path)("check")
+          : configEdit(
+              cli,
+              path,
+              `set ${fix.path} ${shellArgument(typeof fix.value === "string" ? fix.value : JSON.stringify(fix.value))}`
+            )
+    }
+  })
+}
 
 /** The report of `findings`: ok when none fails, and the first command to run. */
 export const report = (path: string, findings: ReadonlyArray<Finding>): DoctorReport => {

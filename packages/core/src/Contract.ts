@@ -27,7 +27,7 @@ import { Publish } from "./Publish.ts"
  * consumer may ignore); anything else is a major version. Not the gateway's release version: most releases change
  * no topic or payload at all.
  */
-export const contractVersion = "2.0"
+export const contractVersion = "2.1"
 
 /** Where the project site serves the JSON Schemas (`apps/site/scripts/content.ts` copies them): each one's `$id`. */
 export const contractSchemaBaseUrl = "https://ot-gateway.vercel.app/mqtt-contract"
@@ -154,6 +154,22 @@ export type ValuePayload = typeof ValuePayload.Type
 // ---------------------------------------------------------------------------------------------------------------
 // Metadata: `{prefix}/device/point/$meta`
 
+/** The equipment a point belongs to (`equipOfPoints` in Config.ts). */
+const Equip = Schema.Struct({
+  id: Slug.annotate({
+    description:
+      "The equipment's id, unique within the device: one of the device's equipment, or the device's own id when the device is itself the equipment."
+  }),
+  name: Schema.String.annotate({ description: "The equipment's name, for people (the device's id for a device)." }),
+  semantics: Schema.optionalKey(
+    Semantics.annotate({ description: "What the equipment is: a Brick class (AHU) and Haystack tags (ahu, equip)." })
+  )
+}).annotate({
+  title: "Equipment",
+  description:
+    "The piece of equipment the point belongs to. The device in the topic is the connection the gateway reads; one device can run several pieces of equipment, and a device without an equipment list is itself the equipment. Equipment is no topic level: regrouping points changes this field, never a topic. Since 2.1."
+})
+
 export const MetaPayload = Schema.Struct({
   name: Schema.String.annotate({ description: "The point's name, for people." }),
   unit: Schema.optionalKey(Unit),
@@ -164,7 +180,13 @@ export const MetaPayload = Schema.Struct({
       description: "The point is read by BACnet change of value: values come when the device reports a change."
     })
   ),
-  semantics: Schema.optionalKey(Semantics),
+  semantics: Schema.optionalKey(
+    Semantics.annotate({
+      description:
+        "What the point itself is: a Brick class (brick) and Haystack marker tags (haystack), as the config says. Never inherited from its equipment."
+    })
+  ),
+  equip: Schema.optionalKey(Equip),
   alarmWhen: Schema.optionalKey(
     AlarmWhen.annotate({ description: "The point is an alarm, active when its value is on (true, not 0) or off." })
   ),

@@ -14,7 +14,7 @@ OT Gateway reads the meters and controllers of a building or a plant over Modbus
 ## What it does
 
 - **Reads your devices.** Modbus TCP and BACnet/IP, including BACnet change-of-value, and BACnet/SC devices through the site's hub. BACnet devices are found by themselves, Modbus devices from a points list or a device profile.
-- **Sends clean values.** Every value goes to `v1/site/building/device/point` with its unit, and a retained `$meta` message carries its name. Your software gets the same shape for every device ([the MQTT contract](docs/mqtt-contract.md)).
+- **Sends clean values.** Every value goes to `v1/site/building/device/point` with its unit, and a retained `$meta` message carries its name, what it is (a Brick class and Haystack tags, checked against the published vocabularies) and the equipment it belongs to. Your software gets the same shape for every device ([the MQTT contract](docs/mqtt-contract.md), [equipment](docs/configuration.md#equipment)).
 - **Keeps running unattended.** Retries, store-and-forward in SQLite when the broker is away, and a status page that says what broke and why.
 - **Writes only when you say so.** Every point is read-only until you allow commands on it, one point at a time, with limits ([security](docs/security.md)).
 - **Works with your AI agent.** Every command answers in `--json`, and `ot-gateway mcp` offers them as MCP tools to any agent ([set it up with any agent](docs/agents.md)).

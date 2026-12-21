@@ -23,7 +23,7 @@ import type { Driver, PointValue, QualityFlag, Reading } from "./Driver.ts"
 import type { HealthReason, HealthRegistry } from "./Health.ts"
 import { applyScaling, exceedsDeadband } from "./Normalize.ts"
 import type { AnyPoint, Slug } from "./Point.ts"
-import { defaultCycleTimeoutMs } from "./Config.ts"
+import { defaultCycleTimeoutMs, type EquipOf } from "./Config.ts"
 import { debugActive } from "./Debug.ts"
 import { type DriverError, PipelineTimeout, type PublishError } from "./Errors.ts"
 import type { HistorySink } from "./History.ts"
@@ -87,6 +87,8 @@ export interface DeviceContext {
   readonly history?: HistorySink
   /** Points the config asks to receive by change of value (`covPointIds`); their `$meta` says `"cov": true`. */
   readonly covPoints?: ReadonlyArray<string>
+  /** The equipment each point belongs to, by point id (`equipOfPoints`), named in its `$meta` as `equip`. */
+  readonly equip?: ReadonlyMap<string, EquipOf>
 }
 
 /** Payload of a value: on a read, on a change, or the latest once per interval. */
@@ -108,7 +110,13 @@ const qualityKey = (quality: ReadonlyArray<QualityFlag> | undefined) => (quality
  * device notifies a change (in `sample` mode each notification is a message, possibly more often than the poll
  * interval), and by polling while the device does not notify.
  */
-const metaPayload = (point: AnyPoint, publish: Publish, cov: boolean, gateway: string | undefined): string =>
+const metaPayload = (
+  point: AnyPoint,
+  publish: Publish,
+  cov: boolean,
+  gateway: string | undefined,
+  equip: EquipOf | undefined
+): string =>
   JSON.stringify({
     name: point.name,
     unit: point.unit,
@@ -116,6 +124,7 @@ const metaPayload = (point: AnyPoint, publish: Publish, cov: boolean, gateway: s
     publish,
     ...(cov ? { cov } : {}),
     semantics: point.semantics,
+    ...(equip === undefined ? {} : { equip }),
     ...(point.alarmWhen === undefined ? {} : { alarmWhen: point.alarmWhen }),
     ...(gateway === undefined ? {} : { gateway })
   })
@@ -313,7 +322,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       (point) =>
         publishPoint(
           metaTopic(topicFor(point.id)),
-          metaPayload(point, policyOf(point.id), covPoints.has(point.id), ctx.gateway),
+          metaPayload(point, policyOf(point.id), covPoints.has(point.id), ctx.gateway, ctx.equip?.get(point.id)),
           {
             retain: true
           }

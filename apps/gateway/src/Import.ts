@@ -3,6 +3,7 @@
  * key it had; the result is checked with the gateway's schema before it is written, so a list that would break
  * the config changes nothing.
  */
+import { describeSuggestion } from "./EquipmentSuggest.ts"
 import { defaultConfigIn } from "./Folder.ts"
 import { type Device, type GatewayConfig, parseConfig } from "@ot-gateway/core"
 import { Console, Effect, FileSystem, Schema } from "effect"
@@ -58,7 +59,14 @@ export const pointsListFromText = Effect.fn("pointsListFromText")(function* (tex
     return {
       list: translation.list,
       format: "ede",
-      notes: [describeTranslation(source, translation)]
+      notes: [
+        describeTranslation(source, translation),
+        // Shown, never applied: grouping points is the person's call (EquipmentSuggest.ts).
+        ...translation.equipment.map(
+          (suggestion) =>
+            `${describeSuggestion(suggestion)}; not applied: points from-ede --equipment writes them as the list's equip column`
+        )
+      ]
     } satisfies PointsListText
   }
   // A misspelt column would otherwise vanish without a word; extra columns (a description, a comment) are normal.

@@ -446,6 +446,7 @@ describe("configSummary", () => {
         buffer: "./ot-gateway-buffer.sqlite",
         history: "./ot-gateway-history.sqlite",
         warnings: [],
+        semantics: [],
         devices: [
           {
             id: "sim-1",
