@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.37.0 (2026-12-21)
+
 The MQTT contract moves to 2.1: `$meta` gains `equip`, which a 2.0 consumer ignores. Topics do not change. The config gains optional `semantics` and `equipment` on a device and `equip` on a point; every config of before stays valid.
 
 - **Semantics are checked.** `ot-gateway check` and `doctor` warn on a Brick class that is not in Brick 1.5.0 and a Haystack tag that is not in the Haystack 4.0.0 defs, with the class or tag most likely meant and the `config set` that writes it, and on semantics that contradict themselves (an equipment class on a point, a location, `sensor` and `cmd` together, a Brick sensor tagged as a Haystack command). New codes `unknown-brick-class`, `deprecated-brick-class`, `unknown-haystack-tag` and `semantics-disagree`; `check --json` lists them under `semantics` ([semantics](docs/configuration.md#semantics)). The vocabularies are class and tag names only, written by `scripts/vocabulary.sh` from the pinned upstream files, and ship as data files beside the bundle that only `check`, `doctor` and their MCP tools read, so a running gateway neither loads nor decodes them.
