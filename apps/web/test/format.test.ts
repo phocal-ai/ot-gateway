@@ -40,5 +40,7 @@ describe("middleCut", () => {
   it("never cuts the end shorter than it keeps, and has no separator to find in one word", () => {
     expect(middleCut("abcdefghijklmnop", 4, 6)).toBe("…klmnop")
     expect(middleCut("abcdefghijklmnop", 10)).toBe("abc…klmnop")
+    expect(middleCut("pump/", 4, 6)).toBe("pump/")
+    expect(middleCut("abc", 2, 6)).toBe("abc")
   })
 })

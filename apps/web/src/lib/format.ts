@@ -42,7 +42,8 @@ const separators = new Set(["-", "_", ".", "/", " ", ":"])
  * it fits; never shorter than the end it keeps.
  */
 export const middleCut = (text: string, fit: number, keep = 6): string => {
-  if (text.length <= fit) return text
+  // Nothing to cut from a text no longer than the end it keeps.
+  if (text.length <= fit || text.length <= keep + 1) return text
   const room = Math.max(fit - 1, keep)
   const plain = Math.min(Math.max(keep, Math.ceil(room / 2)), room)
   const start = text.length - plain
