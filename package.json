@@ -21,7 +21,7 @@
     "standard": "node .claude/standard.mjs check"
   },
   "devDependencies": {
-    "@effect/tsgo": "~0.76.2",
+    "@effect/tsgo": "~0.79.0",
     "@effect/vitest": "4.2.1",
     "@types/node": "^22.20.8",
     "oxfmt": "^0.75.0",
