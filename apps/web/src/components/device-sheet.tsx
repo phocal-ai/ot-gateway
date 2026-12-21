@@ -175,7 +175,7 @@ export const DeviceSheet = ({
   const dialog = useRef<HTMLDialogElement>(null)
   const state = freshness(device, now)
   const shown = (points ?? []).slice(0, SHEET_POINTS)
-  const allPoints = `/points/${filterToSearch({ query: "", device: device.id }, undefined)}`
+  const allPoints = `/points/${filterToSearch({ query: "", device: device.id, equip: "" }, undefined)}`
 
   // A layout effect, so the dialog is open in the frame the view transition takes as its new state.
   useLayoutEffect(() => {
@@ -297,7 +297,7 @@ export const DeviceSheet = ({
                     <Link
                       aria-busy={coming || undefined}
                       className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-2 hover:bg-muted/50"
-                      href={`/points/${filterToSearch({ query: "", device: device.id }, key)}`}
+                      href={`/points/${filterToSearch({ query: "", device: device.id, equip: "" }, key)}`}
                       title={`${point.id}: ${point.name}`}
                     >
                       <span className="min-w-0 truncate">{point.name}</span>
