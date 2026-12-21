@@ -556,7 +556,7 @@ describe("adding a points list from the status page", () => {
       const { port, running } = yield* startGateway([])
       const format = yield* whileTimePasses(() => request(port, "GET", "/api/points/format", undefined, {}))
       expect(format.status).toBe(200)
-      expect(String(format.body["template"]).split("\n")[0]).toMatch(/^device,point,name,unit/)
+      expect(String(format.body["template"]).split("\n")[0]).toMatch(/^device,point,name,description,unit/)
       expect(format.body["templates"]).toMatchObject({
         modbus: expect.stringMatching(/^device,[^\n]*,register,/),
         bacnet: expect.stringMatching(/^device,[^\n]*,device_instance,/)

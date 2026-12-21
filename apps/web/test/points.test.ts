@@ -9,7 +9,10 @@ import {
   devicesOf,
   filterFromSearch,
   filterToSearch,
-  groupByEquipment,
+  equipIsDevice,
+  equipKey,
+  equipOf,
+  equipmentOf,
   matches,
   matchesWords,
   noFilter,
@@ -41,6 +44,12 @@ describe("matches", () => {
     expect(matches(supply, { ...noFilter, query: "discharge" })).toBe(true)
     expect(matches(supply, { ...noFilter, query: "ahu humidity" })).toBe(false)
     expect(matches(supply, { ...noFilter, query: "   " })).toBe(true)
+  })
+
+  it("finds a point by its description", () => {
+    const described = point({ name: "=B01+L02-AHU01-B11", description: "Duct sensor after the heating coil" })
+    expect(matches(described, { ...noFilter, query: "duct coil" })).toBe(true)
+    expect(matches(point({}), { ...noFilter, query: "duct" })).toBe(false)
   })
 
   it("narrows by device", () => {
@@ -105,7 +114,7 @@ describe("chunkKeys", () => {
 describe("the filter in the URL", () => {
   it("leaves defaults out and reads back what it wrote", () => {
     expect(filterToSearch(noFilter, undefined)).toBe("")
-    const filter = { query: "supply temp", device: "ahu-1" }
+    const filter = { query: "supply temp", device: "ahu-1", equip: "" }
     const search = filterToSearch(filter, "ahu-1/supply-temp")
     expect(search).toBe("?q=supply+temp&device=ahu-1&point=ahu-1%2Fsupply-temp")
     expect(filterFromSearch(search)).toEqual({ filter, open: "ahu-1/supply-temp" })
@@ -117,8 +126,32 @@ describe("devicesOf", () => {
   it("lists each device once, in config order, with its number of points", () => {
     const catalog = { points: [point({ device: "b" }), point({ device: "a" }), point({ device: "b", id: "x" })] }
     expect(devicesOf(catalog)).toEqual([
-      { id: "b", points: 2 },
-      { id: "a", points: 1 }
+      { id: "b", points: 2, equipment: [] },
+      { id: "a", points: 1, equipment: [] }
+    ])
+  })
+
+  it("lists the equipment a device runs, in the order it first appears, and not the device itself", () => {
+    const ahu1 = { id: "ahu1", name: "AHU 1", brick: "AHU" }
+    const ahu2 = { id: "ahu2", name: "AHU 2" }
+    const catalog = {
+      points: [
+        point({ device: "ctl", id: "a", equip: ahu1 }),
+        point({ device: "ctl", id: "b", equip: ahu2 }),
+        point({ device: "ctl", id: "c", equip: ahu1 }),
+        point({ device: "meter", id: "power", equip: { id: "meter", name: "meter" } })
+      ]
+    }
+    expect(devicesOf(catalog)).toEqual([
+      {
+        id: "ctl",
+        points: 3,
+        equipment: [
+          { equip: ahu1, points: 2 },
+          { equip: ahu2, points: 1 }
+        ]
+      },
+      { id: "meter", points: 1, equipment: [] }
     ])
   })
 })
@@ -141,30 +174,51 @@ describe("pointTitle", () => {
   })
 })
 
-describe("groupByEquipment", () => {
-  const ahu1 = { id: "ahu1", name: "AHU 1", brick: "AHU" }
-  const ahu2 = { id: "ahu2", name: "AHU 2" }
+describe("equipment", () => {
+  const ahu1 = { id: "ahu1", name: "AHU 1" }
 
-  it("lists a device's points under each piece of its equipment, in the order it first appears", () => {
-    const points = [
-      point({ device: "ctl", id: "a", equip: ahu1 }),
-      point({ device: "ctl", id: "b", equip: ahu2 }),
-      point({ device: "ctl", id: "c", equip: ahu1 }),
-      point({ device: "meter", id: "power", equip: { id: "meter", name: "meter" } })
-    ]
-    const { points: ordered, items, itemOf } = groupByEquipment(points)
-    expect(ordered.map((each) => each.id)).toEqual(["a", "c", "b", "power"])
-    expect(
-      items.map((item) => (item.kind === "equipment" ? `[${item.equip.name}: ${item.points}]` : item.point.id))
-    ).toEqual(["[AHU 1: 2]", "a", "c", "[AHU 2: 1]", "b", "power"])
-    expect(itemOf).toEqual([1, 2, 4, 5])
-    expect(matches(points[0] ?? point({}), { query: "ahu", device: "" })).toBe(true)
+  it("finds a machine's points by its id or its filter, and a point without equipment is its device's", () => {
+    const air = point({ device: "ctl", id: "a", equip: ahu1 })
+    const other = point({ device: "ctl", id: "b", equip: { id: "ahu2", name: "AHU 2" } })
+    expect(matches(air, { ...noFilter, query: "ahu1" })).toBe(true)
+    expect(matches(other, { ...noFilter, query: "ahu1" })).toBe(false)
+    expect(matches(air, { ...noFilter, equip: "ctl/ahu1" })).toBe(true)
+    expect(matches(other, { ...noFilter, equip: "ctl/ahu1" })).toBe(false)
+    expect(matches(point({ device: "meter" }), { ...noFilter, equip: "meter/" })).toBe(true)
+    expect(equipOf(point({ device: "meter" }))).toEqual({ id: "meter", name: "meter" })
   })
 
-  it("leaves a list without equipment as it is", () => {
-    const points = [point({ id: "a" }), point({ id: "b", equip: { id: "ahu-1", name: "ahu-1" } })]
-    const grouped = groupByEquipment(points)
-    expect(grouped.points).toBe(points)
-    expect(grouped.items.every((item) => item.kind === "point")).toBe(true)
+  it("lists every machine once, a device that is one too, with its device and points", () => {
+    const catalog = {
+      points: [
+        point({ device: "ctl", id: "a", equip: ahu1 }),
+        point({ device: "ctl", id: "b", equip: { id: "ahu2", name: "AHU 2" } }),
+        point({ device: "ctl", id: "c", equip: ahu1 }),
+        point({ device: "meter", id: "power" })
+      ]
+    }
+    expect(equipmentOf(catalog).map((piece) => [piece.key, piece.equip.name, piece.itself, piece.points])).toEqual([
+      ["ctl/ahu1", "AHU 1", false, 2],
+      ["ctl/ahu2", "AHU 2", false, 1],
+      ["meter/", "meter", true, 1]
+    ])
+  })
+
+  it("keeps the equipment filter in the URL", () => {
+    const filter = { query: "", device: "", equip: "ctl/ahu2" }
+    expect(filterToSearch(filter, undefined)).toBe("?equip=ctl%2Fahu2")
+    expect(filterFromSearch("?equip=ctl%2Fahu2")).toEqual({ filter })
+  })
+
+  it("takes equipment that shares its device's id for a piece of its own when it has its own name", () => {
+    const boiler = point({ device: "boiler", equip: { id: "boiler", name: "Boiler" } })
+    expect(equipIsDevice(boiler)).toBe(false)
+    expect(equipIsDevice(point({ device: "boiler", equip: { id: "boiler", name: "boiler" } }))).toBe(true)
+    expect(equipIsDevice(point({ device: "boiler" }))).toBe(true)
+    expect(equipKey(boiler)).toBe("boiler/boiler")
+    expect(equipKey(point({ device: "boiler" }))).toBe("boiler/")
+    expect(devicesOf({ points: [boiler] })).toEqual([
+      { id: "boiler", points: 1, equipment: [{ equip: { id: "boiler", name: "Boiler" }, points: 1 }] }
+    ])
   })
 })

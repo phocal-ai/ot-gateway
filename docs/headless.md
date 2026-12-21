@@ -369,7 +369,7 @@ ot-gateway contract value --json    # one message's JSON Schema alone, to hand t
 ot-gateway watch --check --seconds 60 --json
 ```
 
-`watch --check` checks every message under the topic prefix against the contract, with the same strict check as the gateway's own tests, and prints only the ones off it, each with `contract: {message, issues[]}` next to the message. After the usual `{"event":"summary"}` line (when the config has points) comes `{"event":"contract","version":"2.1","checked":120,"off":0}`, and then, when one was off, a failure with `code: off-contract`. A check that saw no message under the topic prefix fails with `code: nothing-checked`, since that proves nothing. With `--until-values` as well, missing values keep the code `values-missing` and the `error` adds the messages off the contract. Use it when a consumer chokes on something: it tells whether the gateway or another publisher sent it.
+`watch --check` checks every message under the topic prefix against the contract, with the same strict check as the gateway's own tests, and prints only the ones off it, each with `contract: {message, issues[]}` next to the message. After the usual `{"event":"summary"}` line (when the config has points) comes `{"event":"contract","version":"2.2","checked":120,"off":0}`, and then, when one was off, a failure with `code: off-contract`. A check that saw no message under the topic prefix fails with `code: nothing-checked`, since that proves nothing. With `--until-values` as well, missing values keep the code `values-missing` and the `error` adds the messages off the contract. Use it when a consumer chokes on something: it tells whether the gateway or another publisher sent it.
 
 ## When something fails
 

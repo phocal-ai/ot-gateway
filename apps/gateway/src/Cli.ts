@@ -2093,7 +2093,7 @@ const fromEdeCommand = Command.make(
     text: listTextFlag,
     equipment: Flag.Boolean("equipment").pipe(
       Flag.withDescription(
-        "Write the equipment the object names suggest (AHU1.SAT, AHU1.RAT: ahu1) as the list's equip column, to read before import; without it they are only named"
+        "Write the equipment the object names suggest (AHU1.SAT, AHU1.RAT: ahu-1) as the list's equip column, to read before import; without it they are only named"
       ),
       Flag.withDefault(false)
     ),
@@ -2124,7 +2124,7 @@ const fromEdeCommand = Command.make(
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
-    "A BACnet EDE file as a points list on stdout, to trim before import (import reads EDE too). Equipment the object names suggest (AHU1.SAT → ahu1) is named on stderr, and written as the equip column only with --equipment. --json: csv, devices, points, skipped, equipment [{device, equipment [{id, name, points}], ungrouped}]"
+    "A BACnet EDE file as a points list on stdout, to trim before import (import reads EDE too). Equipment the object names suggest (AHU1.SAT → ahu-1) is named on stderr, and written as the equip column only with --equipment. --json: csv, devices, points, skipped, equipment [{device, equipment [{id, name, points}], ungrouped}]"
   ),
   Command.withExamples([
     { command: "ot-gateway points from-ede building.csv > points.csv", description: "Translate it, then trim it" }

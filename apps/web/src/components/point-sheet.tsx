@@ -24,7 +24,7 @@ import {
   type Range,
   ranges
 } from "@/lib/history"
-import { type LivePoint, pointTitle, titledById } from "@/lib/points"
+import { equipIsDevice, equipOf, type LivePoint, pointTitle, titledById } from "@/lib/points"
 import { clockTime, failureLabel, freshness, settle, unitLabel } from "@/lib/status"
 
 /** How often an open panel asks for history again: often for short ranges, rarely for a week of minutes. */
@@ -199,6 +199,9 @@ export const PointSheet = ({
                 <p className="font-mono text-sm break-all text-muted-foreground">{point.id}</p>
               </>
             )}
+            {point.description === undefined ? null : (
+              <p className="mt-1 text-sm break-words text-muted-foreground">{point.description}</p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {position === undefined ? null : (
@@ -343,6 +346,14 @@ export const PointSheet = ({
             <Fact label="Source">{point.source}</Fact>
             {point.read === undefined ? null : <Fact label="Read">{point.read}</Fact>}
             <Fact label="Publishes">{point.publish}</Fact>
+            {/* Every point's machine, the same way whether its device is the machine (pv-inverter) or runs it
+                (ahu-1 on ahu-controller): its id, as the list shows it, and what it is in brackets, as Unit has its QUDT unit; its name on hover. */}
+            <Fact label="Equipment">
+              <span title={equipIsDevice(point) ? undefined : equipOf(point).name}>{equipOf(point).id}</span>
+              {equipOf(point).brick === undefined ? null : (
+                <span className="text-muted-foreground">{` (${equipOf(point).brick})`}</span>
+              )}
+            </Fact>
             {point.unit === undefined ? null : (
               <Fact label="Unit">
                 {unitLabel(point.unit)} <span className="text-muted-foreground">({point.unit})</span>
@@ -355,12 +366,6 @@ export const PointSheet = ({
               </Fact>
             )}
             {point.brick === undefined ? null : <Fact label="Brick">{point.brick}</Fact>}
-            {point.equip === undefined || point.equip.id === point.device ? null : (
-              <Fact label="Equipment">
-                {point.equip.name}
-                {point.equip.brick === undefined ? "" : ` · ${point.equip.brick}`}
-              </Fact>
-            )}
             {point.haystack === undefined || point.haystack.length === 0 ? null : (
               <Fact label="Haystack">
                 <span className="flex flex-wrap gap-1">

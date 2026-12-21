@@ -46,6 +46,8 @@ export interface PointDraft {
   readonly objectType: string
   readonly instance: string
   // Both
+  /** What the point is, in a sentence: the file's `description`, or a discovered object's Description. */
+  readonly description: string
   readonly publish: PublishMode
   /** Seconds between messages (sample, aggregate). */
   readonly publishSeconds: string
@@ -119,6 +121,7 @@ export const pointDraft = (point: JsonObject): PointDraft => {
     offset: text(scaling["offset"]),
     objectType: text(point["objectType"]),
     instance: text(point["instance"]),
+    description: text(point["description"]),
     publish:
       mode === "sample" || mode === "change" || mode === "aggregate"
         ? mode
@@ -150,6 +153,7 @@ export const newPoint = (protocol: EditableProtocol): PointDraft => ({
   offset: "",
   objectType: protocol === "bacnet-ip" ? "analog-input" : "",
   instance: "",
+  description: "",
   publish: "",
   publishSeconds: "",
   deadband: "",
@@ -241,6 +245,7 @@ export const pointJson = (protocol: EditableProtocol, draft: PointDraft): JsonOb
   const point: JsonObject = { ...draft.original }
   point["id"] = draft.id.trim()
   point["name"] = draft.name.trim()
+  setOrRemove(point, "description", draft.description.trim())
   setOrRemove(point, "unit", unitValue(draft.unit))
   if (protocol === "modbus-tcp") {
     point["table"] = draft.table
@@ -686,6 +691,7 @@ export const discoveredDevice = (found: DiscoveredObjects, picked: ReadonlySet<s
       unit: unitShown(object.unit ?? ""),
       objectType: object.objectType,
       instance: String(object.instance),
+      description: object.description ?? "",
       publish: object.publish?.mode ?? "",
       publishSeconds: seconds(object.publish?.intervalMs)
     }))

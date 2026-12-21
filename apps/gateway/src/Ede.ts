@@ -11,7 +11,7 @@
  * files…) are skipped and counted. EDE has no device addresses, so devices are found by discovery. `settable`
  * makes nothing writable: writes are set in the config, on purpose.
  */
-import { equipmentPrefix, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
+import { equipmentId, equipmentPrefix, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
 import { ObjectType, POINT_TYPES, qudtUnits } from "@ot-gateway/bacnet"
 import { Effect, Result } from "effect"
 import { toCsv } from "./Csv.ts"
@@ -58,6 +58,13 @@ const uniqueName = (taken: Set<string>, name: string, suffix: string) => {
   return chosen
 }
 
+/** The equip and equip_name cells of a point of a device whose object names suggest equipment, or empty ones. */
+const equipColumns = (grouped: boolean, point: string, device: string) => {
+  if (!grouped) return ["", ""]
+  const prefix = equipmentPrefix(point)
+  return prefix === undefined ? [device, ""] : [equipmentId(prefix), prefix]
+}
+
 /** Translates an EDE file into a points list. Fails, naming the line, on a row it cannot read. */
 export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   text: string,
@@ -90,7 +97,8 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     name: column("objectname"),
     type: column("objecttype"),
     instance: column("objectinstance"),
-    unit: column("unitcode")
+    unit: column("unitcode"),
+    description: column("description")
   }
   for (const [name, index] of Object.entries({
     "device obj.-instance": at.device,
@@ -108,6 +116,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     readonly type: string
     readonly instance: number
     readonly unit: string | undefined
+    readonly description: string
   }
   const objects: Array<EdeObject> = []
   for (const record of records) {
@@ -132,7 +141,8 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
       name: field(at.name),
       type: typeName(field(at.type)),
       instance,
-      unit: /^\d+$/.test(unitCode) ? qudtUnits.get(Number(unitCode)) : undefined
+      unit: /^\d+$/.test(unitCode) ? qudtUnits.get(Number(unitCode)) : undefined,
+      description: at.description < 0 ? "" : field(at.description)
     })
   }
 
@@ -171,11 +181,15 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   })
   const suggested = new Map(suggestions.map(({ instance, suggestion }) => [instance, suggestion]))
   const withEquip = options.equipment === true && suggestions.length > 0
+  // The objects' Description, as the points' description, when the file has any.
+  const withDescription = points.some(({ object }) => object.description !== "")
   const rows = points.map(({ object, point }) => [
     deviceName(object.device),
     point,
+    ...(withDescription ? [object.description] : []),
     object.unit ?? "",
-    ...(withEquip ? [suggested.has(object.device) ? (equipmentPrefix(point) ?? deviceName(object.device)) : ""] : []),
+    // The suggested id (`ahu-1`) and the prefix as its name (`AHU1`); a device's own points carry its name.
+    ...(withEquip ? equipColumns(suggested.has(object.device), point, deviceName(object.device)) : []),
     object.device,
     object.type,
     object.instance
@@ -183,8 +197,9 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   const header = [
     "device",
     "point",
+    ...(withDescription ? ["description"] : []),
     "unit",
-    ...(withEquip ? ["equip"] : []),
+    ...(withEquip ? ["equip", "equip_name"] : []),
     "device_instance",
     "object_type",
     "object_instance"

@@ -26,13 +26,36 @@ export const pointTitle = (point: { readonly id: string; readonly name: string }
 /** Whether the point's title is its id, so the id need not be repeated under it. */
 export const titledById = (point: { readonly id: string; readonly name: string }) => pointTitle(point) === point.id
 
-/** What the user filters by; empty strings mean no filter. */
+/**
+ * What the user filters by; empty strings mean no filter. `equip` is a piece of equipment by its `equipKey`
+ * (`ahu-controller/ahu2`): equipment ids are unique within their device only.
+ */
 export interface PointFilter {
   readonly query: string
   readonly device: string
+  readonly equip: string
 }
 
-export const noFilter: PointFilter = { query: "", device: "" }
+export const noFilter: PointFilter = { query: "", device: "", equip: "" }
+
+/** The equipment a point belongs to: what its `$meta` names, or its device when the gateway (before v0.37) says none. */
+export const equipOf = (point: PointInfo): PointEquip => point.equip ?? { id: point.device, name: point.device }
+
+/**
+ * A point's equipment across the catalog: its device, then the equipment's id there, or nothing after the slash when
+ * the device is the machine itself, so equipment that shares its device's id ("boiler" on "boiler") stays apart.
+ */
+export const equipKey = (point: PointInfo) => `${point.device}/${equipIsDevice(point) ? "" : equipOf(point).id}`
+
+/**
+ * Whether a point's machine is its device itself (a heat pump read on its own): the gateway then names the device
+ * as its equipment, id and name alike. Equipment of a device may share the device's id ("boiler" on device
+ * "boiler") and is still its own piece when it has a name of its own.
+ */
+export const equipIsDevice = (point: PointInfo) => {
+  const equip = equipOf(point)
+  return equip.id === point.device && equip.name === point.device
+}
 
 /**
  * Whether a point matches: every word of the query is found somewhere in its id, name, device, topic, source, unit,
@@ -41,11 +64,13 @@ export const noFilter: PointFilter = { query: "", device: "" }
  */
 export const matches = (point: PointInfo, filter: PointFilter) => {
   if (filter.device !== "" && point.device !== filter.device) return false
+  if (filter.equip !== "" && equipKey(point) !== filter.equip) return false
   return matchesWords(
     [
       point.device,
       point.id,
       point.name,
+      point.description ?? "",
       point.topic,
       point.source,
       point.unit ?? "",
@@ -127,6 +152,7 @@ export const filterToSearch = (filter: PointFilter, open: string | undefined) =>
   const params = new URLSearchParams()
   if (filter.query !== "") params.set("q", filter.query)
   if (filter.device !== "") params.set("device", filter.device)
+  if (filter.equip !== "") params.set("equip", filter.equip)
   if (open !== undefined) params.set("point", open)
   const search = params.toString()
   return search === "" ? "" : `?${search}`
@@ -139,75 +165,66 @@ export const filterFromSearch = (search: string): { readonly filter: PointFilter
   return {
     filter: {
       query: params.get("q") ?? "",
-      device: params.get("device") ?? ""
+      device: params.get("device") ?? "",
+      equip: params.get("equip") ?? ""
     },
     ...(open === null ? {} : { open })
   }
 }
 
-/** The devices of a catalog, in config order, each once with how many points it has. */
-export const devicesOf = (catalog: PointCatalog): ReadonlyArray<{ readonly id: string; readonly points: number }> => {
-  const counts = new Map<string, number>()
-  for (const point of catalog.points) counts.set(point.device, (counts.get(point.device) ?? 0) + 1)
-  return [...counts].map(([id, points]) => ({ id, points }))
+/** A device of the catalog: its id, how many points it has, and the equipment it runs (none when it is one). */
+export interface CatalogDevice {
+  readonly id: string
+  readonly points: number
+  readonly equipment: ReadonlyArray<{ readonly equip: PointEquip; readonly points: number }>
+}
+
+/**
+ * The devices of a catalog, in config order, each once with how many points it has and, for one that runs several
+ * pieces of equipment, each piece with its points, in the order it first appears.
+ */
+export const devicesOf = (catalog: PointCatalog): ReadonlyArray<CatalogDevice> => {
+  const devices = new Map<string, { points: number; equipment: Map<string, { equip: PointEquip; points: number }> }>()
+  for (const point of catalog.points) {
+    const device = devices.get(point.device) ?? { points: 0, equipment: new Map() }
+    devices.set(point.device, device)
+    device.points += 1
+    const equip = equipOf(point)
+    if (equipIsDevice(point)) continue
+    const piece = device.equipment.get(equip.id) ?? { equip, points: 0 }
+    device.equipment.set(equip.id, { equip: piece.equip, points: piece.points + 1 })
+  }
+  return [...devices].map(([id, device]) => ({ id, points: device.points, equipment: [...device.equipment.values()] }))
 }
 
 /** A point's equipment, as the catalog names it: one of its device's, or the device itself. */
 export type PointEquip = NonNullable<PointInfo["equip"]>
 
-/** A line of the points list: a point (`index` is its place among the points), or the equipment heading above its points. */
-export type ListItem =
-  | { readonly kind: "point"; readonly point: PointInfo; readonly index: number }
-  | { readonly kind: "equipment"; readonly device: string; readonly equip: PointEquip; readonly points: number }
-
-/** Whether a device's points are grouped: it lists equipment, so some point names equipment other than the device. */
-const groupedDevices = (points: ReadonlyArray<PointInfo>) =>
-  new Set(
-    points.flatMap((point) => (point.equip !== undefined && point.equip.id !== point.device ? [point.device] : []))
-  )
+/** A piece of equipment of the catalog, by its `equipKey`, with its device and how many points it has. */
+export interface CatalogEquipment {
+  readonly key: string
+  readonly device: string
+  readonly equip: PointEquip
+  /** The device is the machine itself (a heat pump read on its own), so its name is the device's id. */
+  readonly itself: boolean
+  readonly points: number
+}
 
 /**
- * The points as the list shows them: within a device that runs several pieces of equipment, its points under a
- * heading for each, in the order the equipment first appears; devices and the points of one piece in config order.
- * `points` are the points in that order (what ↑/↓ and the panel step through), `items` the lines with the headings,
- * and `itemOf` each point's line.
+ * Every piece of equipment of a catalog, in the order it first appears: a controller's air handlers and a device
+ * that is one machine alike, so the equipment filter covers every point.
  */
-export const groupByEquipment = (
-  found: ReadonlyArray<PointInfo>
-): {
-  readonly points: ReadonlyArray<PointInfo>
-  readonly items: ReadonlyArray<ListItem>
-  readonly itemOf: ReadonlyArray<number>
-} => {
-  const grouped = groupedDevices(found)
-  if (grouped.size === 0) {
-    return {
-      points: found,
-      items: found.map((point, index) => ({ kind: "point", point, index })),
-      itemOf: found.map((_, index) => index)
-    }
+export const equipmentOf = (catalog: PointCatalog): ReadonlyArray<CatalogEquipment> => {
+  const pieces = new Map<string, CatalogEquipment>()
+  for (const point of catalog.points) {
+    const key = equipKey(point)
+    const piece = pieces.get(key)
+    pieces.set(
+      key,
+      piece === undefined
+        ? { key, device: point.device, equip: equipOf(point), itself: equipIsDevice(point), points: 1 }
+        : { ...piece, points: piece.points + 1 }
+    )
   }
-  // Each device's points, by equipment in the order first seen; devices in the order first seen.
-  const byDevice = new Map<string, Map<string, Array<PointInfo>>>()
-  for (const point of found) {
-    const pieces = byDevice.get(point.device) ?? new Map<string, Array<PointInfo>>()
-    byDevice.set(point.device, pieces)
-    const key = grouped.has(point.device) ? (point.equip?.id ?? point.device) : ""
-    pieces.set(key, [...(pieces.get(key) ?? []), point])
-  }
-  const points: Array<PointInfo> = []
-  const items: Array<ListItem> = []
-  const itemOf: Array<number> = []
-  for (const [device, pieces] of byDevice) {
-    for (const [key, own] of pieces) {
-      const equip = own[0]?.equip
-      if (key !== "" && equip !== undefined) items.push({ kind: "equipment", device, equip, points: own.length })
-      for (const point of own) {
-        itemOf.push(items.length)
-        items.push({ kind: "point", point, index: points.length })
-        points.push(point)
-      }
-    }
-  }
-  return { points, items, itemOf }
+  return [...pieces.values()]
 }

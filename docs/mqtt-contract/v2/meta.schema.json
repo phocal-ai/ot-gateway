@@ -5,7 +5,11 @@
   "properties": {
     "name": {
       "type": "string",
-      "description": "The point's name, for people."
+      "description": "The point's name, as the site calls it: its own key (an AKS code, a BACnet object name) or plain words."
+    },
+    "description": {
+      "type": "string",
+      "description": "What the point is, in a sentence, for people: free text. Since 2.2."
     },
     "unit": {
       "type": "string",
@@ -144,5 +148,5 @@
   "additionalProperties": true,
   "title": "Point metadata",
   "description": "A point's description on {prefix}/device/point/$meta. Published retained with QoS 1 when the gateway starts; an empty retained message clears it when the point leaves the config.",
-  "x-ot-gateway-contract": "2.1"
+  "x-ot-gateway-contract": "2.2"
 }

@@ -356,6 +356,7 @@ export const readColumns: ReadonlyArray<string> = [
   "device",
   "point",
   "name",
+  "description",
   "unit",
   "interval_s",
   "publish",
@@ -502,9 +503,11 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
   const factor = yield* numberIn(row, "scale")
   const offset = yield* numberIn(row, "offset")
   const equip = row.get("equip")
+  const description = row.get("description")
   return {
     id,
     name,
+    ...(description === undefined ? {} : { description }),
     ...(unit === undefined ? {} : { unit: qudtUnit(unit) }),
     ...(equip === undefined ? {} : { equip: slugify(equip) }),
     ...(yield* alarmOf(row, name)),
@@ -637,8 +640,8 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
     get: (column) =>
       column === "point"
         ? point.name
-        : // A name given on a row that stands for several points would name them all alike.
-          column === "name" && picked.length > 1
+        : // A name or description given on a row that stands for several points would give them all the same one.
+          (column === "name" || column === "description") && picked.length > 1
           ? undefined
           : // A row that sets any of its own publishing takes none of the profile's: its deadband or publish_s with
             // the profile's mode would mean something neither said.
@@ -824,6 +827,7 @@ const pointColumn = (path: ReadonlyArray<string | number>): string | undefined =
     case "publish":
       return inner === "intervalMs" ? "publish_s" : inner === "deadband" ? "deadband" : "publish"
     case "name":
+    case "description":
     case "unit":
     case "table":
     case "deadband":

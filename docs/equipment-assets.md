@@ -13,7 +13,7 @@ Each point's `$meta` carries its equipment, the same object on every point of it
   "writable": false,
   "publish": { "mode": "sample" },
   "semantics": { "brick": "Supply_Air_Temperature_Sensor" },
-  "equip": { "id": "ahu1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
+  "equip": { "id": "ahu-1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
 }
 ```
 
@@ -22,7 +22,7 @@ Equipment has no topic and no message of its own. It exists while at least one p
 ## Identity
 
 - **A point** is its topic, `{prefix}/{device}/{point}`. It does not change when the point moves to other equipment.
-- **An asset** is `{prefix}/{device}` plus `equip.id`. An equipment id is unique within its device only: two devices that both have an `ahu1` have two different air handlers.
+- **An asset** is `{prefix}/{device}` plus `equip.id`. An equipment id is unique within its device only: two devices that both have an `ahu-1` have two different air handlers.
 - **`equip.name`** is for people. A new name with the same id is the same asset, renamed.
 - **A new `equip.id`** is a new asset. The gateway sends no rename: an id that changes looks like one asset losing its points and another gaining them. Offer a merge in your software if people need one.
 

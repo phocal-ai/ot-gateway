@@ -79,13 +79,13 @@ describe("the bench's air handlers", () => {
   // AHU 1 of examples/gateway.json's ahu-controller, as the demo and the bench run it.
   const ahu = [
     {
-      id: "ahu1-supply-air-temp",
+      id: "ahu-1-supply-air-temp",
       unit: "unit:DEG_C",
       semantics: { haystack: ["discharge", "air", "temp", "sensor"] }
     },
-    { id: "ahu1-return-air-temp", unit: "unit:DEG_C", semantics: { haystack: ["return", "air", "temp", "sensor"] } },
-    { id: "ahu1-heating-valve", unit: "unit:PERCENT" },
-    { id: "ahu1-supply-fan", semantics: { haystack: ["discharge", "fan", "run", "sensor"] } }
+    { id: "ahu-1-return-air-temp", unit: "unit:DEG_C", semantics: { haystack: ["return", "air", "temp", "sensor"] } },
+    { id: "ahu-1-heating-valve", unit: "unit:PERCENT" },
+    { id: "ahu-1-supply-fan-running", semantics: { haystack: ["discharge", "fan", "run", "sensor"] } }
   ]
   const hour = Array.from({ length: 3600 }, (_, second) => second)
 

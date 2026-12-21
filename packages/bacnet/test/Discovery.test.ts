@@ -18,7 +18,7 @@ import {
 const loopback = { address: "127.0.0.1", port: 0 }
 
 describe("describeDevice", () => {
-  it.live("names the device and its pollable objects, with QUDT units where they are known", () =>
+  it.live("names the device and its pollable objects, with their Description and QUDT units where they are known", () =>
     Effect.gen(function* () {
       const device = makeSimulatedDevice({
         instance: 2001,
@@ -28,6 +28,7 @@ describe("describeDevice", () => {
             objectType: "analog-input",
             instance: 1,
             name: "Supply Air Temp",
+            description: "Duct sensor after the heating coil",
             presentValue: { type: "real", value: 18.5 },
             units: 62
           },
@@ -58,7 +59,13 @@ describe("describeDevice", () => {
         name: "Ventilation 2",
         listed: 5,
         objects: [
-          { objectType: "analog-input", instance: 1, name: "Supply Air Temp", unit: "unit:DEG_C" },
+          {
+            objectType: "analog-input",
+            instance: 1,
+            name: "Supply Air Temp",
+            description: "Duct sensor after the heating coil",
+            unit: "unit:DEG_C"
+          },
           { objectType: "analog-value", instance: 7, name: "Odd" },
           { objectType: "binary-output", instance: 2, name: "Fan" }
         ]

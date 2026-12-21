@@ -38,7 +38,7 @@ describe("edeToPointsList", () => {
       expect(translation.equipment).toEqual([
         expect.objectContaining({
           device: "Ventilation controller",
-          equipment: [expect.objectContaining({ id: "ahu1" }), expect.objectContaining({ id: "ahu2" })],
+          equipment: [expect.objectContaining({ id: "ahu-1" }), expect.objectContaining({ id: "ahu-2" })],
           ungrouped: ["Operating mode"]
         })
       ])
@@ -78,6 +78,25 @@ describe("edeToPointsList", () => {
       ].join("\n")
       const { list } = yield* edeToPointsList(reordered)
       expect(parseDelimited(list)[1]).toEqual(["device 10", "Setpoint", "unit:DEG_C", "10", "analog-value", "7"])
+    })
+  )
+
+  it.effect("carries the objects' description into the list, and leaves the column out when none has one", () =>
+    Effect.gen(function* () {
+      const { list } = yield* edeToPointsList(
+        ede(
+          "D;1;Room;8;1;;;;;;;;;;",
+          "A1;1;Supply temp;0;1;Duct sensor after the heating coil;;;;;;;;;62",
+          "A2;1;Return temp;0;2;;;;;;;;;;62"
+        )
+      )
+      const [device] = yield* devicesFromPointsList(list)
+      expect(device?.points.map((point) => [point.name, point.description])).toEqual([
+        ["Supply temp", "Duct sensor after the heating coil"],
+        ["Return temp", undefined]
+      ])
+      const plain = yield* edeToPointsList(ede("D;1;Room;8;1;;;;;;;;;;", "A1;1;Supply temp;0;1;;;;;;;;;;62"))
+      expect(plain.list.split("\n")[0]).not.toContain("description")
     })
   )
 

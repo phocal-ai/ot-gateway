@@ -143,7 +143,7 @@ describe("readLabel", () => {
 })
 
 describe("awaitingFirstAnswer", () => {
-  const reading: PointReading = { device: "ahu-controller", point: "ahu2-supply-air-temp", value: 21.5, ts: 1 }
+  const reading: PointReading = { device: "ahu-controller", point: "ahu-2-supply-air-temp", value: 21.5, ts: 1 }
 
   const asking = { unreachable: false, failing: false }
 
