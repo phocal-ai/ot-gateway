@@ -8,7 +8,7 @@ Decoding is strict. A key the schema does not know (a typo) fails the start with
 node apps/gateway/src/main.ts --check ot-gateway.json
 ```
 
-Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels: `v1/site/building/device/point` with the default [topic prefix](#topic-prefix).
+Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels: `v1/site/building/device/point` with the default [topic prefix](#topic-prefix). The examples write them in kebab-case with a number after a dash (`heat-pump`, `ahu-1`, `ahu-1-supply-air-temp`), and names in sentence case starting with the machine (`AHU 1 supply air temperature`); what comes from a standard keeps its own spelling (Brick classes, Haystack tags, QUDT units, BACnet object names).
 
 Durations are milliseconds unless the key says seconds.
 

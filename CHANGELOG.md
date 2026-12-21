@@ -6,7 +6,9 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **The points view is one list again, with an Equipment column.** The headings for each piece of equipment are gone: every point is a row, with the device it is read through under Device and the machine it belongs to under Equipment (`AHU 1`, or the device itself, `heat-pump`). An equipment filter beside the device filter picks one machine (`AHU 2`, `?equip=ahu-controller%2Fahu2` in the address); a device picked narrows it to that device's machines. Publishes left the list for the point's panel, to give the name room. A point's panel shows its equipment above Unit, as `AHU 1 (ahu1)`, with Brick and Haystack last; a device's row on Status names the machines it runs (`runs AHU 1, AHU 2`).
+- **The demo's ids are kebab-case throughout.** The air handlers are `ahu-1` and `ahu-2` (were `ahu1`, `ahu2`), their points `ahu-1-supply-air-temp` and `ahu-1-supply-fan-running` (so their topics change), and their names `AHU 1 supply air temperature`, like `Heat pump flow temperature`. `discover` and EDE files suggest `ahu-1` from `AHU1.SAT` and write `AHU1` as its `equip_name`. The points view shows equipment by its id, as it shows devices, with the name on hover,.
+
+- **The points view is one list again, with an Equipment column.** The headings for each piece of equipment are gone: every point is a row, with the device it is read through under Device and the machine it belongs to under Equipment (`ahu-1`, or the device itself, `heat-pump`). An equipment filter beside the device filter picks one machine (`ahu-2`, `?equip=ahu-controller%2Fahu-2` in the address); a device picked narrows it to that device's machines. Publishes left the list for the point's panel, to give the name room. A point's panel shows its equipment above Unit, as `AHU 1 (ahu-1)`, with Brick and Haystack last; a device's row on Status names the machines it runs (`runs AHU 1, AHU 2`).
 
 ## v0.38.0 (2026-12-21)
 

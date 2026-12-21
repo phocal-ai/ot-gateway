@@ -79,6 +79,19 @@ describe("loadConfig", () => {
       Effect.gen(function* () {
         const config = yield* loadConfig(`../../examples/${file}`)
         expect(config.devices.length).toBeGreaterThan(0)
+        // The examples are what people copy: every id kebab-case, a number after a dash (ahu-1, compressor-2), as
+        // docs/configuration.md says. A chemical formula (co2) keeps its own spelling.
+        const ids = config.devices.flatMap((device) => [
+          device.id,
+          ...(device.equipment ?? []).map((piece) => piece.id),
+          ...device.points.map((point) => point.id)
+        ])
+        const glued = ids.filter(
+          (id) =>
+            !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) ||
+            id.split("-").some((part) => /^[a-z]+\d/.test(part) && part !== "co2")
+        )
+        expect(glued).toEqual([])
       }).pipe(Effect.provide(NodeServices.layer))
     )
   }
