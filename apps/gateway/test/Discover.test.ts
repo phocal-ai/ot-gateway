@@ -43,6 +43,7 @@ import {
   pointColumn,
   withoutDeviceName,
   printable,
+  withoutControls,
   slugify,
   whoIsOnEachNetwork
 } from "../src/Discover.ts"
@@ -84,6 +85,11 @@ describe("printable", () => {
     expect(printable("Ventilation 2\u001b]0;pwned\u0007\u001b[2J")).toBe("Ventilation 2?]0;pwned??[2J")
     expect(printable("Kühler‎")).toBe("Kühler?")
     expect(printable("x".repeat(500))).toHaveLength(120)
+  })
+
+  it("turns line and paragraph separators into ? too, so a name cannot start a line of its own", () => {
+    expect(withoutControls("Pump 1\u2028ERROR fake line\u2029")).toBe("Pump 1?ERROR fake line?")
+    expect(printable("a\u2028b")).toBe("a?b")
   })
 })
 

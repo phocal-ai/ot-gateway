@@ -3894,7 +3894,7 @@ const debugExportCommand = Command.make(
     )
 ).pipe(
   Command.withDescription(
-    "A copy of a debug recording that can leave the building: the config's names, every IPv4 address and the text in BACnet answers replaced, the key back kept in the recording (export-map.json). Exit 1 when a name is left in it. --json: shared, map, names, addresses, strings, files, leftovers"
+    "A copy of a debug recording that can leave the building: the config's names, every IPv4 address and the text in BACnet answers replaced, the key back kept in the recording (export-map.json). Exit 1 when a name is left in it, and the copy stays as <folder>-shared.not-ready. --json: shared, shareAs, map, names, addresses, strings, files, leftovers"
   ),
   Command.withExamples([
     { command: "ot-gateway debug export", description: "The newest recording, as <folder>-shared beside it" },

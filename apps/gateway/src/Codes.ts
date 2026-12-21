@@ -188,8 +188,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "config",
     reportedBy: ["debug export"],
     meaning:
-      "The shared copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
-    fix: "Replace the names it lists by hand in the copy, or leave that file out, before the copy leaves this machine.",
+      "The copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
+    fix: "The copy is kept beside the recording with .not-ready after its name, never under the shared name. Replace the names it lists by hand in it, or leave that file out, then take .not-ready off its name before it leaves this machine.",
     next: "ot-gateway debug export <recording> --json"
   },
   {
