@@ -76,11 +76,22 @@ const setpoint = {
   writable: true,
   limits: { min: 15, max: 25 }
 }
+// One simulated BACnet device per UDP port, as on a site: the heat pump on BACNET_DEVICE_PORT, every other one (the
+// air handler controller) on a free port of its own.
+const others = config.devices.filter((device) => device.protocol === "bacnet-ip" && device.id !== "heat-pump")
+const otherPorts = await Promise.all(others.map(() => freeUdpPort()))
+const all = [...Object.values(ports), ...otherPorts]
+if (new Set(all).size !== all.length || all.includes(0)) {
+  process.stderr.write(`could not pick distinct free ports: ${JSON.stringify(all)}\n`)
+  process.exit(1)
+}
+const bacnetPorts = new Map(others.map((device, index) => [device.id, otherPorts[index]]))
 config.devices = config.devices.map((device) => {
   if (device.protocol === "modbus-tcp") return { ...device, host: "127.0.0.1", port: ports.MODBUS_PORT }
   if (device.protocol === "bacnet-ip") {
     const points = device.id === "heat-pump" ? [...device.points, setpoint] : device.points
-    return { ...device, address: `127.0.0.1:${ports.BACNET_DEVICE_PORT}`, cov: true, points }
+    const port = bacnetPorts.get(device.id) ?? ports.BACNET_DEVICE_PORT
+    return { ...device, address: `127.0.0.1:${port}`, cov: true, points }
   }
   return device
 })

@@ -175,6 +175,9 @@ const abbreviations: Readonly<Record<string, string>> = {
   da: "discharge_air"
 }
 
+/** The words of a class name, as `_`, spaces and `-` split them. */
+const wordCount = (name: string) => name.split(/[\s_-]+/).filter((word) => word !== "").length
+
 const expanded = (name: string) =>
   name
     .split(/[\s_-]+/)
@@ -191,10 +194,14 @@ export const closestBrickClass = (written: string, place: Place): string | undef
   if (exact !== undefined) return exact
   const fitting = place === "point" ? [...brick.point] : [...brick.equipment, ...brick.collection]
   const target = squashed(expanded(written))
+  // A typo keeps the number of words: Suply_Air_Temperature_Sensor is Supply_Air_Temperature_Sensor, but a class with a
+  // word more (Level_Sensor and CO_Level_Sensor) measures something else, and guessing which is not a spelling fix.
+  const writtenWords = wordCount(expanded(written))
   // A few letters per twenty: Suply_Air_Temperature_Sensor, not another sensor of the same air.
   const allowed = Math.max(2, Math.floor(target.length / 10))
   let best: { readonly name: string; readonly distance: number } | undefined
   for (const name of fitting) {
+    if (wordCount(name) !== writtenWords) continue
     const candidate = squashed(name)
     if (Math.abs(candidate.length - target.length) > allowed) continue
     const distance = editDistance(target, candidate)

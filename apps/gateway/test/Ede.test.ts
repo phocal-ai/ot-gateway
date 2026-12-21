@@ -25,15 +25,23 @@ describe("edeToPointsList", () => {
       const text = yield* fs.readFileString(exampleEde)
       expect(isEde(text)).toBe(true)
       const translation = yield* edeToPointsList(text)
-      expect(translation).toMatchObject({ devices: 2, points: 7, skipped: { schedule: 1, "trend-log": 1 } })
+      expect(translation).toMatchObject({ devices: 2, points: 9, skipped: { schedule: 1, "trend-log": 1 } })
       const devices = yield* devicesFromPointsList(translation.list)
       expect(devices.map((device) => [device.id, device.points.length])).toEqual([
-        ["ventilation-2", 5],
+        ["ventilation-controller", 7],
         ["heating-plant", 2]
       ])
-      const valve = devices[0]?.points.find((point) => point.id === "heating-valve")
+      const valve = devices[0]?.points.find((point) => point.id === "ahu1-heating-valve")
       expect(valve).toMatchObject({ objectType: "analog-output", instance: 1, unit: "unit:PERCENT" })
       expect(JSON.stringify(devices)).not.toContain("writable")
+      // The controller's object names carry their air handler (AHU1., AHU2.): the example shows equipment suggested.
+      expect(translation.equipment).toEqual([
+        expect.objectContaining({
+          device: "Ventilation controller",
+          equipment: [expect.objectContaining({ id: "ahu1" }), expect.objectContaining({ id: "ahu2" })],
+          ungrouped: ["Operating mode"]
+        })
+      ])
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

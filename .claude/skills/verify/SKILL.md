@@ -21,7 +21,7 @@ Read [features/README.md](features/README.md) before driving: it maps each user-
 
 `$S launch` does what `scripts/soak.sh` does, at speed 1 and without its timers:
 
-- writes `.verify/<run-id>/gateway.json`: `examples/gateway.json` with the MQTT broker, the Modbus device, the BACnet device, the gateway's own BACnet port and the status page on free ports the kernel gave this run, the buffer and history in `.verify/<run-id>/data/`, `cov` on for the BACnet device, and a writable `heat-pump/setpoint` (15 to 25 °C) for commands (`scripts/config.mjs`);
+- writes `.verify/<run-id>/gateway.json`: `examples/gateway.json` with the MQTT broker, the Modbus device, each BACnet device (the heat pump and the air handler controller), the gateway's own BACnet port and the status page on free ports the kernel gave this run, the buffer and history in `.verify/<run-id>/data/`, `cov` on for the BACnet devices, and a writable `heat-pump/setpoint` (15 to 25 °C) for commands (`scripts/config.mjs`);
 - starts three processes from it: `bench.ts --only broker`, `bench.ts --only devices` and `main.ts` (the gateway), logs in `.verify/<run-id>/logs/`, PIDs and ports in `.verify/<run-id>/run.env`. The gateway and every CLI call run from the run's directory without `OT_GATEWAY_ENV_FILE`, so they load no `ot-gateway.env` from the checkout (`./` or `config/`) or the developer's shell, only what the run's `gateway.json` says;
 - builds the status page first (`turbo run build --filter=@ot-gateway/web`): a cache hit when its sources did not change, a rebuild after a pull that changed them, so the page is never older than the checkout;
 - passes `VERIFY_GATEWAY_ARGS` to the gateway after its config (`VERIFY_GATEWAY_ARGS="--debug --verbose"` proves debug mode), and the shell's `OTEL_*` variables with it;
@@ -38,7 +38,7 @@ It refuses to start while the run in `.verify/current` still has processes: run 
 ## Drive
 
 - `$S check [label] [--caused broker,devices,config] [--since <unix-ms>]` runs `status`, `messages` and `events` against this run, keeps each transcript (text and `--json`) and checks:
-  - `status` exits 0 and lists `pv-inverter`, `energy-meter` and `heat-pump` as `ok`, the broker connected, the buffer near empty;
+  - `status` exits 0 and lists `pv-inverter`, `energy-meter`, `heat-pump` and `ahu-controller` as `ok`, the broker connected, the buffer near empty;
   - `messages` has every point's value topic and its retained `$meta`, plus the retained `$gateway/main/health`, with "reached the broker" equal to "sent". The aggregated points publish once a minute, so `check` first waits until the run is a minute old;
   - `events` since the start shows no failure the run did not cause; `--caused` names the faults it caused.
 - `$S page [label] [--expect ok|broker-down]` drives the status page with Playwright (`scripts/page.mjs`): the Status cards (Broker, Devices, Buffer, one row per device), the Alarms, Devices and Events dialogs, the heat-pump dialog, the Points table and the Messages table, by ARIA role and accessible name, after checking that `/` and `/api/status` send the page's security headers (CSP `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`, `no-referrer`, COOP and CORP). Not the Chrome tools: a script any session can run.

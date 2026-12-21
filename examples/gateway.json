@@ -142,6 +142,121 @@
           }
         }
       ]
+    },
+    {
+      "protocol": "bacnet-ip",
+      "id": "ahu-controller",
+      "deviceInstance": 3001,
+      "address": "127.0.0.1:47810",
+      "pollIntervalMs": 10000,
+      "equipment": [
+        { "id": "ahu1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } },
+        { "id": "ahu2", "name": "AHU 2", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } }
+      ],
+      "points": [
+        {
+          "id": "ahu1-supply-air-temp",
+          "name": "AHU1.Supply air temperature",
+          "unit": "unit:DEG_C",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "objectType": "analog-input",
+          "instance": 1,
+          "equip": "ahu1",
+          "semantics": {
+            "brick": "Supply_Air_Temperature_Sensor",
+            "haystack": ["discharge", "air", "temp", "sensor"]
+          }
+        },
+        {
+          "id": "ahu1-return-air-temp",
+          "name": "AHU1.Return air temperature",
+          "unit": "unit:DEG_C",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "objectType": "analog-input",
+          "instance": 2,
+          "equip": "ahu1",
+          "semantics": {
+            "brick": "Return_Air_Temperature_Sensor",
+            "haystack": ["return", "air", "temp", "sensor"]
+          }
+        },
+        {
+          "id": "ahu1-heating-valve",
+          "name": "AHU1.Heating valve",
+          "unit": "unit:PERCENT",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "objectType": "analog-output",
+          "instance": 1,
+          "equip": "ahu1",
+          "semantics": {
+            "brick": "Valve_Command",
+            "haystack": ["hot", "water", "valve", "cmd"]
+          }
+        },
+        {
+          "id": "ahu1-supply-fan",
+          "name": "AHU1.Supply fan running",
+          "publish": { "mode": "change" },
+          "objectType": "binary-input",
+          "instance": 1,
+          "equip": "ahu1",
+          "semantics": {
+            "brick": "Fan_Status",
+            "haystack": ["discharge", "fan", "run", "sensor"]
+          }
+        },
+        {
+          "id": "ahu2-supply-air-temp",
+          "name": "AHU2.Supply air temperature",
+          "unit": "unit:DEG_C",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "objectType": "analog-input",
+          "instance": 3,
+          "equip": "ahu2",
+          "semantics": {
+            "brick": "Supply_Air_Temperature_Sensor",
+            "haystack": ["discharge", "air", "temp", "sensor"]
+          }
+        },
+        {
+          "id": "ahu2-return-air-temp",
+          "name": "AHU2.Return air temperature",
+          "unit": "unit:DEG_C",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "objectType": "analog-input",
+          "instance": 4,
+          "equip": "ahu2",
+          "semantics": {
+            "brick": "Return_Air_Temperature_Sensor",
+            "haystack": ["return", "air", "temp", "sensor"]
+          }
+        },
+        {
+          "id": "ahu2-heating-valve",
+          "name": "AHU2.Heating valve",
+          "unit": "unit:PERCENT",
+          "publish": { "mode": "aggregate", "intervalMs": 60000 },
+          "objectType": "analog-output",
+          "instance": 2,
+          "equip": "ahu2",
+          "semantics": {
+            "brick": "Valve_Command",
+            "haystack": ["hot", "water", "valve", "cmd"]
+          }
+        },
+        {
+          "id": "ahu2-supply-fan",
+          "name": "AHU2.Supply fan running",
+          "publish": { "mode": "change" },
+          "objectType": "binary-input",
+          "instance": 2,
+          "equip": "ahu2",
+          "semantics": {
+            "brick": "Fan_Status",
+            "haystack": ["discharge", "fan", "run", "sensor"]
+          }
+        }
+      ]
     }
   ]
 }

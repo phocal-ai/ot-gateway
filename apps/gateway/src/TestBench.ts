@@ -55,9 +55,20 @@ const rangeByUnit: Readonly<Record<string, readonly [number, number]>> = {
   "unit:PA": [100, 400]
 }
 
-/** A float that follows a two-minute sine through its unit's range, phase-shifted by `index` so points differ. */
-export const benchValue = (unit: string | undefined, seconds: number, index: number) => {
-  const [low, high] = (unit === undefined ? undefined : rangeByUnit[unit]) ?? [0, 100]
+/** An air temperature's range: a supply or return air temperature of 17 to 26 °C, not a heating circuit's water. */
+const AIR_TEMPERATURE_C: readonly [number, number] = [17, 26]
+
+/**
+ * A float that follows a two-minute sine through its unit's range (`range` when given), phase-shifted by `index` so
+ * points differ.
+ */
+export const benchValue = (
+  unit: string | undefined,
+  seconds: number,
+  index: number,
+  range?: readonly [number, number]
+) => {
+  const [low, high] = range ?? (unit === undefined ? undefined : rangeByUnit[unit]) ?? [0, 100]
   const value = low + (high - low) * (0.5 + 0.5 * Math.sin((2 * Math.PI * seconds) / 120 + index))
   return Math.round(value * 100) / 100
 }
@@ -69,11 +80,25 @@ interface BenchPoint {
   readonly semantics?: { readonly haystack?: ReadonlyArray<string> | undefined } | undefined
 }
 
+/** Whether a point is a fan's status, by its Haystack tags (`fan`) or its id. */
+const isFan = (point: BenchPoint) => (point.semantics?.haystack ?? []).includes("fan") || /fan/.test(point.id)
+
+/** Whether a point measures air temperature, by its Haystack tags (`air` and `temp`) or its id (`air-temp`). */
+const isAirTemperature = (point: BenchPoint) => {
+  const tags = point.semantics?.haystack ?? []
+  return (tags.includes("air") && tags.includes("temp")) || /air-temp/.test(point.id)
+}
+
+/** The range a point swings through when its unit alone would mislead: air temperatures in °C. */
+const rangeOfPoint = (point: BenchPoint | undefined): readonly [number, number] | undefined =>
+  point !== undefined && point.unit === "unit:DEG_C" && isAirTemperature(point) ? AIR_TEMPERATURE_C : undefined
+
 /**
  * Which side of a water circuit a temperature point measures, from its Haystack tags (`leaving` / `entering`) or its
- * id (`flow` or `supply` / `return`). Anything else is not part of a circuit.
+ * id (`flow` or `supply` / `return`). Anything else, an air temperature among them, is not part of a circuit.
  */
 const circuitSide = (point: BenchPoint): "flow" | "return" | undefined => {
+  if (isAirTemperature(point)) return undefined
   const tags = point.semantics?.haystack ?? []
   if (tags.includes("leaving") || /flow|supply/.test(point.id)) return "flow"
   if (tags.includes("entering") || /return/.test(point.id)) return "return"
@@ -99,18 +124,21 @@ export const benchAnalogOf = (points: ReadonlyArray<BenchPoint>, index: number):
   const point = points[index]
   const flowIndex = point === undefined ? undefined : flowIndexFor(points, point)
   const unit = point?.unit
-  if (flowIndex === undefined) return (seconds) => benchValue(unit, seconds, index)
+  const range = rangeOfPoint(point)
+  if (flowIndex === undefined) return (seconds) => benchValue(unit, seconds, index, range)
   return (seconds) => Math.round((benchValue(unit, seconds, flowIndex) - benchSpread(seconds)) * 100) / 100
 }
 
 /**
  * The binary value of `points[index]`: a compressor on a device with a flow and a return temperature runs while the
- * spread between them is above 4 K (it is putting heat in); any other binary value flips every 30 s.
+ * spread between them is above 4 K (it is putting heat in); a fan runs for 14 minutes and stops for one, as an air
+ * handler's does between occupancy and a filter check; any other binary value flips every 30 s.
  */
 export const benchBinaryOf = (points: ReadonlyArray<BenchPoint>, index: number): ((seconds: number) => boolean) => {
   const point = points[index]
   const circuit = points.some((other) => flowIndexFor(points, other) !== undefined)
   if (point !== undefined && circuit && /compressor/.test(point.id)) return (seconds) => benchSpread(seconds) > 4
+  if (point !== undefined && isFan(point)) return (seconds) => Math.floor(seconds / 60) % 15 !== 14
   return (seconds) => Math.floor(seconds / 30) % 2 === 0
 }
 
