@@ -169,6 +169,21 @@ const listedDevices = (status: GatewayStatus, limit: number) => ({
   listed: status.devices.slice(0, limit)
 })
 
+/**
+ * The machines a device runs when it is not one itself (a controller with two air handlers): "runs AHU 1, AHU 2",
+ * the first three and how many more; empty for a device that is its own machine.
+ */
+const runsLine = (device: string, points: ReadonlyArray<PointInfo>) => {
+  const names = [
+    ...new Set(
+      points.flatMap((point) => (point.equip === undefined || point.equip.id === device ? [] : [point.equip.name]))
+    )
+  ]
+  if (names.length === 0) return ""
+  const shown = names.slice(0, 3).join(", ")
+  return names.length > 3 ? `runs ${shown} and ${names.length - 3} more` : `runs ${shown}`
+}
+
 /** The values the Status tab shows (lib/glance.ts): a few per listed device, its alarm points among them. */
 interface Glance {
   readonly byDevice: ReadonlyMap<string, ReadonlyArray<PointInfo>>
@@ -278,13 +293,14 @@ const Devices = ({
       <ul className="divide-y">
         {listed.map((device) => {
           const state = freshness(device, status.now)
+          const runs = glance === undefined ? "" : runsLine(device.id, glance.byDevice.get(device.id) ?? [])
           return (
             <li key={device.id}>
               <button
                 aria-expanded={device.id === opened}
                 aria-haspopup="dialog"
                 // The row as it reads, less its values: read out whole, its name ran to some 500 characters.
-                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stale ? "last known " : ""}${stateWord(state)}`}
+                aria-label={`${device.id} ${protocolName[device.protocol] ?? device.protocol}${runs === "" ? "" : ` · ${runs}`} · ${deviceLine(device, state, status.now)} · ${formatNumber(device.pointCount)} ${device.pointCount === 1 ? "point" : "points"} · ${stale ? "last known " : ""}${stateWord(state)}`}
                 className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-expanded:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
                 data-device={device.id}
                 onClick={() => onOpen(device.id)}
@@ -294,7 +310,8 @@ const Devices = ({
                   <p className="truncate font-mono text-sm font-medium">{device.id}</p>
                   {/* Wraps rather than cutting off "failing since …" on a phone. */}
                   <p className="text-xs break-words text-muted-foreground">
-                    {protocolName[device.protocol]} · {deviceLine(device, state, status.now)}
+                    {protocolName[device.protocol]}
+                    {runs === "" ? "" : ` · ${runs}`} · {deviceLine(device, state, status.now)}
                   </p>
                 </div>
                 <span className="hidden text-sm text-muted-foreground tabular-nums sm:block">

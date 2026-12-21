@@ -37,9 +37,10 @@ import {
   devicesOf,
   filterFromSearch,
   filterToSearch,
-  groupByEquipment,
+  equipOf,
   type LivePoint,
   matches,
+  type PointEquip,
   type PointFilter,
   pointKey,
   pointTitle
@@ -57,27 +58,36 @@ const ROW_HEIGHT = 57
  * rather than on the header's cells: the header's corners (its ::before and ::after) keep a fixed table from reading
  * widths off its first row.
  */
-const PointsHead = () => (
+const PointsHead = ({
+  connection = true,
+  equipment = true
+}: {
+  readonly connection?: boolean
+  readonly equipment?: boolean
+}) => (
   <>
     <colgroup>
       {/* The point's name takes what the others leave, so they stay as narrow as their content allows: a name next
-          to its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. Source and
-          Publishes wait for wider screens, so a tablet keeps room for the name. */}
+          to its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. The
+          connection and the source wait for wider screens, so a tablet keeps room for the name; how a point publishes
+          is in its panel. */}
       <col />
-      <col className="hidden md:table-column md:w-32 lg:w-36" />
+      <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
+      <col className={connection ? "hidden lg:table-column lg:w-36" : "hidden"} />
       <col className="w-40 sm:w-44" />
       <col className="hidden sm:table-column sm:w-32" />
-      <col className="hidden lg:table-column lg:w-48 xl:w-56" />
-      <col className="hidden xl:table-column xl:w-36" />
+      <col className="hidden xl:table-column xl:w-52" />
     </colgroup>
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
         <TableHead className="pl-4">Point</TableHead>
-        <TableHead className="hidden md:table-cell">Device</TableHead>
+        {/* The machine a point belongs to, then the device it is read through: the controller or meter the gateway
+            talks to, which is the machine itself unless one controller runs several. */}
+        <TableHead className={equipment ? "hidden md:table-cell" : "hidden"}>Equipment</TableHead>
+        <TableHead className={connection ? "hidden lg:table-cell" : "hidden"}>Connection</TableHead>
         <TableHead className="text-right">Value</TableHead>
         <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
-        <TableHead className="hidden lg:table-cell">Source</TableHead>
-        <TableHead className="hidden pr-4 xl:table-cell">Publishes</TableHead>
+        <TableHead className="hidden pr-4 xl:table-cell">Source</TableHead>
       </TableRow>
     </TableHeader>
   </>
@@ -87,9 +97,9 @@ const PointsHead = () => (
 const skeletonCells = [
   "pl-4",
   "hidden md:table-cell",
+  "hidden lg:table-cell",
   "text-right",
   "hidden text-right sm:table-cell",
-  "hidden lg:table-cell",
   "hidden pr-4 xl:table-cell"
 ]
 
@@ -144,6 +154,21 @@ const HealthDot = ({ device, now }: { readonly device: DeviceStatus | undefined;
   )
 }
 
+/**
+ * A point's machine: its name, or, when the device is the machine (a heat pump read on its own), the device's id, in
+ * mono as ids always are.
+ */
+const EquipmentName = ({ device, equip }: { readonly device: string; readonly equip: PointEquip }) =>
+  equip.id === device ? (
+    <span className="flex min-w-0 font-mono text-muted-foreground" title={device}>
+      <MiddleCut text={device} />
+    </span>
+  ) : (
+    <span className="block truncate" title={`${equip.name} (${equip.id})`}>
+      {equip.name}
+    </span>
+  )
+
 const pointCount = (count: number) => `${formatNumber(count)} ${count === 1 ? "point" : "points"}`
 
 const PointsList = () => {
@@ -158,53 +183,58 @@ const PointsList = () => {
   const now = status?.now ?? Date.now()
   const devices = useMemo(() => (catalog === undefined ? [] : devicesOf(catalog)), [catalog])
   // A link to a device the config no longer has (renamed, removed) shows every device rather than nothing.
-  const filter = useMemo(
-    () =>
-      asked.device === "" || devices.some((device) => device.id === asked.device) ? asked : { ...asked, device: "" },
-    [asked, devices]
-  )
+  // So does a link to equipment its device no longer runs: then the whole device.
+  const filter = useMemo(() => {
+    const device = devices.find((each) => each.id === asked.device)
+    if (device === undefined)
+      return asked.device === "" && asked.equip === "" ? asked : { ...asked, device: "", equip: "" }
+    return asked.equip === "" || device.equipment.some((piece) => piece.equip.id === asked.equip)
+      ? asked
+      : { ...asked, equip: "" }
+  }, [asked, devices])
   const filtered = filter.query !== "" || filter.device !== ""
+  // A connection, then the equipment it runs: AHU 2 is found by its own name, under the controller it is read through.
   const deviceOptions = useMemo((): ReadonlyArray<ComboboxOption> => {
     const total = devices.reduce((sum, device) => sum + device.points, 0)
     return [
-      { value: "", label: "All devices", detail: pointCount(total) },
-      ...devices.map((device) => {
+      { value: "", label: "All connections", detail: pointCount(total) },
+      ...devices.flatMap((device) => {
         const health = deviceHealth.get(device.id)
-        return {
-          value: device.id,
-          label: device.id,
-          detail: pointCount(device.points),
-          leading: <HealthDot device={health} now={now} />,
-          ...(health === undefined ? {} : { keywords: protocolName[health.protocol] })
-        }
+        return [
+          {
+            value: device.id,
+            label: device.id,
+            detail: pointCount(device.points),
+            leading: <HealthDot device={health} now={now} />,
+            keywords: [
+              health === undefined ? "" : protocolName[health.protocol],
+              ...device.equipment.map((piece) => piece.equip.name)
+            ].join(" ")
+          },
+          ...device.equipment.map((piece) => ({
+            value: `${device.id}/${piece.equip.id}`,
+            label: piece.equip.name,
+            detail: `on ${device.id} · ${pointCount(piece.points)}`,
+            leading: <span aria-hidden="true" className="size-2 shrink-0" />,
+            keywords: [piece.equip.id, piece.equip.brick ?? ""].join(" ")
+          }))
+        ]
       })
     ]
   }, [devices, deviceHealth, now])
-  // A device that runs several pieces of equipment lists its points under a heading for each (groupByEquipment).
-  const {
-    points: found,
-    items,
-    itemOf
-  } = useMemo(
-    () => groupByEquipment(catalog === undefined ? [] : catalog.points.filter((point) => matches(point, filter))),
+  const pickValue = filter.equip === "" ? filter.device : `${filter.device}/${filter.equip}`
+  const found = useMemo(
+    () => (catalog === undefined ? [] : catalog.points.filter((point) => matches(point, filter))),
     [catalog, filter]
   )
   useListCount(catalog?.points.length, filtered ? found.length : undefined, "point")
   const opened = open === undefined ? undefined : catalog?.points.find((point) => pointKey(point) === open)
   const openedIndex = opened === undefined ? -1 : found.indexOf(opened)
-  const { body, range, rowHeight, reveal: revealLine } = useWindowRows(items.length, ROW_HEIGHT)
-  /** Scroll a point (by its place among the points) into the drawn lines. */
-  const reveal = (index: number) => revealLine(itemOf[index] ?? index)
-  const lines = items.slice(range.start, range.end)
+  const { body, range, rowHeight, reveal } = useWindowRows(found.length, ROW_HEIGHT)
+  const rows = found.slice(range.start, range.end)
   // Values only for the rows drawn and the open point: not every point's, every poll.
   const readings = useValues(
-    useMemo(
-      () => [
-        ...lines.flatMap((line) => (line.kind === "point" ? [pointKey(line.point)] : [])),
-        ...(open === undefined ? [] : [open])
-      ],
-      [lines, open]
-    )
+    useMemo(() => [...rows.map(pointKey), ...(open === undefined ? [] : [open])], [rows, open])
   )
   const live = (point: PointInfo): LivePoint => ({
     value: readings.get(pointKey(point)),
@@ -313,12 +343,15 @@ const PointsList = () => {
         </div>
         <Combobox
           className="w-full sm:w-56"
-          emptyText="No device found."
-          label="Device"
-          onChange={(device) => setFilter({ device })}
+          emptyText="No connection or equipment found."
+          label="Connection or equipment"
+          onChange={(picked) => {
+            const [device = "", equip = ""] = picked.split("/")
+            setFilter({ device, equip })
+          }}
           options={deviceOptions}
-          searchPlaceholder="Search devices…"
-          value={filter.device}
+          searchPlaceholder="Search connections and equipment…"
+          value={pickValue}
         />
       </div>
     </StickyBar>
@@ -333,7 +366,12 @@ const PointsList = () => {
     ) : (
       <>
         {controls}
-        <TableSkeleton cells={skeletonCells} head={<PointsHead />} rowHeight={ROW_HEIGHT} rows={SKELETON_ROWS} />
+        <TableSkeleton
+          cells={skeletonCells}
+          head={<PointsHead connection={filter.device === ""} equipment={filter.equip === ""} />}
+          rowHeight={ROW_HEIGHT}
+          rows={SKELETON_ROWS}
+        />
       </>
     )
   return (
@@ -347,7 +385,7 @@ const PointsList = () => {
               {filtered ? (
                 <button
                   className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
-                  onClick={() => setFilter({ query: "", device: "" })}
+                  onClick={() => setFilter({ query: "", device: "", equip: "" })}
                   type="button"
                 >
                   Clear filters
@@ -356,7 +394,7 @@ const PointsList = () => {
             </div>
           ) : (
             <Table
-              aria-rowcount={items.length + 1}
+              aria-rowcount={found.length + 1}
               // Fixed columns: the rows drawn change as the list scrolls or filters, and the values every two seconds;
               // sized by their content, the columns would change width with them and move the whole table sideways.
               className="table-fixed"
@@ -364,40 +402,18 @@ const PointsList = () => {
             >
               {/* Sticks right below the search and filters, so a long list keeps its column names, with the card's
                   rounded top edge (`.sticky-table-head` in globals.css). */}
-              <PointsHead />
+              {/* One connection or machine picked: every row would repeat it, and the filter names it. */}
+              <PointsHead connection={filter.device === ""} equipment={filter.equip === ""} />
               <TableBody ref={body}>
                 {range.start === 0 ? null : <tr aria-hidden="true" style={{ height: range.start * rowHeight }} />}
-                {lines.map((line, offset) => {
-                  const lineIndex = range.start + offset
-                  if (line.kind === "equipment") {
-                    return (
-                      <TableRow
-                        aria-rowindex={lineIndex + 2}
-                        className="h-14 bg-muted/40 hover:bg-muted/40"
-                        key={`${line.device}/${line.equip.id}/equipment`}
-                      >
-                        <TableCell className="pl-4" colSpan={6}>
-                          <div className="flex min-w-0 items-baseline gap-2">
-                            <span className="truncate font-medium" title={line.equip.name}>
-                              {line.equip.name}
-                            </span>
-                            <span className="shrink-0 text-xs text-muted-foreground">{pointCount(line.points)}</span>
-                          </div>
-                          <p className="truncate font-mono text-xs text-muted-foreground">
-                            {`${line.device}/${line.equip.id}`}
-                            {line.equip.brick === undefined ? "" : ` · ${line.equip.brick}`}
-                          </p>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  }
-                  const { point, index } = line
+                {rows.map((point, offset) => {
+                  const index = range.start + offset
                   const key = pointKey(point)
                   const current = live(point)
                   const read = pointFreshness(point, current, now, unreachable)
                   return (
                     <TableRow
-                      aria-rowindex={lineIndex + 2}
+                      aria-rowindex={index + 2}
                       aria-selected={key === open}
                       className="h-14 cursor-pointer focus-visible:-outline-offset-2 aria-selected:bg-muted"
                       data-row={index}
@@ -417,9 +433,10 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        {/* On a phone the device is cut first, so points of devices that share a start still differ. */}
+                        {/* Until the Connection column shows, the device leads the id, cut first, so points of devices
+                            that share a start still differ. */}
                         <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
-                          <MiddleCut className="font-mono md:hidden" keep={4} text={`${point.device}/`} />
+                          <MiddleCut className="font-mono lg:hidden" keep={4} text={`${point.device}/`} />
                           <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
                           {point.brick === undefined ? null : (
                             // whitespace-pre keeps the space before the dot, a plain one, in the row's accessible name too.
@@ -427,7 +444,12 @@ const PointsList = () => {
                           )}
                         </p>
                       </TableCell>
-                      <TableCell className="hidden font-mono text-muted-foreground md:table-cell">
+                      <TableCell className={`hidden ${filter.equip === "" ? "md:table-cell" : ""}`}>
+                        <EquipmentName device={point.device} equip={equipOf(point)} />
+                      </TableCell>
+                      <TableCell
+                        className={`hidden font-mono text-muted-foreground ${filter.device === "" ? "lg:table-cell" : ""}`}
+                      >
                         {/* Cut in the middle: devices that share a start ("vav-box-floor-…") differ at the end. */}
                         <span className="flex min-w-0" title={point.device}>
                           <MiddleCut text={point.device} />
@@ -450,22 +472,16 @@ const PointsList = () => {
                         <PointRead now={now} short state={read} />
                       </TableCell>
                       <TableCell
-                        className="hidden truncate font-mono text-xs text-muted-foreground lg:table-cell"
+                        className="hidden truncate pr-4 font-mono text-xs text-muted-foreground xl:table-cell"
                         title={point.source}
                       >
                         {point.source}
                       </TableCell>
-                      <TableCell
-                        className="hidden truncate pr-4 text-xs text-muted-foreground xl:table-cell"
-                        title={point.publish}
-                      >
-                        {point.publish}
-                      </TableCell>
                     </TableRow>
                   )
                 })}
-                {range.end === items.length ? null : (
-                  <tr aria-hidden="true" style={{ height: (items.length - range.end) * rowHeight }} />
+                {range.end === found.length ? null : (
+                  <tr aria-hidden="true" style={{ height: (found.length - range.end) * rowHeight }} />
                 )}
               </TableBody>
             </Table>

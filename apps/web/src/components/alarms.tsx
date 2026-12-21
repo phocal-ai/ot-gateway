@@ -62,7 +62,7 @@ const AlarmsDialog = ({
                 <span className="min-w-0">
                   <Link
                     className={`underline-offset-4 hover:underline ${rowTone[row.state]}`}
-                    href={`/points/${filterToSearch({ query: "", device: row.alarm.device }, key)}`}
+                    href={`/points/${filterToSearch({ query: "", device: row.alarm.device, equip: "" }, key)}`}
                     onClick={onClose}
                     title={key}
                   >

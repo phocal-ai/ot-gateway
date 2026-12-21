@@ -343,6 +343,11 @@ export const PointSheet = ({
             <Fact label="Source">{point.source}</Fact>
             {point.read === undefined ? null : <Fact label="Read">{point.read}</Fact>}
             <Fact label="Publishes">{point.publish}</Fact>
+            {point.equip === undefined || point.equip.id === point.device ? null : (
+              <Fact label="Equipment">
+                {point.equip.name} <span className="text-muted-foreground">({point.equip.id})</span>
+              </Fact>
+            )}
             {point.unit === undefined ? null : (
               <Fact label="Unit">
                 {unitLabel(point.unit)} <span className="text-muted-foreground">({point.unit})</span>
@@ -355,12 +360,6 @@ export const PointSheet = ({
               </Fact>
             )}
             {point.brick === undefined ? null : <Fact label="Brick">{point.brick}</Fact>}
-            {point.equip === undefined || point.equip.id === point.device ? null : (
-              <Fact label="Equipment">
-                {point.equip.name}
-                {point.equip.brick === undefined ? "" : ` · ${point.equip.brick}`}
-              </Fact>
-            )}
             {point.haystack === undefined || point.haystack.length === 0 ? null : (
               <Fact label="Haystack">
                 <span className="flex flex-wrap gap-1">
