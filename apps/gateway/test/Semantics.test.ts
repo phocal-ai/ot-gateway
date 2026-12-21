@@ -166,6 +166,20 @@ describe("semantics against Brick and Haystack", () => {
     })
   )
 
+  it.effect("gives every finding on one list the same fix, so applying them in any order corrects them all", () =>
+    Effect.gen(function* () {
+      const warnings = yield* warningsOf([
+        {
+          ...controller,
+          points: [bacnetPoint("hot", 1, { equip: "ahu1", semantics: { haystack: ["tmep", "snsor", "hot-water"] } })]
+        }
+      ])
+      const fixes = warnings.flatMap((warning) => warning.fixes.map((fix) => fix.value))
+      expect(fixes).toHaveLength(3)
+      for (const fix of fixes) expect(fix).toEqual(["temp", "sensor", "hot", "water"])
+    })
+  )
+
   it.effect("warns where the semantics disagree, and only where that is certain", () =>
     Effect.gen(function* () {
       const warnings = yield* warningsOf([

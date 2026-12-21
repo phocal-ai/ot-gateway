@@ -66,7 +66,7 @@ import { Argument, CliOutput, Command, CommandSpec, Flag, Prompt } from "effect/
 import { networkInterfaces } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { discoverScFound, scLeftOutLines, scOverviewLines } from "./DiscoverSc.ts"
-import { mergeDiscovered, writeMerged } from "./DiscoverSave.ts"
+import { mergeDiscovered, type Ungrouped, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
@@ -893,6 +893,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
     saved: writes,
     added: picked.length > 0 ? merged.added : [],
     extended: picked.length > 0 ? merged.extended : [],
+    ungrouped: picked.length > 0 ? merged.ungrouped : [],
     unchanged,
     points: picked.reduce((total, draft) => total + draft.device.points.length, 0),
     devices: [...picked, ...drafts.filter((draft) => draft.configured !== undefined)].map((draft) => {
@@ -915,7 +916,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
             )
           ]
         : writes
-          ? savedLines(merged.config, merged.added, merged.extended, plainUi)
+          ? savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped)
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already: ${unchanged.join(", ")}`]),
       ...(leftOutHint === undefined ? [] : [`note: ${leftOutHint}`]),
@@ -1011,6 +1012,7 @@ const discoverScCommand = Command.make(
         saved: writes,
         added: picked.length > 0 ? merged.added : [],
         extended: picked.length > 0 ? merged.extended : [],
+        ungrouped: picked.length > 0 ? merged.ungrouped : [],
         unchanged,
         points: picked.reduce((total, device) => total + device.points.length, 0),
         devices: found.filter((device) => chosen.has(device.id)),
@@ -1027,7 +1029,7 @@ const discoverScCommand = Command.make(
                 ...scOverviewLines(report.devices).map((line) => `  ${line}`)
               ]
             : writes
-              ? savedLines(merged.config, merged.added, merged.extended, plainUi)
+              ? savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped)
               : []),
           ...(unchanged.length === 0 ? [] : [`in ${config} already, with every point: ${unchanged.join(", ")}`]),
           ...next.map((command) => `next: ${command}`)
@@ -1285,7 +1287,9 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
     return
   }
   yield* writeMerged(path, fileText, merged)
-  yield* Console.log(["", ...savedLines(merged.config, merged.added, merged.extended, ui), ...moves, ""].join("\n"))
+  yield* Console.log(
+    ["", ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped), ...moves, ""].join("\n")
+  )
   yield* savedNext(argument, ui)
 })
 
@@ -1372,6 +1376,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     saved: writes,
     added: picked.length > 0 ? merged.added : [],
     extended: picked.length > 0 ? merged.extended : [],
+    ungrouped: picked.length > 0 ? merged.ungrouped : [],
     unchanged,
     points,
     // inConfig as the file is after this command: a device it just saved is in it.
@@ -1398,7 +1403,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
       ...(options.dryRun
         ? [`dry run, ${path} is as it was. It would add:`, ...overviewLines(report.devices).map((line) => `  ${line}`)]
         : writes
-          ? savedLines(merged.config, merged.added, merged.extended, ui)
+          ? savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped)
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already, with every point: ${unchanged.join(", ")}`]),
       ...report.equipment.map((suggestion) => `note: ${suggestionNote(suggestion)}`),
@@ -1434,7 +1439,8 @@ export const savedLines = (
   saved: GatewayConfig,
   added: ReadonlyArray<string>,
   extended: ReadonlyArray<string>,
-  ui: Ui = plainUi
+  ui: Ui = plainUi,
+  ungrouped: ReadonlyArray<Ungrouped> = []
 ): ReadonlyArray<string> => {
   const describe = (id: string) => {
     const device = saved.devices.find((each) => each.id === id)
@@ -1452,7 +1458,12 @@ export const savedLines = (
   const hint = lines.every((line) => line.writable === 0)
     ? [ui.note("a setpoint takes commands after ot-gateway points allow-commands <device/point>")]
     : []
-  return [...lines.map((line) => ui.done(`${line.verb}: ${line.text}`)), ...hint]
+  const left = ungrouped.map((each) =>
+    ui.todo(
+      `Left out ${each.points.length === 1 ? "1 point" : `${each.points.length} points`} of ${each.device} (${each.points.join(", ")}): it groups its points into equipment, so each names one with equip; add them with ot-gateway import or config set`
+    )
+  )
+  return [...lines.map((line) => ui.done(`${line.verb}: ${line.text}`)), ...left, ...hint]
 }
 
 /** After a save, the commands for what comes next: discover stops here, in init's style. */

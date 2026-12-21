@@ -261,6 +261,14 @@ const haystackFindings = (
   path: string,
   brickClass: string | undefined
 ): ReadonlyArray<Found> => {
+  // One corrected list for every finding on this path: each fix alone, or all of them in any order, writes the same.
+  const corrected = [
+    ...new Set(
+      written.flatMap((tag) =>
+        tags.has(tag) ? [tag] : conjuncts.has(tag) ? tag.split("-") : [closestHaystackTag(tag) ?? tag]
+      )
+    )
+  ]
   const unknown = written.flatMap((tag): ReadonlyArray<Found> => {
     if (tags.has(tag)) return []
     if (conjuncts.has(tag)) {
@@ -271,7 +279,7 @@ const haystackFindings = (
           value: tag,
           message: `${tag} is a Haystack conjunct, not a tag`,
           hint: `write its tags one by one: ${parts.join(", ")}`,
-          fix: { path, value: [...new Set(written.flatMap((each) => (each === tag ? parts : [each])))] }
+          fix: { path, value: corrected }
         }
       ]
     }
@@ -289,7 +297,7 @@ const haystackFindings = (
           ? {}
           : {
               didYouMean: meant,
-              fix: { path, value: written.map((each) => (each === tag ? meant : each)) }
+              fix: { path, value: corrected }
             })
       }
     ]
