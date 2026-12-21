@@ -35,12 +35,14 @@ import { formatNumber } from "@/lib/format"
 import {
   devicesById,
   devicesOf,
+  equipmentOf,
   filterFromSearch,
   filterToSearch,
   equipIsDevice,
   equipOf,
   type LivePoint,
   matches,
+  noFilter,
   type PointFilter,
   pointKey,
   pointTitle
@@ -59,20 +61,20 @@ const ROW_HEIGHT = 57
  * widths off its first row.
  */
 const PointsHead = ({
-  connection = true,
+  device = true,
   equipment = true
 }: {
-  readonly connection?: boolean
+  readonly device?: boolean
   readonly equipment?: boolean
 }) => (
   <>
     <colgroup>
       {/* The point's name takes what the others leave, so they stay as narrow as their content allows: a name next
           to its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. The
-          connection and the source wait for wider screens, so a tablet keeps room for the name; how a point publishes
+          device and the source wait for wider screens, so a tablet keeps room for the name; how a point publishes
           is in its panel. */}
       <col />
-      <col className={connection ? "hidden lg:table-column lg:w-36" : "hidden"} />
+      <col className={device ? "hidden lg:table-column lg:w-36" : "hidden"} />
       <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
       <col className="w-40 sm:w-44" />
       <col className="hidden sm:table-column sm:w-32" />
@@ -83,8 +85,15 @@ const PointsHead = ({
         <TableHead className="pl-4">Point</TableHead>
         {/* The device a point is read through (the controller or meter the gateway talks to), then the machine it
             belongs to, which is that device itself unless one controller runs several. */}
-        <TableHead className={connection ? "hidden lg:table-cell" : "hidden"}>Connection</TableHead>
-        <TableHead className={equipment ? "hidden md:table-cell" : "hidden"}>Equipment</TableHead>
+        <TableHead
+          className={device ? "hidden lg:table-cell" : "hidden"}
+          title="The controller or meter the gateway reads"
+        >
+          Device
+        </TableHead>
+        <TableHead className={equipment ? "hidden md:table-cell" : "hidden"} title="The machine the point belongs to">
+          Equipment
+        </TableHead>
         <TableHead className="text-right">Value</TableHead>
         <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
         <TableHead className="hidden pr-4 xl:table-cell">Source</TableHead>
@@ -93,10 +102,10 @@ const PointsHead = ({
   </>
 )
 
-/** The skeleton's cells, hidden where the header's are: Connection and Equipment also when the filter names them. */
-const skeletonCells = (connection: boolean, equipment: boolean) => [
+/** The skeleton's cells, hidden where the header's are: Device and Equipment also when a filter names one. */
+const skeletonCells = (device: boolean, equipment: boolean) => [
   "pl-4",
-  connection ? "hidden lg:table-cell" : "hidden",
+  device ? "hidden lg:table-cell" : "hidden",
   equipment ? "hidden md:table-cell" : "hidden",
   "text-right",
   "hidden text-right sm:table-cell",
@@ -154,24 +163,15 @@ const HealthDot = ({ device, now }: { readonly device: DeviceStatus | undefined;
   )
 }
 
-/**
- * A point's machine: its name, or, when the device is the machine (a heat pump read on its own), the device's id, in
- * mono as ids always are.
- */
+/** A point's machine by its id, in mono as the device beside it, with its name (AHU 1) on hover. */
 const EquipmentName = ({ point }: { readonly point: PointInfo }) => {
-  if (equipIsDevice(point))
-    return (
-      <span className="flex min-w-0 font-mono text-muted-foreground" title={point.device}>
-        <MiddleCut text={point.device} />
-      </span>
-    )
   const equip = equipOf(point)
+  const title = equipIsDevice(point)
+    ? point.device
+    : `${equip.name} (${equip.id})${equip.brick === undefined ? "" : ` · ${equip.brick}`}`
   return (
-    <span
-      className="block truncate text-muted-foreground"
-      title={`${equip.name} (${equip.id})${equip.brick === undefined ? "" : ` · ${equip.brick}`}`}
-    >
-      {equip.name}
+    <span className="flex min-w-0 font-mono text-muted-foreground" title={title}>
+      <MiddleCut text={equip.id} />
     </span>
   )
 }
@@ -189,47 +189,64 @@ const PointsList = () => {
   const catalog = catalogLoad._tag === "ok" ? catalogLoad.catalog : undefined
   const now = status?.now ?? Date.now()
   const devices = useMemo(() => (catalog === undefined ? [] : devicesOf(catalog)), [catalog])
-  // A link to a device the config no longer has (renamed, removed) shows every device rather than nothing.
-  // So does a link to equipment its device no longer runs: then the whole device.
+  const equipment = useMemo(() => (catalog === undefined ? [] : equipmentOf(catalog)), [catalog])
+  // A link to a device or equipment the config no longer has (renamed, removed) shows them all rather than nothing,
+  // and so does equipment of another device than the one picked.
   const filter = useMemo(() => {
-    const device = devices.find((each) => each.id === asked.device)
-    if (device === undefined)
-      return asked.device === "" && asked.equip === "" ? asked : { ...asked, device: "", equip: "" }
-    return asked.equip === "" || device.equipment.some((piece) => piece.equip.id === asked.equip)
-      ? asked
-      : { ...asked, equip: "" }
-  }, [asked, devices])
-  const filtered = filter.query !== "" || filter.device !== ""
-  // A connection, then the equipment it runs: AHU 2 is found by its own name, under the controller it is read through.
+    const device = asked.device === "" || devices.some((each) => each.id === asked.device) ? asked.device : ""
+    const piece = equipment.find((each) => each.key === asked.equip)
+    const equip = piece !== undefined && (device === "" || piece.device === device) ? asked.equip : ""
+    // A machine alone (an older link) names its device too.
+    const named = equip === "" || piece === undefined ? device : piece.device
+    return named === asked.device && equip === asked.equip ? asked : { ...asked, device: named, equip }
+  }, [asked, devices, equipment])
+  const oneDevice = filter.device !== ""
+  const filtered = filter.query !== "" || filter.device !== "" || filter.equip !== ""
+  /** Picking a machine picks its device too, so the page always names the controller it is on. */
+  const pickEquip = (equip: string) => {
+    const piece = equipment.find((each) => each.key === equip)
+    setFilter({ equip, ...(piece === undefined ? {} : { device: piece.device }) })
+  }
+  /** Picking a device keeps the equipment only when it is that device's. */
+  const pickDevice = (device: string) => {
+    const piece = equipment.find((each) => each.key === filter.equip)
+    setFilter({ device, ...(piece === undefined || device === "" || piece.device === device ? {} : { equip: "" }) })
+  }
+  // A device picked narrows the equipment to its own: ahu-controller's air handlers.
+  const equipOptions = useMemo((): ReadonlyArray<ComboboxOption> => {
+    const shown = equipment.filter((piece) => filter.device === "" || piece.device === filter.device)
+    const total = shown.reduce((sum, piece) => sum + piece.points, 0)
+    return [
+      { value: "", label: "All equipment", detail: pointCount(total) },
+      ...shown.map((piece) => ({
+        value: piece.key,
+        label: piece.equip.id,
+        detail: pointCount(piece.points),
+        keywords: [piece.equip.name, piece.device, piece.equip.brick ?? ""].join(" ")
+      }))
+    ]
+  }, [equipment, filter.device])
+  // Devices only: equipment has its column, and the search finds a machine by its name ("AHU 2").
   const deviceOptions = useMemo((): ReadonlyArray<ComboboxOption> => {
     const total = devices.reduce((sum, device) => sum + device.points, 0)
     return [
-      { value: "", label: "All connections", detail: pointCount(total) },
-      ...devices.flatMap((device) => {
+      { value: "", label: "All devices", detail: pointCount(total) },
+      ...devices.map((device) => {
         const health = deviceHealth.get(device.id)
-        return [
-          {
-            value: device.id,
-            label: device.id,
-            detail: pointCount(device.points),
-            leading: <HealthDot device={health} now={now} />,
-            keywords: [
-              health === undefined ? "" : protocolName[health.protocol],
-              ...device.equipment.map((piece) => piece.equip.name)
-            ].join(" ")
-          },
-          ...device.equipment.map((piece) => ({
-            value: `${device.id}/${piece.equip.id}`,
-            label: piece.equip.name,
-            detail: `on ${device.id} · ${pointCount(piece.points)}`,
-            leading: <span aria-hidden="true" className="size-2 shrink-0" />,
-            keywords: [piece.equip.id, piece.equip.brick ?? ""].join(" ")
-          }))
-        ]
+        return {
+          value: device.id,
+          label: device.id,
+          detail: pointCount(device.points),
+          leading: <HealthDot device={health} now={now} />,
+          // Typing "AHU" finds the controller that runs it.
+          keywords: [
+            health === undefined ? "" : protocolName[health.protocol],
+            ...device.equipment.map((piece) => piece.equip.name)
+          ].join(" ")
+        }
       })
     ]
   }, [devices, deviceHealth, now])
-  const pickValue = filter.equip === "" ? filter.device : `${filter.device}/${filter.equip}`
   const found = useMemo(
     () => (catalog === undefined ? [] : catalog.points.filter((point) => matches(point, filter))),
     [catalog, filter]
@@ -327,7 +344,7 @@ const PointsList = () => {
   const controls = (
     <StickyBar>
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 flex-1 basis-64">
+        <div className="relative min-w-0 flex-1 basis-48">
           <input
             aria-label="Search points"
             // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
@@ -349,21 +366,22 @@ const PointsList = () => {
           )}
         </div>
         <Combobox
-          className="w-full sm:w-56"
-          emptyText="No connection or equipment found."
-          label="Connection or equipment"
-          onChange={(picked) => {
-            // "device/equip": a device id is one topic level, so it has no "/"; the equipment's id is the rest.
-            const slash = picked.indexOf("/")
-            setFilter(
-              slash < 0
-                ? { device: picked, equip: "" }
-                : { device: picked.slice(0, slash), equip: picked.slice(slash + 1) }
-            )
-          }}
+          className="w-full sm:w-40 lg:w-48"
+          emptyText="No device found."
+          label="Device"
+          onChange={pickDevice}
           options={deviceOptions}
-          searchPlaceholder="Search connections and equipment…"
-          value={pickValue}
+          searchPlaceholder="Search devices…"
+          value={filter.device}
+        />
+        <Combobox
+          className="w-full sm:w-40 lg:w-48"
+          emptyText="No equipment found."
+          label="Equipment"
+          onChange={pickEquip}
+          options={equipOptions}
+          searchPlaceholder="Search equipment…"
+          value={filter.equip}
         />
       </div>
     </StickyBar>
@@ -379,8 +397,8 @@ const PointsList = () => {
       <>
         {controls}
         <TableSkeleton
-          cells={skeletonCells(filter.device === "", filter.equip === "")}
-          head={<PointsHead connection={filter.device === ""} equipment={filter.equip === ""} />}
+          cells={skeletonCells(!oneDevice, filter.equip === "")}
+          head={<PointsHead device={!oneDevice} equipment={filter.equip === ""} />}
           rowHeight={ROW_HEIGHT}
           rows={SKELETON_ROWS}
         />
@@ -397,7 +415,7 @@ const PointsList = () => {
               {filtered ? (
                 <button
                   className="touch-target font-medium text-foreground underline-offset-4 hover:underline"
-                  onClick={() => setFilter({ query: "", device: "", equip: "" })}
+                  onClick={() => setFilter(noFilter)}
                   type="button"
                 >
                   Clear filters
@@ -414,8 +432,8 @@ const PointsList = () => {
             >
               {/* Sticks right below the search and filters, so a long list keeps its column names, with the card's
                   rounded top edge (`.sticky-table-head` in globals.css). */}
-              {/* One connection or machine picked: every row would repeat it, and the filter names it. */}
-              <PointsHead connection={filter.device === ""} equipment={filter.equip === ""} />
+              {/* One device or one machine picked: every row would repeat it, and the filter names it. */}
+              <PointsHead device={!oneDevice} equipment={filter.equip === ""} />
               <TableBody ref={body}>
                 {range.start === 0 ? null : <tr aria-hidden="true" style={{ height: range.start * rowHeight }} />}
                 {rows.map((point, offset) => {
@@ -445,19 +463,16 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        {/* Until the Connection column shows, the device leads the id, cut first, so points of devices
+                        {/* Until the Device column shows, the device leads the id, cut first, so points of devices
                             that share a start still differ. */}
                         <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
                           <MiddleCut className="font-mono lg:hidden" keep={4} text={`${point.device}/`} />
+                          {/* The id the topic ends in; its Brick class is in the panel, and the search finds it. */}
                           <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
-                          {point.brick === undefined ? null : (
-                            // whitespace-pre keeps the space before the dot, a plain one, in the row's accessible name too.
-                            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{` · ${point.brick}`}</span>
-                          )}
                         </p>
                       </TableCell>
                       <TableCell
-                        className={`hidden font-mono text-muted-foreground ${filter.device === "" ? "lg:table-cell" : ""}`}
+                        className={`hidden font-mono text-muted-foreground ${oneDevice ? "" : "lg:table-cell"}`}
                       >
                         {/* Cut in the middle: devices that share a start ("vav-box-floor-…") differ at the end. */}
                         <span className="flex min-w-0" title={point.device}>

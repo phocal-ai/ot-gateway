@@ -10,7 +10,9 @@ import {
   filterFromSearch,
   filterToSearch,
   equipIsDevice,
+  equipKey,
   equipOf,
+  equipmentOf,
   matches,
   matchesWords,
   noFilter,
@@ -112,14 +114,6 @@ describe("the filter in the URL", () => {
     expect(filterFromSearch(search)).toEqual({ filter, open: "ahu-1/supply-temp" })
     expect(filterFromSearch("")).toEqual({ filter: noFilter })
   })
-
-  it("keeps a machine only with the connection it is read through", () => {
-    const filter = { query: "", device: "ctl", equip: "ahu2" }
-    expect(filterToSearch(filter, undefined)).toBe("?device=ctl&equip=ahu2")
-    expect(filterFromSearch("?device=ctl&equip=ahu2")).toEqual({ filter })
-    expect(filterFromSearch("?equip=ahu2")).toEqual({ filter: noFilter })
-    expect(filterToSearch({ ...noFilter, equip: "ahu2" }, undefined)).toBe("")
-  })
 })
 
 describe("devicesOf", () => {
@@ -174,17 +168,40 @@ describe("pointTitle", () => {
   })
 })
 
-describe("the equipment filter", () => {
+describe("equipment", () => {
   const ahu1 = { id: "ahu1", name: "AHU 1" }
 
-  it("picks one machine's points, and a point without equipment is its device's", () => {
+  it("finds a machine's points by its id or its filter, and a point without equipment is its device's", () => {
     const air = point({ device: "ctl", id: "a", equip: ahu1 })
     const other = point({ device: "ctl", id: "b", equip: { id: "ahu2", name: "AHU 2" } })
-    const filter = { query: "", device: "ctl", equip: "ahu1" }
-    expect(matches(air, filter)).toBe(true)
-    expect(matches(other, filter)).toBe(false)
+    expect(matches(air, { ...noFilter, query: "ahu1" })).toBe(true)
+    expect(matches(other, { ...noFilter, query: "ahu1" })).toBe(false)
+    expect(matches(air, { ...noFilter, equip: "ctl/ahu1" })).toBe(true)
+    expect(matches(other, { ...noFilter, equip: "ctl/ahu1" })).toBe(false)
+    expect(matches(point({ device: "meter" }), { ...noFilter, equip: "meter/" })).toBe(true)
     expect(equipOf(point({ device: "meter" }))).toEqual({ id: "meter", name: "meter" })
-    expect(matches(point({ device: "meter" }), { query: "", device: "meter", equip: "meter" })).toBe(true)
+  })
+
+  it("lists every machine once, a device that is one too, with its device and points", () => {
+    const catalog = {
+      points: [
+        point({ device: "ctl", id: "a", equip: ahu1 }),
+        point({ device: "ctl", id: "b", equip: { id: "ahu2", name: "AHU 2" } }),
+        point({ device: "ctl", id: "c", equip: ahu1 }),
+        point({ device: "meter", id: "power" })
+      ]
+    }
+    expect(equipmentOf(catalog).map((piece) => [piece.key, piece.equip.name, piece.itself, piece.points])).toEqual([
+      ["ctl/ahu1", "AHU 1", false, 2],
+      ["ctl/ahu2", "AHU 2", false, 1],
+      ["meter/", "meter", true, 1]
+    ])
+  })
+
+  it("keeps the equipment filter in the URL", () => {
+    const filter = { query: "", device: "", equip: "ctl/ahu2" }
+    expect(filterToSearch(filter, undefined)).toBe("?equip=ctl%2Fahu2")
+    expect(filterFromSearch("?equip=ctl%2Fahu2")).toEqual({ filter })
   })
 
   it("takes equipment that shares its device's id for a piece of its own when it has its own name", () => {
@@ -192,6 +209,8 @@ describe("the equipment filter", () => {
     expect(equipIsDevice(boiler)).toBe(false)
     expect(equipIsDevice(point({ device: "boiler", equip: { id: "boiler", name: "boiler" } }))).toBe(true)
     expect(equipIsDevice(point({ device: "boiler" }))).toBe(true)
+    expect(equipKey(boiler)).toBe("boiler/boiler")
+    expect(equipKey(point({ device: "boiler" }))).toBe("boiler/")
     expect(devicesOf({ points: [boiler] })).toEqual([
       { id: "boiler", points: 1, equipment: [{ equip: { id: "boiler", name: "Boiler" }, points: 1 }] }
     ])

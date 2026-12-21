@@ -15,7 +15,7 @@ What did a point do, and did its values reach the broker? `ot-gateway history` s
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080: the last 2m, until 18:06:53
 
-pv-inverter/ac-power (PV inverter AC power, kW): 12 s buckets from every read
+pv-inverter/ac-power (AC power, kW): 12 s buckets from every read
   18:04:48  no reads until the gateway started at 18:05:57
   18:05:48  avg 3.398 kW  min 2.984  max 3.812  (2 reads)
   18:06:00  avg 6.379 kW  min 4.649  max 7.746  (6 reads)

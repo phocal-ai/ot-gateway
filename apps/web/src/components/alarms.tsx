@@ -14,7 +14,7 @@ import { badgeVariants } from "@/components/ui/badge"
 import { type Load, statusOf } from "@/components/live"
 import { activeAlarmCount, type AlarmRow, alarmRows, alarmsHeadline } from "@/lib/alarms"
 import { formatNumber } from "@/lib/format"
-import { filterToSearch, pointKey } from "@/lib/points"
+import { filterToSearch, noFilter, pointKey } from "@/lib/points"
 
 const rowTone = { active: "text-destructive", lastKnown: "text-muted-foreground", recent: "text-muted-foreground" }
 
@@ -62,7 +62,7 @@ const AlarmsDialog = ({
                 <span className="min-w-0">
                   <Link
                     className={`underline-offset-4 hover:underline ${rowTone[row.state]}`}
-                    href={`/points/${filterToSearch({ query: "", device: row.alarm.device, equip: "" }, key)}`}
+                    href={`/points/${filterToSearch({ ...noFilter, device: row.alarm.device }, key)}`}
                     onClick={onClose}
                     title={key}
                   >

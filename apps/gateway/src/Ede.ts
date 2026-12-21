@@ -11,7 +11,7 @@
  * files…) are skipped and counted. EDE has no device addresses, so devices are found by discovery. `settable`
  * makes nothing writable: writes are set in the config, on purpose.
  */
-import { equipmentPrefix, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
+import { equipmentId, equipmentPrefix, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
 import { ObjectType, POINT_TYPES, qudtUnits } from "@ot-gateway/bacnet"
 import { Effect, Result } from "effect"
 import { toCsv } from "./Csv.ts"
@@ -56,6 +56,13 @@ const uniqueName = (taken: Set<string>, name: string, suffix: string) => {
   const chosen = taken.has(slugify(name)) || slugify(name) === "" ? `${name} ${suffix}`.trim() : name
   taken.add(slugify(chosen))
   return chosen
+}
+
+/** The equip and equip_name cells of a point of a device whose object names suggest equipment, or empty ones. */
+const equipColumns = (grouped: boolean, point: string, device: string) => {
+  if (!grouped) return ["", ""]
+  const prefix = equipmentPrefix(point)
+  return prefix === undefined ? [device, ""] : [equipmentId(prefix), prefix]
 }
 
 /** Translates an EDE file into a points list. Fails, naming the line, on a row it cannot read. */
@@ -175,7 +182,8 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     deviceName(object.device),
     point,
     object.unit ?? "",
-    ...(withEquip ? [suggested.has(object.device) ? (equipmentPrefix(point) ?? deviceName(object.device)) : ""] : []),
+    // The suggested id (`ahu-1`) and the prefix as its name (`AHU1`); a device's own points carry its name.
+    ...(withEquip ? equipColumns(suggested.has(object.device), point, deviceName(object.device)) : []),
     object.device,
     object.type,
     object.instance
@@ -184,7 +192,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     "device",
     "point",
     "unit",
-    ...(withEquip ? ["equip"] : []),
+    ...(withEquip ? ["equip", "equip_name"] : []),
     "device_instance",
     "object_type",
     "object_instance"
