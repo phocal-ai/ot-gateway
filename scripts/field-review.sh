@@ -508,7 +508,7 @@ run() {
 recording_of() {
   local target=${1:-.} parent newest
   if [ -d "$target" ] && [ -f "$target/manifest.json" ]; then
-    (cd "$target" && pwd) | sed 's/-shared$//'
+    (cd "$target" && pwd) | sed -E 's/-shared(\.not-ready)?$//'
     return
   fi
   if [ -f "$target" ]; then parent="$(dirname "$target")/debug"; else parent="$target/debug"; fi
@@ -561,10 +561,14 @@ session() {
 
   # The shared copy is what the agent reads and what may go into a test; the export also
   # writes the key back to the site's names (export-map.json) into the recording.
+  # A copy that still holds a name is kept as <recording>-shared.not-ready, never under the shared name.
   local shared="$recording-shared"
+  if [ ! -f "$shared/manifest.json" ] && [ -f "$shared.not-ready/manifest.json" ]; then shared="$shared.not-ready"; fi
   if [ ! -f "$shared/manifest.json" ]; then
-    "${cli[@]}" debug export "$recording" >"$dir/export.txt" 2>&1 ||
+    if ! "${cli[@]}" debug export "$recording" >"$dir/export.txt" 2>&1; then
+      [ -f "$shared.not-ready/manifest.json" ] && shared="$shared.not-ready"
       echo "field-review: debug export left names in $shared ($dir/export.txt); the guard still refuses to publish them"
+    fi
   fi
   [ -f "$shared/manifest.json" ] || die "debug export made no shared copy of $recording ($dir/export.txt)"
   "${cli[@]}" debug analyze "$shared" --json >"$dir/analysis.json" 2>"$dir/analysis.err" ||

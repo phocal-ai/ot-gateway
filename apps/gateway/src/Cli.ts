@@ -3880,7 +3880,7 @@ const debugExportCommand = Command.make(
       yield* json ? printJson({ ok: report.leftovers.length === 0, ...report }) : Console.log(formatExport(report))
       if (report.leftovers.length > 0) {
         return yield* new DebugFailed({
-          message: `the shared copy in ${report.shared} still holds ${report.leftovers.length} of the site's names or addresses`,
+          message: `the copy in ${report.shared} still holds ${report.leftovers.length} of the site's names or addresses`,
           code: "debug-export-leftovers",
           hint: "replace them by hand in the copy, or leave that file out, before it leaves this machine"
         })

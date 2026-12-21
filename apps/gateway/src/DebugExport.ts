@@ -323,7 +323,7 @@ const NDJSON = ["frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson",
 export const exportRecording = Effect.fn("exportRecording")(function* (folder: string, output?: string) {
   const fs = yield* FileSystem.FileSystem
   const manifest = yield* readManifest(folder)
-  const shareAs = output ?? `${folder.replace(/[/\\]+$/, "")}-shared`
+  const shareAs = (output ?? `${folder.replace(/[/\\]+$/, "")}-shared`).replace(/[/\\]+$/, "")
   const notReady = `${shareAs}.not-ready`
   for (const taken of [shareAs, notReady]) {
     if (yield* fs.exists(taken)) {

@@ -339,6 +339,11 @@ describe("a copy that still holds a name", () => {
       expect(report.leftovers).toEqual([])
       expect(report.shared).toBe(`${folder}-shared`)
       expect(readdirSync(dirname(folder)).toSorted()).toEqual(["2026-12-15-062059", "2026-12-15-062059-shared"])
+
+      const output = join(dirname(folder), "for-the-issue")
+      const named = yield* exportRecording(folder, `${output}/`)
+      expect(named.shared).toBe(output)
+      expect(readdirSync(output)).toContain("manifest.json")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 })
