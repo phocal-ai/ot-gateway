@@ -81,6 +81,25 @@ describe("edeToPointsList", () => {
     })
   )
 
+  it.effect("carries the objects' description into the list, and leaves the column out when none has one", () =>
+    Effect.gen(function* () {
+      const { list } = yield* edeToPointsList(
+        ede(
+          "D;1;Room;8;1;;;;;;;;;;",
+          "A1;1;Supply temp;0;1;Duct sensor after the heating coil;;;;;;;;;62",
+          "A2;1;Return temp;0;2;;;;;;;;;;62"
+        )
+      )
+      const [device] = yield* devicesFromPointsList(list)
+      expect(device?.points.map((point) => [point.name, point.description])).toEqual([
+        ["Supply temp", "Duct sensor after the heating coil"],
+        ["Return temp", undefined]
+      ])
+      const plain = yield* edeToPointsList(ede("D;1;Room;8;1;;;;;;;;;;", "A1;1;Supply temp;0;1;;;;;;;;;;62"))
+      expect(plain.list.split("\n")[0]).not.toContain("description")
+    })
+  )
+
   it.effect("names the line of a row it cannot read, and a missing column", () =>
     Effect.gen(function* () {
       const bad = yield* edeToPointsList(ede("A1;one;Temp;0;1;;;;;;;;;;")).pipe(Effect.flip)

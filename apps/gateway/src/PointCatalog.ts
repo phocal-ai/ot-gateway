@@ -129,6 +129,7 @@ export const pointCatalog = (config: GatewayConfig): PointCatalog => ({
         device: device.id,
         id: point.id,
         name: point.name,
+        ...(point.description === undefined ? {} : { description: point.description }),
         ...(point.unit === undefined ? {} : { unit: point.unit }),
         writable: point.writable,
         ...(point.writable ? { writeKind: writeKind(device, point) } : {}),

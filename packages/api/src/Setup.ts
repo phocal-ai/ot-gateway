@@ -359,6 +359,7 @@ export const pointsListColumnNames = [
   "device",
   "point",
   "name",
+  "description",
   "unit",
   "interval_s",
   "publish",

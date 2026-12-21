@@ -356,6 +356,7 @@ export const readColumns: ReadonlyArray<string> = [
   "device",
   "point",
   "name",
+  "description",
   "unit",
   "interval_s",
   "publish",
@@ -502,9 +503,11 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
   const factor = yield* numberIn(row, "scale")
   const offset = yield* numberIn(row, "offset")
   const equip = row.get("equip")
+  const description = row.get("description")
   return {
     id,
     name,
+    ...(description === undefined ? {} : { description }),
     ...(unit === undefined ? {} : { unit: qudtUnit(unit) }),
     ...(equip === undefined ? {} : { equip: slugify(equip) }),
     ...(yield* alarmOf(row, name)),
@@ -824,6 +827,7 @@ const pointColumn = (path: ReadonlyArray<string | number>): string | undefined =
     case "publish":
       return inner === "intervalMs" ? "publish_s" : inner === "deadband" ? "deadband" : "publish"
     case "name":
+    case "description":
     case "unit":
     case "table":
     case "deadband":

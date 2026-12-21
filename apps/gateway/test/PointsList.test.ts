@@ -132,6 +132,24 @@ describe("devicesFromPointsList", () => {
     })
   )
 
+  it.effect("keeps a site's own key as the name, makes the id from it, and reads a description", () =>
+    Effect.gen(function* () {
+      const [device] = yield* devicesFromPointsList(
+        [
+          "device,point,description,device_instance,address,object_type,object_instance",
+          "ahu-controller,=B01+L02-AHU01-B11,Duct sensor after the heating coil,2001,10.0.0.5,analog-input,1",
+          "ahu-controller,=B01+L02-AHU01-M01,,2001,10.0.0.5,binary-input,1"
+        ].join("\n")
+      )
+      expect(device?.points.map((point) => [point.id, point.name, point.description])).toEqual([
+        ["b01-l02-ahu01-b11", "=B01+L02-AHU01-B11", "Duct sensor after the heating coil"],
+        ["b01-l02-ahu01-m01", "=B01+L02-AHU01-M01", undefined]
+      ])
+      const config = yield* parseConfig(JSON.stringify({ ...minimalConfig, devices: [device] }))
+      expect(config.devices[0]?.points[0]?.description).toBe("Duct sensor after the heating coil")
+    })
+  )
+
   it.effect("refuses an alarm that is neither on nor off, and reads an old list's name column as the point", () =>
     Effect.gen(function* () {
       expect(yield* mistake("device,point,alarm,host,register,table\nm,p,yes,1.2.3.4,0,coil")).toBe(

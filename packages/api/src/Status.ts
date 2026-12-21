@@ -588,6 +588,8 @@ export const PointInfo = Schema.Struct({
   device: Schema.String,
   id: Schema.String,
   name: Schema.String,
+  /** What the point is, in a sentence: the config's `description`. Absent when it has none, and before v0.39. */
+  description: Schema.optionalKey(Schema.String),
   unit: Schema.optionalKey(Schema.String),
   writable: Schema.Boolean,
   /** The MQTT topic its values go to (`{prefix}/device/point`). */

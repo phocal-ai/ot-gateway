@@ -199,6 +199,9 @@ export const PointSheet = ({
                 <p className="font-mono text-sm break-all text-muted-foreground">{point.id}</p>
               </>
             )}
+            {point.description === undefined ? null : (
+              <p className="mt-1 text-sm break-words text-muted-foreground">{point.description}</p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {position === undefined ? null : (

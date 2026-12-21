@@ -93,6 +93,20 @@ describe("runDevice", () => {
     })
   )
 
+  it.effect("publishes a point's description when it has one", () =>
+    Effect.gen(function* () {
+      const described = {
+        ...scriptedDriver([0]),
+        points: [{ ...point, description: "Wall sensor by the door" }]
+      }
+      expect(yield* metaOf({}, described)).toMatchObject({
+        name: "Zone temperature",
+        description: "Wall sensor by the door"
+      })
+      expect(yield* metaOf()).not.toHaveProperty("description")
+    })
+  )
+
   it.effect("names the gateway that published the metadata", () =>
     Effect.gen(function* () {
       expect(yield* metaOf({ gateway: "roof" })).toMatchObject({ name: "Zone temperature", gateway: "roof" })

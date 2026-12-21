@@ -45,6 +45,8 @@ export interface SimulatedObjectConfig {
   readonly objectType: ObjectTypeName
   readonly instance: number
   readonly name: string
+  /** Its Description (property 28, optional in ASHRAE 135): left out when absent, as many devices do. */
+  readonly description?: string
   readonly presentValue: BacnetValue
   /** BACnetEngineeringUnits, for analog objects (e.g. 62 = degrees Celsius). */
   readonly units?: number
@@ -168,6 +170,9 @@ export const makeSimulatedDevice = (config: SimulatedDeviceConfig): SimulatedDev
       [PropertyId["out-of-service"], one({ type: "boolean", value: false })]
     ])
     if (object.withoutStatusFlags === true) properties.delete(PropertyId["status-flags"])
+    if (object.description !== undefined) {
+      properties.set(PropertyId.description, one({ type: "character-string", value: object.description }))
+    }
     if (object.units !== undefined) properties.set(PropertyId.units, one({ type: "enumerated", value: object.units }))
     if (object.stateText !== undefined) {
       properties.set(PropertyId["number-of-states"], one({ type: "unsigned", value: object.stateText.length }))
@@ -529,6 +534,7 @@ export const simulatedDeviceFor = (device: BacnetDevice): SimulatedDevice => {
       objectType,
       instance: point.instance,
       name: point.name,
+      ...(point.description === undefined ? {} : { description: point.description }),
       presentValue: binaryObjectTypes.has(objectType)
         ? { type: "enumerated", value: 0 }
         : multiStateObjectTypes.has(objectType)

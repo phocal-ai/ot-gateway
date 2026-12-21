@@ -84,7 +84,10 @@ export type Limits = typeof Limits.Type
 
 export const PointFields = {
   id: Slug,
+  /** What the site calls the point: its own key (an AKS code, a BACnet object name) or plain words. */
   name: Schema.String,
+  /** What the point is, in a sentence, for people: free text, never parsed (a BACnet object's Description). */
+  description: Schema.optionalKey(Schema.String),
   /** QUDT unit identifier, e.g. `unit:DEG_C`. */
   unit: Schema.optionalKey(Schema.String),
   /** Writing is opt-in per point. */
@@ -306,6 +309,7 @@ export type SimulatedPoint = typeof SimulatedPoint.Type
 export interface AnyPoint {
   readonly id: Slug
   readonly name: string
+  readonly description?: string
   readonly unit?: string
   readonly writable: boolean
   readonly limits?: Limits

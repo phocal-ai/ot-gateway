@@ -45,7 +45,14 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
     name: "name",
     scope: "any",
     required: false,
-    description: "The name shown on the status page and in $meta, when point is an id (active-power)"
+    description:
+      "What the site calls the point, shown on the status page and in $meta: its own key (an AKS code) or plain words, when point is an id (active-power)"
+  },
+  {
+    name: "description",
+    scope: "any",
+    required: false,
+    description: "What the point is, in a sentence, for people (Duct sensor after the heating coil); in $meta"
   },
   { name: "unit", scope: "any", required: false, description: "kW, kWh, °C, %, … or a QUDT name such as unit:KiloW" },
   {

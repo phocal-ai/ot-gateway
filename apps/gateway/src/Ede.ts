@@ -97,7 +97,8 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     name: column("objectname"),
     type: column("objecttype"),
     instance: column("objectinstance"),
-    unit: column("unitcode")
+    unit: column("unitcode"),
+    description: column("description")
   }
   for (const [name, index] of Object.entries({
     "device obj.-instance": at.device,
@@ -115,6 +116,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     readonly type: string
     readonly instance: number
     readonly unit: string | undefined
+    readonly description: string
   }
   const objects: Array<EdeObject> = []
   for (const record of records) {
@@ -139,7 +141,8 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
       name: field(at.name),
       type: typeName(field(at.type)),
       instance,
-      unit: /^\d+$/.test(unitCode) ? qudtUnits.get(Number(unitCode)) : undefined
+      unit: /^\d+$/.test(unitCode) ? qudtUnits.get(Number(unitCode)) : undefined,
+      description: at.description < 0 ? "" : field(at.description)
     })
   }
 
@@ -178,9 +181,12 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   })
   const suggested = new Map(suggestions.map(({ instance, suggestion }) => [instance, suggestion]))
   const withEquip = options.equipment === true && suggestions.length > 0
+  // The objects' Description, as the points' description, when the file has any.
+  const withDescription = points.some(({ object }) => object.description !== "")
   const rows = points.map(({ object, point }) => [
     deviceName(object.device),
     point,
+    ...(withDescription ? [object.description] : []),
     object.unit ?? "",
     // The suggested id (`ahu-1`) and the prefix as its name (`AHU1`); a device's own points carry its name.
     ...(withEquip ? equipColumns(suggested.has(object.device), point, deviceName(object.device)) : []),
@@ -191,6 +197,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   const header = [
     "device",
     "point",
+    ...(withDescription ? ["description"] : []),
     "unit",
     ...(withEquip ? ["equip", "equip_name"] : []),
     "device_instance",
