@@ -210,7 +210,8 @@ echo garbage >"$state/bookmark"
 # A session review finds its recording: the folder named, a shared copy's recording, the
 # newest next to a config or in ./debug; and refuses what it cannot use.
 site="$work/site"
-mkdir -p "$site/debug/2026-12-14-090000" "$site/debug/2026-12-15-090000" "$site/debug/2026-12-15-090000-shared"
+mkdir -p "$site/debug/2026-12-14-090000" "$site/debug/2026-12-15-090000" "$site/debug/2026-12-15-090000-shared" \
+  "$site/debug/2026-12-14-090000-shared.not-ready"
 for folder in "$site"/debug/*; do echo '{}' >"$folder/manifest.json"; done
 touch "$site/ot-gateway.json"
 session_dry() { (cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session "$@" 2>&1 | sed -n 's/^recording *//p'); }
@@ -218,6 +219,7 @@ session_dry() { (cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session "$@" 2>&
 [ "$(session_dry ot-gateway.json)" = "$site/debug/2026-12-15-090000" ] || fail "session did not take the newest recording next to the config"
 [ "$(session_dry debug/2026-12-14-090000)" = "$site/debug/2026-12-14-090000" ] || fail "session did not take the recording named"
 [ "$(session_dry debug/2026-12-15-090000-shared)" = "$site/debug/2026-12-15-090000" ] || fail "session did not take a shared copy's recording"
+[ "$(session_dry debug/2026-12-14-090000-shared.not-ready)" = "$site/debug/2026-12-14-090000" ] || fail "session did not take a not-ready copy's recording"
 (cd "$site" && FIELD_REVIEW_DRY_RUN=1 "$runner" session --minutes 20 | grep -q '^minutes *20$') || fail "session did not take --minutes"
 for args in "--minutes" "--minutes 0" "--minutes x" "--nope" "a b" "$work/nowhere"; do
   # shellcheck disable=SC2086
