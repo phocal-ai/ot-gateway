@@ -69,12 +69,12 @@ const PointsHead = ({
 }) => (
   <>
     <colgroup>
-      {/* The id leads, as narrow as most ids allow; the point's name takes what the others leave, so a name next to
-          its writable badge is the first thing cut. The value fits "12,345,678.9 kWh" with its unit. The device
-          waits for wider screens, so a tablet keeps room for the name; where a point is read and how it publishes
-          are in its panel. */}
-      <col className="hidden sm:table-column sm:w-32 lg:w-40 xl:w-52" />
+      {/* The point's name, with its health dot, takes what the others leave, so a name next to its writable badge is
+          the first thing cut; the id beside it is as narrow as most ids allow. The value fits "12,345,678.9 kWh"
+          with its unit. The device waits for wider screens, so a tablet keeps room for the name; where a point is
+          read and how it publishes are in its panel. */}
       <col />
+      <col className="hidden sm:table-column sm:w-32 lg:w-40 xl:w-52" />
       <col className={device ? "hidden lg:table-column lg:w-36" : "hidden"} />
       <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
       <col className="w-40 sm:w-44" />
@@ -82,10 +82,10 @@ const PointsHead = ({
     </colgroup>
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
-        <TableHead className="hidden pl-4 sm:table-cell" title="The id the point's topic ends in">
+        <TableHead className="pl-4">Point</TableHead>
+        <TableHead className="hidden sm:table-cell" title="The id the point's topic ends in">
           ID
         </TableHead>
-        <TableHead className="pl-4 sm:pl-2">Point</TableHead>
         {/* The device a point is read through (the controller or meter the gateway talks to), then the machine it
             belongs to, which is that device itself unless one controller runs several. */}
         <TableHead
@@ -106,8 +106,8 @@ const PointsHead = ({
 
 /** The skeleton's cells, hidden where the header's are: Device and Equipment also when a filter names one. */
 const skeletonCells = (device: boolean, equipment: boolean) => [
-  "hidden pl-4 sm:table-cell",
-  "pl-4 sm:pl-2",
+  "pl-4",
+  "hidden sm:table-cell",
   device ? "hidden lg:table-cell" : "hidden",
   equipment ? "hidden md:table-cell" : "hidden",
   "text-right",
@@ -453,13 +453,7 @@ const PointsList = () => {
                       tabIndex={0}
                       {...onRow(key, index)}
                     >
-                      <TableCell className="hidden pl-4 font-mono text-muted-foreground sm:table-cell">
-                        {/* The id the topic ends in, cut in the middle: ids that share a start differ at the end. */}
-                        <span className="flex min-w-0" title={point.id}>
-                          <MiddleCut text={point.id} />
-                        </span>
-                      </TableCell>
-                      <TableCell className="pl-4 sm:pl-2">
+                      <TableCell className="pl-4">
                         <div className="flex items-center gap-2">
                           <HealthDot device={current?.device} now={now} />
                           <span className="truncate" title={pointTitle(point)}>
@@ -492,6 +486,12 @@ const PointsList = () => {
                             {point.description}
                           </p>
                         )}
+                      </TableCell>
+                      <TableCell className="hidden font-mono text-muted-foreground sm:table-cell">
+                        {/* The id the topic ends in, cut in the middle: ids that share a start differ at the end. */}
+                        <span className="flex min-w-0" title={point.id}>
+                          <MiddleCut text={point.id} />
+                        </span>
                       </TableCell>
                       <TableCell
                         className={`hidden font-mono text-muted-foreground ${oneDevice ? "" : "lg:table-cell"}`}

@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **The points view leads with the id and has no Source column.** The ID column comes first, the name with its description takes the room the Source column left, and where a point is read stays in its panel and in the search.
+- **The points view has no Source column, and every demo point a description.** The name with its description and the ID column beside it take the room the Source column left; where a point is read stays in its panel and in the search. Every point of the demo config says what it is in its `description`.
 
 ## v0.39.0 (2026-12-21)
 

@@ -203,9 +203,9 @@ try {
   // 3. Points
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Points" }).click()
   await page.getByRole("searchbox", { name: "Search points" }).waitFor({ timeout: 10_000 })
-  // A row's name starts with the point's id (the ID column comes first), and its device follows the name.
+  // A row's name has the point's name and description, then its id (the ID column) and its device.
   const rows = await Promise.all(
-    points.map(({ id, device }) => visible(page.getByRole("row", { name: new RegExp(`^${id}\\s.*\\s${device}\\s`) })))
+    points.map(({ id, device }) => visible(page.getByRole("row", { name: new RegExp(`\\s${id}\\s+${device}\\s`) })))
   )
   const missingPoints = pointIds.filter((_, index) => !rows[index])
   step(
