@@ -468,16 +468,24 @@ const PointsList = () => {
                             </Badge>
                           ) : null}
                         </div>
-                        {/* The name is the site's (its own key, or words); the description says what it is. Without
-                            one, the device and the id stand here until their columns show, so points of devices that
-                            share a name still differ. */}
-                        {point.description === undefined ? (
-                          <p className="flex min-w-0 pl-4 text-xs text-muted-foreground lg:hidden" title={key}>
-                            <MiddleCut className="font-mono" keep={4} text={point.device} />
-                            <span className="max-w-full shrink-0 truncate font-mono sm:hidden">/{point.id}</span>
-                          </p>
-                        ) : (
-                          <p className="truncate pl-4 text-xs text-muted-foreground" title={point.description}>
+                        {/* The name is the site's (its own key, or words); the description says what it is. Until the
+                            Equipment column shows, the device and the id stand here instead, and until the Device
+                            column shows when there is no description: points of devices that share a name and a
+                            description still differ. The panel has the description on a phone. */}
+                        <p
+                          className={`flex min-w-0 pl-4 text-xs text-muted-foreground ${
+                            point.description === undefined ? "lg:hidden" : "md:hidden"
+                          }`}
+                          title={key}
+                        >
+                          <MiddleCut className="font-mono" keep={4} text={point.device} />
+                          <span className="max-w-full shrink-0 truncate font-mono sm:hidden">/{point.id}</span>
+                        </p>
+                        {point.description === undefined ? null : (
+                          <p
+                            className="hidden truncate pl-4 text-xs text-muted-foreground md:block"
+                            title={point.description}
+                          >
                             {point.description}
                           </p>
                         )}

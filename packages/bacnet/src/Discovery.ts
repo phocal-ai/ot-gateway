@@ -141,8 +141,12 @@ export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
         )
         const description = yield* read(id, PropertyId.description).pipe(
           Effect.map((values) => text(values).trim()),
-          // Description is optional (ASHRAE 135 12.x): a device without it answers unknown-property.
-          Effect.catchTag("BacnetDeviceError", () => Effect.succeed(""))
+          // Description is optional (ASHRAE 135 12.x): a device without it answers unknown-property, and some stay
+          // silent instead. Neither costs the device its place in the draft.
+          Effect.catchTags({
+            BacnetDeviceError: () => Effect.succeed(""),
+            BacnetTimeout: () => Effect.succeed("")
+          })
         )
         const units = objectType.startsWith("analog-")
           ? yield* read(id, PropertyId.units).pipe(
