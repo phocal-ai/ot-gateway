@@ -10,6 +10,7 @@ import {
   filterFromSearch,
   filterToSearch,
   equipIsDevice,
+  equipKey,
   equipOf,
   equipmentOf,
   matches,
@@ -177,7 +178,7 @@ describe("equipment", () => {
     expect(matches(other, { ...noFilter, query: "ahu1" })).toBe(false)
     expect(matches(air, { ...noFilter, equip: "ctl/ahu1" })).toBe(true)
     expect(matches(other, { ...noFilter, equip: "ctl/ahu1" })).toBe(false)
-    expect(matches(point({ device: "meter" }), { ...noFilter, equip: "meter/meter" })).toBe(true)
+    expect(matches(point({ device: "meter" }), { ...noFilter, equip: "meter/" })).toBe(true)
     expect(equipOf(point({ device: "meter" }))).toEqual({ id: "meter", name: "meter" })
   })
 
@@ -193,7 +194,7 @@ describe("equipment", () => {
     expect(equipmentOf(catalog).map((piece) => [piece.key, piece.equip.name, piece.itself, piece.points])).toEqual([
       ["ctl/ahu1", "AHU 1", false, 2],
       ["ctl/ahu2", "AHU 2", false, 1],
-      ["meter/meter", "meter", true, 1]
+      ["meter/", "meter", true, 1]
     ])
   })
 
@@ -208,6 +209,8 @@ describe("equipment", () => {
     expect(equipIsDevice(boiler)).toBe(false)
     expect(equipIsDevice(point({ device: "boiler", equip: { id: "boiler", name: "boiler" } }))).toBe(true)
     expect(equipIsDevice(point({ device: "boiler" }))).toBe(true)
+    expect(equipKey(boiler)).toBe("boiler/boiler")
+    expect(equipKey(point({ device: "boiler" }))).toBe("boiler/")
     expect(devicesOf({ points: [boiler] })).toEqual([
       { id: "boiler", points: 1, equipment: [{ equip: { id: "boiler", name: "Boiler" }, points: 1 }] }
     ])

@@ -205,11 +205,17 @@ const PointsList = () => {
     const device = asked.device === "" || devices.some((each) => each.id === asked.device) ? asked.device : ""
     const piece = equipment.find((each) => each.key === asked.equip)
     const equip = piece !== undefined && (device === "" || piece.device === device) ? asked.equip : ""
-    return device === asked.device && equip === asked.equip ? asked : { ...asked, device, equip }
+    // A machine alone (an older link) names its device too.
+    const named = equip === "" || piece === undefined ? device : piece.device
+    return named === asked.device && equip === asked.equip ? asked : { ...asked, device: named, equip }
   }, [asked, devices, equipment])
-  // One device's points: picked, or one of its machines picked.
-  const oneDevice = filter.device !== "" || filter.equip !== ""
+  const oneDevice = filter.device !== ""
   const filtered = filter.query !== "" || filter.device !== "" || filter.equip !== ""
+  /** Picking a machine picks its device too, so the page always names the controller it is on. */
+  const pickEquip = (equip: string) => {
+    const piece = equipment.find((each) => each.key === equip)
+    setFilter({ equip, ...(piece === undefined ? {} : { device: piece.device }) })
+  }
   /** Picking a device keeps the equipment only when it is that device's. */
   const pickDevice = (device: string) => {
     const piece = equipment.find((each) => each.key === filter.equip)
@@ -350,7 +356,7 @@ const PointsList = () => {
   const controls = (
     <StickyBar>
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 flex-1 basis-64">
+        <div className="relative min-w-0 flex-1 basis-48">
           <input
             aria-label="Search points"
             // The browser's own clear button is hidden for the Reset beside it, in the page's colours.
@@ -372,7 +378,7 @@ const PointsList = () => {
           )}
         </div>
         <Combobox
-          className="w-full sm:w-48"
+          className="w-full sm:w-40 lg:w-48"
           emptyText="No device found."
           label="Device"
           onChange={pickDevice}
@@ -381,10 +387,10 @@ const PointsList = () => {
           value={filter.device}
         />
         <Combobox
-          className="w-full sm:w-48"
+          className="w-full sm:w-40 lg:w-48"
           emptyText="No equipment found."
           label="Equipment"
-          onChange={(equip) => setFilter({ equip })}
+          onChange={pickEquip}
           options={equipOptions}
           searchPlaceholder="Search equipment…"
           value={filter.equip}

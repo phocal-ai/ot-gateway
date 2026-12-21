@@ -41,8 +41,11 @@ export const noFilter: PointFilter = { query: "", device: "", equip: "" }
 /** The equipment a point belongs to: what its `$meta` names, or its device when the gateway (before v0.37) says none. */
 export const equipOf = (point: PointInfo): PointEquip => point.equip ?? { id: point.device, name: point.device }
 
-/** A point's equipment across the catalog: its device, then the equipment's id there. */
-export const equipKey = (point: PointInfo) => `${point.device}/${equipOf(point).id}`
+/**
+ * A point's equipment across the catalog: its device, then the equipment's id there, or nothing after the slash when
+ * the device is the machine itself, so equipment that shares its device's id ("boiler" on "boiler") stays apart.
+ */
+export const equipKey = (point: PointInfo) => `${point.device}/${equipIsDevice(point) ? "" : equipOf(point).id}`
 
 /**
  * Whether a point's machine is its device itself (a heat pump read on its own): the gateway then names the device
