@@ -303,11 +303,11 @@ journey_device_outage() {
   local transcript
   transcript=$(cmd_cli status --all || true)
   [[ $transcript == *"[exit 1]"* ]] || die "status --all did not exit 1 with the devices down"
-  grep -qE '^ +energy-meter +failing .*connection refused' <<<"$transcript" || die "status: energy-meter not failing with connection refused"
-  grep -qE '^ +heat-pump +failing .*no reply from device [0-9]+ at .* within 3 s' <<<"$transcript" || die "status: heat-pump not failing with no reply within 3 s"
+  grep -qE '^ +energy-meter-1 +failing .*connection refused' <<<"$transcript" || die "status: energy-meter-1 not failing with connection refused"
+  grep -qE '^ +heat-pump-1 +failing .*no reply from device [0-9]+ at .* within 3 s' <<<"$transcript" || die "status: heat-pump-1 not failing with no reply within 3 s"
   grep -qE '^ +ahu-controller +failing ' <<<"$transcript" || die "status: ahu-controller not failing"
-  grep -qE '^ +pv-inverter +ok ' <<<"$transcript" || die "status: pv-inverter (the simulator) not ok"
-  note "status --all: energy-meter connection refused, heat-pump no reply within 3 s, ahu-controller failing, pv-inverter ok, exit 1"
+  grep -qE '^ +pv-inverter-1 +ok ' <<<"$transcript" || die "status: pv-inverter-1 (the simulator) not ok"
+  note "status --all: energy-meter-1 connection refused, heat-pump-1 no reply within 3 s, ahu-controller failing, pv-inverter-1 ok, exit 1"
   local logged
   logged=$(wc -l <"$RUN_DIR/logs/devices.log")
   cmd_start devices
@@ -348,16 +348,16 @@ journey_command() {
   local prefix setpoint flow failed=0 logged line
   # The topic prefix as packages/core/src/Topic.ts resolves it: the config's topicPrefix, or v1/{site}/{building}.
   prefix=$(node -p 'const c = require(process.argv[1]); (c.topicPrefix ?? "v1/{site}/{building}").replaceAll("{site}", c.site).replaceAll("{building}", c.building)' "$RUN_DIR/gateway.json")
-  setpoint=$prefix/heat-pump/setpoint
-  flow=$prefix/heat-pump/flow-temp
+  setpoint=$prefix/heat-pump-1/setpoint
+  flow=$prefix/heat-pump-1/flow-temp
   # A value the device does not hold yet: the setpoint publishes on change, so writing the same one sends nothing.
   local value held
-  held=$(cmd_cfg read heat-pump/setpoint | grep -oE "setpoint +[0-9.]+" | grep -oE "[0-9.]+$" || true)
+  held=$(cmd_cfg read heat-pump-1/setpoint | grep -oE "setpoint +[0-9.]+" | grep -oE "[0-9.]+$" || true)
   value=$((16 + RANDOM % 9)).5
   [[ $value == "$held" ]] && value=$((16 + (${value%.5} - 15) % 9)).5
   logged=$(wc -l <"$RUN_DIR/logs/broker.log")
-  note "command: write heat-pump/setpoint $value"
-  if cmd_cfg write heat-pump/setpoint "$value"; then :; else failed=1; fi
+  note "command: write heat-pump-1/setpoint $value"
+  if cmd_cfg write heat-pump-1/setpoint "$value"; then :; else failed=1; fi
   if line=$(wait_broker "$logged" "$setpoint/\$set/result {\"status\":\"written\",\"value\":$value" 5); then
     echo "ok    the broker received the result: $line"
   else
@@ -370,12 +370,12 @@ journey_command() {
     echo "FAIL  the broker received no value $value on $setpoint within 15 s"
     failed=1
   fi
-  cmd_cfg read heat-pump/setpoint | grep -qE "setpoint +$value " && echo "ok    the device holds $value (read)" ||
+  cmd_cfg read heat-pump-1/setpoint | grep -qE "setpoint +$value " && echo "ok    the device holds $value (read)" ||
     { echo "FAIL  the device does not hold $value"; failed=1; }
 
   note "command: refused by the CLI (out of range, not writable)"
-  if cmd_cfg write heat-pump/setpoint 30; then echo "FAIL  write 30 exited 0"; failed=1; else echo "ok    write 30 refused"; fi
-  if cmd_cfg write heat-pump/flow-temp 30; then echo "FAIL  write flow-temp exited 0"; failed=1; else echo "ok    write flow-temp refused"; fi
+  if cmd_cfg write heat-pump-1/setpoint 30; then echo "FAIL  write 30 exited 0"; failed=1; else echo "ok    write 30 refused"; fi
+  if cmd_cfg write heat-pump-1/flow-temp 30; then echo "FAIL  write flow-temp exited 0"; failed=1; else echo "ok    write flow-temp refused"; fi
 
   note "command: refused by the gateway's guard (raw messages on the \$set topics)"
   logged=$(wc -l <"$RUN_DIR/logs/broker.log")
@@ -390,12 +390,12 @@ journey_command() {
       failed=1
     fi
   done
-  cmd_cfg read heat-pump/setpoint | grep -qE "setpoint +$value " && echo "ok    the device still holds $value" ||
+  cmd_cfg read heat-pump-1/setpoint | grep -qE "setpoint +$value " && echo "ok    the device still holds $value" ||
     { echo "FAIL  the device no longer holds $value after the refused writes"; failed=1; }
   cmd_cli events --since 10m >/dev/null || true
   grep -A20 "^commands" "$(ls -t "$RUN_DIR"/evidence/cli-*-events-* | head -n 1)" >"$RUN_DIR/evidence/command-events.txt" || true
-  grep -qE "heat-pump/setpoint +rejected: out-of-range" "$RUN_DIR/evidence/command-events.txt" &&
-    grep -qE "heat-pump/flow-temp +rejected: not-writable" "$RUN_DIR/evidence/command-events.txt" &&
+  grep -qE "heat-pump-1/setpoint +rejected: out-of-range" "$RUN_DIR/evidence/command-events.txt" &&
+    grep -qE "heat-pump-1/flow-temp +rejected: not-writable" "$RUN_DIR/evidence/command-events.txt" &&
     echo "ok    events lists the commands (evidence/command-events.txt)" ||
     { echo "FAIL  events does not list the refused commands"; failed=1; }
   ((failed == 0)) || die "command: a step failed (see above and $RUN_DIR/evidence)"

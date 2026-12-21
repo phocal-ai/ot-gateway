@@ -1,7 +1,7 @@
 device,point,unit,interval_s,deadband,host,unit_id,register,table,type,byte_order,scale,device_instance,object_type,object_instance,alarm,equip_brick,equip_haystack
-Energy meter,Active power,kW,5,0.1,192.168.1.50,1,100,holding,float32,CDAB,,,,,,Building_Electrical_Meter,elec meter equip
-Energy meter,Energy,kWh,5,,192.168.1.50,1,102,holding,uint32,CDAB,0.1,,,,,,
-Energy meter,Breaker tripped,,5,,192.168.1.50,1,0,coil,,,,,,,on,,
-PV inverter,AC power,kW,5,0.1,192.168.1.51,1,200,holding,float32,CDAB,,,,,,Photovoltaic_Inverter,solar equip
-Heat pump,Flow temperature,°C,30,0.2,,,,,,,,2001,analog-input,1,,Packaged_Heat_Pump,heatPump equip
-Heat pump,Compressor running,,30,,,,,,,,,2001,binary-input,1,,,
+Energy meter 1,Active power,kW,5,0.1,192.168.1.50,1,100,holding,float32,CDAB,,,,,,Building_Electrical_Meter,elec meter equip
+Energy meter 1,Energy,kWh,5,,192.168.1.50,1,102,holding,uint32,CDAB,0.1,,,,,,
+Energy meter 1,Breaker tripped,,5,,192.168.1.50,1,0,coil,,,,,,,on,,
+PV inverter 1,AC power,kW,5,0.1,192.168.1.51,1,200,holding,float32,CDAB,,,,,,Photovoltaic_Inverter,solar equip
+Heat pump 1,Flow temperature,°C,30,0.2,,,,,,,,2001,analog-input,1,,Packaged_Heat_Pump,heatPump equip
+Heat pump 1,Compressor running,,30,,,,,,,,,2001,binary-input,1,,,

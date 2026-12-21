@@ -70,8 +70,8 @@ const values = (count: number) => `${formatNumber(count)} ${count === 1 ? "value
 export type PointNames = (device: string, point: string) => string | undefined
 
 /**
- * Which point an event is about: "Main breaker tripped on energy-meter" with its name, or
- * "energy-meter/main-breaker-tripped" when the page does not know it or the name is the id.
+ * Which point an event is about: "Main breaker tripped on energy-meter-1" with its name, or
+ * "energy-meter-1/main-breaker-tripped" when the page does not know it or the name is the id.
  */
 export const alarmSubject = (device: string, point: string, names?: PointNames) => {
   const name = names?.(device, point)?.trim()
@@ -115,7 +115,7 @@ const deployText = (deploy: NonNullable<Extract<GatewayEvent, { type: "gateway-s
 }
 
 /**
- * What happened, in words, without the event's time: "energy-meter answering again: no data 18:33:03–18:35:23
+ * What happened, in words, without the event's time: "energy-meter-1 answering again: no data 18:33:03–18:35:23
  * (2 min 20 s)". `names` names the point of an alarm or counter event; `now` (the gateway's time) decides whether a
  * time in the sentence needs its date.
  */
@@ -245,7 +245,7 @@ export const eventTone = (event: PageEvent): "bad" | "warning" | "good" | "neutr
           ? "good"
           : "neutral"
 
-/** The event as one line: "12:18:20 energy-meter stopped answering: connection refused by 127.0.0.1:5020". */
+/** The event as one line: "12:18:20 energy-meter-1 stopped answering: connection refused by 127.0.0.1:5020". */
 export const eventLine = (event: PageEvent, now: number) =>
   `${clockTime(event.at, now)} ${eventSentence(event, undefined, now)}`
 

@@ -8,7 +8,15 @@ Decoding is strict. A key the schema does not know (a typo) fails the start with
 node apps/gateway/src/main.ts --check ot-gateway.json
 ```
 
-Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels: `v1/site/building/device/point` with the default [topic prefix](#topic-prefix). The examples write them in kebab-case with a number after a dash (`heat-pump`, `ahu-1`, `ahu-1-supply-air-temp`), and names in sentence case saying what the point is, not whose (`Supply air temperature`: its device and equipment say whose), where the site has no key of its own for its points (see [Points](#points)); what comes from a standard keeps its own spelling (Brick classes, Haystack tags, QUDT units, BACnet object names).
+Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels: `v1/site/building/device/point` with the default [topic prefix](#topic-prefix). The examples write them in kebab-case with a number after a dash (`heat-pump-1`, `ahu-1`, `ahu-1-supply-air-temp`), and names in sentence case saying what the point is, not whose (`Supply air temperature`: its device and equipment say whose), where the site has no key of its own for its points (see [Points](#points)); what comes from a standard keeps its own spelling (Brick classes, Haystack tags, QUDT units, BACnet object names).
+
+**Naming devices and equipment** is up to the site; the gateway checks only that ids are slugs and unique. What we suggest, and what the examples and the setup guide do by default:
+
+- Number anything a site can have more than one of from the first one: inverters, heat pumps, air handlers, meters, pumps (`pv-inverter-1`, `heat-pump-1`, `ahu-1`). A second one is then `pv-inverter-2`, and the first keeps its id, its topics and every dashboard that reads them. Renaming an id later moves its topics.
+- Start at 1, and pad (`ahu-01`) only where ten or more are likely, so the ids sort in order.
+- Leave unnumbered what a building has only once by nature (`heating-plant`, a `ventilation` controller for the whole building).
+- When the site has labels of its own (the plant schematic's `AHU 2`, an AKS key), follow them, so `ahu-2` is the one the plans call AHU 2. Keep the key itself in the point's `name`.
+- Keep serial numbers, IP addresses and BACnet device instances out of ids: they change when a device is replaced or moved, and the config holds them already.
 
 Durations are milliseconds unless the key says seconds.
 
@@ -113,7 +121,7 @@ Every read, whatever the point's publish mode, kept on the gateway for the statu
 
 Reads are written in batches every 30 s (sooner on a busy gateway); a chart is not behind, as the reads still waiting are merged into each answer in memory. Size it at about 50 bytes per read for the last day plus 70 bytes per point and minute (measured on its SQLite tables): 200 points read every 5 s take about 170 MB for the day of reads and 140 MB per week of minutes; 50 points every 10 s, about 20 MB and 35 MB. On a Raspberry Pi's SD card it adds one batched write every 30 s and that much space. `ot-gateway init` writes `history` with `./ot-gateway-history.sqlite` next to the buffer and says what the config's points will take on disk; `--no-history` leaves it out. A file that cannot be opened leaves the gateway running without history (`ot_gateway_history_disabled` is 1, and the log says why); a corrupt one is moved aside and a new one started.
 
-`GET /api/history?device=heat-pump&point=flow-temp` returns the last hour in about 300 buckets of `{ t, min, max, avg, count, first?, last? }` (`first` and `last` the times of the bucket's first and last read, `t` a whole multiple of the step); `from` and `to` (Unix ms) and `buckets` (at most 2,000) choose another range. Buckets shorter than a minute come from every read while the range starts within the last day; otherwise the buckets come from the minutes.
+`GET /api/history?device=heat-pump-1&point=flow-temp` returns the last hour in about 300 buckets of `{ t, min, max, avg, count, first?, last? }` (`first` and `last` the times of the bucket's first and last read, `t` a whole multiple of the step); `from` and `to` (Unix ms) and `buckets` (at most 2,000) choose another range. Buckets shorter than a minute come from every read while the range starts within the last day; otherwise the buckets come from the minutes.
 
 ## status
 
@@ -403,7 +411,7 @@ For a meter, publish the counter (kWh) with `sample` and the power (kW) with `ag
 ```json
 {
   "protocol": "modbus-tcp",
-  "id": "energy-meter",
+  "id": "energy-meter-1",
   "host": "192.168.1.30",
   "pollIntervalMs": 5000,
   "points": [

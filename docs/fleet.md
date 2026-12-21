@@ -52,17 +52,17 @@ A gateway that is gone for good stays on the list as offline, because the broker
 v1/site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
   MQTT contract 2.2
   host: memory 139 MB, event-loop lag 5 ms, disk free 6012 MB, 52 °C
-  energy-meter  ok, last read 4 s ago
-  heat-pump     failing since 10:41:07 (timeout), last read 12 min ago
+  energy-meter-1  ok, last read 4 s ago
+  heat-pump-1     failing since 10:41:07 (timeout), last read 12 min ago
 ```
 
 `gateways points --all` lists what it publishes:
 
 ```text
 v1/site-1/building-b/main: 3 points on 2 devices
-  energy-meter/active-power  Active power  [unit:KiloW]
-  heat-pump/flow-temp        Flow temperature  [unit:DEG_C]
-  heat-pump/setpoint         Room setpoint  [unit:DEG_C]  writable
+  energy-meter-1/active-power  Active power  [unit:KiloW]
+  heat-pump-1/flow-temp        Flow temperature  [unit:DEG_C]
+  heat-pump-1/setpoint         Room setpoint  [unit:DEG_C]  writable
 ```
 
 A terminal lists only the failing devices and the writable points, the first few, and `--all` lists every one; a pipe and `--json` always do.
@@ -100,7 +100,7 @@ Then ask in plain words:
   otg gateways status  v1/site-1/building-b/main
 
 Two of three need a look:
-- v1/site-1/building-b/main is running, but heat-pump has failed since 10:41 with a timeout:
+- v1/site-1/building-b/main is running, but heat-pump-1 has failed since 10:41 with a timeout:
   the device connects and does not answer. Check it is powered and its BACnet settings unchanged.
 - site-2/plant/main went offline with connection-lost: the gateway, its machine or its network went away.
   On that machine, ot-gateway status says which.

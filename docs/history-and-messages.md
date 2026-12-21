@@ -15,7 +15,7 @@ What did a point do, and did its values reach the broker? `ot-gateway history` s
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080: the last 2m, until 18:06:53
 
-pv-inverter/ac-power (AC power, kW): 12 s buckets from every read
+pv-inverter-1/ac-power (AC power, kW): 12 s buckets from every read
   18:04:48  no reads until the gateway started at 18:05:57
   18:05:48  avg 3.398 kW  min 2.984  max 3.812  (2 reads)
   18:06:00  avg 6.379 kW  min 4.649  max 7.746  (6 reads)
@@ -30,10 +30,10 @@ pv-inverter/ac-power (AC power, kW): 12 s buckets from every read
 A stretch without reads is a line of its own, with its cause when it is known:
 
 - **Before this run's start**: `no reads until the gateway started at 14:44:26`, however the buckets fall. Why reads stopped in an earlier run, the history alone cannot tell.
-- **While the device was failing** in this run, its error from the events: `no reads for 2 min 5 s, until 14:48:01: energy-meter failing: connection refused`.
-- **A point read by change of value** (BACnet COV, `cov` in `/api/points`) arrives only when it changes, so a stretch without a read while its device answered is no change, not missing reads: `no change for 12 min, until 14:40:00 (it comes on change of value)`. A gap of such a point that a device failure overlaps is split: from the device's last good read to its recovery it is the failure's (`no reads for 2 min 13 s, until 18:35:20: heat-pump failing: …`), before and after it is no change.
+- **While the device was failing** in this run, its error from the events: `no reads for 2 min 5 s, until 14:48:01: energy-meter-1 failing: connection refused`.
+- **A point read by change of value** (BACnet COV, `cov` in `/api/points`) arrives only when it changes, so a stretch without a read while its device answered is no change, not missing reads: `no change for 12 min, until 14:40:00 (it comes on change of value)`. A gap of such a point that a device failure overlaps is split: from the device's last good read to its recovery it is the failure's (`no reads for 2 min 13 s, until 18:35:20: heat-pump-1 failing: …`), before and after it is no change.
 
-A gap runs from the last read before it to the first read after it, to the second, whatever the bucket width. Two buckets that both have reads hide a short outage between them (93 s across a minute boundary leaves both minutes with reads), so reads more than three poll intervals and 30 s apart from one bucket's last read to the next one's first are a gap too, with the same causes (`19:41:20  no reads for 1 min 33 s, until 19:42:53: energy-meter failing: …`); for a point read by change of value only where a device failure overlaps it. An outage inside one bucket stays hidden, as a bucket keeps only its first and last read: `--buckets` or a shorter `--since` makes them finer.
+A gap runs from the last read before it to the first read after it, to the second, whatever the bucket width. Two buckets that both have reads hide a short outage between them (93 s across a minute boundary leaves both minutes with reads), so reads more than three poll intervals and 30 s apart from one bucket's last read to the next one's first are a gap too, with the same causes (`19:41:20  no reads for 1 min 33 s, until 19:42:53: energy-meter-1 failing: …`); for a point read by change of value only where a device failure overlaps it. An outage inside one bucket stays hidden, as a bucket keeps only its first and last read: `--buckets` or a shorter `--since` makes them finer.
 
 ### How buckets fall
 
@@ -46,7 +46,7 @@ A gap runs from the last read before it to the first read after it, to the secon
 A switch or an alarm (a point whose value is true or false) reads as on or off per bucket instead of an average, followed by when it changed, from every read (within the last day; the text lists the first 20, `--json` up to 200):
 
 ```
-energy-meter/breaker-tripped (Breaker tripped): 1 min buckets from every read
+energy-meter-1/breaker-tripped (Breaker tripped): 1 min buckets from every read
   14:22:10  on in 8 of 12 reads
   14:23:10  on in 4 of 12 reads
   14:24:10  off, all 12 reads
@@ -68,8 +68,8 @@ energy-meter/breaker-tripped (Breaker tripped): 1 min buckets from every read
 
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080: messages per topic since it started at 08:02:11 (6 h ago)
-  energy-meter/active-power        4380 sent, 4380 reached the broker,  last 14:32:08  {"value":12.4,"ts":1794403928000}
-  energy-meter/active-power/$meta     1 sent, 1 reached the broker,  last 08:02:12 retained  {"name":"Active power","unit":"unit:KiloW",…}
+  energy-meter-1/active-power        4380 sent, 4380 reached the broker,  last 14:32:08  {"value":12.4,"ts":1794403928000}
+  energy-meter-1/active-power/$meta     1 sent, 1 reached the broker,  last 08:02:12 retained  {"name":"Active power","unit":"unit:KiloW",…}
 ```
 
 - **A point's `$meta` line** shows its publish mode instead of the JSON: `publish: every read`, or `publish: on change of value (COV)` for a point read by change of value that sends every read. `--json` adds `publish` to a point's topics.

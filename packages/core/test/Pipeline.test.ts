@@ -129,12 +129,16 @@ describe("runDevice", () => {
       expect(Exit.isSuccess(decodeContractMessage("meta", JSON.stringify(named)))).toBe(true)
       const itself = yield* metaOf({
         equip: equipOfPoints({
-          id: "heat-pump",
+          id: "heat-pump-1",
           semantics: { brick: "Packaged_Heat_Pump" },
           points: [{ id: "zone-temp" }]
         })
       })
-      expect(itself.equip).toEqual({ id: "heat-pump", name: "heat-pump", semantics: { brick: "Packaged_Heat_Pump" } })
+      expect(itself.equip).toEqual({
+        id: "heat-pump-1",
+        name: "heat-pump-1",
+        semantics: { brick: "Packaged_Heat_Pump" }
+      })
       expect(Exit.isSuccess(decodeContractMessage("meta", JSON.stringify(itself)))).toBe(true)
       // Without equipment (a gateway before 2.1, a test): no equip, and still valid for 2.0 and 2.1 consumers.
       expect(yield* metaOf()).not.toHaveProperty("equip")

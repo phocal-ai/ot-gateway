@@ -33,7 +33,7 @@ const failing: GatewayEvent = {
   id: 2,
   at: at(12, 18, 20),
   type: "device-failing",
-  device: "energy-meter",
+  device: "energy-meter-1",
   reason: "connection",
   error: "could not connect: connection refused by 127.0.0.1:5020"
 }
@@ -41,7 +41,7 @@ const recovered: GatewayEvent = {
   id: 3,
   at: at(12, 19, 21),
   type: "device-recovered",
-  device: "energy-meter",
+  device: "energy-meter-1",
   downMs: 61_000
 }
 const brokerGone: GatewayEvent = {
@@ -57,7 +57,7 @@ const conflict: GatewayEvent = {
   at: at(12, 20, 0),
   type: "gateway-conflict",
   gateway: "roof",
-  devices: ["energy-meter"],
+  devices: ["energy-meter-1"],
   sameId: false
 }
 
@@ -72,12 +72,12 @@ const log = (events: ReadonlyArray<GatewayEvent>, fields: Partial<EventLog> = {}
 describe("eventSentence", () => {
   it("says what happened in plain words", () => {
     expect(eventSentence(started)).toBe("Gateway started (0.9.0, 3 devices)")
-    expect(eventSentence(failing)).toBe("energy-meter stopped answering: connection refused by 127.0.0.1:5020")
-    expect(eventSentence(recovered)).toBe("energy-meter answering again after 1 min 1 s")
+    expect(eventSentence(failing)).toBe("energy-meter-1 stopped answering: connection refused by 127.0.0.1:5020")
+    expect(eventSentence(recovered)).toBe("energy-meter-1 answering again after 1 min 1 s")
     expect(eventSentence(brokerGone)).toBe("Broker disconnected: connection closed by the peer")
     expect(eventSentence(brokerBack)).toBe("Broker back after 20 s, 55 values from the buffer on their way")
     expect(eventSentence(drained)).toBe("Buffer emptied: every value kept while the broker was away reached it")
-    expect(eventSentence(conflict)).toBe("Gateway roof publishes energy-meter too: values from both gateways mix")
+    expect(eventSentence(conflict)).toBe("Gateway roof publishes energy-meter-1 too: values from both gateways mix")
     expect(eventSentence({ ...conflict, gateway: "main", devices: [], sameId: true })).toBe(
       "Another gateway with this gateway's id (main) is online: both publish into the same topics"
     )
@@ -109,12 +109,12 @@ describe("eventSentence", () => {
     expect(eventSentence({ ...brokerBack, buffered: 1 })).toBe(
       "Broker back after 20 s, 1 value from the buffer on its way"
     )
-    expect(eventSentence({ ...failing, error: "" })).toBe("energy-meter stopped answering: connection")
+    expect(eventSentence({ ...failing, error: "" })).toBe("energy-meter-1 stopped answering: connection")
   })
 
   it("puts the local clock time in front", () => {
     expect(eventLine(failing, now)).toBe(
-      "12:18:20 energy-meter stopped answering: connection refused by 127.0.0.1:5020"
+      "12:18:20 energy-meter-1 stopped answering: connection refused by 127.0.0.1:5020"
     )
   })
 })
@@ -196,7 +196,7 @@ describe("deviceEvents and latestEvents", () => {
   const all = [started, failing, recovered, brokerGone, brokerBack, drained]
 
   it("picks one device's failures and recoveries", () => {
-    expect(deviceEvents(all, "energy-meter")).toEqual([failing, recovered])
+    expect(deviceEvents(all, "energy-meter-1")).toEqual([failing, recovered])
     expect(deviceEvents(all, "ahu-1")).toEqual([])
   })
 
@@ -211,11 +211,11 @@ describe("alarm events", () => {
     id: 8,
     at: now,
     type: "alarm-raised",
-    device: "energy-meter",
+    device: "energy-meter-1",
     point: "main-breaker-tripped",
     value: true
   }
-  const known = new Map([["energy-meter/main-breaker-tripped", "Main breaker tripped"]])
+  const known = new Map([["energy-meter-1/main-breaker-tripped", "Main breaker tripped"]])
   const names = (device: string, point: string) => known.get(`${device}/${point}`)
 
   it("count a flapping alarm's switches in the singular too", () => {
@@ -223,7 +223,7 @@ describe("alarm events", () => {
       id: 9,
       at: now,
       type: "alarm-flapping",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "main-breaker-tripped",
       raised: 1
     }
@@ -233,7 +233,7 @@ describe("alarm events", () => {
       id: 10,
       at: now,
       type: "alarm-settled",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "main-breaker-tripped",
       active: false,
       since: now,
@@ -244,9 +244,9 @@ describe("alarm events", () => {
   })
 
   it("name the point where the page knows its name", () => {
-    expect(eventSentence(raised, names)).toBe("Alarm raised: Main breaker tripped on energy-meter")
+    expect(eventSentence(raised, names)).toBe("Alarm raised: Main breaker tripped on energy-meter-1")
     expect(eventSentence({ ...raised, first: true }, names)).toBe(
-      "Alarm active at its first read: Main breaker tripped on energy-meter"
+      "Alarm active at its first read: Main breaker tripped on energy-meter-1"
     )
     expect(
       eventSentence(
@@ -254,13 +254,13 @@ describe("alarm events", () => {
           id: 9,
           at: now,
           type: "alarm-cleared",
-          device: "energy-meter",
+          device: "energy-meter-1",
           point: "main-breaker-tripped",
           activeMs: 61_000
         },
         names
       )
-    ).toBe("Alarm cleared after 1 min 1 s: Main breaker tripped on energy-meter")
+    ).toBe("Alarm cleared after 1 min 1 s: Main breaker tripped on energy-meter-1")
   })
 
   it("word a state found changed when the device answered again as the CLI does, in neither red nor green", () => {
@@ -269,7 +269,7 @@ describe("alarm events", () => {
       id: 9,
       at: now,
       type: "alarm-cleared",
-      device: "energy-meter",
+      device: "energy-meter-1",
       point: "main-breaker-tripped",
       value: false,
       activeMs: 300_000,
@@ -277,10 +277,10 @@ describe("alarm events", () => {
       unknownMs: 93_000
     }
     expect(eventSentence(foundOn, names)).toBe(
-      "Alarm active when energy-meter answered again (unknown while its device had no data): Main breaker tripped on energy-meter"
+      "Alarm active when energy-meter-1 answered again (unknown while its device had no data): Main breaker tripped on energy-meter-1"
     )
     expect(eventSentence(foundOff, names)).toBe(
-      "Alarm off when energy-meter answered again (unknown during the 1 min 33 s without data): Main breaker tripped on energy-meter"
+      "Alarm off when energy-meter-1 answered again (unknown during the 1 min 33 s without data): Main breaker tripped on energy-meter-1"
     )
     expect(eventTone(foundOn)).toBe("neutral")
     expect(eventTone(foundOff)).toBe("neutral")
@@ -288,17 +288,17 @@ describe("alarm events", () => {
   })
 
   it("belong to their device's events", () => {
-    expect(deviceEvents([failing, raised, recovered, { ...raised, id: 12, device: "ahu-1" }], "energy-meter")).toEqual([
-      failing,
-      raised,
-      recovered
-    ])
+    expect(
+      deviceEvents([failing, raised, recovered, { ...raised, id: 12, device: "ahu-1" }], "energy-meter-1")
+    ).toEqual([failing, raised, recovered])
   })
 
   it("fall back to device/point without a name, or when the name is the id", () => {
-    expect(eventSentence(raised)).toBe("Alarm raised: energy-meter/main-breaker-tripped")
-    expect(eventSentence(raised, () => "main-breaker-tripped")).toBe("Alarm raised: energy-meter/main-breaker-tripped")
-    expect(eventSentence(raised, () => " ")).toBe("Alarm raised: energy-meter/main-breaker-tripped")
+    expect(eventSentence(raised)).toBe("Alarm raised: energy-meter-1/main-breaker-tripped")
+    expect(eventSentence(raised, () => "main-breaker-tripped")).toBe(
+      "Alarm raised: energy-meter-1/main-breaker-tripped"
+    )
+    expect(eventSentence(raised, () => " ")).toBe("Alarm raised: energy-meter-1/main-breaker-tripped")
   })
 })
 
@@ -309,7 +309,7 @@ describe("sharedCauseNotes", () => {
     const notes = sharedCauseNotes([started, failing, boilerFailing, recovered])
     expect([...notes.keys()]).toEqual([10])
     expect(notes.get(10)).toBe(
-      "2 devices (energy-meter, boiler) stopped answering within 6 s of each other: likely a shared cause (power, a switch, the gateway's own network)"
+      "2 devices (energy-meter-1, boiler) stopped answering within 6 s of each other: likely a shared cause (power, a switch, the gateway's own network)"
     )
   })
 
@@ -325,7 +325,7 @@ describe("nothingYet", () => {
 })
 
 const breakerNames = (device: string, point: string) =>
-  device === "energy-meter" && point === "breaker" ? "Main breaker tripped" : undefined
+  device === "energy-meter-1" && point === "breaker" ? "Main breaker tripped" : undefined
 const idsOf = (events: ReadonlyArray<{ readonly id: number }>) => events.map((event) => event.id)
 
 describe("filterEvents and eventCounts", () => {
@@ -333,7 +333,7 @@ describe("filterEvents and eventCounts", () => {
     id: 8,
     at: at(12, 20, 0),
     type: "alarm-raised",
-    device: "energy-meter",
+    device: "energy-meter-1",
     point: "breaker",
     value: true
   }
@@ -360,7 +360,7 @@ describe("filterEvents and eventCounts", () => {
   })
 
   it("finds every word of a search in the sentence, the point's name and the ids", () => {
-    expect(idsOf(filterEvents(all, "all", "energy-meter refused", breakerNames, now))).toEqual([2])
+    expect(idsOf(filterEvents(all, "all", "energy-meter-1 refused", breakerNames, now))).toEqual([2])
     expect(idsOf(filterEvents(all, "all", "MAIN BREAKER", breakerNames, now))).toEqual([8])
     expect(idsOf(filterEvents(all, "all", "breaker", undefined, now))).toEqual([8])
     expect(idsOf(filterEvents(all, "all", "buffer-drained", breakerNames, now))).toEqual([6])
@@ -376,8 +376,8 @@ describe("filterEvents and eventCounts", () => {
 
 const alarm = (id: number, type: "alarm-raised" | "alarm-cleared", point = "breaker"): GatewayEvent =>
   type === "alarm-raised"
-    ? { id, at: now + id, type, device: "energy-meter", point, value: true }
-    : { id, at: now + id, type, device: "energy-meter", point, value: false, activeMs: 1_000 }
+    ? { id, at: now + id, type, device: "energy-meter-1", point, value: true }
+    : { id, at: now + id, type, device: "energy-meter-1", point, value: false, activeMs: 1_000 }
 
 describe("cardEvents", () => {
   it("keeps one alarm event per point, so a flapping alarm does not push device failures off the card", () => {

@@ -13,8 +13,8 @@ describe("formatNumber", () => {
 
 describe("topicParts", () => {
   it("cuts a topic after each slash, so it wraps between names, and joins back to the topic", () => {
-    const topic = "…/energy-meter/main-breaker-setpoint/$set"
-    expect(topicParts(topic)).toEqual(["…/", "energy-meter/", "main-breaker-setpoint/", "$set"])
+    const topic = "…/energy-meter-1/main-breaker-setpoint/$set"
+    expect(topicParts(topic)).toEqual(["…/", "energy-meter-1/", "main-breaker-setpoint/", "$set"])
     expect(topicParts(topic).join("")).toBe(topic)
     expect(topicParts("power")).toEqual(["power"])
   })

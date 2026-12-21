@@ -115,7 +115,7 @@
     },
     {
       "protocol": "modbus-tcp",
-      "id": "water-tank",
+      "id": "water-tank-1",
       "semantics": { "brick": "Water_Storage_Tank", "haystack": ["water", "tank", "equip"] },
       "host": "10.0.8.11",
       "unitId": 1,
@@ -157,7 +157,7 @@
     },
     {
       "protocol": "modbus-tcp",
-      "id": "machine-meter",
+      "id": "machine-meter-1",
       "semantics": { "brick": "Electrical_Meter", "haystack": ["elec", "meter", "equip"] },
       "host": "10.0.8.12",
       "unitId": 1,
