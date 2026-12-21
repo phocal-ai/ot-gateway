@@ -6,6 +6,10 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.40.0 (2026-12-21)
+
+The config and the MQTT contract (2.2) do not change. The demo's device ids do: its topics move to `pv-inverter-1`, `energy-meter-1` and `heat-pump-1`, and `pv-inverter-2` is new, so anything that reads the demo's topics needs the new ids. A config of your own keeps its ids.
+
 - **The demo numbers its devices, and has two PV inverters.** The demo's devices are `pv-inverter-1`, `pv-inverter-2` (new, on the west roof), `energy-meter-1` and `heat-pump-1` (were `pv-inverter`, `energy-meter` and `heat-pump`), so their topics change: `v1/demo-site/building-a/heat-pump-1/flow-temp`. Anything that reads the demo's topics needs the new ids; a config of your own is not touched. The other examples number their repeatable equipment the same way (`boiler-1`, `heating-pump-1`, `water-tank-1`, `machine-meter-1`), and the example points list names its devices `Energy meter 1`, `PV inverter 1` and `Heat pump 1`. The configuration reference and the setup guide suggest it as the default, never a rule: number what a site can have more than one of from the first one, follow the site's own labels, leave unnumbered what a building has once, and keep serials and addresses out of ids (docs/configuration.md, "Naming devices and equipment").
 - **The points view has no Source column, and every demo point a description.** The name with its description and the ID column beside it take the room the Source column left; where a point is read stays in its panel and in the search. Every point of the demo config says what it is in its `description`. A long id, device or equipment cut to fit its column is cut in the middle with one ellipsis and no gap, its end starting at a dash (`ahu-1-su…-running`), and the ID column is wide enough for a whole demo id from 1024 px up.
 
