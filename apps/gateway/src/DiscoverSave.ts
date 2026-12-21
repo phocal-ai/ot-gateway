@@ -17,11 +17,21 @@ const ConfigObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.U
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** How the picked devices went into the config: added as new devices, or points added to one it has. */
+/** Points left out of a device the config has, because it groups its points into equipment and they name none. */
+export interface Ungrouped {
+  readonly device: string
+  readonly points: ReadonlyArray<string>
+}
+
+/**
+ * How the picked devices went into the config: added as new devices, or points added to one it has, and the points
+ * left out of a device with an equipment list (each of its points names one, which only the person can choose).
+ */
 export interface Merged {
   readonly text: string
   readonly added: ReadonlyArray<string>
   readonly extended: ReadonlyArray<string>
+  readonly ungrouped: ReadonlyArray<Ungrouped>
 }
 
 /**
@@ -68,11 +78,22 @@ export const mergeDevices = (
   const devices: Array<unknown> = Array.isArray(raw["devices"]) ? [...raw["devices"]] : []
   const added: Array<string> = []
   const extended: Array<string> = []
+  const ungrouped: Array<Ungrouped> = []
   for (const device of picked) {
     const at = devices.findIndex((existing) => isRecord(existing) && sameDevice(existing, device))
     const existing = at === -1 ? undefined : devices[at]
     if (isRecord(existing) && Array.isArray(existing["points"])) {
-      devices[at] = { ...existing, points: [...existing["points"], ...device.points] }
+      // A device with an equipment list takes only points that name one of it (Config.ts, pointsInEquipment).
+      const grouped = Array.isArray(existing["equipment"]) && existing["equipment"].length > 0
+      const points: Array<unknown> = []
+      const left: Array<string> = []
+      for (const point of device.points) {
+        if (!grouped || ("equip" in point && point.equip !== undefined)) points.push(point)
+        else left.push(point.id)
+      }
+      if (left.length > 0) ungrouped.push({ device: device.id, points: left })
+      if (points.length === 0) continue
+      devices[at] = { ...existing, points: [...existing["points"], ...points] }
       extended.push(device.id)
       continue
     }
@@ -84,7 +105,7 @@ export const mergeDevices = (
   const bacnet = isRecord(raw["bacnet"]) ? raw["bacnet"] : undefined
   const withNetwork =
     broadcastAddress === undefined || setsNetwork(bacnet) ? raw : { ...raw, bacnet: { ...bacnet, broadcastAddress } }
-  return { text: `${JSON.stringify({ ...withNetwork, devices }, null, 2)}\n`, added, extended }
+  return { text: `${JSON.stringify({ ...withNetwork, devices }, null, 2)}\n`, added, extended, ungrouped }
 }
 
 /**

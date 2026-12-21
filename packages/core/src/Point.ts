@@ -27,14 +27,31 @@ export const Slug = Schema.String.pipe(
 )
 export type Slug = typeof Slug.Type
 
-/** Optional semantic tagging. Brick is primary, Haystack tags are for integrators. */
+/**
+ * Optional semantic tagging: what a point, or a piece of equipment, is. Brick is primary, Haystack tags are for
+ * integrators; the two sit side by side and neither replaces the other. `check` and `doctor` warn on a class or tag
+ * the pinned vocabularies do not have (`apps/gateway/src/SemanticsCheck.ts`).
+ */
 export const Semantics = Schema.Struct({
-  /** Brick class name, e.g. `Supply_Air_Temperature_Sensor`. */
+  /** Brick class name, e.g. `Supply_Air_Temperature_Sensor` for a point, `AHU` for equipment. */
   brick: Schema.optionalKey(Schema.String),
-  /** Haystack marker tags, e.g. `["discharge", "air", "temp", "sensor"]`. */
+  /** Haystack marker tags, e.g. `["discharge", "air", "temp", "sensor"]`, or `["ahu", "equip"]` for equipment. */
   haystack: Schema.optionalKey(Schema.Array(Schema.String))
 })
 export type Semantics = typeof Semantics.Type
+
+/**
+ * A piece of equipment a device runs: one air handler of two on one controller. The device stays what the gateway
+ * reads and the address in every topic; equipment only says which of its points belong together, so regrouping never
+ * renames a topic. Its semantics describe the equipment (`AHU`), never defaults for its points' own classes.
+ */
+export const Equipment = Schema.Struct({
+  /** Unique within the device; what a point's `equip` names. */
+  id: Slug,
+  name: Schema.String,
+  semantics: Schema.optionalKey(Semantics)
+})
+export type Equipment = typeof Equipment.Type
 
 /**
  * When an alarm point's alarm is active: `on` when its value is true or a number other than 0 (a trip flag, a fault
@@ -82,6 +99,11 @@ export const PointFields = {
   publish: Schema.optionalKey(Publish),
   scaling: Schema.optionalKey(Scaling),
   semantics: Schema.optionalKey(Semantics),
+  /**
+   * The id of the piece of its device's `equipment` the point belongs to. Required on every point of a device with an
+   * `equipment` list, and only there: a device without one is itself the equipment.
+   */
+  equip: Schema.optionalKey(Slug),
   /**
    * The point is an alarm, active when its value is on or off (`AlarmWhen`): published on `$meta`, and it wins over
    * its semantics. Without it, semantics that say alarm make the point one, active when on (`effectiveAlarmWhen` in
@@ -291,5 +313,6 @@ export interface AnyPoint {
   readonly publish?: Publish
   readonly scaling?: Scaling
   readonly semantics?: Semantics
+  readonly equip?: Slug
   readonly alarmWhen?: AlarmWhen
 }

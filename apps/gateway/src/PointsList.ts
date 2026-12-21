@@ -343,7 +343,9 @@ export const columnAliases: Readonly<Record<string, string>> = {
   object: "object_type",
   publish_mode: "publish",
   publish_interval_s: "publish_s",
-  publish_every_s: "publish_s"
+  publish_every_s: "publish_s",
+  equipment: "equip",
+  equipment_name: "equip_name"
 }
 
 /**
@@ -362,6 +364,10 @@ export const readColumns: ReadonlyArray<string> = [
   "alarm",
   "scale",
   "offset",
+  "equip",
+  "equip_name",
+  "equip_brick",
+  "equip_haystack",
   "host",
   "port",
   "unit_id",
@@ -495,10 +501,12 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
   const publish = yield* publishOf(row, name)
   const factor = yield* numberIn(row, "scale")
   const offset = yield* numberIn(row, "offset")
+  const equip = row.get("equip")
   return {
     id,
     name,
     ...(unit === undefined ? {} : { unit: qudtUnit(unit) }),
+    ...(equip === undefined ? {} : { equip: slugify(equip) }),
     ...(yield* alarmOf(row, name)),
     ...publish,
     ...(factor === undefined && offset === undefined
@@ -786,7 +794,9 @@ const deviceColumns: Readonly<Record<string, string>> = {
   address: "address",
   network: "network",
   mac: "mac",
-  vmac: "vmac"
+  vmac: "vmac",
+  equipment: "equip",
+  semantics: "equip_brick"
 }
 
 /** The column a point field comes from, for a schema issue at `points[j].<field>` (`publish.intervalMs`: two keys). */
@@ -807,6 +817,8 @@ const pointColumn = (path: ReadonlyArray<string | number>): string | undefined =
       return "object_instance"
     case "alarmWhen":
       return "alarm"
+    case "equip":
+      return "equip"
     case "scaling":
       return inner === "offset" ? "offset" : "scale"
     case "publish":
@@ -873,6 +885,55 @@ const checkedDevice = <D>(
     })
   )
 
+/** A Haystack tags cell as tags: separated by spaces, commas or semicolons. */
+export const haystackCell = (text: string) => text.split(/[\s,;]+/).filter((tag) => tag !== "")
+
+/** `equip_brick` and `equip_haystack` of some rows as semantics, the same on every row that gives them. */
+const semanticsOfRows = Effect.fnUntraced(function* (what: string, rows: ReadonlyArray<Row>) {
+  const brick = yield* deviceField(what, rows, "equip_brick")
+  const haystack = yield* deviceField(what, rows, "equip_haystack")
+  const tags = haystack === undefined ? [] : haystackCell(haystack)
+  return brick === undefined && tags.length === 0
+    ? undefined
+    : { ...(brick === undefined ? {} : { brick }), ...(tags.length === 0 ? {} : { haystack: tags }) }
+})
+
+/**
+ * A device's equipment from its rows' `equip` columns, in the order first listed, each with its name and semantics
+ * from the rows that give them; or, when no row names equipment, the device's own semantics (it is the equipment).
+ * Whether every row names one is the schema's rule, which says it at the row's `equip`.
+ */
+const equipmentOf = Effect.fnUntraced(function* (name: string, rows: ReadonlyArray<Row>) {
+  const named = rows.filter((row) => row.get("equip") !== undefined)
+  if (named.length === 0) {
+    const withName = rows.find((row) => row.get("equip_name") !== undefined)
+    if (withName !== undefined) {
+      return yield* failAt(withName, "equip_name", `equip_name names equipment, but the row has no equip`)
+    }
+    const semantics = yield* semanticsOfRows(`device "${name}"`, rows)
+    return semantics === undefined ? {} : { semantics }
+  }
+  const pieces = new Map<string, Array<Row>>()
+  for (const row of named) {
+    const id = slugify(row.get("equip") ?? "")
+    if (id === "")
+      return yield* failAt(row, "equip", `the equipment name "${row.get("equip")}" has no letters or digits`)
+    pieces.set(id, [...(pieces.get(id) ?? []), row])
+  }
+  const equipment = []
+  for (const [id, own] of pieces) {
+    const what = `device "${name}", equipment ${id}`
+    const given = yield* deviceField(what, own, "equip_name")
+    const semantics = yield* semanticsOfRows(what, own)
+    equipment.push({
+      id,
+      name: given ?? readableName(own[0]?.get("equip") ?? id),
+      ...(semantics === undefined ? {} : { semantics })
+    })
+  }
+  return { equipment }
+})
+
 /**
  * The rows of one device as its config entry. Its id must not be in the config (`inConfig`) or taken by another
  * spelling earlier in the list (`listed`, id to name as written, which this adds to).
@@ -909,6 +970,7 @@ const toDevice = Effect.fnUntraced(function* (
         errors: [...naming, ...results.flatMap((result) => (Result.isFailure(result) ? [result.failure] : []))]
       })
     )
+  const equipment = yield* equipmentOf(name, rows)
   const intervalSeconds = yield* deviceNumber(name, rows, "interval_s")
   const pollIntervalMs = intervalSeconds === undefined ? {} : { pollIntervalMs: Math.round(intervalSeconds * 1000) }
   const host = yield* deviceField(name, rows, "host")
@@ -923,6 +985,7 @@ const toDevice = Effect.fnUntraced(function* (
       ...(port === undefined ? {} : { port }),
       ...(unitId === undefined ? {} : { unitId }),
       ...pollIntervalMs,
+      ...equipment,
       points: made.map(({ point }) => point)
     }
     return yield* checkedDevice(device, rows, made, errors)
@@ -947,6 +1010,7 @@ const toDevice = Effect.fnUntraced(function* (
         deviceInstance,
         vmac: vmac.toLowerCase(),
         ...pollIntervalMs,
+        ...equipment,
         points: made.map(({ point }) => point)
       }
       return yield* checkedDevice(device, rows, made, errors)
@@ -964,6 +1028,7 @@ const toDevice = Effect.fnUntraced(function* (
       ...(network === undefined ? {} : { network }),
       ...(mac === undefined ? {} : { mac }),
       ...pollIntervalMs,
+      ...equipment,
       points: made.map(({ point }) => point)
     }
     return yield* checkedDevice(device, rows, made, errors)

@@ -212,6 +212,17 @@ describe("makeFixture", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("refuses a copy debug export kept as not ready", () =>
+    Effect.gen(function* () {
+      const { parent, folder } = recording(true)
+      const notReady = `${folder}.not-ready`
+      renameSync(folder, notReady)
+      const refused = yield* Effect.flip(makeFixture(notReady, { output: join(parent, "fixture") }))
+      expect(refused).toMatchObject({ code: "debug-fixture-not-shared" })
+      expect(existsSync(join(parent, "fixture"))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("removes a fixture that still holds a name the recording's key names, and says so", () =>
     Effect.gen(function* () {
       const { parent, folder } = recording(true)

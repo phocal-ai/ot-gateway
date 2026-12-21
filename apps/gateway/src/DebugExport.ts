@@ -25,6 +25,7 @@
  * keys too, and the pcap's headers), and fails when one is left.
  */
 import { Effect, FileSystem } from "effect"
+import { randomBytes } from "node:crypto"
 import { basename, join } from "node:path"
 import { apduLayout, blankCharacterStrings, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
 import { DebugFailed, parseLines, readManifest } from "./DebugAnalyze.ts"
@@ -298,7 +299,10 @@ const shareMac = (mac: string, addresses: AddressMap) => {
 
 export interface ExportReport {
   readonly folder: string
+  /** Where the copy is: `shareAs` when it is ready to share, `<shareAs>.not-ready` while leftovers hold it back. */
   readonly shared: string
+  /** The copy's name once it is ready to share (`<folder>-shared` or --output). */
+  readonly shareAs: string
   readonly map: string
   readonly names: number
   readonly addresses: number
@@ -310,18 +314,40 @@ export interface ExportReport {
 
 const NDJSON = ["frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson", "notes.ndjson"] as const
 
-/** The shared copy of the recording in `folder`, at `output` (`<folder>-shared` by default). */
+/**
+ * The shared copy of the recording in `folder`, at `output` (`<folder>-shared` by default). The copy is written into
+ * a folder of its own and gets the shared name only once no original name or address is found in it; otherwise it
+ * stays as `<name>.not-ready`, so a copy that still holds the site's names never sits under the name that says it can
+ * leave.
+ */
 export const exportRecording = Effect.fn("exportRecording")(function* (folder: string, output?: string) {
   const fs = yield* FileSystem.FileSystem
   const manifest = yield* readManifest(folder)
-  const shared = output ?? `${folder.replace(/[/\\]+$/, "")}-shared`
-  if (yield* fs.exists(shared)) {
-    return yield* new DebugFailed({
-      message: `${shared} is there already: nothing was written`,
-      code: "debug-export-exists",
-      hint: `remove it, or name another folder with --output`
-    })
+  const shareAs = (output ?? `${folder.replace(/[/\\]+$/, "")}-shared`).replace(/[/\\]+$/, "")
+  const notReady = `${shareAs}.not-ready`
+  for (const taken of [shareAs, notReady]) {
+    if (yield* fs.exists(taken)) {
+      return yield* new DebugFailed({
+        message: `${taken} is there already: nothing was written`,
+        code: "debug-export-exists",
+        hint: `remove it, or name another folder with --output`
+      })
+    }
   }
+  const shared = `${shareAs}.writing-${randomBytes(4).toString("hex")}`
+  return yield* writeCopy(folder, manifest, shared, shareAs, notReady).pipe(
+    Effect.onError(() => fs.remove(shared, { recursive: true }).pipe(Effect.ignore))
+  )
+})
+
+const writeCopy = Effect.fn("writeCopy")(function* (
+  folder: string,
+  manifest: Record<string, unknown>,
+  shared: string,
+  shareAs: string,
+  notReady: string
+) {
+  const fs = yield* FileSystem.FileSystem
 
   const names = namesOf(manifest["config"])
   const host = manifest["host"]
@@ -398,7 +424,7 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   // The key back, in the recording: placeholders to the site's names and addresses. It never goes in the copy.
   const map = join(folder, "export-map.json")
   const key = {
-    shared,
+    shared: shareAs,
     exportedAt: localIsoTime(Date.now()),
     names: Object.fromEntries([...names].map(([original, placeholder]) => [placeholder, original])),
     addresses: Object.fromEntries([...addresses.used()].map(([original, placeholder]) => [placeholder, original]))
@@ -409,9 +435,12 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
     ...(yield* findLeftovers(shared, files, [...names.keys(), ...addresses.used().keys()])),
     ...(sharedPcap === undefined ? [] : pcapLeftovers(sharedPcap, new Set(addresses.used().keys())))
   ]
+  const at = leftovers.length === 0 ? shareAs : notReady
+  yield* fs.rename(shared, at)
   return {
     folder,
-    shared,
+    shared: at,
+    shareAs,
     map,
     names: names.size,
     addresses: addresses.used().size,
@@ -465,7 +494,7 @@ export const findLeftovers = Effect.fn("findLeftovers")(function* (
 /** The export as a person reads it. */
 export const formatExport = (report: ExportReport) => {
   const lines = [
-    `Shared copy: ${report.shared}`,
+    `${report.leftovers.length === 0 ? "Shared copy" : "Copy, not ready to share"}: ${report.shared}`,
     `  ${report.names} names and ${report.addresses} addresses replaced, ${report.strings} BACnet text values blanked (${report.files.join(", ")})`,
     `  The key back to this site's names stays here: ${report.map}`
   ]
@@ -474,7 +503,7 @@ export const formatExport = (report: ExportReport) => {
       "",
       `Not ready to share: ${report.leftovers.length} names or addresses are still in it:`,
       ...report.leftovers.slice(0, 20).map((leftover) => `  ${leftover}`),
-      "Replace them by hand, or leave the file out."
+      `Replace them by hand, or leave the file out, then rename the folder to ${report.shareAs}.`
     )
   } else {
     lines.push(

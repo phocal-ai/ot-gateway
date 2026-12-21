@@ -83,6 +83,32 @@ describe("mergeDevices", () => {
     expect(JSON.parse(merged.text).devices[0].points).toHaveLength(1)
   })
 
+  it.effect(
+    "leaves out new points without equip from a device that groups its points into equipment, and says so",
+    () =>
+      Effect.gen(function* () {
+        const grouped = {
+          ...base,
+          devices: [
+            {
+              ...base.devices[0],
+              equipment: [{ id: "room", name: "Room" }],
+              points: base.devices[0]?.points.map((point) => ({ ...point, equip: "room" }))
+            }
+          ]
+        }
+        const merged = mergeDevices(grouped, [newPoint, newDevice])
+        expect(merged.added).toEqual(["ahu-1"])
+        expect(merged.extended).toEqual([])
+        expect(merged.ungrouped).toEqual([{ device: "demo-room", points: ["temperature-setpoint"] }])
+        const config = yield* parseConfig(merged.text)
+        expect(config.devices[0]?.points.map((point) => point.id)).toEqual(["room-temperature"])
+        expect(savedLines(config, merged.added, merged.extended, undefined, merged.ungrouped).join("\n")).toContain(
+          "Left out 1 point of demo-room (temperature-setpoint): it groups its points into equipment"
+        )
+      })
+  )
+
   it("replaces the limited broadcast with the network the devices were found on", () => {
     const limited = { ...base, bacnet: { broadcastAddress: "255.255.255.255" } }
     expect(JSON.parse(mergeDevices(limited, [newDevice], "192.168.0.255").text).bacnet).toEqual({

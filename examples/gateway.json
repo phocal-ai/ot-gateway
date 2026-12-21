@@ -17,6 +17,7 @@
     {
       "protocol": "simulator",
       "id": "pv-inverter",
+      "semantics": { "brick": "Photovoltaic_Inverter", "haystack": ["solar", "equip"] },
       "pollIntervalMs": 10000,
       "points": [
         {
@@ -30,7 +31,7 @@
           "periodSeconds": 600,
           "semantics": {
             "brick": "Active_Power_Sensor",
-            "haystack": ["pv", "elec", "power", "active", "sensor"]
+            "haystack": ["solar", "elec", "power", "active", "sensor"]
           }
         },
         {
@@ -43,7 +44,7 @@
           "max": 40,
           "semantics": {
             "brick": "Energy_Sensor",
-            "haystack": ["pv", "elec", "energy", "sensor"]
+            "haystack": ["solar", "elec", "energy", "sensor"]
           }
         }
       ]
@@ -51,6 +52,7 @@
     {
       "protocol": "modbus-tcp",
       "id": "energy-meter",
+      "semantics": { "brick": "Building_Electrical_Meter", "haystack": ["elec", "meter", "equip"] },
       "host": "127.0.0.1",
       "unitId": 1,
       "pollIntervalMs": 10000,
@@ -90,7 +92,7 @@
           "dataType": "bool",
           "semantics": {
             "brick": "Alarm",
-            "haystack": ["elec", "breaker", "alarm"]
+            "haystack": ["elec", "alarm"]
           }
         }
       ],
@@ -99,6 +101,7 @@
     {
       "protocol": "bacnet-ip",
       "id": "heat-pump",
+      "semantics": { "brick": "Packaged_Heat_Pump", "haystack": ["heatPump", "equip"] },
       "deviceInstance": 2001,
       "address": "127.0.0.1:47809",
       "pollIntervalMs": 10000,

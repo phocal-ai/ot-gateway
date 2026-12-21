@@ -50,7 +50,7 @@ A gateway that is gone for good stays on the list as offline, because the broker
 
 ```text
 v1/site-1/building-b/main  online      2 devices: 1 ok, 1 failing, up since 08:12:44, heartbeat 9 s ago
-  MQTT contract 2.0
+  MQTT contract 2.1
   host: memory 139 MB, event-loop lag 5 ms, disk free 6012 MB, 52 °C
   energy-meter  ok, last read 4 s ago
   heat-pump     failing since 10:41:07 (timeout), last read 12 min ago

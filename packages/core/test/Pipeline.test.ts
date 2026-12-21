@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Fiber, Layer, Metric, Queue, Stream, Tracer } from "effect"
+import { Clock, Effect, Exit, Fiber, Layer, Metric, Queue, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   DebugMode,
+  decodeContractMessage,
+  equipOfPoints,
   monotonicMillis,
   DriverError,
   makeHealthRegistry,
@@ -16,7 +18,7 @@ import {
   valuesPublished,
   valuesSuppressed
 } from "../src/index.ts"
-import type { AnyPoint, DeviceHealth, Driver, HealthRegistry, Reading } from "../src/index.ts"
+import type { AnyPoint, DeviceHealth, Driver, EquipOf, HealthRegistry, Reading } from "../src/index.ts"
 
 const point: AnyPoint = {
   id: "zone-temp",
@@ -45,7 +47,11 @@ const scriptedDriver = (values: ReadonlyArray<number | "fail">, deviceId = "test
 
 /** The first retained metadata `runDevice` publishes for the scripted point, parsed. */
 const metaOf = (
-  context: { readonly covPoints?: ReadonlyArray<string>; readonly gateway?: string } = {},
+  context: {
+    readonly covPoints?: ReadonlyArray<string>
+    readonly gateway?: string
+    readonly equip?: ReadonlyMap<string, EquipOf>
+  } = {},
   driver: Driver = scriptedDriver([200])
 ) =>
   Effect.gen(function* () {
@@ -91,6 +97,33 @@ describe("runDevice", () => {
     Effect.gen(function* () {
       expect(yield* metaOf({ gateway: "roof" })).toMatchObject({ name: "Zone temperature", gateway: "roof" })
       expect(yield* metaOf()).not.toHaveProperty("gateway")
+    })
+  )
+
+  it.effect("names the equipment a point belongs to, from its device's list or the device itself", () =>
+    Effect.gen(function* () {
+      const device = {
+        id: "ahu-controller",
+        equipment: [{ id: "ahu1", name: "AHU 1", semantics: { brick: "AHU", haystack: ["ahu", "equip"] } }],
+        points: [{ id: "zone-temp", equip: "ahu1" }]
+      }
+      const named = yield* metaOf({ equip: equipOfPoints(device) })
+      expect(named).toMatchObject({
+        name: "Zone temperature",
+        equip: { id: "ahu1", name: "AHU 1", semantics: { brick: "AHU", haystack: ["ahu", "equip"] } }
+      })
+      expect(Exit.isSuccess(decodeContractMessage("meta", JSON.stringify(named)))).toBe(true)
+      const itself = yield* metaOf({
+        equip: equipOfPoints({
+          id: "heat-pump",
+          semantics: { brick: "Packaged_Heat_Pump" },
+          points: [{ id: "zone-temp" }]
+        })
+      })
+      expect(itself.equip).toEqual({ id: "heat-pump", name: "heat-pump", semantics: { brick: "Packaged_Heat_Pump" } })
+      expect(Exit.isSuccess(decodeContractMessage("meta", JSON.stringify(itself)))).toBe(true)
+      // Without equipment (a gateway before 2.1, a test): no equip, and still valid for 2.0 and 2.1 consumers.
+      expect(yield* metaOf()).not.toHaveProperty("equip")
     })
   )
 

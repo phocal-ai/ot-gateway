@@ -11,6 +11,7 @@
  * files…) are skipped and counted. EDE has no device addresses, so devices are found by discovery. `settable`
  * makes nothing writable: writes are set in the config, on purpose.
  */
+import { equipmentPrefix, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
 import { ObjectType, POINT_TYPES, qudtUnits } from "@ot-gateway/bacnet"
 import { Effect, Result } from "effect"
 import { toCsv } from "./Csv.ts"
@@ -44,6 +45,8 @@ export interface EdeTranslation {
   readonly points: number
   /** Objects that are not points, by type, e.g. `{ schedule: 3, "trend-log": 12 }`. */
   readonly skipped: Readonly<Record<string, number>>
+  /** The equipment the object names suggest, per device (EquipmentSuggest.ts); in `list` only when asked for. */
+  readonly equipment: ReadonlyArray<EquipmentSuggestion>
 }
 
 const fail = (message: string) => Effect.fail(new PointsListError({ message }))
@@ -56,7 +59,16 @@ const uniqueName = (taken: Set<string>, name: string, suffix: string) => {
 }
 
 /** Translates an EDE file into a points list. Fails, naming the line, on a row it cannot read. */
-export const edeToPointsList = Effect.fn("edeToPointsList")(function* (text: string) {
+export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
+  text: string,
+  options: {
+    /**
+     * Write the suggested equipment as the list's `equip` column; a device's objects without a prefix go in
+     * equipment named after the device (its own points).
+     */
+    readonly equipment?: boolean
+  } = {}
+) {
   const lines = text.replace(/^﻿/, "").split(/\r?\n/)
   const start = headerLine(lines)
   if (start < 0) return yield* fail("not an EDE file: no keyname header row")
@@ -139,7 +151,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (text: str
 
   const skipped: Record<string, number> = {}
   const pointNames = new Map<number, Set<string>>()
-  const rows: Array<ReadonlyArray<string | number>> = []
+  const points: Array<{ readonly object: EdeObject; readonly point: string }> = []
   for (const object of objects) {
     if (object.type === "device") continue
     if (!pointTypes.has(object.type)) {
@@ -148,20 +160,41 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (text: str
     }
     const taken = pointNames.get(object.device) ?? new Set<string>()
     pointNames.set(object.device, taken)
-    rows.push([
-      deviceName(object.device),
-      uniqueName(taken, object.name, `${object.type} ${object.instance}`),
-      object.unit ?? "",
-      object.device,
-      object.type,
-      object.instance
-    ])
+    points.push({ object, point: uniqueName(taken, object.name, `${object.type} ${object.instance}`) })
   }
+  const suggestions = [...pointNames.keys()].flatMap((device) => {
+    const suggestion = suggestEquipment(
+      deviceName(device),
+      points.filter((each) => each.object.device === device).map((each) => each.point)
+    )
+    return suggestion === undefined ? [] : [{ instance: device, suggestion }]
+  })
+  const suggested = new Map(suggestions.map(({ instance, suggestion }) => [instance, suggestion]))
+  const withEquip = options.equipment === true && suggestions.length > 0
+  const rows = points.map(({ object, point }) => [
+    deviceName(object.device),
+    point,
+    object.unit ?? "",
+    ...(withEquip ? [suggested.has(object.device) ? (equipmentPrefix(point) ?? deviceName(object.device)) : ""] : []),
+    object.device,
+    object.type,
+    object.instance
+  ])
+  const header = [
+    "device",
+    "point",
+    "unit",
+    ...(withEquip ? ["equip"] : []),
+    "device_instance",
+    "object_type",
+    "object_instance"
+  ]
   return {
-    list: toCsv([["device", "point", "unit", "device_instance", "object_type", "object_instance"], ...rows]),
+    list: toCsv([header, ...rows]),
     devices: pointNames.size,
     points: rows.length,
-    skipped
+    skipped,
+    equipment: suggestions.map(({ suggestion }) => suggestion)
   } satisfies EdeTranslation
 })
 

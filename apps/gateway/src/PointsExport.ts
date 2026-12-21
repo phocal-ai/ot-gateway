@@ -3,7 +3,8 @@
  * point, the same columns (PointsSchema.ts), so a config changed on the status page or by hand goes back to the
  * spreadsheet it started from instead of drifting away from it. `import` of the list gives the same devices.
  *
- * A points list says less than a config, by design: nothing in it is writable, and it has no columns for semantics,
+ * A points list says less than a config, by design: nothing in it is writable, and it has no columns for a point's own
+ * semantics (equipment has: `equip`, `equip_name`, `equip_brick`, `equip_haystack`),
  * a register's bit, a BACnet property other than the present value, or the settings a device rarely needs
  * (`requestGapMs`, `cov`, …). What the list cannot carry is named, device and point, so nobody re-imports a list
  * and loses a writable setpoint without being told. A point the list would describe wrongly (a bit of a register
@@ -28,6 +29,7 @@ import {
   type ModbusPoint,
   pointTopic,
   type Publish,
+  type Semantics,
   topicPrefixOf
 } from "@ot-gateway/core"
 import { Effect, FileSystem, Option, Schema } from "effect"
@@ -49,6 +51,7 @@ export type NotCarriedKind =
   | "writable"
   | "limits"
   | "semantics"
+  | "equipment"
   | "max-silence"
   | "priority"
   | "device-publish"
@@ -326,7 +329,54 @@ const deviceRows = (device: Device, context: RowContext): ReadonlyArray<ExportRo
       skipped: false
     })
   }
-  return device.protocol === "modbus-tcp" ? modbusRows(device, context) : bacnetRows(device, context)
+  const rows = device.protocol === "modbus-tcp" ? modbusRows(device, context) : bacnetRows(device, context)
+  return withEquipment(device, rows, context.notes)
+}
+
+/** The semantics of equipment as the two list columns, empty ones left out. */
+const semanticsColumns = (semantics: Semantics | undefined): Record<string, string> => ({
+  ...(semantics?.brick === undefined ? {} : { equip_brick: semantics.brick }),
+  ...(semantics?.haystack === undefined || semantics.haystack.length === 0
+    ? {}
+    : { equip_haystack: semantics.haystack.join(" ") })
+})
+
+/**
+ * A device's rows with its equipment: each row's `equip`, and on the first row of each piece its name (when import
+ * would not make it from the id) and semantics; for a device without equipment, its own semantics on its first row.
+ */
+const withEquipment = (
+  device: ModbusDevice | AnyBacnetDevice,
+  rows: ReadonlyArray<ExportRow>,
+  notes: Array<NotCarried>
+): ReadonlyArray<ExportRow> => {
+  const equipment = device.equipment
+  if (equipment === undefined) {
+    const columns = semanticsColumns(device.semantics)
+    return rows.map((row, index) => (index === 0 ? { ...row, ...columns } : row))
+  }
+  const pieces = new Map(equipment.map((piece) => [piece.id, piece] as const))
+  const equipOf = new Map(device.points.map((point) => [point.id, point.equip] as const))
+  const written = new Set<string>()
+  const result = rows.map((row): ExportRow => {
+    const id = equipOf.get(String(row["point"]))
+    const piece = id === undefined ? undefined : pieces.get(id)
+    if (id === undefined || piece === undefined) return row
+    if (written.has(id)) return { ...row, equip: id }
+    written.add(id)
+    return {
+      ...row,
+      equip: id,
+      ...(piece.name === readableName(id) ? {} : { equip_name: piece.name }),
+      ...semanticsColumns(piece.semantics)
+    }
+  })
+  for (const piece of equipment) {
+    if (!written.has(piece.id)) {
+      notes.push({ kind: "equipment", device: device.id, detail: `equipment ${piece.id}`, skipped: true })
+    }
+  }
+  return result
 }
 
 /**
@@ -393,7 +443,8 @@ const kindText: Readonly<Record<NotCarriedKind, string>> = {
   property: "a property other than present-value has no column; left out, as the row would read the present value",
   writable: "import never makes a point writable: set writable and limits in the config again",
   limits: "limits have no column",
-  semantics: "semantics have no column",
+  semantics: "a point's own semantics have no column (its equipment's do: equip_brick, equip_haystack)",
+  equipment: "equipment that no point names has no row to go on; left out",
   "max-silence": "maxSilenceMs has no column",
   priority: "the write priority has no column",
   "device-publish": "a device's publish mode is written on each of its points",

@@ -9,6 +9,7 @@ import {
   devicesOf,
   filterFromSearch,
   filterToSearch,
+  groupByEquipment,
   matches,
   matchesWords,
   noFilter,
@@ -137,5 +138,33 @@ describe("pointTitle", () => {
     expect(titledById(point({ name: "" }))).toBe(true)
     expect(titledById(point({ name: "supply-temp" }))).toBe(true)
     expect(titledById(point({}))).toBe(false)
+  })
+})
+
+describe("groupByEquipment", () => {
+  const ahu1 = { id: "ahu1", name: "AHU 1", brick: "AHU" }
+  const ahu2 = { id: "ahu2", name: "AHU 2" }
+
+  it("lists a device's points under each piece of its equipment, in the order it first appears", () => {
+    const points = [
+      point({ device: "ctl", id: "a", equip: ahu1 }),
+      point({ device: "ctl", id: "b", equip: ahu2 }),
+      point({ device: "ctl", id: "c", equip: ahu1 }),
+      point({ device: "meter", id: "power", equip: { id: "meter", name: "meter" } })
+    ]
+    const { points: ordered, items, itemOf } = groupByEquipment(points)
+    expect(ordered.map((each) => each.id)).toEqual(["a", "c", "b", "power"])
+    expect(
+      items.map((item) => (item.kind === "equipment" ? `[${item.equip.name}: ${item.points}]` : item.point.id))
+    ).toEqual(["[AHU 1: 2]", "a", "c", "[AHU 2: 1]", "b", "power"])
+    expect(itemOf).toEqual([1, 2, 4, 5])
+    expect(matches(points[0] ?? point({}), { query: "ahu", device: "" })).toBe(true)
+  })
+
+  it("leaves a list without equipment as it is", () => {
+    const points = [point({ id: "a" }), point({ id: "b", equip: { id: "ahu-1", name: "ahu-1" } })]
+    const grouped = groupByEquipment(points)
+    expect(grouped.points).toBe(points)
+    expect(grouped.items.every((item) => item.kind === "point")).toBe(true)
   })
 })

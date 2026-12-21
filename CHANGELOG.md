@@ -6,6 +6,15 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.37.0 (2026-12-21)
+
+The MQTT contract moves to 2.1: `$meta` gains `equip`, which a 2.0 consumer ignores. Topics do not change. The config gains optional `semantics` and `equipment` on a device and `equip` on a point; every config of before stays valid. v0.36 and earlier refuse a config that uses them, so take them out (`config unset`, or `config undo` right after) before going back to an older release.
+
+- **Semantics are checked.** `ot-gateway check` and `doctor` warn on a Brick class that is not in Brick 1.5.0 and a Haystack tag that is not in the Haystack 4.0.0 defs, with the class or tag most likely meant and the `config set` that writes it, and on semantics that contradict themselves (an equipment class on a point, a location, `sensor` and `cmd` together, a Brick sensor tagged as a Haystack command). New codes `unknown-brick-class`, `deprecated-brick-class`, `unknown-haystack-tag` and `semantics-disagree`; `check --json` lists them under `semantics` ([semantics](docs/configuration.md#semantics)). The vocabularies are class and tag names only, written by `scripts/vocabulary.sh` from the pinned upstream files, and ship as data files beside the bundle that only `check`, `doctor` and their MCP tools read, so a running gateway neither loads nor decodes them.
+- **Equipment.** A device that runs several pieces of equipment (two air handlers on one controller) lists them in `equipment`, and each point names its own in `equip`; a device that is one machine says what it is in its own `semantics`. Each point's `$meta` carries `equip: {id, name, semantics}`, from its equipment or else its device, and the status page's points view lists a device's points under each piece ([Equipment](docs/configuration.md#equipment), [the MQTT contract](docs/mqtt-contract.md)). [Equipment as assets](docs/equipment-assets.md) says how software on the broker turns `equip` into assets: what identifies one, regrouping, 2.0 gateways and what not to infer.
+- **Equipment in points lists.** The columns `equip`, `equip_name`, `equip_brick` and `equip_haystack` carry equipment through `import`, `points export`, `points schema` and `points template`. `discover` and EDE files suggest equipment from object-name prefixes (`AHU1.SAT`, `AHU1.RAT`: `ahu1`) and only show it; `points from-ede --equipment` writes it as the `equip` column to read before `import`.
+- **`debug export` never leaves names under the shared name.** A copy in which it still finds a name or an address of the site is kept as `<recording>-shared.not-ready` and gets the name `<recording>-shared` only once nothing is left; `--json` adds `shareAs`, the name it gets when ready. Text from the network printed to a terminal now has its line and paragraph separators (U+2028, U+2029) shown as `?` too.
+
 ## v0.36.2 (2026-12-20)
 
 The config and the MQTT contract are the same as in v0.36.1.

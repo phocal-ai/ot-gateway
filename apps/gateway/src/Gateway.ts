@@ -17,6 +17,7 @@ import {
   commandFilter,
   DebugMode,
   covPointIds,
+  equipOfPoints,
   cycleTimeoutMs,
   type DriverRegistry,
   makeCommandGuard,
@@ -278,7 +279,8 @@ const runOne = (
     traceSampleRatio: sampleRatio,
     health,
     ...(reads === undefined ? {} : { history: reads }),
-    covPoints: covPointIds(device)
+    covPoints: covPointIds(device),
+    equip: equipOfPoints(device)
   }
   switch (device.protocol) {
     case "simulator":

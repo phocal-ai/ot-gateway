@@ -162,6 +162,7 @@ const whatACommandWrites = (point: AnyDevice["points"][number]) => {
     deadband: _deadband,
     publish: _publish,
     semantics: _semantics,
+    equip: _equip,
     alarmWhen: _alarmWhen,
     ...rest
   } = point

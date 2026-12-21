@@ -107,6 +107,41 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway check --json"
   },
   {
+    code: "unknown-brick-class",
+    area: "config",
+    reportedBy: ["check", "doctor"],
+    meaning:
+      "A semantics brick (a point's, a device's or an equipment's) is not a class of the pinned Brick version, so consumers of $meta would trust a class that does not exist. A warning: the gateway still runs.",
+    fix: "Write the class check names after did you mean, or one from brickschema.org/ontology, or leave brick out: a wrong class is worse than none. doctor's next is the config set that writes it.",
+    next: "ot-gateway check"
+  },
+  {
+    code: "deprecated-brick-class",
+    area: "config",
+    reportedBy: ["check", "doctor"],
+    meaning: "A semantics brick is a class the pinned Brick version deprecates and names a replacement for.",
+    fix: "Write the replacement check names; consumers on later Brick versions may no longer know the old class.",
+    next: "ot-gateway check"
+  },
+  {
+    code: "unknown-haystack-tag",
+    area: "config",
+    reportedBy: ["check", "doctor"],
+    meaning:
+      "A semantics haystack tag is not in the pinned Haystack defs, or is a conjunct (hot-water) written as one tag. A warning: the gateway still runs.",
+    fix: "Write the tag check names after did you mean, a conjunct's tags one by one (hot, water), or leave the tag out: an invented tag is worse than none.",
+    next: "ot-gateway check"
+  },
+  {
+    code: "semantics-disagree",
+    area: "config",
+    reportedBy: ["check", "doctor"],
+    meaning:
+      "Semantics contradict themselves: a Brick equipment class on a point or a point class on equipment, a location, two of sensor, sp and cmd on one point, or a Brick sensor, setpoint or command beside another Haystack kind.",
+    fix: "Make them say one thing: a point says what it is (Supply_Air_Temperature_Sensor, sensor), its device or equipment what the machine is (AHU, ahu equip), and where it is stays with the building model.",
+    next: "ot-gateway check"
+  },
+  {
     code: "unknown-key",
     area: "config",
     reportedBy: ["config get", "config set", "config unset", "config remove"],
@@ -179,7 +214,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     code: "debug-export-exists",
     area: "config",
     reportedBy: ["debug export"],
-    meaning: "The shared copy's folder is there already, from an export before; nothing was written over it.",
+    meaning:
+      "The shared copy's folder, or its .not-ready copy, is there already, from an export before; nothing was written over it.",
     fix: "Remove the old copy, or name another folder with --output.",
     next: "ot-gateway debug export <recording> --output <folder>"
   },
@@ -188,9 +224,9 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "config",
     reportedBy: ["debug export"],
     meaning:
-      "The shared copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
-    fix: "Replace the names it lists by hand in the copy, or leave that file out, before the copy leaves this machine.",
-    next: "ot-gateway debug export <recording> --json"
+      "The copy still holds a name or an address of the site that it should have replaced, so it is not ready to share.",
+    fix: "The copy is kept beside the recording with .not-ready after its name, never under the shared name. Replace the names it lists by hand in it, or leave that file out, then take .not-ready off its name before it leaves this machine.",
+    next: "mv <recording>-shared.not-ready <recording>-shared"
   },
   {
     code: "debug-fixture-not-shared",

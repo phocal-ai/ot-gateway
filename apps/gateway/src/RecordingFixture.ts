@@ -196,6 +196,13 @@ const SHARED_HINT = "make the shared copy first with ot-gateway debug export <re
 
 /** The shared copy to make a fixture of: the folder itself when it is one, otherwise `<folder>-shared` beside it. */
 const sharedCopyOf = Effect.fn("sharedCopyOf")(function* (folder: string) {
+  if (/\.not-ready[/\\]*$/.test(folder)) {
+    return yield* new DebugFailed({
+      message: `${folder} still holds some of the site's names or addresses (debug export kept it as not ready)`,
+      code: "debug-fixture-not-shared",
+      hint: "replace the names debug export listed by hand, take .not-ready off the folder's name, then name it"
+    })
+  }
   const manifest = yield* readManifest(folder)
   if (typeof manifest["shared"] === "object" && manifest["shared"] !== null) return { folder, manifest }
   const beside = `${folder.replace(/[/\\]+$/, "")}-shared`
