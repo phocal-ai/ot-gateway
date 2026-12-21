@@ -20,7 +20,8 @@ import {
   type PageEvent,
   type SharedFailure
 } from "@/lib/events"
-import { alarmWhen, pointFreshness, readsOnChange } from "@/lib/glance"
+import { alarmWhen, awaitingFirstAnswer, pointFreshness, readsOnChange } from "@/lib/glance"
+import { Bar } from "@/components/skeleton"
 import { whatToCheck } from "@ot-gateway/api"
 import { filterToSearch, pointKey } from "@/lib/points"
 import { clockTime, every, failingSinceText, failureLabel, freshness, protocolName, sinceClock } from "@/lib/status"
@@ -136,6 +137,8 @@ export const DeviceSheet = ({
   address,
   points,
   readings,
+  hasAnswered,
+  valuesFailing,
   events,
   shared,
   now,
@@ -151,6 +154,10 @@ export const DeviceSheet = ({
   /** Its points from the catalog, in config order; undefined until the catalog came. */
   readonly points: ReadonlyArray<PointInfo> | undefined
   readonly readings: ReadonlyMap<string, PointReading>
+  /** Whether the gateway has answered for a point yet: one not asked for yet is on its way, not never read. */
+  readonly hasAnswered: (key: string) => boolean
+  /** The last request for values failed: nothing is on its way. */
+  readonly valuesFailing: boolean
   /** What happened to it, its alarm points and its energy counters, oldest first. */
   readonly events: ReadonlyArray<PageEvent>
   /** Whether its failure is one of several at once (`sharedFailure`), for what to check. */
@@ -284,23 +291,29 @@ export const DeviceSheet = ({
                 const key = pointKey(point)
                 const value = readings.get(key)
                 const read = pointFreshness(point, { value, device }, now, unreachable)
+                const coming = awaitingFirstAnswer(value, hasAnswered(key), { unreachable, failing: valuesFailing })
                 return (
                   <li key={key}>
                     <Link
+                      aria-busy={coming || undefined}
                       className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-2 hover:bg-muted/50"
                       href={`/points/${filterToSearch({ query: "", device: device.id }, key)}`}
                       title={`${point.id}: ${point.name}`}
                     >
                       <span className="min-w-0 truncate">{point.name}</span>
                       <span className="font-mono whitespace-nowrap tabular-nums">
-                        <PointValue
-                          alarm={alarmWhen(point)}
-                          now={now}
-                          stale={read._tag === "stale"}
-                          onChange={readsOnChange(point)}
-                          unit={point.unit}
-                          value={value}
-                        />
+                        {coming ? (
+                          <Bar className="w-16" />
+                        ) : (
+                          <PointValue
+                            alarm={alarmWhen(point)}
+                            now={now}
+                            stale={read._tag === "stale"}
+                            onChange={readsOnChange(point)}
+                            unit={point.unit}
+                            value={value}
+                          />
+                        )}
                       </span>
                       <span className="col-span-full truncate text-xs text-muted-foreground">
                         {point.id} ·{" "}
@@ -309,7 +322,11 @@ export const DeviceSheet = ({
                             <PointRead now={now} state={read} />
                           </span>
                         ) : read._tag === "none" ? (
-                          "nothing read yet"
+                          coming ? (
+                            "reading…"
+                          ) : (
+                            "nothing read yet"
+                          )
                         ) : (
                           <>
                             {read._tag === "stale" ? (readsOnChange(point) ? "last change" : "last read") : "read"}{" "}
