@@ -9,7 +9,7 @@ export const closestMatch = (word: string, candidates: Iterable<string>): string
 }
 
 /** Levenshtein distance, with a swap of two neighbours counted as one edit, over a flat table. */
-const editDistance = (left: string, right: string) => {
+export const editDistance = (left: string, right: string) => {
   const width = right.length + 1
   const table = new Uint16Array((left.length + 1) * width)
   const at = (row: number, column: number) => table[row * width + column] ?? 0

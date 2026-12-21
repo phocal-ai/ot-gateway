@@ -44,6 +44,7 @@
  * The forms from before the subcommands keep working, because the systemd unit, the image and scripts use
  * them: `ot-gateway path.json` runs, `--check path.json` checks and `--discover path.json` discovers.
  */
+import { brickVersion, haystackVersion, semanticsWarnings, taggedCount, warningLine } from "./SemanticsCheck.ts"
 import { covPointIds, type Device, type GatewayConfig, mqttPasswordWarning } from "@ot-gateway/core"
 import { endpointText } from "@ot-gateway/modbus"
 import {
@@ -112,6 +113,7 @@ import {
   selectDrafts
 } from "./Discover.ts"
 import { describeTranslation, edeToPointsList } from "./Ede.ts"
+import { describeSuggestion, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
 import {
   DEFAULT_RATE,
   foundUnits,
@@ -399,8 +401,28 @@ const checkRows = (config: GatewayConfig, brief: boolean, cwd: string): Readonly
               text: `port ${status.port} on every address of this machine (http://localhost:${status.port} here)`
             }
           : { mark: "✓", label: "status", text: `http://${status.bindAddress}:${status.port}` },
-    devicesRow(config.devices, brief)
+    devicesRow(config.devices, brief),
+    ...semanticsRow(config)
   ]
+}
+
+/**
+ * The semantics, when the config has any: a warning row for each class or tag the pinned Brick and Haystack
+ * vocabularies do not have, or one ✓ row saying they all are (SemanticsCheck.ts).
+ */
+const semanticsRow = (config: GatewayConfig): ReadonlyArray<CheckRow> => {
+  const tagged = taggedCount(config)
+  if (tagged === 0) return []
+  const warnings = semanticsWarnings(config)
+  const vocabularies = `Brick ${brickVersion}, Haystack ${haystackVersion}`
+  if (warnings.length === 0)
+    return [{ mark: "✓", label: "semantics", text: `${plural(tagged, "place")} tagged, all in ${vocabularies}` }]
+  return warnings.map((warning) => ({
+    mark: "!",
+    label: "semantics",
+    text: warningLine(warning),
+    under: [warning.hint]
+  }))
 }
 
 /** Rows as `doctor` prints them: the mark, the label padded, the text; the lines under a row in its text column. */
@@ -464,6 +486,7 @@ export const describeMistakes = (
 /** What `check --json` prints for a valid config: the same as `describeConfig`, for scripts and agents. */
 export const configSummary = (config: GatewayConfig) => {
   const passwordWarning = mqttPasswordWarning(config.mqtt)
+  const semantics = semanticsWarnings(config)
   return {
     ok: true as const,
     site: config.site,
@@ -474,8 +497,10 @@ export const configSummary = (config: GatewayConfig) => {
     history: config.history?.path ?? null,
     warnings: [
       ...(passwordWarning === undefined ? [] : [passwordWarning]),
-      ...(config.buffer === undefined ? ["no buffer: values read while the broker is down are lost"] : [])
+      ...(config.buffer === undefined ? ["no buffer: values read while the broker is down are lost"] : []),
+      ...semantics.map(warningLine)
     ],
+    semantics,
     devices: config.devices.map(deviceSummary)
   }
 }
@@ -738,7 +763,7 @@ const check = Command.make("check", { config: configPath, all: allFlag, json: js
   }).pipe(jsonFailure(json, { path: config }))
 ).pipe(
   Command.withDescription(
-    "Validate a config without connecting to anything; lists every mistake with its path (--json: issues [{path, message}], and next, what to run after it)"
+    "Validate a config without connecting to anything; lists every mistake with its path, and warns on a Brick class or Haystack tag that is not in the pinned vocabularies (--json: issues [{path, message}]; for a valid config warnings, semantics [{code, value, message, hint, didYouMean, paths, fixes}], and next, what to run after it)"
   )
 )
 
@@ -1248,6 +1273,8 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
       `\n${ui.indent(formatDiff(diff, "What saving changes on the broker:", { command: cli, config: path === DEFAULT_CONFIG ? undefined : path }, { brief: true }))}\n`
     )
   }
+  const suggestions = equipmentSuggestions(picked)
+  if (suggestions.length > 0) yield* Console.log(suggestions.map((each) => ui.note(suggestionNote(each))).join("\n"))
   const points = picked.reduce((total, device) => total + device.points.length, 0)
   const save = yield* Prompt.Confirm({
     message: `Save ${picked.length} device${picked.length === 1 ? "" : "s"} and ${points} point${points === 1 ? "" : "s"} to ${path}?`,
@@ -1355,6 +1382,8 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
       found.networks
     ),
     moved: found.moved,
+    // Suggested from the object names, never saved: see equipmentSuggestions.
+    equipment: equipmentSuggestions(picked),
     ...(network.warning === undefined ? {} : { warnings: [network.warning] }),
     next: options.dryRun
       ? [
@@ -1372,10 +1401,30 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
           ? savedLines(merged.config, merged.added, merged.extended, ui)
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already, with every point: ${unchanged.join(", ")}`]),
+      ...report.equipment.map((suggestion) => `note: ${suggestionNote(suggestion)}`),
       ...report.next.map((command) => `next: ${command}`)
     ].join("\n")
   )
 })
+
+/**
+ * The equipment the object names of the devices about to be saved suggest (EquipmentSuggest.ts): shown with the
+ * save and in its --json, never saved with it. Grouping points is the person's call.
+ */
+const equipmentSuggestions = (
+  picked: ReadonlyArray<{ readonly id: string; readonly points: ReadonlyArray<{ readonly name: string }> }>
+): ReadonlyArray<EquipmentSuggestion> =>
+  picked.flatMap((device) => {
+    const suggestion = suggestEquipment(
+      device.id,
+      device.points.map((point) => point.name)
+    )
+    return suggestion === undefined ? [] : [suggestion]
+  })
+
+/** A suggestion as a note: what it is, and that the save leaves it out. */
+const suggestionNote = (suggestion: EquipmentSuggestion) =>
+  `${describeSuggestion(suggestion)}; not saved: group them with an equipment list in the config (docs/configuration.md, "Equipment") once the grouping is right`
 
 /**
  * What the save added, one line per device: how often it is read and how many points commands may write, from the
@@ -2028,27 +2077,40 @@ const fromEdeCommand = Command.make(
       Argument.withDescription("A BACnet EDE file (CSV, semicolons); - with --text for the file's text itself")
     ),
     text: listTextFlag,
+    equipment: Flag.Boolean("equipment").pipe(
+      Flag.withDescription(
+        "Write the equipment the object names suggest (AHU1.SAT, AHU1.RAT: ahu1) as the list's equip column, to read before import; without it they are only named"
+      ),
+      Flag.withDefault(false)
+    ),
     json: jsonFlag
   },
-  ({ file, text, json }) =>
+  ({ file, text, equipment, json }) =>
     Effect.gen(function* () {
       const given = yield* pointsListSource(file, text, "EDE file")
-      const translation = yield* edeToPointsList(given.text)
+      const translation = yield* edeToPointsList(given.text, { equipment })
       if (json) {
         return yield* printJson({
           ok: true,
           devices: translation.devices,
           points: translation.points,
           skipped: translation.skipped,
+          equipment: translation.equipment,
+          equipmentWritten: equipment && translation.equipment.length > 0,
           csv: translation.list
         })
       }
       yield* Console.error(describeTranslation(given.source, translation))
+      for (const suggestion of translation.equipment) {
+        yield* Console.error(
+          `${describeSuggestion(suggestion)}${equipment ? "; written as the equip column" : "; --equipment writes them as the equip column"}`
+        )
+      }
       yield* Effect.sync(() => process.stdout.write(translation.list))
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
-    "A BACnet EDE file as a points list on stdout, to trim before import (import reads EDE too). --json: csv, devices, points, skipped"
+    "A BACnet EDE file as a points list on stdout, to trim before import (import reads EDE too). Equipment the object names suggest (AHU1.SAT → ahu1) is named on stderr, and written as the equip column only with --equipment. --json: csv, devices, points, skipped, equipment [{device, equipment [{id, name, points}], ungrouped}]"
   ),
   Command.withExamples([
     { command: "ot-gateway points from-ede building.csv > points.csv", description: "Translate it, then trim it" }

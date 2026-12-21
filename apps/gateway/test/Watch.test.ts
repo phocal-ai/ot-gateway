@@ -376,8 +376,8 @@ describe("watch --check", () => {
       violation
     )
     expect(JSON.parse(record)).toMatchObject({ topic: "v1/s/b/m/p", contract: violation, payload: { ts: 1.5 } })
-    expect(formatContractSummary({ event: "contract", version: "2.0", checked: 3, off: 0 })).toBe(
-      "-- 3 messages checked against the MQTT contract 2.0: all on it"
+    expect(formatContractSummary({ event: "contract", version: "2.1", checked: 3, off: 0 })).toBe(
+      "-- 3 messages checked against the MQTT contract 2.1: all on it"
     )
   })
 
@@ -392,7 +392,7 @@ describe("watch --check", () => {
       yield* publishOnce(config, "v1/s/b/$gateway/main/check/1", "anything", retained)
       const error = yield* Effect.flip(watch(config, { seconds: 1, json: true, check: true }))
       expect(error).toMatchObject({ _tag: "WatchError", code: "off-contract" })
-      expect(error.message).toBe("1 of 2 messages under v1/s/b were off the MQTT contract 2.0")
+      expect(error.message).toBe("1 of 2 messages under v1/s/b were off the MQTT contract 2.1")
       const records = (yield* TestConsole.logLines)
         .map(String)
         .filter((line) => line.startsWith("{"))
@@ -402,7 +402,7 @@ describe("watch --check", () => {
           topic: "v1/s/b/meter/energy",
           contract: expect.objectContaining({ message: "value" })
         }),
-        { event: "contract", version: "2.0", checked: 2, off: 1 }
+        { event: "contract", version: "2.1", checked: 2, off: 1 }
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
@@ -420,8 +420,8 @@ describe("watch --check", () => {
         .map(String)
         .filter((line) => line.includes("v1/s/b/") || line.startsWith("--"))
       expect(lines).toEqual([
-        "-- 0 messages checked against the MQTT contract 2.0: all on it",
-        "-- 1 message checked against the MQTT contract 2.0: all on it"
+        "-- 0 messages checked against the MQTT contract 2.1: all on it",
+        "-- 1 message checked against the MQTT contract 2.1: all on it"
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
@@ -433,14 +433,14 @@ describe("watch --check", () => {
       yield* publishOnce(config, "v1/s/b/meter/power", '{"value":1,"ts":0.5}', { retain: true, qos: 1 })
       const error = yield* Effect.flip(watch(config, { seconds: 1, json: true, check: true, untilValues: true }))
       expect(error).toMatchObject({ code: "values-missing" })
-      expect(error.message).toMatch(/; and 1 of 1 message under v1\/s\/b were off the MQTT contract 2\.0$/)
+      expect(error.message).toMatch(/; and 1 of 1 message under v1\/s\/b were off the MQTT contract 2\.1$/)
       const events = (yield* TestConsole.logLines)
         .map(String)
         .filter((line) => line.startsWith('{"event"'))
         .map((line): unknown => JSON.parse(line))
       expect(events).toEqual([
         expect.objectContaining({ event: "summary" }),
-        { event: "contract", version: "2.0", checked: 1, off: 1 }
+        { event: "contract", version: "2.1", checked: 1, off: 1 }
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )

@@ -622,6 +622,18 @@ export const PointInfo = Schema.Struct({
   brick: Schema.optionalKey(Schema.String),
   haystack: Schema.optionalKey(Schema.Array(Schema.String)),
   /**
+   * The equipment the point belongs to, as its `$meta` names it: one of its device's equipment, or the device itself
+   * (its id, `name` the id) when the device lists none. Absent from a gateway before v0.37.
+   */
+  equip: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      brick: Schema.optionalKey(Schema.String),
+      haystack: Schema.optionalKey(Schema.Array(Schema.String))
+    })
+  ),
+  /**
    * The config's `alarmWhen`, as written: on (true, not 0) or off (false, 0). Whether the point is an alarm also
    * depends on `brick` and `haystack`: ask `effectiveAlarmWhen`.
    */

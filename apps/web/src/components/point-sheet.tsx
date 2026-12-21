@@ -355,6 +355,12 @@ export const PointSheet = ({
               </Fact>
             )}
             {point.brick === undefined ? null : <Fact label="Brick">{point.brick}</Fact>}
+            {point.equip === undefined || point.equip.id === point.device ? null : (
+              <Fact label="Equipment">
+                {point.equip.name}
+                {point.equip.brick === undefined ? "" : ` · ${point.equip.brick}`}
+              </Fact>
+            )}
             {point.haystack === undefined || point.haystack.length === 0 ? null : (
               <Fact label="Haystack">
                 <span className="flex flex-wrap gap-1">

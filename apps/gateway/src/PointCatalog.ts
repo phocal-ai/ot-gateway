@@ -10,6 +10,7 @@ import {
   covPointIds,
   type Device,
   deviceReadIntervalMs,
+  equipOfPoints,
   everyRead,
   type GatewayConfig,
   type ModbusPoint,
@@ -119,9 +120,11 @@ const pointReadIntervalMs = (device: Device, point: AnyPoint) => {
 export const pointCatalog = (config: GatewayConfig): PointCatalog => ({
   points: config.devices.flatMap((device) => {
     const cov = new Set(covPointIds(device))
+    const equipment = equipOfPoints(device)
     return sourcedPoints(device).map(([point, source]): PointInfo => {
       const readEveryMs = pointReadIntervalMs(device, point)
       const semantics = point.semantics
+      const equip = equipment.get(point.id)
       return {
         device: device.id,
         id: point.id,
@@ -139,6 +142,16 @@ export const pointCatalog = (config: GatewayConfig): PointCatalog => ({
         ...(point.scaling === undefined ? {} : { scaling: point.scaling }),
         ...(semantics?.brick === undefined ? {} : { brick: semantics.brick }),
         ...(semantics?.haystack === undefined ? {} : { haystack: semantics.haystack }),
+        ...(equip === undefined
+          ? {}
+          : {
+              equip: {
+                id: equip.id,
+                name: equip.name,
+                ...(equip.semantics?.brick === undefined ? {} : { brick: equip.semantics.brick }),
+                ...(equip.semantics?.haystack === undefined ? {} : { haystack: equip.semantics.haystack })
+              }
+            }),
         ...(point.alarmWhen === undefined ? {} : { alarmWhen: point.alarmWhen })
       }
     })

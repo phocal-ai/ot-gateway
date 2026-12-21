@@ -22,6 +22,7 @@ import {
   MqttTls,
   PointFields,
   Scaling,
+  Equipment,
   Semantics,
   SimulatedPoint,
   SimulatorDevice,
@@ -71,7 +72,8 @@ const sections: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["publish", [...new Set(Publish.members.flatMap((mode) => Object.keys(mode.fields)))]],
   ["limits", Object.keys(Limits.fields)],
   ["scaling", Object.keys(Scaling.fields)],
-  ["semantics", Object.keys(Semantics.fields)]
+  ["semantics", Object.keys(Semantics.fields)],
+  ["Equipment", Object.keys(Equipment.fields)]
 ]
 
 describe("docs/configuration.md", () => {

@@ -87,6 +87,33 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
   { name: "scale", scope: "any", required: false, description: "value = raw × scale + offset" },
   { name: "offset", scope: "any", required: false, description: "value = raw × scale + offset" },
   {
+    name: "equip",
+    scope: "any",
+    required: false,
+    description:
+      "The piece of equipment the point belongs to, when one device runs several (AHU 1, AHU 2 on one controller); its id is the name as a slug. Then every row of the device names one. Empty: the device is itself the equipment"
+  },
+  {
+    name: "equip_name",
+    scope: "any",
+    required: false,
+    description: "The equipment's name for people, on the first row of each equip (default: equip as written)"
+  },
+  {
+    name: "equip_brick",
+    scope: "any",
+    required: false,
+    description:
+      "What the equipment is, as a Brick class (AHU), on the first row of each equip; on a device without equip, what the device is (Packaged_Heat_Pump)"
+  },
+  {
+    name: "equip_haystack",
+    scope: "any",
+    required: false,
+    description:
+      "The equipment's Haystack tags, separated by spaces (ahu equip), on the first row of each equip; on a device without equip, the device's"
+  },
+  {
     name: "host",
     scope: "modbus-tcp",
     required: true,
@@ -182,6 +209,7 @@ export const pointsListRules: ReadonlyArray<string> = [
   "A decimal comma is read as a point; a value that contains the delimiter (1,5 in a comma-separated list) goes in double quotes",
   "A row with a profile takes its registers from the profile; its other columns (unit, scale, byte_order, publish) still win",
   "A BACnet EDE file (the semicolon CSV engineering tools export) is read as a list too; points from-ede shows it as one",
+  "equip groups a device's points by the equipment they belong to; equip_name, equip_brick and equip_haystack go on the first row of each (or of a device that is itself the equipment), and later rows may leave them empty",
   "Nothing is made writable: writes are set in the config, on purpose"
 ]
 
@@ -363,6 +391,8 @@ const templateRows: ReadonlyArray<Readonly<Record<string, string>>> = [
     unit: "°C",
     interval_s: "30",
     deadband: "0.2",
+    equip_brick: "Packaged_Heat_Pump",
+    equip_haystack: "heatPump equip",
     device_instance: "2001",
     object_type: "analog-input",
     object_instance: "1"
