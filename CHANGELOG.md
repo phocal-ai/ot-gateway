@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **The points view is one list again, with an Equipment column.** The headings for each piece of equipment are gone: every point is a row, with the machine it belongs to under Equipment (`AHU 1`, or the device itself, `heat-pump`) and the device it is read through under Connection (what the column called Device). The connection filter also picks one machine (`AHU 2` on `ahu-controller`, `?device=ahu-controller&equip=ahu2` in the address). Publishes left the list for the point's panel, to give the name room. A point's panel shows its equipment above Unit, as `AHU 1 (ahu1)`, with Brick and Haystack last; a device's row on Status names the machines it runs (`runs AHU 1, AHU 2`).
+- **The points view is one list again, with an Equipment column.** The headings for each piece of equipment are gone: every point is a row, with the device it is read through under Connection (what the column called Device) and the machine it belongs to under Equipment (`AHU 1`, or the device itself, `heat-pump`). The connection filter also picks one machine (`AHU 2` on `ahu-controller`, `?device=ahu-controller&equip=ahu2` in the address). Publishes left the list for the point's panel, to give the name room. A point's panel shows its equipment above Unit, as `AHU 1 (ahu1)`, with Brick and Haystack last; a device's row on Status names the machines it runs (`runs AHU 1, AHU 2`).
 
 ## v0.38.0 (2026-12-21)
 

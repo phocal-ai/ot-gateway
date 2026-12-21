@@ -72,8 +72,8 @@ const PointsHead = ({
           connection and the source wait for wider screens, so a tablet keeps room for the name; how a point publishes
           is in its panel. */}
       <col />
-      <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
       <col className={connection ? "hidden lg:table-column lg:w-36" : "hidden"} />
+      <col className={equipment ? "hidden md:table-column md:w-28 lg:w-32" : "hidden"} />
       <col className="w-40 sm:w-44" />
       <col className="hidden sm:table-column sm:w-32" />
       <col className="hidden xl:table-column xl:w-52" />
@@ -81,10 +81,10 @@ const PointsHead = ({
     <TableHeader className="sticky-table-head">
       <TableRow aria-rowindex={1} className="hover:bg-transparent">
         <TableHead className="pl-4">Point</TableHead>
-        {/* The machine a point belongs to, then the device it is read through: the controller or meter the gateway
-            talks to, which is the machine itself unless one controller runs several. */}
-        <TableHead className={equipment ? "hidden md:table-cell" : "hidden"}>Equipment</TableHead>
+        {/* The device a point is read through (the controller or meter the gateway talks to), then the machine it
+            belongs to, which is that device itself unless one controller runs several. */}
         <TableHead className={connection ? "hidden lg:table-cell" : "hidden"}>Connection</TableHead>
+        <TableHead className={equipment ? "hidden md:table-cell" : "hidden"}>Equipment</TableHead>
         <TableHead className="text-right">Value</TableHead>
         <TableHead className="hidden text-right sm:table-cell">Read</TableHead>
         <TableHead className="hidden pr-4 xl:table-cell">Source</TableHead>
@@ -93,11 +93,11 @@ const PointsHead = ({
   </>
 )
 
-/** The skeleton's cells, hidden where the header's are: Equipment and Connection also when the filter names them. */
+/** The skeleton's cells, hidden where the header's are: Connection and Equipment also when the filter names them. */
 const skeletonCells = (connection: boolean, equipment: boolean) => [
   "pl-4",
-  equipment ? "hidden md:table-cell" : "hidden",
   connection ? "hidden lg:table-cell" : "hidden",
+  equipment ? "hidden md:table-cell" : "hidden",
   "text-right",
   "hidden text-right sm:table-cell",
   "hidden pr-4 xl:table-cell"
@@ -168,7 +168,7 @@ const EquipmentName = ({ point }: { readonly point: PointInfo }) => {
   const equip = equipOf(point)
   return (
     <span
-      className="block truncate"
+      className="block truncate text-muted-foreground"
       title={`${equip.name} (${equip.id})${equip.brick === undefined ? "" : ` · ${equip.brick}`}`}
     >
       {equip.name}
@@ -456,9 +456,6 @@ const PointsList = () => {
                           )}
                         </p>
                       </TableCell>
-                      <TableCell className={`hidden ${filter.equip === "" ? "md:table-cell" : ""}`}>
-                        <EquipmentName point={point} />
-                      </TableCell>
                       <TableCell
                         className={`hidden font-mono text-muted-foreground ${filter.device === "" ? "lg:table-cell" : ""}`}
                       >
@@ -466,6 +463,9 @@ const PointsList = () => {
                         <span className="flex min-w-0" title={point.device}>
                           <MiddleCut text={point.device} />
                         </span>
+                      </TableCell>
+                      <TableCell className={`hidden ${filter.equip === "" ? "md:table-cell" : ""}`}>
+                        <EquipmentName point={point} />
                       </TableCell>
                       <TableCell className="truncate text-right font-mono tabular-nums">
                         <PointValue
