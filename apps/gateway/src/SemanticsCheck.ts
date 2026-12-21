@@ -14,19 +14,10 @@
  * config that writes it, as `config get` paths, so a list with the same typo on forty rows is one warning.
  */
 import type { GatewayConfig, Semantics } from "@ot-gateway/core"
+import { Schema } from "effect"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { editDistance } from "./Suggest.ts"
-import {
-  brickCollections,
-  brickEquipment,
-  brickLocations,
-  brickOther,
-  brickPoints,
-  brickReplaced,
-  brickVersion
-} from "./vocabulary/Brick.ts"
-import { haystackConjuncts, haystackTags, haystackVersion } from "./vocabulary/Haystack.ts"
-
-export { brickVersion, haystackVersion }
 
 export type SemanticsCode =
   | "unknown-brick-class"
@@ -75,27 +66,77 @@ export const frontDecoded = (list: string): ReadonlyArray<string> => {
   })
 }
 
-const brick = {
-  point: new Set(frontDecoded(brickPoints)),
-  equipment: new Set(frontDecoded(brickEquipment)),
-  location: new Set(frontDecoded(brickLocations)),
-  collection: new Set(frontDecoded(brickCollections)),
-  other: new Set(frontDecoded(brickOther))
+/**
+ * Where brick.json and haystack.json are (scripts/vocabulary.sh writes them): next to this file in a checkout, next
+ * to the bundle (apps/gateway/src/main.mjs) in the npm package and the image, which carry them as data files. They
+ * stay out of the bundle, so a gateway that never checks semantics never reads them.
+ */
+export const vocabularyFolder = fileURLToPath(new URL("./vocabulary/", import.meta.url))
+
+const BrickFile = Schema.Struct({
+  version: Schema.String,
+  points: Schema.String,
+  equipment: Schema.String,
+  locations: Schema.String,
+  collections: Schema.String,
+  other: Schema.String,
+  replaced: Schema.String
+})
+const HaystackFile = Schema.Struct({ version: Schema.String, tags: Schema.String, conjuncts: Schema.String })
+
+const readJson = (file: string): unknown => JSON.parse(readFileSync(`${vocabularyFolder}${file}`, "utf8"))
+
+/** The vocabularies as sets and lookups, built the first time a config's semantics are checked. */
+const loadVocabulary = () => {
+  const brickFile = Schema.decodeUnknownSync(BrickFile)(readJson("brick.json"))
+  const haystackFile = Schema.decodeUnknownSync(HaystackFile)(readJson("haystack.json"))
+  const brick = {
+    point: new Set(frontDecoded(brickFile.points)),
+    equipment: new Set(frontDecoded(brickFile.equipment)),
+    location: new Set(frontDecoded(brickFile.locations)),
+    collection: new Set(frontDecoded(brickFile.collections)),
+    other: new Set(frontDecoded(brickFile.other))
+  }
+  const tags = new Set(frontDecoded(haystackFile.tags))
+  const allBrick = [...brick.point, ...brick.equipment, ...brick.location, ...brick.collection]
+  return {
+    brickVersion: brickFile.version,
+    haystackVersion: haystackFile.version,
+    brick,
+    brickReplacement: new Map(
+      words(brickFile.replaced).flatMap((pair) => {
+        const [from, to] = pair.split(">")
+        return from === undefined || to === undefined ? [] : [[from, to] as const]
+      })
+    ),
+    tags,
+    conjuncts: new Set(frontDecoded(haystackFile.conjuncts)),
+    bySquashed: new Map(allBrick.map((name) => [squashed(name), name] as const)),
+    tagsByLower: new Map([...tags].map((tag) => [tag.toLowerCase(), tag] as const))
+  }
 }
-const brickReplacement = new Map(
-  words(brickReplaced).flatMap((pair) => {
-    const [from, to] = pair.split(">")
-    return from === undefined || to === undefined ? [] : [[from, to] as const]
-  })
-)
-const tags = new Set(frontDecoded(haystackTags))
-const conjuncts = new Set(frontDecoded(haystackConjuncts))
+
+let loaded: ReturnType<typeof loadVocabulary> | undefined
+
+/**
+ * The pinned vocabularies, read from their files once. A missing or broken file is a defect of the install (the
+ * image and the package carry them; their smoke tests check a config with semantics), not of the config.
+ */
+export const vocabulary = () => (loaded ??= loadVocabulary())
+
+/** The pinned versions, for `check` and `doctor` to name: `Brick 1.5.0, Haystack 4.0.0`. */
+export const vocabularyVersions = () => {
+  const { brickVersion, haystackVersion } = vocabulary()
+  return { brickVersion, haystackVersion }
+}
 
 type BrickKind = "point" | "equipment" | "location" | "collection" | "other"
 
 /** Which part of Brick a class is under, or undefined when it is not a Brick class. */
-export const brickKind = (name: string): BrickKind | undefined =>
-  (["point", "equipment", "location", "collection", "other"] as const).find((kind) => brick[kind].has(name))
+export const brickKind = (name: string): BrickKind | undefined => {
+  const { brick } = vocabulary()
+  return (["point", "equipment", "location", "collection", "other"] as const).find((kind) => brick[kind].has(name))
+}
 
 /** A class written for comparison: lower case, without `_`, spaces or `-`. */
 const squashed = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, "")
@@ -129,14 +170,12 @@ const expanded = (name: string) =>
     .map((word) => abbreviations[word.toLowerCase()] ?? word)
     .join("_")
 
-const allBrick = [...brick.point, ...brick.equipment, ...brick.location, ...brick.collection]
-const bySquashed = new Map(allBrick.map((name) => [squashed(name), name] as const))
-
 /**
  * The Brick class most likely meant by `written`, preferring the kinds that fit the place: the same class written
  * in another case or with spaces, with its words abbreviated (`Supply_Air_Temp_Sensor`), or a few letters off.
  */
 export const closestBrickClass = (written: string, place: Place): string | undefined => {
+  const { brick, bySquashed } = vocabulary()
   const exact = bySquashed.get(squashed(written)) ?? bySquashed.get(squashed(expanded(written)))
   if (exact !== undefined) return exact
   const fitting = place === "point" ? [...brick.point] : [...brick.equipment, ...brick.collection]
@@ -153,10 +192,9 @@ export const closestBrickClass = (written: string, place: Place): string | undef
   return best?.name
 }
 
-const tagsByLower = new Map([...tags].map((tag) => [tag.toLowerCase(), tag] as const))
-
 /** The Haystack tag most likely meant: the same in another case, or one or two letters off. */
 export const closestHaystackTag = (written: string): string | undefined => {
+  const { tagsByLower } = vocabulary()
   const lower = written.toLowerCase()
   const exact = tagsByLower.get(lower)
   if (exact !== undefined) return exact
@@ -188,8 +226,8 @@ interface Found {
   readonly field?: "brick" | "haystack"
 }
 
-const brickRef = `Brick ${brickVersion}`
-const haystackRef = `the Haystack ${haystackVersion} defs`
+const brickRef = () => `Brick ${vocabulary().brickVersion}`
+const haystackRef = () => `the Haystack ${vocabulary().haystackVersion} defs`
 
 const brickFindings = (written: string, place: Place, path: string): ReadonlyArray<Found> => {
   const kind = brickKind(written)
@@ -199,16 +237,16 @@ const brickFindings = (written: string, place: Place, path: string): ReadonlyArr
       {
         code: "unknown-brick-class",
         value: written,
-        message: `Brick class ${written} is not in ${brickRef}`,
+        message: `Brick class ${written} is not in ${brickRef()}`,
         hint:
           meant === undefined
-            ? `write a class from ${brickRef} (https://brickschema.org/ontology), or leave brick out: a wrong class is worse than none`
-            : `write ${meant}, the class of ${brickRef} it most likely means`,
+            ? `write a class from ${brickRef()} (https://brickschema.org/ontology), or leave brick out: a wrong class is worse than none`
+            : `write ${meant}, the class of ${brickRef()} it most likely means`,
         ...(meant === undefined ? {} : { didYouMean: meant, fix: { path, value: meant } })
       }
     ]
   }
-  const replacement = brickReplacement.get(written)
+  const replacement = vocabulary().brickReplacement.get(written)
   const deprecated: ReadonlyArray<Found> =
     replacement === undefined
       ? []
@@ -216,7 +254,7 @@ const brickFindings = (written: string, place: Place, path: string): ReadonlyArr
           {
             code: "deprecated-brick-class",
             value: written,
-            message: `Brick class ${written} is deprecated in ${brickRef}, replaced by ${replacement}`,
+            message: `Brick class ${written} is deprecated in ${brickRef()}, replaced by ${replacement}`,
             hint: `write ${replacement}: consumers on later Brick versions may no longer know ${written}`,
             didYouMean: replacement,
             fix: { path, value: replacement }
@@ -261,6 +299,7 @@ const haystackFindings = (
   path: string,
   brickClass: string | undefined
 ): ReadonlyArray<Found> => {
+  const { tags, conjuncts } = vocabulary()
   // One corrected list for every finding on this path: each fix alone, or all of them in any order, writes the same.
   const corrected = [
     ...new Set(
@@ -288,11 +327,11 @@ const haystackFindings = (
       {
         code: "unknown-haystack-tag",
         value: tag,
-        message: `Haystack tag ${tag} is not in ${haystackRef}`,
+        message: `Haystack tag ${tag} is not in ${haystackRef()}`,
         hint:
           meant === undefined
-            ? `write tags from ${haystackRef} (https://project-haystack.org/doc/docHaystack/Tags), or leave the tag out: an invented tag is worse than none`
-            : `write ${meant}, the tag of ${haystackRef} it most likely means`,
+            ? `write tags from ${haystackRef()} (https://project-haystack.org/doc/docHaystack/Tags), or leave the tag out: an invented tag is worse than none`
+            : `write ${meant}, the tag of ${haystackRef()} it most likely means`,
         ...(meant === undefined
           ? {}
           : {

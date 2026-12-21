@@ -49,7 +49,7 @@ import { ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
 import { probe, type ProbeFailure } from "./Probe.ts"
-import { brickVersion, haystackVersion, semanticsWarnings, taggedCount, warningLine } from "./SemanticsCheck.ts"
+import { semanticsWarnings, taggedCount, vocabularyVersions, warningLine } from "./SemanticsCheck.ts"
 import { fetchStatusFor, unhealthySummary } from "./StatusReport.ts"
 
 export type DoctorCheck =
@@ -1134,6 +1134,7 @@ export const semanticsFindings = (config: GatewayConfig, cli: string, path: stri
   if (taggedCount(config) === 0) return []
   const warnings = semanticsWarnings(config)
   if (warnings.length === 0) {
+    const { brickVersion, haystackVersion } = vocabularyVersions()
     return [
       {
         check: "semantics",

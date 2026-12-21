@@ -44,7 +44,7 @@
  * The forms from before the subcommands keep working, because the systemd unit, the image and scripts use
  * them: `ot-gateway path.json` runs, `--check path.json` checks and `--discover path.json` discovers.
  */
-import { brickVersion, haystackVersion, semanticsWarnings, taggedCount, warningLine } from "./SemanticsCheck.ts"
+import { semanticsWarnings, taggedCount, vocabularyVersions, warningLine } from "./SemanticsCheck.ts"
 import { covPointIds, type Device, type GatewayConfig, mqttPasswordWarning } from "@ot-gateway/core"
 import { endpointText } from "@ot-gateway/modbus"
 import {
@@ -414,6 +414,7 @@ const semanticsRow = (config: GatewayConfig): ReadonlyArray<CheckRow> => {
   const tagged = taggedCount(config)
   if (tagged === 0) return []
   const warnings = semanticsWarnings(config)
+  const { brickVersion, haystackVersion } = vocabularyVersions()
   const vocabularies = `Brick ${brickVersion}, Haystack ${haystackVersion}`
   if (warnings.length === 0)
     return [{ mark: "✓", label: "semantics", text: `${plural(tagged, "place")} tagged, all in ${vocabularies}` }]

@@ -15,7 +15,7 @@
 # TypeScript types under node_modules, so the sources cannot ship as they are).
 #
 # The package keeps the repository's layout (apps/gateway/src/main.mjs next to
-# apps/web/out, examples/gateway.json, packaging/compose.yaml, profiles/ and VERSION), so the paths the gateway
+# apps/web/out, apps/gateway/src/vocabulary/, examples/gateway.json, packaging/compose.yaml, profiles/ and VERSION), so the paths the gateway
 # computes from `import.meta.url` (Version.ts, Demo.ts, Status.ts, Folder.ts, Profile.ts) find those
 # files without a change.
 set -euo pipefail
@@ -39,12 +39,14 @@ if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 rm -rf "$out" "$repo"/dist/ot-gateway-*.tgz
-mkdir -p "$out/apps/gateway/src" "$out/apps/web" "$out/examples" "$out/packaging" "$out/profiles" "$out/guides"
+mkdir -p "$out/apps/gateway/src/vocabulary" "$out/apps/web" "$out/examples" "$out/packaging" "$out/profiles" "$out/guides"
 
 # The status page (a static export, cached by Turborepo) and the bundle (scripts/bundle.sh, which the image runs too).
 pnpm -C "$repo" exec turbo run build --filter=@ot-gateway/web --output-logs=errors-only
 "$repo/scripts/bundle.sh" "$out/apps/gateway/src/main.mjs"
 cp -R "$repo/apps/web/out" "$out/apps/web/out"
+# The Brick and Haystack vocabularies, which check and doctor read next to the bundle (SemanticsCheck.ts).
+cp "$repo"/apps/gateway/src/vocabulary/*.json "$out/apps/gateway/src/vocabulary/"
 cp "$repo/examples/gateway.json" "$out/examples/"
 # What `init` writes next to ot-gateway.json (Folder.ts).
 cp "$repo/packaging/compose.yaml" "$out/packaging/"
