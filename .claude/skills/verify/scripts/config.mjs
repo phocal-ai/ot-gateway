@@ -69,6 +69,7 @@ config.bacnet = { ...config.bacnet, bindAddress: "127.0.0.1", port: ports.BACNET
 const setpoint = {
   id: "setpoint",
   name: "Heat pump flow setpoint",
+  description: "Flow temperature the heat pump aims for",
   unit: "unit:DEG_C",
   publish: { mode: "change" },
   objectType: "analog-value",
