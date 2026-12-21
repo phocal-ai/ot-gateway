@@ -22,7 +22,7 @@
       "points": [
         {
           "id": "ac-power",
-          "name": "PV inverter AC power",
+          "name": "AC power",
           "unit": "unit:KiloW",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "waveform": "sine",
@@ -36,7 +36,7 @@
         },
         {
           "id": "energy-today",
-          "name": "PV inverter energy today",
+          "name": "Energy today",
           "unit": "unit:KiloW-HR",
           "publish": { "mode": "sample", "intervalMs": 60000 },
           "waveform": "daily",
@@ -59,7 +59,7 @@
       "points": [
         {
           "id": "active-power",
-          "name": "Energy meter active power",
+          "name": "Active power",
           "unit": "unit:KiloW",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "table": "holding",
@@ -72,7 +72,7 @@
         },
         {
           "id": "energy",
-          "name": "Energy meter energy counter",
+          "name": "Energy counter",
           "unit": "unit:KiloW-HR",
           "publish": { "mode": "sample", "intervalMs": 60000 },
           "table": "input",
@@ -108,7 +108,7 @@
       "points": [
         {
           "id": "flow-temp",
-          "name": "Heat pump flow temperature",
+          "name": "Flow temperature",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -120,7 +120,7 @@
         },
         {
           "id": "return-temp",
-          "name": "Heat pump return temperature",
+          "name": "Return temperature",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -132,7 +132,7 @@
         },
         {
           "id": "compressor-running",
-          "name": "Heat pump compressor running",
+          "name": "Compressor running",
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 1,
@@ -156,7 +156,7 @@
       "points": [
         {
           "id": "ahu-1-supply-air-temp",
-          "name": "AHU 1 supply air temperature",
+          "name": "Supply air temperature",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -169,7 +169,7 @@
         },
         {
           "id": "ahu-1-return-air-temp",
-          "name": "AHU 1 return air temperature",
+          "name": "Return air temperature",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -182,7 +182,7 @@
         },
         {
           "id": "ahu-1-heating-valve",
-          "name": "AHU 1 heating valve",
+          "name": "Heating valve",
           "unit": "unit:PERCENT",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-output",
@@ -195,7 +195,7 @@
         },
         {
           "id": "ahu-1-supply-fan-running",
-          "name": "AHU 1 supply fan running",
+          "name": "Supply fan running",
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 1,
@@ -207,7 +207,7 @@
         },
         {
           "id": "ahu-2-supply-air-temp",
-          "name": "AHU 2 supply air temperature",
+          "name": "Supply air temperature",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -220,7 +220,7 @@
         },
         {
           "id": "ahu-2-return-air-temp",
-          "name": "AHU 2 return air temperature",
+          "name": "Return air temperature",
           "unit": "unit:DEG_C",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-input",
@@ -233,7 +233,7 @@
         },
         {
           "id": "ahu-2-heating-valve",
-          "name": "AHU 2 heating valve",
+          "name": "Heating valve",
           "unit": "unit:PERCENT",
           "publish": { "mode": "aggregate", "intervalMs": 60000 },
           "objectType": "analog-output",
@@ -246,7 +246,7 @@
         },
         {
           "id": "ahu-2-supply-fan-running",
-          "name": "AHU 2 supply fan running",
+          "name": "Supply fan running",
           "publish": { "mode": "change" },
           "objectType": "binary-input",
           "instance": 2,

@@ -467,11 +467,8 @@ const PointsList = () => {
                             that share a start still differ. */}
                         <p className="flex min-w-0 pl-4 text-xs text-muted-foreground" title={key}>
                           <MiddleCut className="font-mono lg:hidden" keep={4} text={`${point.device}/`} />
+                          {/* The id the topic ends in; its Brick class is in the panel, and the search finds it. */}
                           <span className="max-w-full shrink-0 truncate font-mono">{point.id}</span>
-                          {point.brick === undefined ? null : (
-                            // whitespace-pre keeps the space before the dot, a plain one, in the row's accessible name too.
-                            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{` · ${point.brick}`}</span>
-                          )}
                         </p>
                       </TableCell>
                       <TableCell
