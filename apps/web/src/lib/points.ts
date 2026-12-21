@@ -27,8 +27,8 @@ export const pointTitle = (point: { readonly id: string; readonly name: string }
 export const titledById = (point: { readonly id: string; readonly name: string }) => pointTitle(point) === point.id
 
 /**
- * What the user filters by; empty strings mean no filter. `device` is a connection; `equip`, with it, one piece of
- * equipment on that connection (AHU 2 of ahu-controller).
+ * What the user filters by; empty strings mean no filter. `equip` is a piece of equipment by its `equipKey`
+ * (`ahu-controller/ahu2`): equipment ids are unique within their device only.
  */
 export interface PointFilter {
   readonly query: string
@@ -40,6 +40,9 @@ export const noFilter: PointFilter = { query: "", device: "", equip: "" }
 
 /** The equipment a point belongs to: what its `$meta` names, or its device when the gateway (before v0.37) says none. */
 export const equipOf = (point: PointInfo): PointEquip => point.equip ?? { id: point.device, name: point.device }
+
+/** A point's equipment across the catalog: its device, then the equipment's id there. */
+export const equipKey = (point: PointInfo) => `${point.device}/${equipOf(point).id}`
 
 /**
  * Whether a point's machine is its device itself (a heat pump read on its own): the gateway then names the device
@@ -58,7 +61,7 @@ export const equipIsDevice = (point: PointInfo) => {
  */
 export const matches = (point: PointInfo, filter: PointFilter) => {
   if (filter.device !== "" && point.device !== filter.device) return false
-  if (filter.equip !== "" && equipOf(point).id !== filter.equip) return false
+  if (filter.equip !== "" && equipKey(point) !== filter.equip) return false
   return matchesWords(
     [
       point.device,
@@ -145,7 +148,7 @@ export const filterToSearch = (filter: PointFilter, open: string | undefined) =>
   const params = new URLSearchParams()
   if (filter.query !== "") params.set("q", filter.query)
   if (filter.device !== "") params.set("device", filter.device)
-  if (filter.device !== "" && filter.equip !== "") params.set("equip", filter.equip)
+  if (filter.equip !== "") params.set("equip", filter.equip)
   if (open !== undefined) params.set("point", open)
   const search = params.toString()
   return search === "" ? "" : `?${search}`
@@ -159,13 +162,13 @@ export const filterFromSearch = (search: string): { readonly filter: PointFilter
     filter: {
       query: params.get("q") ?? "",
       device: params.get("device") ?? "",
-      equip: params.get("device") === null ? "" : (params.get("equip") ?? "")
+      equip: params.get("equip") ?? ""
     },
     ...(open === null ? {} : { open })
   }
 }
 
-/** A connection of the catalog: its id, how many points it has, and the equipment it runs (none when it is one). */
+/** A device of the catalog: its id, how many points it has, and the equipment it runs (none when it is one). */
 export interface CatalogDevice {
   readonly id: string
   readonly points: number
@@ -192,3 +195,32 @@ export const devicesOf = (catalog: PointCatalog): ReadonlyArray<CatalogDevice> =
 
 /** A point's equipment, as the catalog names it: one of its device's, or the device itself. */
 export type PointEquip = NonNullable<PointInfo["equip"]>
+
+/** A piece of equipment of the catalog, by its `equipKey`, with its device and how many points it has. */
+export interface CatalogEquipment {
+  readonly key: string
+  readonly device: string
+  readonly equip: PointEquip
+  /** The device is the machine itself (a heat pump read on its own), so its name is the device's id. */
+  readonly itself: boolean
+  readonly points: number
+}
+
+/**
+ * Every piece of equipment of a catalog, in the order it first appears: a controller's air handlers and a device
+ * that is one machine alike, so the equipment filter covers every point.
+ */
+export const equipmentOf = (catalog: PointCatalog): ReadonlyArray<CatalogEquipment> => {
+  const pieces = new Map<string, CatalogEquipment>()
+  for (const point of catalog.points) {
+    const key = equipKey(point)
+    const piece = pieces.get(key)
+    pieces.set(
+      key,
+      piece === undefined
+        ? { key, device: point.device, equip: equipOf(point), itself: equipIsDevice(point), points: 1 }
+        : { ...piece, points: piece.points + 1 }
+    )
+  }
+  return [...pieces.values()]
+}

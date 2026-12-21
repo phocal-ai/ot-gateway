@@ -23,7 +23,7 @@ import {
 import { alarmWhen, awaitingFirstAnswer, pointFreshness, readsOnChange } from "@/lib/glance"
 import { Bar } from "@/components/skeleton"
 import { whatToCheck } from "@ot-gateway/api"
-import { filterToSearch, pointKey } from "@/lib/points"
+import { filterToSearch, noFilter, pointKey } from "@/lib/points"
 import { clockTime, every, failingSinceText, failureLabel, freshness, protocolName, sinceClock } from "@/lib/status"
 
 /** Points the panel lists before "All n points of this device". */
@@ -175,7 +175,7 @@ export const DeviceSheet = ({
   const dialog = useRef<HTMLDialogElement>(null)
   const state = freshness(device, now)
   const shown = (points ?? []).slice(0, SHEET_POINTS)
-  const allPoints = `/points/${filterToSearch({ query: "", device: device.id, equip: "" }, undefined)}`
+  const allPoints = `/points/${filterToSearch({ ...noFilter, device: device.id }, undefined)}`
 
   // A layout effect, so the dialog is open in the frame the view transition takes as its new state.
   useLayoutEffect(() => {
@@ -297,7 +297,7 @@ export const DeviceSheet = ({
                     <Link
                       aria-busy={coming || undefined}
                       className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-2 hover:bg-muted/50"
-                      href={`/points/${filterToSearch({ query: "", device: device.id, equip: "" }, key)}`}
+                      href={`/points/${filterToSearch({ ...noFilter, device: device.id }, key)}`}
                       title={`${point.id}: ${point.name}`}
                     >
                       <span className="min-w-0 truncate">{point.name}</span>
