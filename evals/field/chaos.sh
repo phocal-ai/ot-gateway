@@ -40,8 +40,8 @@ done
 
 # What each fault must show as, and what it is known to show as beside that. A label
 # with a kind alone takes every finding of that kind (a request's subject carries a port
-# that changes with every run); the failed cycles name the bench's two devices on the
-# network, so a third device failing, the one inside the gateway, is said and not expected.
+# that changes with every run); the failed cycles name the bench's three devices on the
+# network, so a fourth device failing, the one inside the gateway, is said and not expected.
 labels_of() {
   local expected='[]' noise='[]' fault
   for fault in "$@"; do
@@ -50,6 +50,7 @@ labels_of() {
         expected=$(jq -c '. + [
           { kind: "requests-failed" },
           { kind: "cycles-failed", subject: "energy-meter" }, { kind: "cycles-failed", subject: "heat-pump" },
+          { kind: "cycles-failed", subject: "ahu-controller" },
           { kind: "log", subject: "WARN BACnet device stopped answering" },
           { kind: "log", subject: "WARN device read failed" }]' <<<"$expected")
         noise=$(jq -c '. + [{ kind: "requests-slow" }, { kind: "requests-resent" }]' <<<"$noise")

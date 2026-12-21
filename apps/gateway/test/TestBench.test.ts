@@ -75,6 +75,54 @@ describe("the bench's heat pump", () => {
   })
 })
 
+describe("the bench's air handlers", () => {
+  // AHU 1 of examples/gateway.json's ahu-controller, as the demo and the bench run it.
+  const ahu = [
+    {
+      id: "ahu1-supply-air-temp",
+      unit: "unit:DEG_C",
+      semantics: { haystack: ["discharge", "air", "temp", "sensor"] }
+    },
+    { id: "ahu1-return-air-temp", unit: "unit:DEG_C", semantics: { haystack: ["return", "air", "temp", "sensor"] } },
+    { id: "ahu1-heating-valve", unit: "unit:PERCENT" },
+    { id: "ahu1-supply-fan", semantics: { haystack: ["discharge", "fan", "run", "sensor"] } }
+  ]
+  const hour = Array.from({ length: 3600 }, (_, second) => second)
+
+  it("keeps air temperatures where a building has them, not at a heating circuit's", () => {
+    for (const index of [0, 1]) {
+      const air = benchAnalogOf(ahu, index)
+      for (const second of hour) {
+        expect(air(second)).toBeGreaterThanOrEqual(17)
+        expect(air(second)).toBeLessThanOrEqual(26)
+      }
+    }
+  })
+
+  it("does not take a return air temperature for a heating circuit's return", () => {
+    const back = benchAnalogOf(ahu, 1)
+    expect(back(42)).toBe(benchValue("unit:DEG_C", 42, 1, [17, 26]))
+  })
+
+  it("leaves outside air, setpoints and ids that only contain fan or air-temp alone", () => {
+    const others = [
+      { id: "outside-air-temp", unit: "unit:DEG_C", semantics: { haystack: ["outside", "air", "temp", "sensor"] } },
+      { id: "supply-air-temp-setpoint", unit: "unit:DEG_C" },
+      { id: "fancoil-mode" }
+    ]
+    expect(benchAnalogOf(others, 0)(42)).toBe(benchValue("unit:DEG_C", 42, 0))
+    expect(benchAnalogOf(others, 1)(42)).toBe(benchValue("unit:DEG_C", 42, 1))
+    expect(benchBinaryOf(others, 2)(40)).toBe(false)
+  })
+
+  it("runs a fan 14 minutes in 15 rather than flipping it every 30 s", () => {
+    const fan = benchBinaryOf(ahu, 3)
+    expect(hour.filter((second) => !fan(second)).length).toBe(4 * 60)
+    expect(fan(30)).toBe(true)
+    expect(fan(14 * 60 + 1)).toBe(false)
+  })
+})
+
 describe("benchEnergyOf", () => {
   const meter = [
     { id: "active-power", unit: "unit:KiloW" },

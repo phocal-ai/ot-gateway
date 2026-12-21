@@ -305,8 +305,9 @@ journey_device_outage() {
   [[ $transcript == *"[exit 1]"* ]] || die "status --all did not exit 1 with the devices down"
   grep -qE '^ +energy-meter +failing .*connection refused' <<<"$transcript" || die "status: energy-meter not failing with connection refused"
   grep -qE '^ +heat-pump +failing .*no reply from device [0-9]+ at .* within 3 s' <<<"$transcript" || die "status: heat-pump not failing with no reply within 3 s"
+  grep -qE '^ +ahu-controller +failing ' <<<"$transcript" || die "status: ahu-controller not failing"
   grep -qE '^ +pv-inverter +ok ' <<<"$transcript" || die "status: pv-inverter (the simulator) not ok"
-  note "status --all: energy-meter connection refused, heat-pump no reply within 3 s, pv-inverter ok, exit 1"
+  note "status --all: energy-meter connection refused, heat-pump no reply within 3 s, ahu-controller failing, pv-inverter ok, exit 1"
   local logged
   logged=$(wc -l <"$RUN_DIR/logs/devices.log")
   cmd_start devices

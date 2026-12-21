@@ -74,9 +74,10 @@ export PATH="$work/bin:$PATH"
 # Stops what a run left behind: a gateway started with `run` or `start` from its folder.
 stop_leftovers() { pkill -f "$root/apps/gateway/src/main.ts (run|start)" 2>/dev/null || true; }
 
-# The bench: the test broker on 1883, the Modbus meter on 5020 and the BACnet heat pump on 47809. A fresh one
-# for each run, so no retained message of an earlier run counts for the next. Then the task's own simulated
-# devices (`simulators` in its expectation), each an `ot-gateway simulate` on a port of its own.
+# The bench: the test broker on 1883, the Modbus meter on 5020, the BACnet heat pump on 47809 and the air handler
+# controller on 47819. A fresh one for each run, so no retained message of an earlier run counts for the next. Then
+# the task's own simulated devices (`simulators` in its expectation), each an `ot-gateway simulate` on a port of its
+# own.
 bench=
 simulators=()
 stop_simulators() {

@@ -44,7 +44,7 @@ describe("the demo's ports", () => {
       const options = { listen: "127.0.0.1" }
       const config = demoConfig(yield* loadConfig(exampleConfigPath), "/tmp/demo-x", options)
       const ports = (yield* demoPorts(config, options)).map((each) => `${each.transport} ${each.port}`)
-      expect(ports).toEqual(["TCP 1883", "TCP 5020", "UDP 47809", "UDP 47808", "TCP 8080"])
+      expect(ports).toEqual(["TCP 1883", "TCP 5020", "UDP 47809", "UDP 47819", "UDP 47808", "TCP 8080"])
       const remote = { listen: "127.0.0.1", public: { broker: { host: "broker.example", port: 1883 }, site: "demo-1" } }
       const published = demoConfig(yield* loadConfig(exampleConfigPath), "/tmp/demo-x", remote)
       expect((yield* demoPorts(published, remote)).map((each) => each.port)).not.toContain(1883)

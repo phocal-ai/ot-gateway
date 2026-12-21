@@ -8,7 +8,7 @@ A person opens the gateway's status page: the Status tab with a card each for th
 
 ## Sub-features
 
-- `page-cards`: `button "Broker: connected, …"`, `button "Devices: 3/3, devices answering…"`, `button "Buffer: …"`.
+- `page-cards`: `button "Broker: connected, …"`, `button "Devices: 4/4, devices answering…"`, `button "Buffer: …"`.
 - `page-device-cards`: one `button "<device> … ok …"` per device, in the Devices list (rows, in config order).
 - `page-alarms`: `button "Alarms: <headline>. Details"` in the header opens `dialog "Alarms"`; Esc closes it.
 - `page-devices-dialog`: the Devices card opens `dialog "Devices"` with 3 Answering; Esc closes it.
@@ -28,7 +28,7 @@ A person opens the gateway's status page: the Status tab with a card each for th
 
 Preconditions: the baseline (the page shows every `$meta` as soon as every device is ok, so no minute's wait); Playwright installed (see the skill's Gotchas).
 
-- **The whole flow:** `$S page` → `ok    page security headers on /`, `ok    page security headers on /api/status` (the headers in `evidence/<label>-headers-*.txt`), then `ok page status broker card: connected`, `ok page status devices card: 3/3`, `ok page status device cards`, `ok page alarms dialog: badge "…", dialog opened`, `ok page devices dialog: Answering 3 of 3`, `ok page events dialog: N event(s), N row(s) drawn, a search with no match says so`, `ok page device dialog: heat-pump dialog opened, Answering, 4 point(s)`, `ok page device dialog closes`, `ok page points table: 9 rows`, `ok page messages table: health topic listed, 9 $meta topic(s)`, `ok page no page or console errors`. CI runs this flow as the `page` job on pull requests that change the page, the gateway or a package it runs (`ci.yml` has the paths).
+- **The whole flow:** `$S page` → `ok    page security headers on /`, `ok    page security headers on /api/status` (the headers in `evidence/<label>-headers-*.txt`), then `ok page status broker card: connected`, `ok page status devices card: 4/4`, `ok page status device cards`, `ok page alarms dialog: badge "…", dialog opened`, `ok page devices dialog: Answering 4 of 4`, `ok page events dialog: N event(s), N row(s) drawn, a search with no match says so`, `ok page device dialog: heat-pump dialog opened, Answering, 4 point(s)`, `ok page device dialog closes`, `ok page points table: 17 rows`, `ok page messages table: health topic listed, 17 $meta topic(s)`, `ok page no page or console errors`. CI runs this flow as the `page` job on pull requests that change the page, the gateway or a package it runs (`ci.yml` has the paths).
 - **During a broker outage:** `$S page <label> --expect broker-down` → the Broker card not connected and the Buffer card with values waiting.
 - **Evidence:** `evidence/<label>-1-status.png`, `-1b-alarms.png`, `-1c-devices.png`, `-1d-events.png`, `-2-device-heat-pump.png`, `-3-points.png`, `-4-messages.png`, each with its `.aria.yml`, and `<label>-page.json`.
 

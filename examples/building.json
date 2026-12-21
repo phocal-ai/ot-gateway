@@ -17,6 +17,14 @@
       "deviceInstance": 1001,
       "address": "10.0.4.20",
       "pollIntervalMs": 30000,
+      "equipment": [
+        { "id": "boiler", "name": "Boiler", "semantics": { "brick": "Boiler", "haystack": ["boiler", "equip"] } },
+        {
+          "id": "heating-pump",
+          "name": "Heating pump",
+          "semantics": { "brick": "Hot_Water_Pump", "haystack": ["hot", "water", "pump", "equip"] }
+        }
+      ],
       "points": [
         {
           "id": "flow-temp",
@@ -28,7 +36,8 @@
           "semantics": {
             "brick": "Leaving_Hot_Water_Temperature_Sensor",
             "haystack": ["leaving", "hot", "water", "temp", "sensor"]
-          }
+          },
+          "equip": "boiler"
         },
         {
           "id": "return-temp",
@@ -40,7 +49,8 @@
           "semantics": {
             "brick": "Entering_Hot_Water_Temperature_Sensor",
             "haystack": ["entering", "hot", "water", "temp", "sensor"]
-          }
+          },
+          "equip": "boiler"
         },
         {
           "id": "pump-running",
@@ -50,13 +60,15 @@
           "semantics": {
             "brick": "Pump_Status",
             "haystack": ["hot", "water", "pump", "run", "sensor"]
-          }
+          },
+          "equip": "heating-pump"
         }
       ]
     },
     {
       "protocol": "bacnet-ip",
       "id": "ventilation",
+      "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] },
       "deviceInstance": 2001,
       "address": "10.0.4.21",
       "pollIntervalMs": 30000,
@@ -88,6 +100,7 @@
     {
       "protocol": "bacnet-ip",
       "id": "meeting-room",
+      "semantics": { "brick": "Fan_Coil_Unit", "haystack": ["fcu", "equip"] },
       "deviceInstance": 3001,
       "address": "10.0.4.30",
       "pollIntervalMs": 60000,
