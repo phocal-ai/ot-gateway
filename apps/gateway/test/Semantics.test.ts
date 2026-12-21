@@ -83,6 +83,9 @@ describe("semantics against Brick and Haystack", () => {
     expect(closestBrickClass("Frobnicator_Widget", "point")).toBeUndefined()
     // A word more is another measurement, not a typo: no CO_Level_Sensor for a tank's level.
     expect(closestBrickClass("Level_Sensor", "point")).toBeUndefined()
+    // A slip in a word with a word run together or split is still one.
+    expect(closestBrickClass("Zone_Air_Temperatur_Set_Point", "point")).toBe("Zone_Air_Temperature_Setpoint")
+    expect(closestBrickClass("SupplyAir_Temperatur_Sensor", "point")).toBe("Supply_Air_Temperature_Sensor")
     expect(closestHaystackTag("Sensor")).toBe("sensor")
     expect(closestHaystackTag("dischage")).toBe("discharge")
     expect(closestHaystackTag("xyzzy")).toBeUndefined()

@@ -2,7 +2,7 @@
 
 How well an agent sets up a gateway from a user's request, through the MCP server and the setup guide (`.claude/skills/setup/SKILL.md`, served as the `setup_guide` tool). It measures the setup guide and the MCP tools, so run it before and after changing either, and compare.
 
-Each task is a request as a user would write it (`tasks/<task>.md`) and what the folder must hold afterwards (`tasks/<task>.expect.json`). The agent works in an empty folder (or in what `tasks/<task>.files/` holds: an EDE file, a gateway that already runs) with this checkout's `ot-gateway` on the PATH, the MCP server, and the bench's simulated devices: the test broker on port 1883, the Modbus energy meter on 5020, the BACnet heat pump on 47809 and a controller running two air handlers on 47810 (`examples/gateway.json`). A task can add simulated devices of its own (`simulators` in its expectation: the arguments of `ot-gateway simulate`, each on a port of its own). Nobody answers its questions.
+Each task is a request as a user would write it (`tasks/<task>.md`) and what the folder must hold afterwards (`tasks/<task>.expect.json`). The agent works in an empty folder (or in what `tasks/<task>.files/` holds: an EDE file, a gateway that already runs) with this checkout's `ot-gateway` on the PATH, the MCP server, and the bench's simulated devices: the test broker on port 1883, the Modbus energy meter on 5020, the BACnet heat pump on 47809 and a controller running two air handlers on 47819 (`examples/gateway.json`). A task can add simulated devices of its own (`simulators` in its expectation: the arguments of `ot-gateway simulate`, each on a port of its own). Nobody answers its questions.
 
 `grade.sh` checks the folder with the CLI, never with a model:
 
@@ -45,7 +45,7 @@ The first baseline (nine tasks, three runs each) passes every run. So on these t
 
 On GitHub: **Actions → Setup eval → Run workflow** (tasks or a set, runs per task, model). The summary table is on the run's page, each run's tool calls are in the job's log, and every run's transcript, result, grade and config are in its `setup-eval` artifact. For a before and after, run it twice from the branch with the change: once as it is, once with `product_ref` set to `dev`, which measures dev's guide, CLI and MCP server with the branch's eval.
 
-On a machine with Claude Code signed in, from the repository root (`pnpm install` first, and nothing on ports 1883, 5020, 47809, 47810 or 8080, nor on the tasks' own: 1512 and 47821 to 47823):
+On a machine with Claude Code signed in, from the repository root (`pnpm install` first, and nothing on ports 1883, 5020, 47809, 47819 or 8080, nor on the tasks' own: 1512 and 47821 to 47823):
 
 ```bash
 evals/setup/run.sh --runs 3                       # every task, three times

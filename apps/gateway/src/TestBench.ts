@@ -13,7 +13,8 @@
  *   moment (`benchEnergyTotal`), so a restarted bench carries on where the last one stopped rather than going back
  * - a simulated BACnet/IP device for every `bacnet-ip` device whose `address`
  *   is on localhost with a port other than the gateway's own, with analog
- *   values on the same sine and binary values flipping every 30 s
+ *   values on the same sine (an air temperature 17 to 26 °C) and binary values flipping every 30 s (a fan runs 14
+ *   minutes in 15)
  * - a device with a flow and a return temperature runs like a heating circuit
  *   (`benchAnalogOf`): return stays 3 to 7 K below flow, and its compressor
  *   runs while that spread is above 4 K
@@ -80,13 +81,22 @@ interface BenchPoint {
   readonly semantics?: { readonly haystack?: ReadonlyArray<string> | undefined } | undefined
 }
 
-/** Whether a point is a fan's status, by its Haystack tags (`fan`) or its id. */
-const isFan = (point: BenchPoint) => (point.semantics?.haystack ?? []).includes("fan") || /fan/.test(point.id)
+/** Whether a point is a fan's run status, by its Haystack tags (`fan` and `run`) or a whole `fan` in its id. */
+const isFan = (point: BenchPoint) => {
+  const tags = point.semantics?.haystack
+  return tags !== undefined ? tags.includes("fan") && tags.includes("run") : /(^|-)fan(-|$)/.test(point.id)
+}
 
-/** Whether a point measures air temperature, by its Haystack tags (`air` and `temp`) or its id (`air-temp`). */
+/**
+ * Whether a point measures the air an air handler moves, by its Haystack tags (`air` and `temp`, not `outside` or a
+ * setpoint) or its id (`supply-air-temp`, `return-air-temp`, …). Outside air follows the weather, not a building.
+ */
 const isAirTemperature = (point: BenchPoint) => {
-  const tags = point.semantics?.haystack ?? []
-  return (tags.includes("air") && tags.includes("temp")) || /air-temp/.test(point.id)
+  const tags = point.semantics?.haystack
+  if (tags !== undefined) {
+    return tags.includes("air") && tags.includes("temp") && !tags.includes("outside") && !tags.includes("sp")
+  }
+  return /(^|-)(supply|return|discharge|mixed|zone|room)-air-temp(erature)?$/.test(point.id)
 }
 
 /** The range a point swings through when its unit alone would mislead: air temperatures in °C. */

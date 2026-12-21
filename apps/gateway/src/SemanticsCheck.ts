@@ -175,8 +175,21 @@ const abbreviations: Readonly<Record<string, string>> = {
   da: "discharge_air"
 }
 
-/** The words of a class name, as `_`, spaces and `-` split them. */
-const wordCount = (name: string) => name.split(/[\s_-]+/).filter((word) => word !== "").length
+/** The words of a class name, in lower case, as `_`, spaces and `-` split them. */
+const wordSet = (name: string): ReadonlySet<string> =>
+  new Set(
+    name
+      .toLowerCase()
+      .split(/[\s_-]+/)
+      .filter((word) => word !== "")
+  )
+
+/** Whether one set of words is the other with whole words added: neither the same nor a spelling apart. */
+const wordsAddedOrDropped = (written: ReadonlySet<string>, candidate: ReadonlySet<string>) => {
+  if (written.size === candidate.size) return false
+  const [smaller, larger] = written.size < candidate.size ? [written, candidate] : [candidate, written]
+  return [...smaller].every((word) => larger.has(word))
+}
 
 const expanded = (name: string) =>
   name
@@ -194,14 +207,15 @@ export const closestBrickClass = (written: string, place: Place): string | undef
   if (exact !== undefined) return exact
   const fitting = place === "point" ? [...brick.point] : [...brick.equipment, ...brick.collection]
   const target = squashed(expanded(written))
-  // A typo keeps the number of words: Suply_Air_Temperature_Sensor is Supply_Air_Temperature_Sensor, but a class with a
-  // word more (Level_Sensor and CO_Level_Sensor) measures something else, and guessing which is not a spelling fix.
-  const writtenWords = wordCount(expanded(written))
+  // A class that is the written one with whole words more or fewer (Level_Sensor and CO_Level_Sensor) measures
+  // something else, and guessing which is no spelling fix; a slip in a word (Suply, Temperatur) or a word run together
+  // (Set_Point, SupplyAir) is.
+  const writtenWords = wordSet(expanded(written))
   // A few letters per twenty: Suply_Air_Temperature_Sensor, not another sensor of the same air.
   const allowed = Math.max(2, Math.floor(target.length / 10))
   let best: { readonly name: string; readonly distance: number } | undefined
   for (const name of fitting) {
-    if (wordCount(name) !== writtenWords) continue
+    if (wordsAddedOrDropped(writtenWords, wordSet(name))) continue
     const candidate = squashed(name)
     if (Math.abs(candidate.length - target.length) > allowed) continue
     const distance = editDistance(target, candidate)

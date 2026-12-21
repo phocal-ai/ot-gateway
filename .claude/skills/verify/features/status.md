@@ -24,7 +24,7 @@ A person asks the running gateway how it is: `ot-gateway status` names the gatew
 
 Preconditions: the baseline (`$S launch`, `$S doctor`).
 
-- **All ok:** `$S check` → `ok status exits 0`, `ok status lists every device ok: pv-inverter, energy-meter, heat-pump`, `ok broker connected`, `ok buffer near empty`. Transcripts: `evidence/check-status.txt` and `.json`.
+- **All ok:** `$S check` → `ok status exits 0`, `ok status lists every device ok: pv-inverter, energy-meter, heat-pump, ahu-controller`, `ok broker connected`, `ok buffer near empty`. Transcripts: `evidence/check-status.txt` and `.json`.
 - **One device, by hand:** `$S cli status --all` → three device lines with `ok`, `[exit 0]` at the end of the transcript.
 - **Failing exit:** during `$S journey device-outage` the transcript of `$S cli status --all` shows `energy-meter` and `heat-pump` failing and `[exit 1]`.
 

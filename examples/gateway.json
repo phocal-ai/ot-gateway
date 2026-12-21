@@ -146,8 +146,8 @@
     {
       "protocol": "bacnet-ip",
       "id": "ahu-controller",
-      "deviceInstance": 3001,
-      "address": "127.0.0.1:47810",
+      "deviceInstance": 4001,
+      "address": "127.0.0.1:47819",
       "pollIntervalMs": 10000,
       "equipment": [
         { "id": "ahu1", "name": "AHU 1", "semantics": { "brick": "AHU", "haystack": ["ahu", "equip"] } },

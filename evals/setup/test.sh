@@ -2,7 +2,8 @@
 # Tests the setup eval without a model: reference.sh solves the tasks that have a fixed
 # answer with the CLI, and grade.sh must pass each; a wrong answer must fail the check
 # it breaks. So a task that cannot be solved, or a check that cannot pass, shows here and
-# not as a model's failure. Needs ports 1883, 5020, 8080, 47809 and the tasks' own free.
+# not as a model's failure. Needs ports 1883, 5020, 8080, 47809, 47819 and the tasks'
+# own free.
 #
 #   evals/setup/test.sh
 set -euo pipefail
