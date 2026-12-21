@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **The points view leads with the id and has no Source column.** The ID column comes first, the name with its description takes the room the Source column left, and where a point is read stays in its panel and in the search.
+
 ## v0.39.0 (2026-12-21)
 
 The MQTT contract is 2.2: `$meta` may carry a point's `description`, which a 2.1 consumer ignores; topics do not change. The config takes an optional `description` on every point and stays valid as it is; v0.38 and earlier refuse a config that uses it, so take it out (`config unset`) before going back. The demo's air handlers and their points have new ids (`ahu-1`, `ahu-1-supply-air-temp`), so their topics and `$meta.equip.id` change (below).
