@@ -230,10 +230,7 @@ const PointsList = () => {
       ...shown.map((piece) => ({
         value: piece.key,
         label: piece.equip.name,
-        detail:
-          piece.itself || filter.device !== ""
-            ? pointCount(piece.points)
-            : `${piece.device} · ${pointCount(piece.points)}`,
+        detail: pointCount(piece.points),
         keywords: [piece.equip.id, piece.device, piece.equip.brick ?? ""].join(" ")
       }))
     ]
