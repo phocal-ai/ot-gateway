@@ -30,7 +30,7 @@ Preconditions: the baseline (the page shows every `$meta` as soon as every devic
 
 - **The whole flow:** `$S page` → `ok    page security headers on /`, `ok    page security headers on /api/status` (the headers in `evidence/<label>-headers-*.txt`), then `ok page status broker card: connected`, `ok page status devices card: 5/5`, `ok page status device cards`, `ok page alarms dialog: badge "…", dialog opened`, `ok page devices dialog: Answering 5 of 5`, `ok page events dialog: N event(s), N row(s) drawn, a search with no match says so`, `ok page device dialog: heat-pump-1 dialog opened, Answering, 4 point(s)`, `ok page device dialog closes`, `ok page points table: 19 rows`, `ok page messages table: health topic listed, 19 $meta topic(s)`, `ok page no page or console errors`. CI runs this flow as the `page` job on pull requests that change the page, the gateway or a package it runs (`ci.yml` has the paths).
 - **During a broker outage:** `$S page <label> --expect broker-down` → the Broker card not connected and the Buffer card with values waiting.
-- **Evidence:** `evidence/<label>-1-status.png`, `-1b-alarms.png`, `-1c-devices.png`, `-1d-events.png`, `-2-device-heat-pump.png`, `-3-points.png`, `-4-messages.png`, each with its `.aria.yml`, and `<label>-page.json`.
+- **Evidence:** `evidence/<label>-1-status.png`, `-1b-alarms.png`, `-1c-devices.png`, `-1d-events.png`, `-2-device-heat-pump-1.png`, `-3-points.png`, `-4-messages.png`, each with its `.aria.yml`, and `<label>-page.json`.
 
 ## Gotchas
 

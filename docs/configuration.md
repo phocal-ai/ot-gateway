@@ -10,7 +10,7 @@ node apps/gateway/src/main.ts --check ot-gateway.json
 
 Ids (`site`, `building`, gateway, device and point ids) are slugs: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. They become MQTT topic levels: `v1/site/building/device/point` with the default [topic prefix](#topic-prefix). The examples write them in kebab-case with a number after a dash (`heat-pump-1`, `ahu-1`, `ahu-1-supply-air-temp`), and names in sentence case saying what the point is, not whose (`Supply air temperature`: its device and equipment say whose), where the site has no key of its own for its points (see [Points](#points)); what comes from a standard keeps its own spelling (Brick classes, Haystack tags, QUDT units, BACnet object names).
 
-**Naming devices and equipment** is up to the site; the gateway checks only that ids are slugs and unique. What we suggest, and what the examples and the setup guide do by default:
+**Naming devices and equipment** is up to the site; the gateway checks only that ids are slugs and unique. What we suggest for new devices and equipment, and what the examples and the setup guide do by default (ids already in use stay as they are, since renaming one moves its topics):
 
 - Number anything a site can have more than one of from the first one: inverters, heat pumps, air handlers, meters, pumps (`pv-inverter-1`, `heat-pump-1`, `ahu-1`). A second one is then `pv-inverter-2`, and the first keeps its id, its topics and every dashboard that reads them. Renaming an id later moves its topics.
 - Start at 1, and pad (`ahu-01`) only where ten or more are likely, so the ids sort in order.
