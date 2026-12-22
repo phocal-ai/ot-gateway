@@ -98,7 +98,7 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
     scope: "any",
     required: false,
     description:
-      "What the point is, as a Brick class (Supply_Air_Temperature_Sensor); empty on every row: import works it out from the name, description, unit and object type where they say it for certain"
+      "What the point is, as a Brick class (Supply_Air_Temperature_Sensor); empty on every row: import works it out from the name, description, unit and object type where they say it for certain; - keeps the point untagged"
   },
   {
     name: "haystack",

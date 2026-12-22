@@ -77,6 +77,11 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
      * equipment named after the device (its own points).
      */
     readonly equipment?: boolean
+    /**
+     * Write each object's suggested Brick class and Haystack tags as the list's `brick` and `haystack` columns, for a
+     * person to read (`points from-ede`). Import leaves them out and tags the points itself, so it can name them.
+     */
+    readonly semantics?: boolean
   } = {}
 ) {
   const lines = text.replace(/^﻿/, "").split(/\r?\n/)
@@ -188,7 +193,9 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   const withDescription = points.some(({ object }) => object.description !== "")
   // What each object's name, description, unit and type say it is, for the person to read before import.
   const semantics = points.map(({ object, point }) =>
-    suggestSemantics({ name: point, description: object.description, unit: object.unit, objectType: object.type })
+    options.semantics === true
+      ? suggestSemantics({ name: point, description: object.description, unit: object.unit, objectType: object.type })
+      : undefined
   )
   const withSemantics = semantics.some((each) => each !== undefined)
   const rows = points.map(({ object, point }, index) => [

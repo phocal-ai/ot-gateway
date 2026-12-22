@@ -187,7 +187,14 @@ const commonColumns = (
     ...(point.alarmWhen === undefined ? {} : { alarm: point.alarmWhen }),
     ...(factor === 1 ? {} : { scale: factor }),
     ...(offset === 0 ? {} : { offset }),
-    ...(point.semantics?.brick === undefined ? {} : { brick: point.semantics.brick }),
+    // Semantics with neither: a point a person keeps untagged, written as `-` so an import keeps it so.
+    ...(point.semantics === undefined
+      ? {}
+      : point.semantics.brick === undefined && (point.semantics.haystack ?? []).length === 0
+        ? { brick: "-" }
+        : point.semantics.brick === undefined
+          ? {}
+          : { brick: point.semantics.brick }),
     ...(point.semantics?.haystack === undefined || point.semantics.haystack.length === 0
       ? {}
       : { haystack: point.semantics.haystack.join(" ") })

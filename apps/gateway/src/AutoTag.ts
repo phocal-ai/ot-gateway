@@ -47,9 +47,9 @@ type Quantity =
   | "illuminance"
   | "position"
 type Kind = "sensor" | "setpoint" | "command" | "status"
-type Position = "supply" | "return" | "outside" | "exhaust" | "mixed" | "zone" | "discharge"
+type Position = "supply" | "return" | "outside" | "exhaust" | "mixed" | "zone" | "discharge" | "entering" | "leaving"
 type Medium = "air" | "water"
-type Part = "fan" | "pump" | "damper" | "valve"
+type Part = "fan" | "pump" | "damper" | "valve" | "compressor"
 type State = "fault" | "alarm" | "enable" | "occupancy" | "run"
 
 /** A word as it is compared: lower case, umlauts and ß written out. */
@@ -76,12 +76,32 @@ const tokensOf = (text: string): ReadonlyArray<string> =>
  */
 const evidenceOf = (input: TagInput) => {
   const text = `${input.name} ${input.description ?? ""}`
-  const tokens = new Set(tokensOf(text))
-  const words = [...tokens]
+  const ordered = tokensOf(text)
+  const tokens = new Set(ordered)
+  // Two words in a row also as one (`Heat Pump` as `heatpump`, `Hot Water` as `hotwater`), as German writes them.
+  const words = [...tokens, ...ordered.slice(1).map((each, index) => `${ordered[index]}${each}`)]
   /** A stem found in a word, or the word itself (`stems` of 4 letters and more, as in `zuluft`). */
   const stem = (...stems: ReadonlyArray<string>) => stems.find((each) => words.some((word) => word.includes(each)))
+  /**
+   * A stem found in a word that has none of `unless` and is not half of two words that have one (`ventil` but not
+   * `ventilation`, `pump` but not the one of `Heat Pump`).
+   */
+  const stemUnless = (stems: ReadonlyArray<string>, unless: ReadonlyArray<string>) => {
+    const has = (word: string) => unless.some((other) => word.includes(other))
+    const halves = new Set(
+      ordered.flatMap((each, index) => {
+        const next = ordered[index + 1]
+        return next !== undefined && has(`${each}${next}`) ? [each, next] : []
+      })
+    )
+    const free = [...tokens].filter((word) => !has(word) && !halves.has(word))
+    return stems.find((each) => free.some((word) => word.includes(each)))
+  }
   const token = (...whole: ReadonlyArray<string>) => whole.find((each) => tokens.has(each))
-  return { stem, token }
+  /** A whole word that is not followed by a number: `SP` the setpoint, not `SP02` the second tank of a plant key. */
+  const unnumbered = (...whole: ReadonlyArray<string>) =>
+    whole.find((each) => ordered.some((word, index) => word === each && !/^\d+$/.test(ordered[index + 1] ?? "")))
+  return { stem, stemUnless, token, unnumbered }
 }
 
 type Evidence = ReturnType<typeof evidenceOf>
@@ -93,7 +113,6 @@ const unitQuantity = (unit: string | undefined): Quantity | "percent" | undefine
   const byName: Readonly<Record<string, Quantity | "percent">> = {
     DEG_C: "temp",
     DEG_F: "temp",
-    K: "temp",
     "°c": "temp",
     degc: "temp",
     "°f": "temp",
@@ -174,10 +193,12 @@ const wordQuantity = (evidence: Evidence): { readonly quantity: Quantity; readon
 
 const kindWord = (evidence: Evidence): { readonly kind: Kind; readonly word: string } | undefined => {
   const setpoint =
-    evidence.stem("sollwert", "setpoint", "setpt") ?? evidence.token("sp", "stpt", "soll", "sw", "spt", "set")
+    evidence.stem("sollwert", "setpoint", "setpt") ??
+    evidence.unnumbered("sp", "sw") ??
+    evidence.token("stpt", "soll", "spt", "set")
   const command =
-    evidence.stem("stellsignal", "stellwert", "ansteuerung", "command", "schaltbefehl") ?? evidence.token("cmd")
-  const sensor = evidence.stem("istwert", "messwert", "feedback", "rueckmeldung") ?? evidence.token("ist", "pv")
+    evidence.stem("stellsignal", "stellwert", "ansteuerung", "command", "schaltbefehl") ?? evidence.token("cmd", "sb")
+  const sensor = evidence.stem("istwert", "messwert", "feedback", "rueckmeldung") ?? evidence.token("ist", "pv", "mw")
   const named = [
     ...(setpoint === undefined ? [] : [{ kind: "setpoint" as const, word: setpoint }]),
     ...(command === undefined ? [] : [{ kind: "command" as const, word: command }]),
@@ -198,13 +219,15 @@ const positionWord = (evidence: Evidence): { readonly position: Position; readon
   add("mixed", evidence.stem("mischluft", "mixed") ?? evidence.token("mat"))
   add("zone", evidence.stem("raum", "zone", "room") ?? evidence.token("zat"))
   add("discharge", evidence.stem("discharge") ?? evidence.token("dat"))
+  add("entering", evidence.stem("eintritt", "entering", "inlet"))
+  add("leaving", evidence.stem("austritt", "leaving", "outlet"))
   return new Set(named.map((each) => each.position)).size === 1 ? named[0] : undefined
 }
 
 const mediumWord = (evidence: Evidence, position: Position | undefined) => {
   const water =
-    evidence.stem("wasser", "water", "vorlauf", "ruecklauf", "heizkreis", "kessel", "boiler") ??
-    evidence.token("vl", "rl", "hw", "chw", "hhw", "hk")
+    evidence.stem("wasser", "water", "vorlauf", "ruecklauf", "heizkreis", "kessel", "boiler", "speicher", "puffer") ??
+    evidence.token("vl", "rl", "hw", "chw", "hhw", "hk", "tww", "ww", "dhw", "fbh")
   const air =
     evidence.stem("luft", "air") ?? evidence.token("sat", "rat", "oat", "mat", "dat", "zat", "zul", "abl", "aul", "fol")
   if (water !== undefined && air !== undefined) return undefined
@@ -223,16 +246,13 @@ const partWord = (evidence: Evidence): { readonly part: Part; readonly word: str
     if (word !== undefined) named.push({ part, word })
   }
   add("fan", evidence.stem("ventilator", "luefter", "fan"))
-  // A heat pump (Waermepumpe) is a machine of its own, not a pump part.
-  if (evidence.stem("waermepumpe", "heatpump") === undefined) add("pump", evidence.stem("pumpe", "pump"))
+  // A heat pump (Waermepumpe) is a machine of its own, not a pump part; its pumps are named apart (Ladepumpe).
+  add("pump", evidence.stemUnless(["pumpe", "pump"], ["waermepumpe", "heatpump"]))
   add("damper", evidence.stem("klappe", "damper"))
-  add("valve", evidence.stem("ventil", "valve"))
-  // Ventilator contains ventil: a fan, not a valve.
-  const parts = new Set(named.map((each) => each.part))
-  if (parts.has("fan") && parts.has("valve") && named.every((each) => each.word.startsWith("ventil"))) {
-    return named.find((each) => each.part === "fan")
-  }
-  return parts.size === 1 ? named[0] : undefined
+  // Ventilator and ventilation are no valves; a mixer (Mischer) is a mixing valve.
+  add("valve", evidence.stemUnless(["ventil", "valve", "mischer"], ["ventilat"]))
+  add("compressor", evidence.stem("verdichter", "kompressor", "compressor"))
+  return new Set(named.map((each) => each.part)).size === 1 ? named[0] : undefined
 }
 
 const stateWord = (evidence: Evidence): { readonly state: State; readonly word: string } | undefined => {
@@ -244,7 +264,11 @@ const stateWord = (evidence: Evidence): { readonly state: State; readonly word: 
   if (enable !== undefined) return { state: "enable", word: enable }
   const occupancy = evidence.stem("praesenz", "anwesenheit", "occupancy", "occupied")
   if (occupancy !== undefined) return { state: "occupancy", word: occupancy }
-  const run = evidence.stem("betrieb", "running", "laeuft") ?? evidence.token("run")
+  // Betrieb is running, but not Betriebsart or Betriebsmodus (an operating mode) or Betriebsstunden (a count).
+  const run =
+    evidence.stemUnless(["betrieb"], ["betriebsart", "betriebsmodus", "betriebswahl", "betriebsstunde"]) ??
+    evidence.stem("running", "laeuft") ??
+    evidence.token("run", "bm")
   if (run !== undefined) return { state: "run", word: run }
   return undefined
 }
@@ -286,7 +310,9 @@ const titled: Readonly<Record<Position, string>> = {
   exhaust: "Exhaust",
   mixed: "Mixed",
   zone: "Zone",
-  discharge: "Discharge"
+  discharge: "Discharge",
+  entering: "Entering",
+  leaving: "Leaving"
 }
 
 const brickKindWord: Readonly<Record<Kind, string>> = {
@@ -324,6 +350,10 @@ interface Facts {
   readonly state: State | undefined
   readonly binary: boolean
   readonly hot: "hot" | "chilled" | undefined
+  /** Domestic hot water (Trinkwarmwasser, Warmwasser), not the heating's. */
+  readonly domestic: boolean
+  /** Water of a heating circuit (Heizkreis, Fussbodenheizung). */
+  readonly heating: boolean
   readonly electric: "elec" | "thermal" | undefined
   readonly static: boolean
   readonly differential: boolean
@@ -344,8 +374,8 @@ const brickFor = (facts: Facts): string | undefined => {
     if (state === "occupancy") return kind === "command" ? undefined : "Occupancy_Sensor"
     if (part === "fan") return firstBrick([kind === "command" ? "Fan_Command" : "Fan_Status"])
     if (part === "pump") return firstBrick([kind === "command" ? "Pump_Command" : "Pump_Status"])
-    if (part === "damper") return firstBrick([kind === "command" ? "Damper_Command" : undefined])
-    if (part === "valve") return firstBrick([kind === "command" ? "Valve_Command" : "Valve_Status"])
+    // A damper's or a valve's contact (open, closed, a fire damper's end switch) says too little to class.
+    if (part === "damper" || part === "valve") return undefined
     if (state === "run") return firstBrick([kind === "command" ? "Start_Stop_Command" : "Run_Status"])
     if (binary) return undefined
   }
@@ -356,10 +386,25 @@ const brickFor = (facts: Facts): string | undefined => {
       if (medium === "water") {
         const hot = facts.hot === undefined ? undefined : facts.hot === "hot" ? "Hot" : "Chilled"
         const run = position === "supply" ? "Supply" : position === "return" ? "Return" : undefined
+        if (position === "entering" || position === "leaving") {
+          const side = position === "entering" ? "Entering" : "Leaving"
+          return firstBrick([
+            facts.domestic ? `${side}_Domestic_Hot_Water_Temperature_${k}` : undefined,
+            hot !== undefined ? `${side}_${hot}_Water_Temperature_${k}` : undefined,
+            `${side}_Water_Temperature_${k}`
+          ])
+        }
+        if (facts.domestic) {
+          return firstBrick([
+            run === "Supply" ? `Domestic_Hot_Water_Supply_Temperature_${k}` : undefined,
+            run === undefined ? `Domestic_Hot_Water_Temperature_${k}` : undefined
+          ])
+        }
         return firstBrick([
           hot !== undefined && run !== undefined ? `${hot}_Water_${run}_Temperature_${k}` : undefined,
           run !== undefined ? `${run}_Water_Temperature_${k}` : undefined,
           hot !== undefined ? `${hot}_Water_Temperature_${k}` : undefined,
+          hot === "Hot" && facts.heating ? `Heating_Hot_Water_Temperature_${k}` : undefined,
           `Water_Temperature_${k}`
         ])
       }
@@ -459,11 +504,13 @@ const haystackFor = (facts: Facts): ReadonlyArray<string> | undefined => {
         : state === "occupancy"
           ? ["occupied"]
           : state === "run"
-            ? [part, "run"]
+            ? part === "damper" || part === "valve"
+              ? []
+              : [part, "run"]
             : facts.binary
-              ? part === undefined
-                ? []
-                : [part, "run"]
+              ? part === "fan" || part === "pump" || part === "compressor"
+                ? [part, "run"]
+                : []
               : quantity === undefined
                 ? []
                 : [
@@ -483,13 +530,22 @@ const haystackFor = (facts: Facts): ReadonlyArray<string> | undefined => {
   // Air: Haystack 4 calls supply air discharge. Water positions (leaving, entering) depend on which equipment the
   // water leaves, which a name rarely says: left out.
   const place =
-    fluid && medium === "air" ? (position === "supply" || position === "discharge" ? "discharge" : position) : undefined
+    fluid && medium === "air"
+      ? position === "supply" || position === "discharge"
+        ? "discharge"
+        : position === "entering" || position === "leaving"
+          ? undefined
+          : position
+      : fluid && medium === "water" && (position === "entering" || position === "leaving")
+        ? position
+        : undefined
   return knownTags([
     "point",
     kind === undefined ? undefined : haystackKind[kind],
     ...quantityTags,
     fluid ? medium : undefined,
     fluid && medium === "water" ? facts.hot : undefined,
+    fluid && medium === "water" && facts.domestic ? "domestic" : undefined,
     place
   ])
 }
@@ -528,8 +584,24 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
   if (part !== undefined && !because.includes(part.word)) because.push(part.word)
   // A bit, or a state word with no quantity (a frost thermostat's alarm contact): a state, not a quantity.
   // Operating hours and switching counts (Betriebsstunden) are numbers about a state, not the state.
-  const counted = evidence.stem("stunden", "hours", "zaehler", "counter", "anzahl", "count") !== undefined
+  // Not Zaehler or Kilowattstunden: a heat or electricity meter's reading is a quantity.
+  const counted =
+    evidence.stem("betriebsstunde", "schaltspiel", "schaltzyklen", "laufzeit", "runtime", "starts", "anzahl") !==
+      undefined ||
+    evidence.token("stunden", "std", "hours") !== undefined ||
+    ["h", "hr", "std", "HR"].includes((input.unit ?? "").trim())
   if (counted && !type.binary) return undefined
+  // A multi-state object is a mode or a stage with several values: no class says which.
+  if (input.objectType?.toLowerCase().startsWith("multi-state") === true) return undefined
+  // A temperature difference (Spreizung, Abweichung) is no temperature.
+  if (
+    quantity === "temp" &&
+    (evidence.stem("spreizung", "abweichung", "differenz", "delta", "difference") !== undefined ||
+      (input.unit ?? "").trim() === "K" ||
+      (input.unit ?? "").trim() === "unit:K")
+  ) {
+    return undefined
+  }
   const binary =
     type.binary ||
     (quantity === undefined && state !== undefined && (input.unit ?? "").trim() === "" && !analogType(input))
@@ -550,13 +622,25 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
   const medium = mediumWord(evidence, position?.position)
   if (position !== undefined && !because.includes(position.word)) because.push(position.word)
   if (medium?.word !== undefined && !because.includes(medium.word)) because.push(medium.word)
-  const hotWord = evidence.stem("heiz", "heating", "warmwasser", "hotwater") ?? evidence.token("hw", "hhw", "hk")
+  const domesticWord =
+    evidence.stem("warmwasser", "trinkwasser", "brauchwasser", "domestic") ?? evidence.token("tww", "ww", "dhw")
+  const heatingWord =
+    evidence.stemUnless(["heiz", "heating"], ["heizleistung", "heizstab"]) ?? evidence.token("hk", "hhw", "fbh")
+  const hotWord = domesticWord ?? heatingWord ?? evidence.stem("hotwater") ?? evidence.token("hw")
   const coldWord = evidence.stem("kaelte", "kalt", "chilled", "cooling") ?? evidence.token("chw", "kw")
-  const elecWord = evidence.stem("elektr", "electric", "wirk", "strom", "netz") ?? evidence.token("elec")
+  const elecWord =
+    evidence.stem("elektr", "electric", "wirk", "strom", "netz", "leistungsaufnahme") ?? evidence.token("elec")
   // Not waerme alone: a Waermepumpe (heat pump) draws electric power.
   const thermalWord =
-    evidence.stem("waermemenge", "waermezaehler", "waermeleistung", "kaelteleistung", "kaeltemenge", "thermal") ??
-    evidence.token("wmz")
+    evidence.stem(
+      "waermemenge",
+      "waermezaehler",
+      "waermeleistung",
+      "heizleistung",
+      "kaelteleistung",
+      "kaeltemenge",
+      "thermal"
+    ) ?? evidence.token("wmz")
   const electric =
     elecWord !== undefined && thermalWord === undefined
       ? "elec"
@@ -583,6 +667,9 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
             ? "chilled"
             : undefined
         : undefined,
+    // Domestic and heating water at once (a heat exchanger between them): neither.
+    domestic: medium?.medium === "water" && domesticWord !== undefined && heatingWord === undefined,
+    heating: medium?.medium === "water" && heatingWord !== undefined && domesticWord === undefined,
     electric,
     // A duct's pressure is its static pressure.
     static: evidence.stem("statisch", "static", "kanaldruck", "duct") !== undefined,

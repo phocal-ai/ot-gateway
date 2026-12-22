@@ -76,8 +76,8 @@ describe("edeToPointsList", () => {
         "# a comment row",
         "x,analog-value,7,Setpoint,10,62"
       ].join("\n")
-      const { list } = yield* edeToPointsList(reordered)
-      // A setpoint of °C: what the name and the unit say, in brick and haystack.
+      const { list } = yield* edeToPointsList(reordered, { semantics: true })
+      // A setpoint of °C: what the name and the unit say, in brick and haystack (points from-ede shows them).
       expect(parseDelimited(list)[1]).toEqual([
         "device 10",
         "Setpoint",
@@ -139,7 +139,8 @@ describe("readPointsList", () => {
   it.effect("translates an EDE file, so import and init read it like a points list", () =>
     Effect.gen(function* () {
       const list = yield* readPointsList(exampleEde)
-      expect(list.split("\n")[0]).toBe("device,point,unit,brick,haystack,device_instance,object_type,object_instance")
+      // No brick or haystack columns: import tags the points itself and names each one it tagged.
+      expect(list.split("\n")[0]).toBe("device,point,unit,device_instance,object_type,object_instance")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 })

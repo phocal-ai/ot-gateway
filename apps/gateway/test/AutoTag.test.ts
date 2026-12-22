@@ -9,6 +9,7 @@ import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, type Scope } from "effect"
 import { describeTagging, suggestSemantics, type TagInput, tagDevices } from "../src/AutoTag.ts"
 import { importPointsList } from "../src/Import.ts"
+import { exportPointsList } from "../src/PointsExport.ts"
 import { formatPointsTag, tagConfigPoints } from "../src/PointsTag.ts"
 import { vocabulary } from "../src/SemanticsCheck.ts"
 
@@ -121,8 +122,103 @@ const cases: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray
   ]
 ]
 
+// A heat pump plant: the heat pump, a heating buffer tank feeding floor heating, a domestic hot water tank, as a
+// mapping file with plant keys (AKS) and descriptions names them.
+const heatPump: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray<string> | undefined]> = [
+  [
+    { name: "WP01 Vorlauftemperatur Istwert", unit: "°C", objectType: "analog-input" },
+    "Supply_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water"]
+  ],
+  [
+    { name: "=HZG01+WP01-B11", description: "Vorlauf T MW", unit: "°C", objectType: "analog-input" },
+    "Supply_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water"]
+  ],
+  [
+    { name: "WP01 Ruecklauftemperatur", unit: "°C", objectType: "analog-input" },
+    "Return_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water"]
+  ],
+  [{ name: "WP01 Betriebsmeldung", objectType: "binary-input" }, "Run_Status", ["point", "sensor", "run"]],
+  [{ name: "Heat Pump Run", objectType: "binary-input" }, "Run_Status", ["point", "sensor", "run"]],
+  [
+    { name: "WP01 Verdichter Betrieb", objectType: "binary-input" },
+    "Run_Status",
+    ["point", "sensor", "compressor", "run"]
+  ],
+  [
+    { name: "WP01 Leistungsaufnahme elektrisch", unit: "kW", objectType: "analog-input" },
+    "Electric_Power_Sensor",
+    ["point", "sensor", "power", "elec"]
+  ],
+  [
+    { name: "WP01 Heizleistung", unit: "kW", objectType: "analog-input" },
+    "Thermal_Power_Sensor",
+    ["point", "sensor", "power"]
+  ],
+  [
+    { name: "Wärmezähler Wärmemenge", unit: "kWh", objectType: "analog-input" },
+    "Thermal_Energy_Usage_Sensor",
+    ["point", "sensor", "energy"]
+  ],
+  [
+    { name: "Stromzähler WP", unit: "kWh", objectType: "analog-input" },
+    "Electric_Energy_Sensor",
+    ["point", "sensor", "energy", "elec"]
+  ],
+  [
+    { name: "WP01 Quelle Eintritt", description: "Wasser", unit: "°C", objectType: "analog-input" },
+    "Entering_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water", "entering"]
+  ],
+  [
+    { name: "Pufferspeicher Heizung Temperatur oben", unit: "°C", objectType: "analog-input" },
+    "Heating_Hot_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water", "hot"]
+  ],
+  [
+    { name: "Pufferspeicher Temperatur Mitte", unit: "°C", objectType: "analog-input" },
+    "Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water"]
+  ],
+  [
+    { name: "Warmwasserspeicher Temperatur oben", unit: "°C", objectType: "analog-input" },
+    "Domestic_Hot_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water", "hot", "domestic"]
+  ],
+  // SP02 is the plant key's second tank, not a setpoint.
+  [
+    { name: "=HZG01+SP02-B12", description: "Warmwasserspeicher T oben", unit: "°C", objectType: "analog-input" },
+    "Domestic_Hot_Water_Temperature_Sensor",
+    ["point", "sensor", "temp", "water", "hot", "domestic"]
+  ],
+  [
+    { name: "TWW Speicher Temperatur Sollwert", unit: "°C", objectType: "analog-value" },
+    "Domestic_Hot_Water_Temperature_Setpoint",
+    ["point", "sp", "temp", "water", "hot", "domestic"]
+  ],
+  [{ name: "TWW Ladepumpe", objectType: "binary-output" }, "Pump_Command", ["point", "cmd", "pump", "run"]],
+  [
+    { name: "Fußbodenheizung Vorlauftemperatur", unit: "°C", objectType: "analog-input" },
+    "Hot_Water_Supply_Temperature_Sensor",
+    ["point", "sensor", "temp", "water", "hot"]
+  ],
+  [
+    { name: "FBH Rücklauf Temperatur", unit: "°C", objectType: "analog-input" },
+    "Hot_Water_Return_Temperature_Sensor",
+    ["point", "sensor", "temp", "water", "hot"]
+  ],
+  [
+    { name: "HK1 Mischer Stellsignal", unit: "%", objectType: "analog-output" },
+    "Valve_Position_Command",
+    ["point", "cmd", "valve"]
+  ],
+  [{ name: "HK1 Heizkreispumpe Ein/Aus", objectType: "binary-output" }, "Pump_Command", ["point", "cmd", "pump", "run"]]
+]
+
 describe("suggestSemantics", () => {
-  it.each(cases)("%o", (input, brick, haystack) => {
+  it.each([...cases, ...heatPump])("%o", (input, brick, haystack) => {
     const suggestion = suggestSemantics(input)
     expect(suggestion?.brick).toBe(brick)
     expect(suggestion?.haystack).toEqual(haystack)
@@ -140,6 +236,20 @@ describe("suggestSemantics", () => {
     // No quantity, no state: a name alone.
     expect(suggestSemantics({ name: "BV-1", objectType: "binary-value" })).toBeUndefined()
     expect(suggestSemantics({ name: "Heating", objectType: "binary-value" })).toBeUndefined()
+    // An operating mode, a temperature difference, a damper's contact, ventilation that is no valve.
+    expect(suggestSemantics({ name: "WP01 Betriebsart", objectType: "multi-state-value" })).toBeUndefined()
+    expect(suggestSemantics({ name: "Betriebsart", objectType: "binary-value" })).toBeUndefined()
+    expect(suggestSemantics({ name: "Spreizung WP", unit: "K", objectType: "analog-input" })).toBeUndefined()
+    expect(
+      suggestSemantics({ name: "Raumtemperatur Abweichung", unit: "°C", objectType: "analog-value" })
+    ).toBeUndefined()
+    expect(suggestSemantics({ name: "Brandschutzklappe Zu", objectType: "binary-input" })).toBeUndefined()
+    expect(suggestSemantics({ name: "Ventil Auf", objectType: "binary-output" })).toBeUndefined()
+    expect(suggestSemantics({ name: "Ventilation Enable", objectType: "binary-output" })?.haystack).toEqual([
+      "point",
+      "cmd",
+      "enable"
+    ])
     // Operating hours are a number about the state, not the state.
     expect(suggestSemantics({ name: "Betriebsstunden Pumpe", unit: "h", objectType: "analog-value" })).toBeUndefined()
     // An alarm's polarity (active when on, or off for a normally-closed contact) is a person's to set.
@@ -255,7 +365,9 @@ describe("import", () => {
         const list = [
           "device,point,unit,brick,device_instance,object_type,object_instance",
           "AHU,Raumtemperatur,°C,,2001,analog-input,1",
-          "AHU,Aussentemperatur,°C,Outside_Air_Temperature_Sensor,2001,analog-input,2"
+          "AHU,Aussentemperatur,°C,Outside_Air_Temperature_Sensor,2001,analog-input,2",
+          // - keeps a point untagged, through export and import again and points tag.
+          "AHU,Zulufttemperatur,°C,-,2001,analog-input,3"
         ].join("\n")
         yield* fs.writeFileString(`${folder}/points.csv`, list)
         const result = yield* importPointsList(`${folder}/points.csv`, path, { dryRun: false })
@@ -263,8 +375,15 @@ describe("import", () => {
         const points = result.config?.devices[0]?.points
         expect(points?.map((point) => point.semantics)).toEqual([
           { brick: "Zone_Air_Temperature_Sensor", haystack: ["point", "sensor", "temp", "air", "zone"] },
-          { brick: "Outside_Air_Temperature_Sensor" }
+          { brick: "Outside_Air_Temperature_Sensor" },
+          {}
         ])
+        const again = yield* tagConfigPoints(path, { dryRun: true, command: "points tag" })
+        expect(again.tagged).toEqual([])
+        const config = result.config
+        expect(config).toBeDefined()
+        const exported = config === undefined ? [] : exportPointsList(config).rows
+        expect(exported.find((row) => row["point"] === "zulufttemperatur")).toMatchObject({ brick: "-" })
       })
     )
   )

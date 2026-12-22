@@ -2138,7 +2138,7 @@ const fromEdeCommand = Command.make(
   ({ file, text, equipment, json }) =>
     Effect.gen(function* () {
       const given = yield* pointsListSource(file, text, "EDE file")
-      const translation = yield* edeToPointsList(given.text, { equipment })
+      const translation = yield* edeToPointsList(given.text, { equipment, semantics: true })
       if (json) {
         return yield* printJson({
           ok: true,
