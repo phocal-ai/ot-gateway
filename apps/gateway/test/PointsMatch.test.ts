@@ -53,6 +53,18 @@ describe("readMapping", () => {
       rows: [{ object: "HZG01_WP01_VL_T", key: "=HZG01+WP01-B11", description: "Supply temperature, heat pump" }]
     })
     expect(readMapping("AKS;Beschreibung\n=A;b\n")).toMatchObject({ ok: false })
+    // A title row that names an object is no header; a title line without separators does not decide the separator.
+    expect(
+      readMapping("Objekt: Schule Nord;;\nObjektname;AKS;Beschreibung\nHZG01_AT_T;=HZG01+AT01-B11;Außentemperatur\n")
+    ).toMatchObject({ ok: true, rows: [{ object: "HZG01_AT_T", key: "=HZG01+AT01-B11" }] })
+    expect(
+      readMapping(
+        "Datenpunktliste Heizzentrale\nObjektname,AKS,Beschreibung\nHZG01_AT_T,=HZG01+AT01-B11,Außentemperatur\n"
+      )
+    ).toMatchObject({
+      ok: true,
+      rows: [{ object: "HZG01_AT_T", key: "=HZG01+AT01-B11", description: "Außentemperatur" }]
+    })
   })
 })
 
@@ -88,6 +100,28 @@ describe("matchMapping", () => {
     expect(rows.slice(1).map((row) => [row[1], row[3], row[9]])).toEqual([
       ["=HZG01+WP01-B11", "Vorlauftemperatur Wärmepumpe", "1"],
       ["HZG01_AT_T", "Außentemperatur", "15"]
+    ])
+  })
+
+  it("finds an object whose name discover wrote without its device's name in front, or as its id", () => {
+    const shortened = toCsv([
+      ["device", "point", "device_instance", "object_type", "object_instance"],
+      ["heizzentrale", "Vorlauf T", "2001", "analog-input", "1"],
+      ["heizzentrale", "hk1-vorlauf-t", "2001", "analog-input", "2"]
+    ])
+    const match = matchMapping(
+      shortened,
+      "Objektname;AKS\nHeizzentrale Vorlauf T;=A-B11\nHeizzentrale HK1 Vorlauf T;=A-B12\n"
+    )
+    expect(match).toMatchObject({ ok: true, matched: 2, missing: [] })
+    if (!match.ok) return
+    expect(
+      parseDelimited(match.list)
+        .slice(1)
+        .map((row) => [row[1], row[6]])
+    ).toEqual([
+      ["=A-B11", "1"],
+      ["=A-B12", "2"]
     ])
   })
 

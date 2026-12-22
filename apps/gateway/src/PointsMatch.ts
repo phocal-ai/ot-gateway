@@ -9,6 +9,7 @@
  */
 import { toCsv } from "./Csv.ts"
 import { parseDelimited } from "./PointsList.ts"
+import { slugify } from "./Slug.ts"
 import { closestMatch } from "./Suggest.ts"
 
 /** The words a mapping's header uses for each column, compared without case, spaces and punctuation. */
@@ -101,15 +102,29 @@ export type MappingRead =
 
 /** The rows of a mapping file, from the first of its first ten rows that has an object name column. */
 export const readMapping = (text: string): MappingRead => {
-  const records = parseDelimited(text.replace(/^\uFEFF/, ""))
-  const start = records.slice(0, 10).findIndex((record) => columnsOf(record).object !== undefined)
-  if (start === -1) {
+  const body = text.replace(/^\uFEFF/, "")
+  // The header row: in the first ten, with an object name column and a key or a description beside it (a title
+  // row such as "Objekt: Schule Nord" has neither), read with whichever separator finds the most columns there.
+  const found = [";", "\t", ","].flatMap((separator) => {
+    const records = parseDelimited(body, separator)
+    const start = records.slice(0, 10).findIndex((record) => {
+      const columns = columnsOf(record)
+      return columns.object !== undefined && (columns.key !== undefined || columns.description !== undefined)
+    })
+    return start === -1 ? [] : [{ records, start, width: Object.keys(columnsOf(records[start] ?? [])).length }]
+  })
+  const best = found.reduce<(typeof found)[number] | undefined>(
+    (winner, each) => (winner === undefined || each.width > winner.width ? each : winner),
+    undefined
+  )
+  if (best === undefined) {
     return {
       ok: false,
       message:
-        "no column for the BACnet object name: name it object name, Objektname or BACnet-Name in the header row (the key column AKS, the description Beschreibung)"
+        "no header row with a column for the BACnet object name and one for the key or the description: name them object name, Objektname or BACnet-Name, and AKS or Beschreibung"
     }
   }
+  const { records, start } = best
   const header = records[start] ?? []
   const columns = columnsOf(header)
   const cell = (record: ReadonlyArray<string>, column: MappingColumn) => {
@@ -184,6 +199,24 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     const key = objectKey(record[pointAt] ?? "")
     byObject.set(key, [...(byObject.get(key) ?? []), record])
   }
+  const slugs = [...byObject.keys()].map((key) => [key, slugify(key)] as const)
+  /**
+   * The found key an object name of the mapping stands for. Discover writes a name without its device's name in
+   * front (`Heizzentrale Vorlauf T` as `Vorlauf T`), or the point's id where the name does not make one: the same
+   * name, else the same slug, else the longest found slug the name's slug ends in, after a word of its own.
+   */
+  const lookup = (object: string): string | undefined => {
+    const key = objectKey(object)
+    if (byObject.has(key)) return key
+    const slug = slugify(object)
+    if (slug === "") return undefined
+    const same = slugs.filter(([, each]) => each === slug)
+    if (same.length > 0) return same.length === 1 ? same[0]?.[0] : key
+    const ends = slugs.filter(([, each]) => each !== "" && slug.endsWith(`-${each}`))
+    const longest = Math.max(0, ...ends.map(([, each]) => each.length))
+    const best = ends.filter(([, each]) => each.length === longest)
+    return best.length === 1 ? best[0]?.[0] : undefined
+  }
   // The mapping's equipment, when it names any, as the list's equip column (EquipmentSuggest.ts: the person's call).
   const withEquip = read.rows.some((row) => row.equip !== undefined) && !header.includes("equip")
   const columns = [
@@ -195,10 +228,11 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
   ]
   const notFound: Array<string> = []
   const ambiguous: Array<string> = []
+  const ambiguousKeys = new Set<string>()
   const used = new Set<string>()
   const rows: Array<ReadonlyArray<string>> = []
   for (const row of read.rows) {
-    const key = objectKey(row.object)
+    const key = lookup(row.object) ?? objectKey(row.object)
     if (used.has(key)) continue
     const candidates = byObject.get(key) ?? []
     if (candidates.length === 0) {
@@ -207,6 +241,7 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     }
     if (candidates.length > 1) {
       ambiguous.push(row.object)
+      ambiguousKeys.add(key)
       continue
     }
     used.add(key)
@@ -233,9 +268,7 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
       )
     )
   }
-  const unmapped = [...byObject.keys()].filter(
-    (key) => !used.has(key) && !ambiguous.some((each) => objectKey(each) === key)
-  )
+  const unmapped = [...byObject.keys()].filter((key) => !used.has(key) && !ambiguousKeys.has(key))
   // A name not found is most likely one of the objects the mapping does not name, spelled otherwise.
   const unmappedNames = new Map(
     unmapped.flatMap((key) => (byObject.get(key) ?? []).map((record) => [key, record[pointAt] ?? ""] as const))

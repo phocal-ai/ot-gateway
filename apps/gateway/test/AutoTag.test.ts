@@ -251,6 +251,25 @@ describe("suggestSemantics", () => {
       "cmd",
       "enable"
     ])
+    // A state word on a number: two readings, neither certain.
+    expect(
+      suggestSemantics({ name: "Betriebsdruck Heizung", unit: "unit:BAR", objectType: "analog-input" })
+    ).toBeUndefined()
+    expect(suggestSemantics({ name: "Fehlerstrom", unit: "unit:MilliA", objectType: "analog-input" })).toBeUndefined()
+    expect(
+      suggestSemantics({ name: "Freigabetemperatur Wärmepumpe", unit: "unit:DEG_C", objectType: "analog-value" })
+    ).toBeUndefined()
+    // Hours as discovery writes them; ppm without CO2 in the name; a district heating network is no electricity.
+    expect(suggestSemantics({ name: "Pumpe Betrieb", unit: "unit:HR", objectType: "analog-value" })).toBeUndefined()
+    expect(suggestSemantics({ name: "Luftqualität VOC", unit: "unit:PPM", objectType: "analog-input" })).toBeUndefined()
+    expect(
+      suggestSemantics({ name: "Fernwärmenetz Leistung", unit: "unit:KiloW", objectType: "analog-input" })
+    ).toMatchObject({
+      brick: "Power_Sensor"
+    })
+    expect(
+      suggestSemantics({ name: "Volumenstrom Heizkreis", unit: "unit:M3-PER-HR", objectType: "analog-input" })?.haystack
+    ).not.toContain("elec")
     // Operating hours are a number about the state, not the state.
     expect(suggestSemantics({ name: "Betriebsstunden Pumpe", unit: "h", objectType: "analog-value" })).toBeUndefined()
     // An alarm's polarity (active when on, or off for a normally-closed contact) is a person's to set.

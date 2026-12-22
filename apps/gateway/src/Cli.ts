@@ -4252,6 +4252,13 @@ const simulateBacnetCommand = Command.make(
           return yield* new SimulateError({ message: "--mapping goes with --plant heat-pump: the room has no mapping" })
         }
         const fs = yield* FileSystem.FileSystem
+        // Never over a file that is there: mapping.csv is also what a site's own mapping is likely called.
+        if (yield* fs.exists(mapping).pipe(Effect.orElseSucceed(() => true))) {
+          return yield* new SimulateError({
+            message: `${mapping} exists; give another file name (the simulated plant's mapping is written only to a new file)`
+          })
+        }
+        const cli = yield* invocation
         yield* fs
           .writeFileString(mapping, heatPumpMapping())
           .pipe(
@@ -4260,7 +4267,7 @@ const simulateBacnetCommand = Command.make(
             )
           )
         return yield* Console.log(
-          `wrote the heat pump plant's mapping (${HEAT_PUMP_OBJECTS.length} objects) to ${mapping}. Next: ot-gateway discover --points-list found.csv, then ot-gateway points match found.csv ${mapping} > points.csv`
+          `wrote the heat pump plant's mapping (${HEAT_PUMP_OBJECTS.length} objects) to ${mapping}. Next: ${cli} discover --points-list found.csv, then ${cli} points match found.csv ${shellArgument(mapping)} > points.csv`
         )
       }
       if ((network === undefined) !== (mac === undefined)) {

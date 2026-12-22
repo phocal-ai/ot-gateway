@@ -651,8 +651,11 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
     get: (column) =>
       column === "point"
         ? point.name
-        : // A name, description or class given on a row that stands for several points would give them all the same.
-          (column === "name" || column === "description" || column === "brick" || column === "haystack") &&
+        : // A name, description or class given on a row that stands for several points would give them all the same
+          // (`-`, untagged, is the same for all of them).
+          (column === "name" ||
+              column === "description" ||
+              ((column === "brick" || column === "haystack") && row.get(column) !== "-")) &&
             picked.length > 1
           ? undefined
           : // A row that sets any of its own publishing takes none of the profile's: its deadband or publish_s with

@@ -9,7 +9,7 @@
  * what makes its class; Haystack takes what is certain (a value with no kind still gets `point temp air`). Every
  * class and tag it writes is in the pinned vocabularies (`test/AutoTag.test.ts` checks each rule's output).
  */
-import { vocabulary } from "./SemanticsCheck.ts"
+import { vocabulary, vocabularyMissing } from "./SemanticsCheck.ts"
 
 /** What a point says about itself. */
 export interface TagInput {
@@ -107,10 +107,10 @@ const evidenceOf = (input: TagInput) => {
 type Evidence = ReturnType<typeof evidenceOf>
 
 /** A unit's quantity: what it measures, or undefined for one that says nothing certain (`%`, `h`). */
-const unitQuantity = (unit: string | undefined): Quantity | "percent" | undefined => {
+const unitQuantity = (unit: string | undefined): Quantity | "percent" | "ppm" | undefined => {
   if (unit === undefined || unit.trim() === "") return undefined
   const name = unit.trim().startsWith("unit:") ? unit.trim().slice(5) : plain(unit.trim()).replace(/\s+/g, "")
-  const byName: Readonly<Record<string, Quantity | "percent">> = {
+  const byName: Readonly<Record<string, Quantity | "percent" | "ppm">> = {
     DEG_C: "temp",
     DEG_F: "temp",
     "°c": "temp",
@@ -118,8 +118,8 @@ const unitQuantity = (unit: string | undefined): Quantity | "percent" | undefine
     "°f": "temp",
     PERCENT_RH: "humidity",
     "%rh": "humidity",
-    PPM: "co2",
-    ppm: "co2",
+    PPM: "ppm",
+    ppm: "ppm",
     PA: "pressure",
     KiloPA: "pressure",
     HectoPA: "pressure",
@@ -178,7 +178,7 @@ const wordQuantity = (evidence: Evidence): { readonly quantity: Quantity; readon
   }
   add("temp", evidence.stem("temperatur", "temp") ?? evidence.token("sat", "rat", "oat", "mat", "dat", "zat"))
   add("humidity", evidence.stem("feuchte", "humidity") ?? evidence.token("rh", "hum"))
-  add("co2", evidence.token("co2"))
+  add("co2", evidence.stem("co2", "kohlendioxid"))
   add("pressure", evidence.stem("druck", "pressure"))
   add("flow", evidence.stem("volumenstrom", "durchfluss", "luftmenge", "flow"))
   add("energy", evidence.stem("energie", "energy", "waermemenge"))
@@ -561,6 +561,8 @@ const haystackFor = (facts: Facts): ReadonlyArray<string> | undefined => {
  * a guess between two readings: a name that says supply and return, or two quantities, loses that part.
  */
 export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => {
+  // Without the vocabularies (a broken install) nothing is tagged; check and doctor say why (vocabularyMissing).
+  if (vocabularyMissing() !== undefined) return undefined
   const evidence = evidenceOf(input)
   const because: Array<string> = []
   const fromUnit = unitQuantity(input.unit)
@@ -569,7 +571,12 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
   const state = stateWord(evidence)
   const type = typeOf(input)
   let quantity: Quantity | undefined
-  if (fromUnit !== undefined && fromUnit !== "percent") {
+  if (fromUnit === "ppm") {
+    // Parts per million are CO2 only where the name says so: VOC and other air quality readings use them too.
+    if (word?.quantity !== "co2") return undefined
+    quantity = "co2"
+    because.push(input.unit ?? "", word.word)
+  } else if (fromUnit !== undefined && fromUnit !== "percent") {
     // A unit and a word that name different quantities: one of them is wrong, so neither is used.
     if (word !== undefined && word.quantity !== fromUnit) return undefined
     quantity = fromUnit
@@ -595,7 +602,7 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
     evidence.stem("betriebsstunde", "schaltspiel", "schaltzyklen", "laufzeit", "runtime", "starts", "anzahl") !==
       undefined ||
     evidence.token("stunden", "std", "hours") !== undefined ||
-    ["h", "hr", "std", "HR"].includes((input.unit ?? "").trim())
+    ["h", "hr", "std", "HR", "unit:HR", "min", "unit:MIN", "s", "sec", "unit:SEC"].includes((input.unit ?? "").trim())
   if (counted && !type.binary) return undefined
   // A multi-state object is a mode or a stage with several values: no class says which.
   if (input.objectType?.toLowerCase().startsWith("multi-state") === true) return undefined
@@ -611,6 +618,9 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
   const binary =
     type.binary ||
     (quantity === undefined && state !== undefined && (input.unit ?? "").trim() === "" && !analogType(input))
+  // A state word on a number (Betriebsdruck, Fehlerstrom, Freigabetemperatur, a fault code): two readings, neither
+  // certain.
+  if (state !== undefined && !binary) return undefined
   if (state !== undefined) because.push(state.word)
   // The kind: a word that names it, else what the object type or table settles, else a meter's reading.
   const named = kindWord(evidence)
@@ -635,7 +645,10 @@ export const suggestSemantics = (input: TagInput): TagSuggestion | undefined => 
   const hotWord = domesticWord ?? heatingWord ?? evidence.stem("hotwater") ?? evidence.token("hw")
   const coldWord = evidence.stem("kaelte", "kalt", "chilled", "cooling") ?? evidence.token("chw", "kw")
   const elecWord =
-    evidence.stem("elektr", "electric", "wirk", "strom", "netz", "leistungsaufnahme") ?? evidence.token("elec")
+    evidence.stemUnless(
+      ["elektr", "electric", "wirk", "strom", "leistungsaufnahme"],
+      ["volumenstrom", "massenstrom", "luftstrom", "waermestrom"]
+    ) ?? evidence.token("elec", "netz")
   // Not waerme alone: a Waermepumpe (heat pump) draws electric power.
   const thermalWord =
     evidence.stem(
@@ -749,6 +762,7 @@ const known = (brick: string | undefined, haystack: ReadonlyArray<string>, word:
  * floor heating, a pump, a boiler. Anything else (a plant room, a heating circuit) gets none.
  */
 export const suggestEquipmentSemantics = (name: string): TagSuggestion | undefined => {
+  if (vocabularyMissing() !== undefined) return undefined
   const evidence = evidenceOf({ name })
   // Brick 1.5.0 has no plain heat pump class, only kinds of one; Haystack has heatPump.
   const heatPump = evidence.stem("waermepumpe", "heatpump") ?? evidence.token("wp")
