@@ -10,6 +10,11 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 - **A site's mapping file joins what discovery found.** `ot-gateway points match found.csv mapping.csv` takes a mapping that names each point by its BACnet object name, with the site's key (an AKS code) and a description, and the list `discover --points-list` wrote, and gives a points list with the key as the point, the description, the equipment, and the device, object type and instance discovery found; it names the mapping's objects it did not find, with the found name most like each. The columns are found by their header, German or English, with any separator.
 - **A heat pump plant to rehearse with.** `ot-gateway simulate bacnet --plant heat-pump` is a heat pump plant's controller (a heat pump, a heating buffer tank with floor heating, a hot water tank) with plant-key object names; `--mapping <file>` writes the mapping such a site would hand over.
 - **Ids keep the ß.** A name with `ß` gives `ss` in an id (`Fußbodenheizung`: `fussbodenheizung`, was `fu-bodenheizung`).
+
+## v0.40.1 (2026-12-22)
+
+The config, the MQTT contract (2.2) and the demo do not change. A fix to the hand-upgrade instructions only.
+
 - **The hand upgrade in compose.yaml no longer edits its own comment.** The `sed` that compose.yaml's comment, docs/operations.md and the hint after a failed rollback give for setting a tag by hand also matched its own text in the comment, and wrote the tag there (`OT_GATEWAY_TAG:-v0.38.0@sha256:…}]*/`). It now changes only the `image:` line (`sed -i '/^ *image:/s/…/…/'`). `ot-gateway upgrade` never had this, and the image line came out right either way. A compose.yaml it already changed keeps the broken comment, which is harmless: copy line 17 from the current packaging/compose.yaml to tidy it.
 
 ## v0.40.0 (2026-12-21)

@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "ot-gateway": { "command": "npx", "args": ["-y", "ot-gateway@0.40.0", "mcp"] }
+    "ot-gateway": { "command": "npx", "args": ["-y", "ot-gateway@0.40.1", "mcp"] }
   }
 }
