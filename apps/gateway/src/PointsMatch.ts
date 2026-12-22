@@ -10,7 +10,7 @@
 import { toCsv } from "./Csv.ts"
 import { parseDelimited } from "./PointsList.ts"
 import { slugify } from "./Slug.ts"
-import { closestMatch } from "./Suggest.ts"
+import { editDistance } from "./Suggest.ts"
 
 /** The words a mapping's header uses for each column, compared without case, spaces and punctuation. */
 const headerWords = {
@@ -86,6 +86,9 @@ const columnsOf = (header: ReadonlyArray<string>): Partial<Record<MappingColumn,
 
 /** An object name as it is compared: without case and surrounding spaces. */
 const objectKey = (name: string) => name.trim().toLowerCase()
+
+/** A description as compared: trimmed, lower case, one space between words. */
+const plain = (text: string | undefined) => (text ?? "").trim().toLowerCase().replaceAll(/\s+/g, " ")
 
 export interface MappingRow {
   readonly object: string
@@ -226,7 +229,7 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     ...header.slice(pointAt + 1).filter((column) => column !== "name" && column !== "description"),
     ...(withEquip ? ["equip"] : [])
   ]
-  const notFound: Array<string> = []
+  const notFound: Array<{ readonly object: string; readonly description: string | undefined }> = []
   const ambiguous: Array<string> = []
   const ambiguousKeys = new Set<string>()
   const used = new Set<string>()
@@ -236,7 +239,7 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     if (used.has(key)) continue
     const candidates = byObject.get(key) ?? []
     if (candidates.length === 0) {
-      notFound.push(row.object)
+      notFound.push({ object: row.object, description: row.description })
       continue
     }
     if (candidates.length > 1) {
@@ -269,14 +272,37 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     )
   }
   const unmapped = [...byObject.keys()].filter((key) => !used.has(key) && !ambiguousKeys.has(key))
-  // A name not found is most likely one of the objects the mapping does not name, spelled otherwise.
-  const unmappedNames = new Map(
-    unmapped.flatMap((key) => (byObject.get(key) ?? []).map((record) => [key, record[pointAt] ?? ""] as const))
-  )
-  const missing = notFound.map((object) => {
-    const meant = closestMatch(objectKey(object), unmappedNames.keys())
-    const likely = meant === undefined ? undefined : unmappedNames.get(meant)
-    return { object, ...(likely === undefined ? {} : { didYouMean: likely }) }
+  // A name not found is most likely one of the objects the mapping does not name, renamed: the one with the same
+  // description, else the one closest in spelling (up to a sixth of the name's letters changed), each found object
+  // offered for one missing name only: the closest.
+  const descriptionAt = header.indexOf("description")
+  const unmappedRecords = unmapped.flatMap((key) => (byObject.get(key) ?? []).map((record) => [key, record] as const))
+  const guesses = notFound.map(({ object, description }) => {
+    const said = plain(description)
+    const sameText =
+      said === "" || descriptionAt < 0
+        ? []
+        : unmappedRecords.filter(([, record]) => plain(record[descriptionAt]) === said)
+    const key = objectKey(object)
+    const room = Math.max(2, Math.floor(key.length / 6))
+    const near = unmappedRecords
+      .map(([each, record]) => ({ record, distance: editDistance(key, each) }))
+      .filter((each) => each.distance <= room)
+      .toSorted((left, right) => left.distance - right.distance)
+    const closest = near.length > 0 && near[0]?.distance !== near[1]?.distance ? near[0]?.record : undefined
+    const record = sameText.length === 1 ? sameText[0]?.[1] : closest
+    const distance = sameText.length === 1 ? -1 : (near[0]?.distance ?? 0)
+    return { object, likely: record?.[pointAt], distance }
+  })
+  const best = new Map<string, number>()
+  for (const { likely, distance } of guesses) {
+    if (likely !== undefined) best.set(likely, Math.min(best.get(likely) ?? distance, distance))
+  }
+  const taken = new Set<string>()
+  const missing = guesses.map(({ object, likely, distance }) => {
+    const offered = likely !== undefined && likely !== "" && best.get(likely) === distance && !taken.has(likely)
+    if (offered) taken.add(likely)
+    return { object, ...(offered ? { didYouMean: likely } : {}) }
   })
   return {
     ok: true,

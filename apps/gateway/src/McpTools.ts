@@ -239,6 +239,9 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["points", "schema"],
   ["points", "template"],
   ["points", "from-ede"],
+  // A site's mapping joined to discovery's list, printed; and the Brick and Haystack names to tag with.
+  ["points", "match"],
+  ["points", "vocabulary"],
   ["config", "get"],
   ["profiles", "list"],
   ["profiles", "show"],

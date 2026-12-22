@@ -484,3 +484,45 @@ export const placesText = (paths: ReadonlyArray<string>) =>
 /** A warning in one line, for `check` and `doctor`: what is wrong, where, and what was meant. */
 export const warningLine = (warning: SemanticsWarning) =>
   `${warning.message}${warning.didYouMean === undefined ? "" : `; did you mean ${warning.didYouMean}?`} (${placesText(warning.paths)})`
+
+/** What `points vocabulary` finds: the pinned versions, the Brick classes and the Haystack tags that fit the words. */
+export interface VocabularyFound {
+  readonly brickVersion: string
+  readonly haystackVersion: string
+  readonly points: ReadonlyArray<string>
+  readonly equipment: ReadonlyArray<string>
+  readonly tags: ReadonlyArray<string>
+  /** True when a list stopped at `limit`: more words narrow it. */
+  readonly more: boolean
+}
+
+/**
+ * The Brick point and equipment classes whose name holds every word (`hot water temp`:
+ * `Domestic_Hot_Water_Temperature_Sensor` and the rest), and the Haystack tags that hold one, at most `limit` of
+ * each, shortest first, deprecated classes left out. With no words, none: the vocabularies have thousands. For an agent that tags points and must
+ * keep to classes and tags that exist.
+ */
+export const findInVocabulary = (search: ReadonlyArray<string>, limit = 40): VocabularyFound => {
+  const { brick, tags, brickVersion, haystackVersion, brickReplacement } = vocabulary()
+  const wanted = search.flatMap((word) => word.toLowerCase().split(/[\s_-]+/)).filter((word) => word !== "")
+  let more = false
+  const pick = (names: Iterable<string>, fits: (name: string) => boolean) => {
+    if (wanted.length === 0) return []
+    const all = [...names]
+      .filter(fits)
+      .toSorted((left, right) => left.length - right.length || left.localeCompare(right))
+    if (all.length > limit) more = true
+    return all.slice(0, limit)
+  }
+  // A deprecated class is left out: check would name its replacement.
+  const holdsAll = (name: string) =>
+    !brickReplacement.has(name) && wanted.every((word) => name.toLowerCase().includes(word))
+  return {
+    brickVersion,
+    haystackVersion,
+    points: pick(brick.point, holdsAll),
+    equipment: pick(brick.equipment, holdsAll),
+    tags: pick(tags, (tag) => wanted.some((word) => tag.toLowerCase().includes(word))),
+    more
+  }
+}
