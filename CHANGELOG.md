@@ -6,6 +6,10 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.40.1 (2026-12-22)
+
+The config, the MQTT contract (2.2) and the demo do not change. A fix to the hand-upgrade instructions only.
+
 - **The hand upgrade in compose.yaml no longer edits its own comment.** The `sed` that compose.yaml's comment, docs/operations.md and the hint after a failed rollback give for setting a tag by hand also matched its own text in the comment, and wrote the tag there (`OT_GATEWAY_TAG:-v0.38.0@sha256:…}]*/`). It now changes only the `image:` line (`sed -i '/^ *image:/s/…/…/'`). `ot-gateway upgrade` never had this, and the image line came out right either way. A compose.yaml it already changed keeps the broken comment, which is harmless: copy line 17 from the current packaging/compose.yaml to tidy it.
 
 ## v0.40.0 (2026-12-21)
