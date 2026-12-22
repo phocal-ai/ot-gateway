@@ -419,6 +419,9 @@ describe("findInVocabulary", () => {
     expect(findInVocabulary(["supply", "water", "temperature", "sensor"]).points).not.toContain(
       "Supply_Water_Temperature_Sensor"
     )
+    expect(findInVocabulary(["temperature", "setpoint", "command", "electric"]).tags).toEqual(
+      expect.arrayContaining(["temp", "sp", "cmd", "elec"])
+    )
     expect(findInVocabulary([]).points).toEqual([])
   })
 })

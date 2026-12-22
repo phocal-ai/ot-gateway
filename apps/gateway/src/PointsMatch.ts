@@ -273,7 +273,7 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
   }
   const unmapped = [...byObject.keys()].filter((key) => !used.has(key) && !ambiguousKeys.has(key))
   // A name not found is most likely one of the objects the mapping does not name, renamed: the one with the same
-  // description, else the one closest in spelling (up to a sixth of the name's letters changed), each found object
+  // description, else the one closest in spelling (two letters changed, or a sixth of a longer name), each found object
   // offered for one missing name only: the closest.
   const descriptionAt = header.indexOf("description")
   const unmappedRecords = unmapped.flatMap((key) => (byObject.get(key) ?? []).map((record) => [key, record] as const))

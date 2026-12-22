@@ -485,6 +485,13 @@ export const placesText = (paths: ReadonlyArray<string>) =>
 export const warningLine = (warning: SemanticsWarning) =>
   `${warning.message}${warning.didYouMean === undefined ? "" : `; did you mean ${warning.didYouMean}?`} (${placesText(warning.paths)})`
 
+/** Haystack's short tags whose word does not start with them (`temp` is found from `temperature` already). */
+const tagShortForms: Readonly<Record<string, string>> = {
+  setpoint: "sp",
+  command: "cmd",
+  electrical: "elec"
+}
+
 /** What `points vocabulary` finds: the pinned versions, the Brick classes and the Haystack tags that fit the words. */
 export interface VocabularyFound {
   readonly brickVersion: string
@@ -498,7 +505,7 @@ export interface VocabularyFound {
 
 /**
  * The Brick point and equipment classes whose name holds every word (`hot water temp`:
- * `Domestic_Hot_Water_Temperature_Sensor` and the rest), and the Haystack tags that hold one, at most `limit` of
+ * `Domestic_Hot_Water_Temperature_Sensor` and the rest), and the Haystack tags that hold one or are its short form (`temp`, `sp`, `cmd`, `elec`), at most `limit` of
  * each, shortest first, deprecated classes left out. With no words, none: the vocabularies have thousands. For an agent that tags points and must
  * keep to classes and tags that exist.
  */
@@ -522,7 +529,12 @@ export const findInVocabulary = (search: ReadonlyArray<string>, limit = 40): Voc
     haystackVersion,
     points: pick(brick.point, holdsAll),
     equipment: pick(brick.equipment, holdsAll),
-    tags: pick(tags, (tag) => wanted.some((word) => tag.toLowerCase().includes(word))),
+    tags: pick(tags, (tag) => {
+      const lower = tag.toLowerCase()
+      return wanted.some(
+        (word) => lower.includes(word) || (lower.length >= 3 && word.startsWith(lower)) || tagShortForms[word] === lower
+      )
+    }),
     more
   }
 }
