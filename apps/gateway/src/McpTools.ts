@@ -239,6 +239,9 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["points", "schema"],
   ["points", "template"],
   ["points", "from-ede"],
+  // A site's mapping joined to discovery's list, printed; and the Brick and Haystack names to tag with.
+  ["points", "match"],
+  ["points", "vocabulary"],
   ["config", "get"],
   ["profiles", "list"],
   ["profiles", "show"],
@@ -464,7 +467,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "import",
     title: "Import a points list",
     description:
-      "Check a points list and, with dryRun false, add its devices to the config (none writable). The list is a file (pointsList), its text (text: CSV, JSON rows or a BACnet EDE file) or rows (objects with the columns otg points schema lists), so no file has to be written first. replace: a device of the list that is in the config already takes its place as the list says it now (for a list changed after its import; a writable point and its limits go with the old device), and replaced names them. dryRun defaults to true: only check and return the devices",
+      "Check a points list and, with dryRun false, add its devices to the config (none writable). The list is a file (pointsList), its text (text: CSV, JSON rows or a BACnet EDE file) or rows (objects with the columns otg points schema lists), so no file has to be written first. replace: a device of the list that is in the config already takes its place as the list says it now (for a list changed after its import; a writable point and its limits go with the old device, while the Brick and Haystack semantics of its points and equipment stay where the list gives none, counted in keptSemantics), and replaced names them. dryRun defaults to true: only check and return the devices",
     input: {
       pointsList: optionalText("Path of the points list, when it is a file"),
       text: Schema.optionalKey(

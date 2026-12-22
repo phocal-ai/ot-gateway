@@ -550,6 +550,14 @@ describe("importPointsList", () => {
 const meterList = (register: number) =>
   ["device,point,unit,host,register,type", `Meter,Active power,kW,10.0.0.1,${register},float32`].join("\n")
 
+/** The meter with a second point, the second's Brick class given in the list or not. */
+const twoPoints = (register: number, brick = "") =>
+  [
+    "device,point,unit,host,register,type,brick",
+    `Meter,Active power,kW,10.0.0.1,${register},float32,`,
+    `Meter,Energy,kWh,10.0.0.1,${register + 10},float32,${brick}`
+  ].join("\n")
+
 describe("importPointsList with replace", () => {
   it.effect("refuses a list imported again and names --replace; with it the device is as the list says now", () =>
     Effect.gen(function* () {
@@ -581,6 +589,49 @@ describe("importPointsList with replace", () => {
       const written = yield* fs.readFileString(configPath)
       expect(written).toContain('"address": 4200')
       expect(written).not.toContain('"address": 4100')
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps the semantics set in the config where the list gives none, and the list's own where it does", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const configPath = `${directory}/gateway.json`
+      yield* fs.writeFileString(configPath, JSON.stringify(initConfig(answers, [])))
+      yield* importPointsList("-", configPath, { dryRun: false, text: twoPoints(4100) })
+      // Set by hand (or by an agent) after the import: one class, one point kept untagged.
+      const edited = JSON.parse(yield* fs.readFileString(configPath))
+      const meter = edited.devices.find((device: { id: string }) => device.id === "meter")
+      meter.points[0].semantics = { brick: "Electric_Power_Sensor", haystack: ["elec", "power", "sensor"] }
+      meter.points[1].semantics = {}
+      yield* fs.writeFileString(configPath, JSON.stringify(edited))
+
+      const result = yield* importPointsList("-", configPath, { dryRun: false, text: twoPoints(4200), replace: true })
+      expect(result.keptSemantics).toBe(2)
+      expect(result.tagging.tagged).toEqual([])
+      const points = result.decoded[0]?.points ?? []
+      expect(points.map((point) => point.semantics)).toEqual([
+        { brick: "Electric_Power_Sensor", haystack: ["elec", "power", "sensor"] },
+        {}
+      ])
+
+      // A class in the list wins over the one in the config.
+      const listed = yield* importPointsList("-", configPath, {
+        dryRun: false,
+        text: twoPoints(4200, "Energy_Sensor"),
+        replace: true
+      })
+      expect(listed.keptSemantics).toBe(1)
+      expect(listed.decoded[0]?.points[1]?.semantics?.brick).toBe("Energy_Sensor")
+
+      // A point whose unit changed is another thing now: drafted again from the list, not kept.
+      const changed = yield* importPointsList("-", configPath, {
+        dryRun: true,
+        text: twoPoints(4200).replace("Active power,kW", "Active power,°C"),
+        replace: true
+      })
+      expect(changed.keptSemantics).toBe(1)
+      expect(changed.decoded[0]?.points[0]?.semantics?.brick).not.toBe("Electric_Power_Sensor")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

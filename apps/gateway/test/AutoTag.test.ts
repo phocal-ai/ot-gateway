@@ -11,7 +11,7 @@ import { describeTagging, suggestSemantics, type TagInput, tagDevices } from "..
 import { importPointsList } from "../src/Import.ts"
 import { exportPointsList } from "../src/PointsExport.ts"
 import { formatPointsTag, tagConfigPoints } from "../src/PointsTag.ts"
-import { vocabulary } from "../src/SemanticsCheck.ts"
+import { findInVocabulary, vocabulary } from "../src/SemanticsCheck.ts"
 
 const cases: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray<string> | undefined]> = [
   // English abbreviations and words
@@ -407,4 +407,21 @@ describe("import", () => {
       })
     )
   )
+})
+
+describe("findInVocabulary", () => {
+  it("finds the classes holding every word and the tags holding one, deprecated classes left out", () => {
+    const found = findInVocabulary(["domestic hot water", "temperature"])
+    expect(found.points).toContain("Domestic_Hot_Water_Temperature_Sensor")
+    expect(found.points.every((name) => name.includes("Domestic_Hot_Water"))).toBe(true)
+    expect(findInVocabulary(["tank"]).equipment).toContain("Thermal_Energy_Storage_Tank")
+    expect(findInVocabulary(["radiant"]).tags).toContain("radiantFloor")
+    expect(findInVocabulary(["supply", "water", "temperature", "sensor"]).points).not.toContain(
+      "Supply_Water_Temperature_Sensor"
+    )
+    expect(findInVocabulary(["temperature", "setpoint", "command", "electric"]).tags).toEqual(
+      expect.arrayContaining(["temp", "sp", "cmd", "elec"])
+    )
+    expect(findInVocabulary([]).points).toEqual([])
+  })
 })
