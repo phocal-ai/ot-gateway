@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **The hand upgrade in compose.yaml no longer edits its own comment.** The `sed` that compose.yaml's comment, docs/operations.md and the hint after a failed rollback give for setting a tag by hand also matched its own text in the comment, and wrote the tag there (`OT_GATEWAY_TAG:-v0.38.0@sha256:…}]*/`). It now changes only the `image:` line (`sed -i '/^ *image:/s/…/…/'`). `ot-gateway upgrade` never had this, and the image line came out right either way. A compose.yaml it already changed keeps the broken comment, which is harmless: copy line 17 from the current packaging/compose.yaml to tidy it.
+
 ## v0.40.0 (2026-12-21)
 
 The config and the MQTT contract (2.2) do not change. The demo's device ids do: its topics move to `pv-inverter-1`, `energy-meter-1` and `heat-pump-1`, and `pv-inverter-2` is new, so anything that reads the demo's topics needs the new ids. The other examples number their equipment the same way (`boiler-1`, `heating-pump-1` in the building example, so its `$meta.equip.id` changes; `water-tank-1`, `machine-meter-1` in the industrial one). A config of your own keeps its ids.

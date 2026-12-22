@@ -151,3 +151,32 @@ describe("release pins", () => {
     }
   })
 })
+
+describe("the hand upgrade in compose.yaml's comment", () => {
+  // Unanchored, the sed also matched its own text in the comment and wrote the tag there
+  // (`OT_GATEWAY_TAG:-v0.38.0@sha256:…}]*/`): it must change the image line and nothing else.
+  it("changes only the image line, also when run twice", () => {
+    const template = read("packaging/compose.yaml")
+    const script = /sed -i '([^']+)' compose\.yaml/.exec(template)?.[1]
+    expect(script, "packaging/compose.yaml names the hand-upgrade sed").toBeDefined()
+    const directory = mkdtempSync(join(tmpdir(), "compose-sed-"))
+    try {
+      const file = join(directory, "compose.yaml")
+      writeFileSync(file, template)
+      const run = (tag: string) => {
+        const next = execFileSync("sed", [(script ?? "").replace("<new tag>", tag), file], { encoding: "utf8" })
+        writeFileSync(file, next)
+        return next
+      }
+      run("v9.9.9@sha256:abc")
+      const after = run("v9.9.8")
+      const changed = template
+        .split("\n")
+        .flatMap((line, index) => (after.split("\n")[index] === line ? [] : [line.trim()]))
+      expect(changed).toEqual([`image: ghcr.io/phocal-ai/ot-gateway:\${OT_GATEWAY_TAG:-${releaseTag}}`])
+      expect(after).toContain("image: ghcr.io/phocal-ai/ot-gateway:${OT_GATEWAY_TAG:-v9.9.8}")
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
