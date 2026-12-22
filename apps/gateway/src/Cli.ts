@@ -1976,7 +1976,7 @@ const importCommand = Command.make(
     text: listTextFlag,
     replace: Flag.Boolean("replace").pipe(
       Flag.withDescription(
-        "A device of the list that is in the config already takes its place, as the list says it now: for a list changed after its import. What a list cannot carry (a writable point, its limits) goes with the old device"
+        "A device of the list that is in the config already takes its place, as the list says it now: for a list changed after its import. What a list cannot carry (a writable point, its limits) goes with the old device; Brick and Haystack semantics the list gives none of stay"
       ),
       Flag.withDefault(false)
     ),
@@ -1992,7 +1992,8 @@ const importCommand = Command.make(
         against,
         units,
         replaced,
-        tagging
+        tagging,
+        keptSemantics
       } = yield* importPointsList(list, config, {
         dryRun,
         command: yield* invocation,
@@ -2010,6 +2011,7 @@ const importCommand = Command.make(
           points,
           units,
           replaced,
+          keptSemantics,
           tagged: tagging.tagged,
           untagged: tagging.untagged,
           taggedEquipment: tagging.equipment,
@@ -2020,7 +2022,11 @@ const importCommand = Command.make(
       if (against === undefined) yield* Console.error(alone)
       // A dry run prints the devices as JSON on stdout, so the units go to stderr there.
       const unitLines = describeUnits(units)
-      const tagLine = describeTagging(tagging)
+      const keptLine =
+        keptSemantics === 0
+          ? undefined
+          : `kept the tags of ${plural(keptSemantics, "point or equipment", "points and equipment")} the list gives none`
+      const tagLine = [keptLine, describeTagging(tagging)].filter((line) => line !== undefined).join("\n") || undefined
       if (written === undefined) {
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
         if (tagLine !== undefined) yield* Console.error(tagLine)
