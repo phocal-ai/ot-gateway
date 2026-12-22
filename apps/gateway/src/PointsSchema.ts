@@ -94,6 +94,20 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
   { name: "scale", scope: "any", required: false, description: "value = raw × scale + offset" },
   { name: "offset", scope: "any", required: false, description: "value = raw × scale + offset" },
   {
+    name: "brick",
+    scope: "any",
+    required: false,
+    description:
+      "What the point is, as a Brick class (Supply_Air_Temperature_Sensor); empty on every row: import works it out from the name, description, unit and object type where they say it for certain"
+  },
+  {
+    name: "haystack",
+    scope: "any",
+    required: false,
+    description:
+      "The point's Haystack tags, separated by spaces (point sensor temp air discharge); empty on every row: worked out as brick is"
+  },
+  {
     name: "equip",
     scope: "any",
     required: false,

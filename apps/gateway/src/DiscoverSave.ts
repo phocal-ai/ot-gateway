@@ -10,6 +10,7 @@ import { Effect, Schema } from "effect"
 import { etagOf, makeConfigStore } from "./ConfigStore.ts"
 import { DiscoverError } from "./Discover.ts"
 import type { InitDevice } from "./Init.ts"
+import { tagDevices } from "./AutoTag.ts"
 
 /** The config file as it is, every key kept, to merge devices into. */
 const ConfigObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
@@ -123,7 +124,9 @@ export const mergeDiscovered = Effect.fn("mergeDiscovered")(function* (
       Effect.fail(new DiscoverError({ message: `${path} is not a JSON object; nothing was saved` }))
     )
   )
-  const merged = mergeDevices(raw, picked, broadcastAddress)
+  // Each picked point gets what its own words say for certain about what it is (AutoTag.ts).
+  const tagging = tagDevices(picked)
+  const merged = mergeDevices(raw, tagging.devices, broadcastAddress)
   // The file as it was, decoded the same way, so a diff of the two shows only what the merge changed.
   const before = yield* parseConfig(fileText).pipe(
     Effect.catchTag("SchemaError", (error) =>
@@ -139,7 +142,7 @@ export const mergeDiscovered = Effect.fn("mergeDiscovered")(function* (
       )
     )
   )
-  return { ...merged, before, config }
+  return { ...merged, before, config, tagging }
 })
 
 /**

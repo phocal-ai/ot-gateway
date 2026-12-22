@@ -70,6 +70,7 @@ const configCommands = [
   "discover",
   "import",
   ...pointCommands,
+  "points tag",
   "config get",
   ...configEditCommands
 ]

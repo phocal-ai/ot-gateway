@@ -12,6 +12,7 @@
  * makes nothing writable: writes are set in the config, on purpose.
  */
 import { equipmentId, equipmentPrefix, type EquipmentSuggestion, suggestEquipment } from "./EquipmentSuggest.ts"
+import { suggestSemantics } from "./AutoTag.ts"
 import { ObjectType, POINT_TYPES, qudtUnits } from "@ot-gateway/bacnet"
 import { Effect, Result } from "effect"
 import { toCsv } from "./Csv.ts"
@@ -43,6 +44,8 @@ export interface EdeTranslation {
   readonly list: string
   readonly devices: number
   readonly points: number
+  /** Points given a Brick class or Haystack tags from their own words (AutoTag.ts), in the list's brick and haystack. */
+  readonly tagged: number
   /** Objects that are not points, by type, e.g. `{ schedule: 3, "trend-log": 12 }`. */
   readonly skipped: Readonly<Record<string, number>>
   /** The equipment the object names suggest, per device (EquipmentSuggest.ts); in `list` only when asked for. */
@@ -183,11 +186,17 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   const withEquip = options.equipment === true && suggestions.length > 0
   // The objects' Description, as the points' description, when the file has any.
   const withDescription = points.some(({ object }) => object.description !== "")
-  const rows = points.map(({ object, point }) => [
+  // What each object's name, description, unit and type say it is, for the person to read before import.
+  const semantics = points.map(({ object, point }) =>
+    suggestSemantics({ name: point, description: object.description, unit: object.unit, objectType: object.type })
+  )
+  const withSemantics = semantics.some((each) => each !== undefined)
+  const rows = points.map(({ object, point }, index) => [
     deviceName(object.device),
     point,
     ...(withDescription ? [object.description] : []),
     object.unit ?? "",
+    ...(withSemantics ? [semantics[index]?.brick ?? "", semantics[index]?.haystack?.join(" ") ?? ""] : []),
     // The suggested id (`ahu-1`) and the prefix as its name (`AHU1`); a device's own points carry its name.
     ...(withEquip ? equipColumns(suggested.has(object.device), point, deviceName(object.device)) : []),
     object.device,
@@ -199,6 +208,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     "point",
     ...(withDescription ? ["description"] : []),
     "unit",
+    ...(withSemantics ? ["brick", "haystack"] : []),
     ...(withEquip ? ["equip", "equip_name"] : []),
     "device_instance",
     "object_type",
@@ -208,6 +218,7 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     list: toCsv([header, ...rows]),
     devices: pointNames.size,
     points: rows.length,
+    tagged: semantics.filter((each) => each !== undefined).length,
     skipped,
     equipment: suggestions.map(({ suggestion }) => suggestion)
   } satisfies EdeTranslation
@@ -218,5 +229,9 @@ export const describeTranslation = (path: string, translation: EdeTranslation) =
   const skipped = Object.entries(translation.skipped)
     .map(([type, count]) => `${count} ${type}`)
     .join(", ")
-  return `${path}: an EDE file, ${plural(translation.points, "point")} of ${plural(translation.devices, "device")}${skipped === "" ? "" : `; skipped what is not a point: ${skipped}`}`
+  const tagged =
+    translation.tagged === 0
+      ? ""
+      : `; Brick and Haystack for ${translation.tagged} of them from their names, units and object types (brick, haystack: check them before import)`
+  return `${path}: an EDE file, ${plural(translation.points, "point")} of ${plural(translation.devices, "device")}${tagged}${skipped === "" ? "" : `; skipped what is not a point: ${skipped}`}`
 }

@@ -155,6 +155,8 @@ import { formatPointCommands, setPointCommands } from "./PointCommands.ts"
 import { envFileName, loadEnvFile } from "./EnvFile.ts"
 import { formatSecretList, formatSecretSet, listSecrets, SecretFailed, secretTarget, setSecret } from "./Secret.ts"
 import { defaultConfigPath, describeUnits, importPointsList, pointsListSource } from "./Import.ts"
+import { describeTagging, type Tagging } from "./AutoTag.ts"
+import { formatPointsTag, tagConfigPoints } from "./PointsTag.ts"
 import { composeFolderOf, configFolderName, writeFolderFiles } from "./Folder.ts"
 import {
   discoverInteractively,
@@ -899,6 +901,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
     ungrouped: picked.length > 0 ? merged.ungrouped : [],
     unchanged,
     points: picked.reduce((total, draft) => total + draft.device.points.length, 0),
+    ...taggingReport(merged.tagging, writes),
     devices: [...picked, ...drafts.filter((draft) => draft.configured !== undefined)].map((draft) => {
       const overview = draftOverview(draft, writes && savedAs.has(draft))
       return { ...overview, id: savedAs.get(draft) ?? overview.id }
@@ -919,7 +922,10 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
             )
           ]
         : writes
-          ? savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped)
+          ? [
+              ...savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped),
+              ...taggingLines(merged.tagging)
+            ]
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already: ${unchanged.join(", ")}`]),
       ...(leftOutHint === undefined ? [] : [`note: ${leftOutHint}`]),
@@ -1018,6 +1024,7 @@ const discoverScCommand = Command.make(
         ungrouped: picked.length > 0 ? merged.ungrouped : [],
         unchanged,
         points: picked.reduce((total, device) => total + device.points.length, 0),
+        ...taggingReport(merged.tagging, writes),
         devices: found.filter((device) => chosen.has(device.id)),
         leftOut,
         more,
@@ -1032,7 +1039,10 @@ const discoverScCommand = Command.make(
                 ...scOverviewLines(report.devices).map((line) => `  ${line}`)
               ]
             : writes
-              ? savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped)
+              ? [
+                  ...savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped),
+                  ...taggingLines(merged.tagging)
+                ]
               : []),
           ...(unchanged.length === 0 ? [] : [`in ${config} already, with every point: ${unchanged.join(", ")}`]),
           ...next.map((command) => `next: ${command}`)
@@ -1291,10 +1301,26 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   }
   yield* writeMerged(path, fileText, merged)
   yield* Console.log(
-    ["", ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped), ...moves, ""].join("\n")
+    [
+      "",
+      ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped),
+      ...taggingLines(merged.tagging).map((line) => ui.note(line)),
+      ...moves,
+      ""
+    ].join("\n")
   )
   yield* savedNext(argument, ui)
 })
+
+/** What a save tagged, as a line under what it saved (AutoTag.ts); none when every point had semantics. */
+const taggingLines = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged">) => {
+  const line = describeTagging(tagging)
+  return line === undefined ? [] : [line]
+}
+
+/** The same in a `--json` answer: the points tagged with their class, tags and why, and those left untagged. */
+const taggingReport = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged">, saved: boolean) =>
+  saved ? { tagged: tagging.tagged, untagged: tagging.untagged } : {}
 
 /**
  * The command that starts the gateway of a config for good on this platform: Docker Compose on Linux, a background
@@ -1382,6 +1408,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     ungrouped: picked.length > 0 ? merged.ungrouped : [],
     unchanged,
     points,
+    ...taggingReport(merged.tagging, writes),
     // inConfig as the file is after this command: a device it just saved is in it.
     devices: foundOverview(
       drafts.filter((draft) => chosen.has(draft.id)),
@@ -1406,7 +1433,10 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
       ...(options.dryRun
         ? [`dry run, ${path} is as it was. It would add:`, ...overviewLines(report.devices).map((line) => `  ${line}`)]
         : writes
-          ? savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped)
+          ? [
+              ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped),
+              ...taggingLines(merged.tagging)
+            ]
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already, with every point: ${unchanged.join(", ")}`]),
       ...report.equipment.map((suggestion) => `note: ${suggestionNote(suggestion)}`),
@@ -1958,7 +1988,8 @@ const importCommand = Command.make(
         config: written,
         against,
         units,
-        replaced
+        replaced,
+        tagging
       } = yield* importPointsList(list, config, {
         dryRun,
         command: yield* invocation,
@@ -1976,6 +2007,8 @@ const importCommand = Command.make(
           points,
           units,
           replaced,
+          tagged: tagging.tagged,
+          untagged: tagging.untagged,
           devices: added,
           summary: decoded.map(deviceSummary)
         })
@@ -1983,8 +2016,10 @@ const importCommand = Command.make(
       if (against === undefined) yield* Console.error(alone)
       // A dry run prints the devices as JSON on stdout, so the units go to stderr there.
       const unitLines = describeUnits(units)
+      const tagLine = describeTagging(tagging)
       if (written === undefined) {
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
+        if (tagLine !== undefined) yield* Console.error(tagLine)
         return yield* printJson({ devices: added })
       }
       const fresh = added.length - replaced.length
@@ -1994,6 +2029,7 @@ const importCommand = Command.make(
           : `${fresh === 0 ? "" : `added ${plural(fresh, "device")} and `}replaced ${replaced.join(", ")} in ${against} as the list says ${replaced.length === 1 ? "it" : "them"}: ${plural(points, "point")}, none writable`
       )
       if (unitLines.length > 0) yield* Console.log(unitLines.join("\n"))
+      if (tagLine !== undefined) yield* Console.log(tagLine)
       yield* Console.log(describeConfig(written, { brief: process.stdout.isTTY && !all }))
     }).pipe(jsonFailure(json, { path: config ?? defaultConfigPath }))
 ).pipe(
@@ -2848,9 +2884,32 @@ const profiles = Command.make("profiles").pipe(
   Command.withSubcommands([profilesList, profilesShow, profilesSchema])
 )
 
+const pointsTagCommand = Command.make(
+  "tag",
+  {
+    config: configPath,
+    dryRun: dryRunFlag("Print what each point would get, without writing the config"),
+    all: allFlag,
+    json: jsonFlag
+  },
+  ({ config, dryRun, all, json }) =>
+    Effect.gen(function* () {
+      const report = yield* tagConfigPoints(config, { dryRun, command: yield* invocation })
+      yield* json ? printJson(report) : Console.log(formatPointsTag(report, { brief: process.stdout.isTTY && !all }))
+    }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Give the config's points without semantics a Brick class and Haystack tags from what their name, description, unit and object type say for certain; points with semantics keep theirs. import, init and discover do it on their own. --json: tagged (with brick, haystack, because), untagged, changed, next"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway points tag --dry-run", description: "What each point would get, and why" },
+    { command: "ot-gateway points tag", description: "Write them into ot-gateway.json (the old file is the .bak)" }
+  ])
+)
+
 const points = Command.make("points").pipe(
   Command.withDescription(
-    "Points: the points list, the CSV (or JSON) that import and init read (its schema, a template, an export), and which points take commands"
+    "Points: the points list, the CSV (or JSON) that import and init read (its schema, a template, an export), which points take commands, and their Brick and Haystack semantics"
   ),
   Command.withSubcommands([
     schemaCommand,
@@ -2858,7 +2917,8 @@ const points = Command.make("points").pipe(
     fromEdeCommand,
     exportCommand,
     allowCommandsCommand,
-    readOnlyCommand
+    readOnlyCommand,
+    pointsTagCommand
   ])
 )
 

@@ -3,8 +3,7 @@
  * point, the same columns (PointsSchema.ts), so a config changed on the status page or by hand goes back to the
  * spreadsheet it started from instead of drifting away from it. `import` of the list gives the same devices.
  *
- * A points list says less than a config, by design: nothing in it is writable, and it has no columns for a point's own
- * semantics (equipment has: `equip`, `equip_name`, `equip_brick`, `equip_haystack`),
+ * A points list says less than a config, by design: nothing in it is writable, and it has no columns for
  * a register's bit, a BACnet property other than the present value, or the settings a device rarely needs
  * (`requestGapMs`, `cov`, …). What the list cannot carry is named, device and point, so nobody re-imports a list
  * and loses a writable setpoint without being told. A point the list would describe wrongly (a bit of a register
@@ -50,7 +49,6 @@ export type NotCarriedKind =
   | "property"
   | "writable"
   | "limits"
-  | "semantics"
   | "equipment"
   | "max-silence"
   | "priority"
@@ -162,7 +160,6 @@ const commonColumns = (
   if (point.unit !== undefined && qudtUnit(point.unit) !== point.unit) {
     notes.push({ ...at, kind: "unit", detail: `${point.unit} imports as ${qudtUnit(point.unit)}` })
   }
-  if (point.semantics !== undefined) notes.push({ ...at, kind: "semantics", detail: "semantics (brick, haystack)" })
   if (slugify(point.id) !== point.id) {
     notes.push({ ...at, kind: "id", detail: `the id ${point.id} reads back as ${slugify(point.id)}` })
   }
@@ -189,7 +186,11 @@ const commonColumns = (
         : publishColumns(publish)),
     ...(point.alarmWhen === undefined ? {} : { alarm: point.alarmWhen }),
     ...(factor === 1 ? {} : { scale: factor }),
-    ...(offset === 0 ? {} : { offset })
+    ...(offset === 0 ? {} : { offset }),
+    ...(point.semantics?.brick === undefined ? {} : { brick: point.semantics.brick }),
+    ...(point.semantics?.haystack === undefined || point.semantics.haystack.length === 0
+      ? {}
+      : { haystack: point.semantics.haystack.join(" ") })
   }
 }
 
@@ -445,7 +446,6 @@ const kindText: Readonly<Record<NotCarriedKind, string>> = {
   property: "a property other than present-value has no column; left out, as the row would read the present value",
   writable: "import never makes a point writable: set writable and limits in the config again",
   limits: "limits have no column",
-  semantics: "a point's own semantics have no column (its equipment's do: equip_brick, equip_haystack)",
   equipment: "equipment that no point names has no row to go on; left out",
   "max-silence": "maxSilenceMs has no column",
   priority: "the write priority has no column",

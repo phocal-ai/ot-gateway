@@ -365,6 +365,8 @@ export const readColumns: ReadonlyArray<string> = [
   "alarm",
   "scale",
   "offset",
+  "brick",
+  "haystack",
   "equip",
   "equip_name",
   "equip_brick",
@@ -504,6 +506,8 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
   const offset = yield* numberIn(row, "offset")
   const equip = row.get("equip")
   const description = row.get("description")
+  const brick = row.get("brick")
+  const haystack = haystackCell(row.get("haystack") ?? "")
   return {
     id,
     name,
@@ -511,6 +515,9 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
     ...(unit === undefined ? {} : { unit: qudtUnit(unit) }),
     ...(equip === undefined ? {} : { equip: slugify(equip) }),
     ...(yield* alarmOf(row, name)),
+    ...(brick === undefined && haystack.length === 0
+      ? {}
+      : { semantics: { ...(brick === undefined ? {} : { brick }), ...(haystack.length === 0 ? {} : { haystack }) } }),
     ...publish,
     ...(factor === undefined && offset === undefined
       ? {}
@@ -820,6 +827,8 @@ const pointColumn = (path: ReadonlyArray<string | number>): string | undefined =
       return "object_instance"
     case "alarmWhen":
       return "alarm"
+    case "semantics":
+      return inner === "haystack" ? "haystack" : "brick"
     case "equip":
       return "equip"
     case "scaling":

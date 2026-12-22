@@ -370,6 +370,8 @@ export const pointsListColumnNames = [
   "alarm",
   "scale",
   "offset",
+  "brick",
+  "haystack",
   "equip",
   "equip_name",
   "equip_brick",

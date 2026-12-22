@@ -77,7 +77,17 @@ describe("edeToPointsList", () => {
         "x,analog-value,7,Setpoint,10,62"
       ].join("\n")
       const { list } = yield* edeToPointsList(reordered)
-      expect(parseDelimited(list)[1]).toEqual(["device 10", "Setpoint", "unit:DEG_C", "10", "analog-value", "7"])
+      // A setpoint of °C: what the name and the unit say, in brick and haystack.
+      expect(parseDelimited(list)[1]).toEqual([
+        "device 10",
+        "Setpoint",
+        "unit:DEG_C",
+        "Temperature_Setpoint",
+        "point sp temp",
+        "10",
+        "analog-value",
+        "7"
+      ])
     })
   )
 
@@ -129,7 +139,7 @@ describe("readPointsList", () => {
   it.effect("translates an EDE file, so import and init read it like a points list", () =>
     Effect.gen(function* () {
       const list = yield* readPointsList(exampleEde)
-      expect(list.split("\n")[0]).toBe("device,point,unit,device_instance,object_type,object_instance")
+      expect(list.split("\n")[0]).toBe("device,point,unit,brick,haystack,device_instance,object_type,object_instance")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 })

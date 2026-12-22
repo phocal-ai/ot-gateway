@@ -6,6 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **Points get Brick and Haystack tags on the way in.** `import`, `init --points`, `discover --save` and `points from-ede` now give each point without semantics a Brick class and Haystack tags from its name (German and English, with the usual abbreviations), its unit and its object type or Modbus table, and leave it untagged when those say too little or disagree; alarms and operating-hour counters are never tagged this way. A points list has point `brick` and `haystack` columns, which win and which `points export` now writes. `ot-gateway points tag` (and the MCP tool `points_tag`) tags the untagged points of a config that is already there, `--dry-run` first. An untagged EDE file or mapping list from a site is enough for `$meta` to say what each point is.
 - **The hand upgrade in compose.yaml no longer edits its own comment.** The `sed` that compose.yaml's comment, docs/operations.md and the hint after a failed rollback give for setting a tag by hand also matched its own text in the comment, and wrote the tag there (`OT_GATEWAY_TAG:-v0.38.0@sha256:…}]*/`). It now changes only the `image:` line (`sed -i '/^ *image:/s/…/…/'`). `ot-gateway upgrade` never had this, and the image line came out right either way. A compose.yaml it already changed keeps the broken comment, which is harmless: copy line 17 from the current packaging/compose.yaml to tidy it.
 
 ## v0.40.0 (2026-12-21)
