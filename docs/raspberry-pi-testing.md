@@ -61,7 +61,7 @@ On the Pi, in the gateway's folder (`~/ot-gateway`):
 2. The gateway on the preview: set the default tag in `compose.yaml` to `dev`, then pull and restart. The command follows the running container's tag, so it runs `:dev` too (or set `OT_GATEWAY_TAG=dev` for a single command).
 
    ```bash
-   sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-dev/' compose.yaml && docker compose pull && docker compose up -d
+   sed -i '/^ *image:/s/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-dev/' compose.yaml && docker compose pull && docker compose up -d
    ```
 
    `dev` moves, so run `docker compose pull && docker compose up -d` again to get the newest build. The command checks for a newer `:dev` image on every run, and runs the one it has when the registry is out of reach. To stay on one build, use `dev-<short sha>` instead of `dev`.
@@ -69,7 +69,7 @@ On the Pi, in the gateway's folder (`~/ot-gateway`):
 3. Back to a release: the command from `main` (the install line in [raspberry-pi-install.md](raspberry-pi-install.md)), the release's tag in `compose.yaml`, then pull and restart. Remove the preview image to free the space.
 
    ```bash
-   sed -i 's/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-v0.40.0/' compose.yaml && docker compose pull && docker compose up -d && docker image rm ghcr.io/phocal-ai/ot-gateway:dev
+   sed -i '/^ *image:/s/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-v0.40.1/' compose.yaml && docker compose pull && docker compose up -d && docker image rm ghcr.io/phocal-ai/ot-gateway:dev
    ```
 
 ## The tests, in order
@@ -81,7 +81,7 @@ Stop at the first one that fails, fix it, and start that test again.
 Install with Compose as in [raspberry-pi-install.md](raspberry-pi-install.md) (the tag in `compose.yaml`, or `image:` set to `ot-gateway:test`), with your config and real devices. Without hardware, use `examples/gateway.json` and run the bench on the Pi next to the gateway, from the same image: it serves a test broker and simulated Modbus and BACnet devices, on `localhost` only. Start it before the gateway, so the gateway finds its broker at once:
 
 ```bash
-IMAGE=ghcr.io/phocal-ai/ot-gateway:v0.40.0      # or ot-gateway:test
+IMAGE=ghcr.io/phocal-ai/ot-gateway:v0.40.1      # or ot-gateway:test
 docker run -d --name ot-gateway-bench --network host --log-driver local --restart unless-stopped \
   --entrypoint node $IMAGE apps/gateway/src/bench.ts examples/gateway.json
 ```
