@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **Tags set by hand stay through a new import.** `import --replace` of a list that gives a point or equipment no `brick` or `haystack` now keeps the semantics the config has for it, set with `config set` or by an agent, instead of drafting them again from the point's name; the result counts them in `keptSemantics`. The setup guide now has the agent decide each point's tags, with the gateway's own as the draft it starts from.
+- **Tags set by hand stay through a new import.** `import --replace` of a list that gives a point or equipment no `brick` or `haystack` now keeps the semantics the config has for it (set with `config set`, by an agent or drafted at an earlier import) instead of drafting them again from the point's name, as long as the point's unit, object type, table and data type are as they were; a device keeps its own while the list gives it no equipment. The result counts them in `keptSemantics`. The setup guide now has the agent decide each point's tags, with the gateway's own as the draft it starts from.
 
 ## v0.41.0 (2026-12-22)
 

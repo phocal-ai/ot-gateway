@@ -181,21 +181,28 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 const recordOf = (value: unknown) => (isRecord(value) ? value : undefined)
 
-/** Each entry's `semantics` by its `id`, from the config file's raw array of points or equipment. */
-const semanticsById = (entries: unknown): ReadonlyMap<string, unknown> =>
+/** Each entry of the config file's raw array of points or equipment by its `id`. */
+const entriesById = (entries: unknown): ReadonlyMap<string, Readonly<Record<string, unknown>>> =>
   new Map(
     (Array.isArray(entries) ? entries : []).flatMap((entry) => {
       const fields = recordOf(entry)
       const id = fields?.["id"]
-      const semantics = fields?.["semantics"]
-      return typeof id === "string" && semantics !== undefined ? [[id, semantics] as const] : []
+      return typeof id === "string" && fields !== undefined ? [[id, fields] as const] : []
     })
   )
 
+/** What a point's semantics were judged from besides its words: a point whose one of these changed is drafted again. */
+const measures = ["unit", "objectType", "table", "dataType"] as const
+
+const sameMeasure = (entry: Readonly<Record<string, unknown>>, old: Readonly<Record<string, unknown>>) =>
+  measures.every((key) => JSON.stringify(entry[key]) === JSON.stringify(old[key]))
+
 /**
  * The list's devices with the semantics the config has for the same device, equipment and point ids filled in where
- * the list gives none, and how many it filled. The config's values were checked when they were written; `check`
- * judges them again with the rest.
+ * the list gives none, and how many it filled. A point keeps them only while its unit, object type, table and data
+ * type are as they were (else the list says it is another thing now, and it is drafted again), and a device keeps
+ * its own only while the list gives it no equipment (which then carries them). The config's values were checked when
+ * they were written; `check` judges them again with the rest.
  */
 const keepSemantics = <
   D extends {
@@ -208,33 +215,33 @@ const keepSemantics = <
   listed: ReadonlyArray<D>,
   raw: Readonly<Record<string, unknown>>
 ): { readonly devices: ReadonlyArray<D>; readonly count: number } => {
-  const before = new Map(
-    (Array.isArray(raw["devices"]) ? raw["devices"] : []).flatMap((device) => {
-      const fields = recordOf(device)
-      const id = fields?.["id"]
-      return typeof id === "string" && fields !== undefined ? [[id, fields] as const] : []
-    })
-  )
+  const before = entriesById(raw["devices"])
   let count = 0
   const fill = <E extends { readonly id: string; readonly semantics?: unknown }>(
     entries: ReadonlyArray<E>,
-    known: ReadonlyMap<string, unknown>
+    known: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+    alike: (entry: E, old: Readonly<Record<string, unknown>>) => boolean
   ): ReadonlyArray<E> =>
     entries.map((entry) => {
-      const semantics = known.get(entry.id)
-      if (entry.semantics !== undefined || semantics === undefined) return entry
+      const old = known.get(entry.id)
+      const semantics = old?.["semantics"]
+      if (entry.semantics !== undefined || old === undefined || semantics === undefined || !alike(entry, old))
+        return entry
       count += 1
       return { ...entry, semantics }
     })
   const devices = listed.map((device) => {
     const old = before.get(device.id)
     if (old === undefined) return device
-    const own = device.semantics === undefined && old["semantics"] !== undefined ? { semantics: old["semantics"] } : {}
+    const keepOwn = device.semantics === undefined && device.equipment === undefined && old["semantics"] !== undefined
+    if (keepOwn) count += 1
     return {
       ...device,
-      ...own,
-      points: fill(device.points, semanticsById(old["points"])),
-      ...(device.equipment === undefined ? {} : { equipment: fill(device.equipment, semanticsById(old["equipment"])) })
+      ...(keepOwn ? { semantics: old["semantics"] } : {}),
+      points: fill(device.points, entriesById(old["points"]), (point, was) => sameMeasure({ ...point }, was)),
+      ...(device.equipment === undefined
+        ? {}
+        : { equipment: fill(device.equipment, entriesById(old["equipment"]), () => true) })
     }
   })
   return { devices, count }
@@ -252,7 +259,7 @@ export interface ImportResult {
   readonly units: ReadonlyArray<UnitMapping>
   /** The ids of the devices that took the place of one in the config (`replace`); empty otherwise. */
   readonly replaced: ReadonlyArray<string>
-  /** With `replace`: how many points and equipment kept the semantics the config gave them, the list giving none. */
+  /** With `replace`: how many points, equipment and devices kept the semantics the config gave them, the list giving none. */
   readonly keptSemantics: number
   /** The points that got Brick and Haystack semantics from their own words (AutoTag.ts), and those that did not. */
   readonly tagging: Pick<Tagging<unknown>, "tagged" | "untagged">

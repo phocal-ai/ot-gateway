@@ -623,6 +623,15 @@ describe("importPointsList with replace", () => {
       })
       expect(listed.keptSemantics).toBe(1)
       expect(listed.decoded[0]?.points[1]?.semantics?.brick).toBe("Energy_Sensor")
+
+      // A point whose unit changed is another thing now: drafted again from the list, not kept.
+      const changed = yield* importPointsList("-", configPath, {
+        dryRun: true,
+        text: twoPoints(4200).replace("Active power,kW", "Active power,°C"),
+        replace: true
+      })
+      expect(changed.keptSemantics).toBe(1)
+      expect(changed.decoded[0]?.points[0]?.semantics?.brick).not.toBe("Electric_Power_Sensor")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

@@ -2025,7 +2025,7 @@ const importCommand = Command.make(
       const keptLine =
         keptSemantics === 0
           ? undefined
-          : `kept the tags of ${plural(keptSemantics, "point or equipment", "points and equipment")} the list gives none`
+          : `kept the tags of ${plural(keptSemantics, "point, equipment or device", "points, equipment and devices")} the list gives none`
       const tagLine = [keptLine, describeTagging(tagging)].filter((line) => line !== undefined).join("\n") || undefined
       if (written === undefined) {
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
