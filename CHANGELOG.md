@@ -8,7 +8,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## v0.42.0 (2026-12-22)
 
-The config and the MQTT contract (2.2) do not change. `import --replace` now keeps the Brick and Haystack tags a point or equipment already has when the new list gives none, where it used to drop them.
+The config and the MQTT contract (2.2) do not change. `import --replace` now keeps the Brick and Haystack tags a point, equipment or device already has when the new list gives none (a point only while its unit, object type, table and data type are unchanged), where it used to draft them again from the point's name.
 
 - **Look up Brick classes and Haystack tags.** `ot-gateway points vocabulary hot water temperature` lists the Brick point and equipment classes whose name holds every word and the Haystack tags that hold one or are its short form (`temp`, `sp`), from the vocabularies `check` judges by (deprecated classes left out; `--json`). The MCP server's `otg` tool now runs it and `points match`.
 - **`points match` finds a renamed object.** A mapping's object name that no device has is offered the unmapped object with the same description, or the one spelled nearly alike (two letters off, or a sixth of a longer name), each offered once; `HZG01_WP01_QA_TEMP` finds `HZG01_WP01_QA_T`.
