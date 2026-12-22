@@ -181,7 +181,8 @@ const wordQuantity = (evidence: Evidence): { readonly quantity: Quantity; readon
   add("co2", evidence.token("co2"))
   add("pressure", evidence.stem("druck", "pressure"))
   add("flow", evidence.stem("volumenstrom", "durchfluss", "luftmenge", "flow"))
-  add("energy", evidence.stem("energie", "energy"))
+  add("energy", evidence.stem("energie", "energy", "waermemenge"))
+  add("power", evidence.stem("leistung", "power"))
   add("volt", evidence.stem("spannung", "voltage"))
   add("freq", evidence.stem("frequenz", "frequency"))
   add("speed", evidence.stem("drehzahl", "speed"))
@@ -329,10 +330,15 @@ const haystackKind: Readonly<Record<Kind, string>> = {
   status: "sensor"
 }
 
-/** The first of `candidates` that Brick has as a point class. */
+/**
+ * The first of `candidates` that Brick has as a point class, as Brick names it now: a deprecated class gives way to
+ * its replacement (Brick 1.5.0 has water `Leaving` and `Entering` in place of `Supply` and `Return`).
+ */
 const firstBrick = (candidates: ReadonlyArray<string | undefined>) => {
-  const { brick } = vocabulary()
-  return candidates.find((name): name is string => name !== undefined && brick.point.has(name))
+  const { brick, brickReplacement } = vocabulary()
+  return candidates
+    .map((name) => (name === undefined ? undefined : (brickReplacement.get(name) ?? name)))
+    .find((name): name is string => name !== undefined && brick.point.has(name))
 }
 
 /** Tags Haystack has, in order, each once. */
@@ -706,19 +712,100 @@ export interface Tagging<D> {
   readonly tagged: ReadonlyArray<TaggedPoint>
   /** Points that had no semantics and still have none: their words say too little. */
   readonly untagged: ReadonlyArray<{ readonly device: string; readonly point: string }>
+  /** A device's equipment that got semantics from its name (`Warmwasserspeicher`: a hot water storage tank). */
+  readonly equipment: ReadonlyArray<TaggedEquipment>
+}
+
+/** One piece of equipment that got semantics, and why. */
+export interface TaggedEquipment {
+  readonly device: string
+  readonly equip: string
+  readonly brick?: string
+  readonly haystack?: ReadonlyArray<string>
+  readonly because: ReadonlyArray<string>
+}
+
+/** A piece of equipment as a device lists it. */
+export interface TaggableEquipment {
+  readonly id: string
+  readonly name: string
+  readonly semantics?: { readonly brick?: string; readonly haystack?: ReadonlyArray<string> } | undefined
+}
+
+/** An equipment's semantics, only the class and tags the vocabularies have, and the word they came from. */
+const known = (brick: string | undefined, haystack: ReadonlyArray<string>, word: string): TagSuggestion => {
+  const { brick: classes } = vocabulary()
+  const tags = knownTags(haystack)
+  const brickClass = brick !== undefined && classes.equipment.has(brick) ? brick : undefined
+  return {
+    ...(brickClass === undefined ? {} : { brick: brickClass }),
+    ...(tags.length === 0 ? {} : { haystack: tags }),
+    because: [word]
+  }
+}
+
+/**
+ * The semantics an equipment's name says for certain: a heat pump, a tank (a heating buffer or a hot water tank),
+ * floor heating, a pump, a boiler. Anything else (a plant room, a heating circuit) gets none.
+ */
+export const suggestEquipmentSemantics = (name: string): TagSuggestion | undefined => {
+  const evidence = evidenceOf({ name })
+  // Brick 1.5.0 has no plain heat pump class, only kinds of one; Haystack has heatPump.
+  const heatPump = evidence.stem("waermepumpe", "heatpump") ?? evidence.token("wp")
+  if (heatPump !== undefined) return known(undefined, ["heatPump", "equip"], heatPump)
+  const tank = evidence.stem("speicher", "tank", "puffer", "buffer")
+  if (tank !== undefined) {
+    const domestic =
+      evidence.stem("warmwasser", "trinkwasser", "brauchwasser", "domestic", "hotwater") ??
+      evidence.token("tww", "ww", "dhw")
+    const buffer = evidence.stem("puffer", "buffer")
+    if (domestic !== undefined && buffer === undefined)
+      return known("Hot_Water_Storage_Tank", ["tank", "equip"], domestic)
+    if (buffer !== undefined && domestic === undefined) {
+      return known("Thermal_Energy_Storage_Tank", ["tank", "equip"], buffer)
+    }
+    return known("Storage_Tank", ["tank", "equip"], tank)
+  }
+  const floor =
+    evidence.stem("fussbodenheizung", "flaechenheizung", "radiantfloor", "floorheating") ?? evidence.token("fbh")
+  if (floor !== undefined) return known("Radiant_Panel", ["radiantFloor", "radiantEquip", "equip"], floor)
+  const boiler = evidence.stem("kessel", "boiler")
+  if (boiler !== undefined) return known("Boiler", ["boiler", "equip"], boiler)
+  const pump = evidence.stemUnless(["pumpe", "pump"], ["waermepumpe", "heatpump"])
+  if (pump !== undefined) return known("Pump", ["pump", "equip"], pump)
+  return undefined
 }
 
 /**
  * `devices` with semantics for every point that has none and whose words say enough (`suggestSemantics`). A point
  * that has a class or tags already keeps them as they are, with nothing added: what a person wrote wins.
  */
-export const tagDevices = <D extends { readonly id: string; readonly points: ReadonlyArray<TaggablePoint> }>(
+export const tagDevices = <
+  D extends {
+    readonly id: string
+    readonly points: ReadonlyArray<TaggablePoint>
+    readonly equipment?: ReadonlyArray<TaggableEquipment> | undefined
+  }
+>(
   devices: ReadonlyArray<D>
 ): Tagging<D> => {
   const tagged: Array<TaggedPoint> = []
   const untagged: Array<{ readonly device: string; readonly point: string }> = []
+  const equipment: Array<TaggedEquipment> = []
   const result = devices.map((device) => ({
     ...device,
+    ...(device.equipment === undefined
+      ? {}
+      : {
+          equipment: device.equipment.map((piece) => {
+            if (piece.semantics !== undefined) return piece
+            const suggestion = suggestEquipmentSemantics(piece.name)
+            if (suggestion === undefined) return piece
+            const { because, ...semantics } = suggestion
+            equipment.push({ device: device.id, equip: piece.id, ...semantics, because })
+            return { ...piece, semantics }
+          })
+        }),
     points: device.points.map((point) => {
       if (point.semantics !== undefined) return point
       const suggestion = suggestSemantics(point)
@@ -731,16 +818,20 @@ export const tagDevices = <D extends { readonly id: string; readonly points: Rea
       return { ...point, semantics }
     })
   }))
-  return { devices: result, tagged, untagged }
+  return { devices: result, tagged, untagged, equipment }
 }
 
 /** A tagging in one line: `Tagged 42 of 50 points from their names, units and object types; 8 say too little`. */
-export const describeTagging = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged">) => {
+export const describeTagging = (
+  tagging: Pick<Tagging<unknown>, "tagged" | "untagged"> & { readonly equipment?: ReadonlyArray<TaggedEquipment> }
+) => {
   const total = tagging.tagged.length + tagging.untagged.length
   if (total === 0) return undefined
   if (tagging.tagged.length === 0) {
     return `Brick and Haystack: ${total === 1 ? "1 point without them says" : `${total} points without them say`} too little to tag`
   }
   const rest = tagging.untagged.length === 0 ? "" : `; ${tagging.untagged.length} say too little and stay untagged`
-  return `Brick and Haystack: tagged ${tagging.tagged.length} of ${total} untagged points from their names, units and object types${rest}`
+  const pieces = tagging.equipment?.length ?? 0
+  const equipment = pieces === 0 ? "" : `, and ${pieces} piece${pieces === 1 ? "" : "s"} of equipment from their names`
+  return `Brick and Haystack: tagged ${tagging.tagged.length} of ${total} untagged points from their names, units and object types${rest}${equipment}`
 }

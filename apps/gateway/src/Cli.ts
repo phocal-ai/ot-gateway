@@ -70,6 +70,7 @@ import { mergeDiscovered, type Ungrouped, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
+import { HEAT_PUMP_OBJECTS, heatPumpMapping } from "./SimulateHeatPump.ts"
 import { configRelative, SC_INSTANCE, SC_PORT, scBlock, simulateSc, writeDemoCertificates } from "./SimulateSc.ts"
 import {
   containerNetwork,
@@ -155,6 +156,8 @@ import { formatPointCommands, setPointCommands } from "./PointCommands.ts"
 import { envFileName, loadEnvFile } from "./EnvFile.ts"
 import { formatSecretList, formatSecretSet, listSecrets, SecretFailed, secretTarget, setSecret } from "./Secret.ts"
 import { defaultConfigPath, describeUnits, importPointsList, pointsListSource } from "./Import.ts"
+import { describeMatch, matchMapping } from "./PointsMatch.ts"
+import { PointsListError } from "./PointsList.ts"
 import { describeTagging, type Tagging } from "./AutoTag.ts"
 import { formatPointsTag, tagConfigPoints } from "./PointsTag.ts"
 import { composeFolderOf, configFolderName, writeFolderFiles } from "./Folder.ts"
@@ -1313,14 +1316,14 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
 })
 
 /** What a save tagged, as a line under what it saved (AutoTag.ts); none when every point had semantics. */
-const taggingLines = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged">) => {
+const taggingLines = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged" | "equipment">) => {
   const line = describeTagging(tagging)
   return line === undefined ? [] : [line]
 }
 
 /** The same in a `--json` answer: the points tagged with their class, tags and why, and those left untagged. */
-const taggingReport = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged">, saved: boolean) =>
-  saved ? { tagged: tagging.tagged, untagged: tagging.untagged } : {}
+const taggingReport = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged" | "equipment">, saved: boolean) =>
+  saved ? { tagged: tagging.tagged, untagged: tagging.untagged, taggedEquipment: tagging.equipment } : {}
 
 /**
  * The command that starts the gateway of a config for good on this platform: Docker Compose on Linux, a background
@@ -2009,6 +2012,7 @@ const importCommand = Command.make(
           replaced,
           tagged: tagging.tagged,
           untagged: tagging.untagged,
+          taggedEquipment: tagging.equipment,
           devices: added,
           summary: decoded.map(deviceSummary)
         })
@@ -2164,6 +2168,52 @@ const fromEdeCommand = Command.make(
   ),
   Command.withExamples([
     { command: "ot-gateway points from-ede building.csv > points.csv", description: "Translate it, then trim it" }
+  ])
+)
+
+const pointsMatchCommand = Command.make(
+  "match",
+  {
+    found: Argument.String("found-list").pipe(
+      Argument.withDescription("The points list discover --points-list wrote: every object of the devices found")
+    ),
+    mapping: Argument.String("mapping-file").pipe(
+      Argument.withDescription(
+        "The site's mapping (CSV, any separator; save Excel as CSV): a BACnet object name column, and the key (AKS) and description columns where it has them"
+      )
+    ),
+    json: jsonFlag
+  },
+  ({ found, mapping, json }) =>
+    Effect.gen(function* () {
+      const foundList = yield* pointsListSource(found, undefined, "found list")
+      const mappingFile = yield* pointsListSource(mapping, undefined, "mapping file")
+      const match = matchMapping(foundList.text, mappingFile.text)
+      if (!match.ok) return yield* new PointsListError({ message: `${mapping}: ${match.message}` })
+      if (json) {
+        return yield* printJson({
+          ok: true,
+          matched: match.matched,
+          missing: match.missing,
+          ambiguous: match.ambiguous,
+          unmapped: match.unmapped,
+          columns: match.columns,
+          csv: match.list
+        })
+      }
+      for (const line of describeMatch(match, mapping)) yield* Console.error(line)
+      yield* Effect.sync(() => process.stdout.write(match.list))
+    }).pipe(jsonFailure(json))
+).pipe(
+  Command.withDescription(
+    "A site's mapping file (BACnet object name, its key such as an AKS code, a description) joined to the objects discover found, by object name, as a points list on stdout: the key as the point, the mapping's description, the found object's device, type and instance. Objects the mapping does not name are left out; names it has that were not found are named on stderr. Import then tags the points from key and description. --json: csv, matched, missing, ambiguous, unmapped, columns"
+  ),
+  Command.withExamples([
+    {
+      command:
+        "ot-gateway discover --points-list found.csv && ot-gateway points match found.csv mapping.csv > points.csv",
+      description: "Find the devices, then keep and name the points the mapping lists"
+    }
   ])
 )
 
@@ -2915,6 +2965,7 @@ const points = Command.make("points").pipe(
     schemaCommand,
     templateCommand,
     fromEdeCommand,
+    pointsMatchCommand,
     exportCommand,
     allowCommandsCommand,
     readOnlyCommand,
@@ -4153,6 +4204,19 @@ const simulateBacnetCommand = Command.make(
       ),
       Flag.withDefault(false)
     ),
+    plant: Flag.Literals("plant", ["room", "heat-pump"] as const).pipe(
+      Flag.withDescription(
+        "What the device is: room (the demo room), or heat-pump, a heat pump plant's controller (heat pump, heating buffer tank, floor heating, hot water tank) with plant-key object names, to rehearse a site that hands over a mapping file"
+      ),
+      Flag.withDefault("room" as const)
+    ),
+    mapping: Flag.String("mapping").pipe(
+      Flag.withDescription(
+        "With --plant heat-pump: write the mapping file a site would hand over for it (object name, AKS, description, equipment; CSV with semicolons) to this file, and exit"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
     network: Flag.Int("network").pipe(
       Flag.withDescription(
         "Answer as a device behind a BACnet router: the number of its network, 1 to 65534, with --mac (this machine is the router)"
@@ -4181,8 +4245,24 @@ const simulateBacnetCommand = Command.make(
       Flag.map(Option.getOrUndefined)
     )
   },
-  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd, replay }) =>
+  ({ instance, port, listen, readPropertyOnly, plant, mapping, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
+      if (mapping !== undefined) {
+        if (plant !== "heat-pump") {
+          return yield* new SimulateError({ message: "--mapping goes with --plant heat-pump: the room has no mapping" })
+        }
+        const fs = yield* FileSystem.FileSystem
+        yield* fs
+          .writeFileString(mapping, heatPumpMapping())
+          .pipe(
+            Effect.catchTag("PlatformError", (error) =>
+              Effect.fail(new SimulateError({ message: `could not write ${mapping}: ${error.message}` }))
+            )
+          )
+        return yield* Console.log(
+          `wrote the heat pump plant's mapping (${HEAT_PUMP_OBJECTS.length} objects) to ${mapping}. Next: ot-gateway discover --points-list found.csv, then ot-gateway points match found.csv ${mapping} > points.csv`
+        )
+      }
       if ((network === undefined) !== (mac === undefined)) {
         return yield* new SimulateError({
           message: "--network and --mac go together: a device behind a router has both (--network 2001 --mac 12)"
@@ -4225,6 +4305,7 @@ const simulateBacnetCommand = Command.make(
         listen,
         readPropertyOnly,
         bbmd,
+        plant,
         ...(network === undefined || mac === undefined ? {} : { behindRouter: { network, mac } })
       })
     }).pipe(

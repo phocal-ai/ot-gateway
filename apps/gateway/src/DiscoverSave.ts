@@ -171,7 +171,12 @@ export const mergeDiscovered = Effect.fn("mergeDiscovered")(function* (
   const savedTagging: Tagging<InitDevice> = {
     devices: tagging.devices,
     tagged: tagging.tagged.flatMap(saved),
-    untagged: tagging.untagged.flatMap(saved)
+    untagged: tagging.untagged.flatMap(saved),
+    // A device's equipment is saved with a device that is new, never into one the config has.
+    equipment: tagging.equipment.flatMap((entry) => {
+      const device = merged.savedAs.get(entry.device)
+      return device === undefined || !merged.added.includes(device) ? [] : [{ ...entry, device }]
+    })
   }
   return { ...merged, before, config, tagging: savedTagging }
 })

@@ -27,7 +27,7 @@ const cases: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray
   ],
   [
     { name: "Room temperature setpoint", unit: "unit:DEG_C", objectType: "analog-value" },
-    "Zone_Air_Temperature_Setpoint",
+    "Target_Zone_Air_Temperature_Setpoint",
     ["point", "sp", "temp", "air", "zone"]
   ],
   [
@@ -53,12 +53,12 @@ const cases: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray
   ],
   [
     { name: "HK1 Vorlauftemperatur", unit: "unit:DEG_C", objectType: "analog-input" },
-    "Hot_Water_Supply_Temperature_Sensor",
+    "Leaving_Hot_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water", "hot"]
   ],
   [
     { name: "Rücklauf Temp", unit: "unit:DEG_C", objectType: "analog-input" },
-    "Return_Water_Temperature_Sensor",
+    "Entering_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water"]
   ],
   [
@@ -127,17 +127,17 @@ const cases: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray
 const heatPump: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyArray<string> | undefined]> = [
   [
     { name: "WP01 Vorlauftemperatur Istwert", unit: "°C", objectType: "analog-input" },
-    "Supply_Water_Temperature_Sensor",
+    "Leaving_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water"]
   ],
   [
     { name: "=HZG01+WP01-B11", description: "Vorlauf T MW", unit: "°C", objectType: "analog-input" },
-    "Supply_Water_Temperature_Sensor",
+    "Leaving_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water"]
   ],
   [
     { name: "WP01 Ruecklauftemperatur", unit: "°C", objectType: "analog-input" },
-    "Return_Water_Temperature_Sensor",
+    "Entering_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water"]
   ],
   [{ name: "WP01 Betriebsmeldung", objectType: "binary-input" }, "Run_Status", ["point", "sensor", "run"]],
@@ -201,12 +201,12 @@ const heatPump: ReadonlyArray<readonly [TagInput, string | undefined, ReadonlyAr
   [{ name: "TWW Ladepumpe", objectType: "binary-output" }, "Pump_Command", ["point", "cmd", "pump", "run"]],
   [
     { name: "Fußbodenheizung Vorlauftemperatur", unit: "°C", objectType: "analog-input" },
-    "Hot_Water_Supply_Temperature_Sensor",
+    "Leaving_Hot_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water", "hot"]
   ],
   [
     { name: "FBH Rücklauf Temperatur", unit: "°C", objectType: "analog-input" },
-    "Hot_Water_Return_Temperature_Sensor",
+    "Entering_Hot_Water_Temperature_Sensor",
     ["point", "sensor", "temp", "water", "hot"]
   ],
   [
@@ -224,11 +224,12 @@ describe("suggestSemantics", () => {
     expect(suggestion?.haystack).toEqual(haystack)
   })
 
-  it("writes only classes and tags the pinned vocabularies have", () => {
-    const { brick, tags } = vocabulary()
-    const suggestions = cases.map(([input]) => suggestSemantics(input))
+  it("writes only classes and tags the pinned vocabularies have, and no deprecated class", () => {
+    const { brick, brickReplacement, tags } = vocabulary()
+    const suggestions = [...cases, ...heatPump].map(([input]) => suggestSemantics(input))
     const classes = suggestions.flatMap((each) => (each?.brick === undefined ? [] : [each.brick]))
     expect(classes.filter((name) => !brick.point.has(name))).toEqual([])
+    expect(classes.filter((name) => brickReplacement.has(name))).toEqual([])
     expect(suggestions.flatMap((each) => each?.haystack ?? []).filter((tag) => !tags.has(tag))).toEqual([])
   })
 

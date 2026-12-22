@@ -1,0 +1,130 @@
+/**
+ * A site's mapping file (object name, key, description) joined to what discovery found, in the layouts such files
+ * come in, and the heat pump plant of `simulate bacnet --plant heat-pump` from its mapping to tagged points: every
+ * point on its equipment, each tank's points tagged as that tank's.
+ */
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { tagDevices } from "../src/AutoTag.ts"
+import { toCsv } from "../src/Csv.ts"
+import { devicesFromPointsList, parseDelimited } from "../src/PointsList.ts"
+import { matchMapping, readMapping } from "../src/PointsMatch.ts"
+import { HEAT_PUMP_OBJECTS, heatPumpMapping } from "../src/SimulateHeatPump.ts"
+
+/** The heat pump controller's objects as `discover --points-list` writes them, without their descriptions. */
+const found = toCsv([
+  ["device", "point", "unit", "interval_s", "device_instance", "address", "object_type", "object_instance"],
+  ...HEAT_PUMP_OBJECTS.map((object) => [
+    "hzg01-heizzentrale",
+    object.name,
+    object.units === 62
+      ? "unit:DEG_C"
+      : object.units === 48
+        ? "unit:KiloW"
+        : object.units === 19
+          ? "unit:KiloW-HR"
+          : "",
+    "10",
+    "2001",
+    "192.168.0.50",
+    object.objectType,
+    String(object.instance)
+  ]),
+  ["hzg01-heizzentrale", "HZG01_SPARE_1", "", "10", "2001", "192.168.0.50", "analog-value", "99"]
+])
+
+describe("readMapping", () => {
+  it("finds its columns by their header, German or English, below title rows, with any separator", () => {
+    const tab = [
+      "Datenpunktliste Heizzentrale\tStand 12/2026",
+      "",
+      "Nr\tAnlagenkennzeichen\tBACnet Objekt\tKlartext\tEinheit",
+      "1\t=HZG01+WP01-B11\tHZG01_WP01_VL_T\tVorlauftemperatur\t°C"
+    ].join("\n")
+    expect(readMapping(tab)).toMatchObject({
+      ok: true,
+      rows: [{ object: "HZG01_WP01_VL_T", key: "=HZG01+WP01-B11", description: "Vorlauftemperatur", unit: "°C" }],
+      columns: { object: "BACnet Objekt", key: "Anlagenkennzeichen", description: "Klartext", unit: "Einheit" }
+    })
+    const english = 'Object Name,AKS Key,Description\nHZG01_WP01_VL_T,=HZG01+WP01-B11,"Supply temperature, heat pump"\n'
+    expect(readMapping(english)).toMatchObject({
+      ok: true,
+      rows: [{ object: "HZG01_WP01_VL_T", key: "=HZG01+WP01-B11", description: "Supply temperature, heat pump" }]
+    })
+    expect(readMapping("AKS;Beschreibung\n=A;b\n")).toMatchObject({ ok: false })
+  })
+})
+
+describe("matchMapping", () => {
+  it("keeps the mapped objects with the key as the point, names what it left out and what it did not find", () => {
+    const mapping = [
+      "BACnet-Objektname;AKS;Beschreibung",
+      "HZG01_WP01_VL_T;=HZG01+WP01-B11;Vorlauftemperatur Wärmepumpe",
+      // Spelled otherwise than the device does: not found, with the object most like it.
+      "HZG01_WP01_RL_TT;=HZG01+WP01-B12;Rücklauftemperatur Wärmepumpe",
+      // Case and spaces do not matter; a row without a key keeps the object name.
+      " hzg01_at_t ;;Außentemperatur"
+    ].join("\n")
+    const match = matchMapping(found, mapping)
+    expect(match.ok).toBe(true)
+    if (!match.ok) return
+    expect(match.matched).toBe(2)
+    expect(match.missing).toEqual([{ object: "HZG01_WP01_RL_TT", didYouMean: "HZG01_WP01_RL_T" }])
+    expect(match.unmapped).toContain("HZG01_SPARE_1")
+    const rows = parseDelimited(match.list)
+    expect(rows[0]).toEqual([
+      "device",
+      "point",
+      "name",
+      "description",
+      "unit",
+      "interval_s",
+      "device_instance",
+      "address",
+      "object_type",
+      "object_instance"
+    ])
+    expect(rows.slice(1).map((row) => [row[1], row[3], row[9]])).toEqual([
+      ["=HZG01+WP01-B11", "Vorlauftemperatur Wärmepumpe", "1"],
+      ["HZG01_AT_T", "Außentemperatur", "15"]
+    ])
+  })
+
+  it("leaves out an object name that two devices have: which one is the person's to say", () => {
+    const twice = `${found}hzg02,HZG01_WP01_VL_T,unit:DEG_C,10,2002,192.168.0.51,analog-input,1\n`
+    const match = matchMapping(twice, "Objektname;AKS\nHZG01_WP01_VL_T;=X\n")
+    expect(match).toMatchObject({ ok: true, matched: 0, ambiguous: ["HZG01_WP01_VL_T"] })
+  })
+
+  it.effect("turns the heat pump plant's mapping into tagged points, each on its equipment", () =>
+    Effect.gen(function* () {
+      const match = matchMapping(found, heatPumpMapping())
+      expect(match).toMatchObject({ ok: true, matched: HEAT_PUMP_OBJECTS.length, missing: [] })
+      if (!match.ok) return
+      const tagging = tagDevices(yield* devicesFromPointsList(match.list))
+      const [device] = tagging.devices
+      expect(device?.equipment?.map((piece) => [piece.id, piece.semantics?.brick])).toEqual([
+        ["warmepumpe", undefined],
+        ["pufferspeicher-heizung", "Thermal_Energy_Storage_Tank"],
+        ["fussbodenheizung", "Radiant_Panel"],
+        ["warmwasserspeicher", "Hot_Water_Storage_Tank"],
+        ["heizzentrale", undefined]
+      ])
+      const byKey = new Map(device?.points.map((point) => [point.name, point]))
+      const pointOf = (key: string) => {
+        const point = byKey.get(key)
+        return [point?.equip, point?.semantics?.brick]
+      }
+      // The heating buffer's and the hot water tank's temperatures, each on its tank, as that tank's.
+      expect(pointOf("=HZG01+SP01-B11")).toEqual(["pufferspeicher-heizung", "Heating_Hot_Water_Temperature_Sensor"])
+      expect(pointOf("=HZG01+SP02-B11")).toEqual(["warmwasserspeicher", "Domestic_Hot_Water_Temperature_Sensor"])
+      expect(pointOf("=HZG01+SP02-R01")).toEqual(["warmwasserspeicher", "Domestic_Hot_Water_Temperature_Setpoint"])
+      expect(pointOf("=HZG01+HK01-B11")).toEqual(["fussbodenheizung", "Leaving_Hot_Water_Temperature_Sensor"])
+      expect(pointOf("=HZG01+WP01-P01")).toEqual(["warmepumpe", "Electric_Power_Sensor"])
+      expect(pointOf("=HZG01+WP01-P02")).toEqual(["warmepumpe", "Thermal_Power_Sensor"])
+      // An operating mode and operating hours stay untagged.
+      expect(tagging.untagged.map((each) => each.point).toSorted()).toEqual(["hzg01-wp01-c01", "hzg01-wp01-k02"])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})

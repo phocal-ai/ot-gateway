@@ -7,7 +7,7 @@
  */
 import type { GatewayConfig } from "@ot-gateway/core"
 import { Effect, Predicate } from "effect"
-import { tagDevices, type TaggedPoint } from "./AutoTag.ts"
+import { tagDevices, type TaggedEquipment, type TaggedPoint } from "./AutoTag.ts"
 import { afterSave, configArgument, editConfigFile, type RawConfig } from "./ConfigFileEdit.ts"
 
 export interface PointsTagReport {
@@ -18,6 +18,8 @@ export interface PointsTagReport {
   readonly tagged: ReadonlyArray<TaggedPoint>
   /** Points that have none and whose words say too little. */
   readonly untagged: ReadonlyArray<{ readonly device: string; readonly point: string }>
+  /** Equipment given semantics from its name. */
+  readonly equipment: ReadonlyArray<TaggedEquipment>
   /** False when no point got semantics: nothing was written. */
   readonly changed: boolean
   readonly backup?: string
@@ -34,6 +36,7 @@ const taggingOf = (current: GatewayConfig) =>
   tagDevices(
     current.devices.map((device) => ({
       id: device.id,
+      equipment: device.equipment,
       points: device.points.map((point) => ({
         id: point.id,
         name: point.name,
@@ -47,9 +50,20 @@ const taggingOf = (current: GatewayConfig) =>
     }))
   )
 
+/** A tagging's class and tags as semantics. */
+const semanticsOf = (found: { readonly brick?: string; readonly haystack?: ReadonlyArray<string> }) => ({
+  ...(found.brick === undefined ? {} : { brick: found.brick }),
+  ...(found.haystack === undefined ? {} : { haystack: found.haystack })
+})
+
 /** The config file's object with `semantics` written into each tagged point, every other key as it was. */
-const withSemantics = (raw: RawConfig, tagged: ReadonlyArray<TaggedPoint>): RawConfig => {
+const withSemantics = (
+  raw: RawConfig,
+  tagged: ReadonlyArray<TaggedPoint>,
+  equipment: ReadonlyArray<TaggedEquipment>
+): RawConfig => {
   const byKey = new Map(tagged.map((each) => [`${each.device}/${each.point}`, each]))
+  const byEquip = new Map(equipment.map((each) => [`${each.device}/${each.equip}`, each]))
   return {
     ...raw,
     devices: listOf(raw["devices"]).map((device) => {
@@ -57,16 +71,20 @@ const withSemantics = (raw: RawConfig, tagged: ReadonlyArray<TaggedPoint>): RawC
       if (deviceId === undefined || !Predicate.isObject(device)) return device
       return {
         ...device,
+        ...(Predicate.hasProperty(device, "equipment") && Array.isArray(device.equipment)
+          ? {
+              equipment: listOf(device.equipment).map((piece) => {
+                const found = byEquip.get(`${deviceId}/${idOf(piece)}`)
+                return found === undefined || !Predicate.isObject(piece)
+                  ? piece
+                  : { ...piece, semantics: semanticsOf(found) }
+              })
+            }
+          : {}),
         points: listOf(Predicate.hasProperty(device, "points") ? device.points : undefined).map((point) => {
           const found = byKey.get(`${deviceId}/${idOf(point)}`)
           if (found === undefined || !Predicate.isObject(point)) return point
-          return {
-            ...point,
-            semantics: {
-              ...(found.brick === undefined ? {} : { brick: found.brick }),
-              ...(found.haystack === undefined ? {} : { haystack: found.haystack })
-            }
-          }
+          return { ...point, semantics: semanticsOf(found) }
         })
       }
     })
@@ -88,20 +106,24 @@ export const tagConfigPoints = Effect.fn("tagConfigPoints")(function* (
       change: (raw, current) => {
         const tagging = taggingOf(current)
         return {
-          raw: tagging.tagged.length === 0 ? raw : withSemantics(raw, tagging.tagged),
+          raw:
+            tagging.tagged.length === 0 && tagging.equipment.length === 0
+              ? raw
+              : withSemantics(raw, tagging.tagged, tagging.equipment),
           report: () => tagging
         }
       }
     },
     options
   )
-  const { tagged, untagged } = edited.report
+  const { tagged, untagged, equipment } = edited.report
   return {
     ok: true,
     path,
     dryRun: options.dryRun,
     tagged,
     untagged,
+    equipment,
     changed: edited.changed,
     ...(edited.backup === undefined ? {} : { backup: edited.backup }),
     next: !edited.changed
@@ -136,6 +158,10 @@ export const formatPointsTag = (report: PointsTagReport, options: { readonly bri
     ...(shown.length < report.tagged.length
       ? [`  and ${report.tagged.length - shown.length} more (--all lists them)`]
       : []),
+    ...report.equipment.map(
+      (each) =>
+        `  equipment ${each.device}/${each.equip}  ${each.brick ?? "(no Brick class)"}  [${(each.haystack ?? []).join(" ")}]  from ${each.because.join(", ")}`
+    ),
     ...(report.tagged.length > 0 && report.untagged.length > 0
       ? [`${report.untagged.length} say too little and stay untagged: give them brick and haystack by hand if needed`]
       : []),
