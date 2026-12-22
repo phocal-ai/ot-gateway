@@ -70,6 +70,7 @@ import { mergeDiscovered, type Ungrouped, writeMerged } from "./DiscoverSave.ts"
 import { pointAlarmWhen } from "./Alarms.ts"
 import { acceptsConnections, pickPublicBroker, randomDemoSite, runDemo } from "./Demo.ts"
 import { simulateBacnet, SimulateError } from "./Simulate.ts"
+import { HEAT_PUMP_OBJECTS, heatPumpMapping } from "./SimulateHeatPump.ts"
 import { configRelative, SC_INSTANCE, SC_PORT, scBlock, simulateSc, writeDemoCertificates } from "./SimulateSc.ts"
 import {
   containerNetwork,
@@ -155,6 +156,10 @@ import { formatPointCommands, setPointCommands } from "./PointCommands.ts"
 import { envFileName, loadEnvFile } from "./EnvFile.ts"
 import { formatSecretList, formatSecretSet, listSecrets, SecretFailed, secretTarget, setSecret } from "./Secret.ts"
 import { defaultConfigPath, describeUnits, importPointsList, pointsListSource } from "./Import.ts"
+import { describeMatch, matchMapping } from "./PointsMatch.ts"
+import { PointsListError } from "./PointsList.ts"
+import { describeTagging, type Tagging } from "./AutoTag.ts"
+import { formatPointsTag, tagConfigPoints } from "./PointsTag.ts"
 import { composeFolderOf, configFolderName, writeFolderFiles } from "./Folder.ts"
 import {
   discoverInteractively,
@@ -899,6 +904,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
     ungrouped: picked.length > 0 ? merged.ungrouped : [],
     unchanged,
     points: picked.reduce((total, draft) => total + draft.device.points.length, 0),
+    ...taggingReport(merged.tagging, writes),
     devices: [...picked, ...drafts.filter((draft) => draft.configured !== undefined)].map((draft) => {
       const overview = draftOverview(draft, writes && savedAs.has(draft))
       return { ...overview, id: savedAs.get(draft) ?? overview.id }
@@ -919,7 +925,10 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
             )
           ]
         : writes
-          ? savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped)
+          ? [
+              ...savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped),
+              ...taggingLines(merged.tagging)
+            ]
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already: ${unchanged.join(", ")}`]),
       ...(leftOutHint === undefined ? [] : [`note: ${leftOutHint}`]),
@@ -1018,6 +1027,7 @@ const discoverScCommand = Command.make(
         ungrouped: picked.length > 0 ? merged.ungrouped : [],
         unchanged,
         points: picked.reduce((total, device) => total + device.points.length, 0),
+        ...taggingReport(merged.tagging, writes),
         devices: found.filter((device) => chosen.has(device.id)),
         leftOut,
         more,
@@ -1032,7 +1042,10 @@ const discoverScCommand = Command.make(
                 ...scOverviewLines(report.devices).map((line) => `  ${line}`)
               ]
             : writes
-              ? savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped)
+              ? [
+                  ...savedLines(merged.config, merged.added, merged.extended, plainUi, merged.ungrouped),
+                  ...taggingLines(merged.tagging)
+                ]
               : []),
           ...(unchanged.length === 0 ? [] : [`in ${config} already, with every point: ${unchanged.join(", ")}`]),
           ...next.map((command) => `next: ${command}`)
@@ -1291,10 +1304,26 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   }
   yield* writeMerged(path, fileText, merged)
   yield* Console.log(
-    ["", ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped), ...moves, ""].join("\n")
+    [
+      "",
+      ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped),
+      ...taggingLines(merged.tagging).map((line) => ui.note(line)),
+      ...moves,
+      ""
+    ].join("\n")
   )
   yield* savedNext(argument, ui)
 })
+
+/** What a save tagged, as a line under what it saved (AutoTag.ts); none when every point had semantics. */
+const taggingLines = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged" | "equipment">) => {
+  const line = describeTagging(tagging)
+  return line === undefined ? [] : [line]
+}
+
+/** The same in a `--json` answer: the points tagged with their class, tags and why, and those left untagged. */
+const taggingReport = (tagging: Pick<Tagging<unknown>, "tagged" | "untagged" | "equipment">, saved: boolean) =>
+  saved ? { tagged: tagging.tagged, untagged: tagging.untagged, taggedEquipment: tagging.equipment } : {}
 
 /**
  * The command that starts the gateway of a config for good on this platform: Docker Compose on Linux, a background
@@ -1382,6 +1411,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
     ungrouped: picked.length > 0 ? merged.ungrouped : [],
     unchanged,
     points,
+    ...taggingReport(merged.tagging, writes),
     // inConfig as the file is after this command: a device it just saved is in it.
     devices: foundOverview(
       drafts.filter((draft) => chosen.has(draft.id)),
@@ -1406,7 +1436,10 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
       ...(options.dryRun
         ? [`dry run, ${path} is as it was. It would add:`, ...overviewLines(report.devices).map((line) => `  ${line}`)]
         : writes
-          ? savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped)
+          ? [
+              ...savedLines(merged.config, merged.added, merged.extended, ui, merged.ungrouped),
+              ...taggingLines(merged.tagging)
+            ]
           : []),
       ...(unchanged.length === 0 ? [] : [`in ${path} already, with every point: ${unchanged.join(", ")}`]),
       ...report.equipment.map((suggestion) => `note: ${suggestionNote(suggestion)}`),
@@ -1958,7 +1991,8 @@ const importCommand = Command.make(
         config: written,
         against,
         units,
-        replaced
+        replaced,
+        tagging
       } = yield* importPointsList(list, config, {
         dryRun,
         command: yield* invocation,
@@ -1976,6 +2010,9 @@ const importCommand = Command.make(
           points,
           units,
           replaced,
+          tagged: tagging.tagged,
+          untagged: tagging.untagged,
+          taggedEquipment: tagging.equipment,
           devices: added,
           summary: decoded.map(deviceSummary)
         })
@@ -1983,8 +2020,10 @@ const importCommand = Command.make(
       if (against === undefined) yield* Console.error(alone)
       // A dry run prints the devices as JSON on stdout, so the units go to stderr there.
       const unitLines = describeUnits(units)
+      const tagLine = describeTagging(tagging)
       if (written === undefined) {
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
+        if (tagLine !== undefined) yield* Console.error(tagLine)
         return yield* printJson({ devices: added })
       }
       const fresh = added.length - replaced.length
@@ -1994,6 +2033,7 @@ const importCommand = Command.make(
           : `${fresh === 0 ? "" : `added ${plural(fresh, "device")} and `}replaced ${replaced.join(", ")} in ${against} as the list says ${replaced.length === 1 ? "it" : "them"}: ${plural(points, "point")}, none writable`
       )
       if (unitLines.length > 0) yield* Console.log(unitLines.join("\n"))
+      if (tagLine !== undefined) yield* Console.log(tagLine)
       yield* Console.log(describeConfig(written, { brief: process.stdout.isTTY && !all }))
     }).pipe(jsonFailure(json, { path: config ?? defaultConfigPath }))
 ).pipe(
@@ -2102,7 +2142,7 @@ const fromEdeCommand = Command.make(
   ({ file, text, equipment, json }) =>
     Effect.gen(function* () {
       const given = yield* pointsListSource(file, text, "EDE file")
-      const translation = yield* edeToPointsList(given.text, { equipment })
+      const translation = yield* edeToPointsList(given.text, { equipment, semantics: true })
       if (json) {
         return yield* printJson({
           ok: true,
@@ -2128,6 +2168,52 @@ const fromEdeCommand = Command.make(
   ),
   Command.withExamples([
     { command: "ot-gateway points from-ede building.csv > points.csv", description: "Translate it, then trim it" }
+  ])
+)
+
+const pointsMatchCommand = Command.make(
+  "match",
+  {
+    found: Argument.String("found-list").pipe(
+      Argument.withDescription("The points list discover --points-list wrote: every object of the devices found")
+    ),
+    mapping: Argument.String("mapping-file").pipe(
+      Argument.withDescription(
+        "The site's mapping (CSV, any separator; save Excel as CSV): a BACnet object name column, and the key (AKS) and description columns where it has them"
+      )
+    ),
+    json: jsonFlag
+  },
+  ({ found, mapping, json }) =>
+    Effect.gen(function* () {
+      const foundList = yield* pointsListSource(found, undefined, "found list")
+      const mappingFile = yield* pointsListSource(mapping, undefined, "mapping file")
+      const match = matchMapping(foundList.text, mappingFile.text)
+      if (!match.ok) return yield* new PointsListError({ message: `${mapping}: ${match.message}` })
+      if (json) {
+        return yield* printJson({
+          ok: true,
+          matched: match.matched,
+          missing: match.missing,
+          ambiguous: match.ambiguous,
+          unmapped: match.unmapped,
+          columns: match.columns,
+          csv: match.list
+        })
+      }
+      for (const line of describeMatch(match, mapping)) yield* Console.error(line)
+      yield* Effect.sync(() => process.stdout.write(match.list))
+    }).pipe(jsonFailure(json))
+).pipe(
+  Command.withDescription(
+    "A site's mapping file (BACnet object name, its key such as an AKS code, a description) joined to the objects discover found, by object name, as a points list on stdout: the key as the point, the mapping's description, the found object's device, type and instance. Objects the mapping does not name are left out; names it has that were not found are named on stderr. Import then tags the points from key and description. --json: csv, matched, missing, ambiguous, unmapped, columns"
+  ),
+  Command.withExamples([
+    {
+      command:
+        "ot-gateway discover --points-list found.csv && ot-gateway points match found.csv mapping.csv > points.csv",
+      description: "Find the devices, then keep and name the points the mapping lists"
+    }
   ])
 )
 
@@ -2848,17 +2934,42 @@ const profiles = Command.make("profiles").pipe(
   Command.withSubcommands([profilesList, profilesShow, profilesSchema])
 )
 
+const pointsTagCommand = Command.make(
+  "tag",
+  {
+    config: configPath,
+    dryRun: dryRunFlag("Print what each point would get, without writing the config"),
+    all: allFlag,
+    json: jsonFlag
+  },
+  ({ config, dryRun, all, json }) =>
+    Effect.gen(function* () {
+      const report = yield* tagConfigPoints(config, { dryRun, command: yield* invocation })
+      yield* json ? printJson(report) : Console.log(formatPointsTag(report, { brief: process.stdout.isTTY && !all }))
+    }).pipe(jsonFailure(json, { path: config }))
+).pipe(
+  Command.withDescription(
+    "Give the config's points without semantics a Brick class and Haystack tags from what their name, description, unit and object type say for certain; points with semantics keep theirs. import, init and discover do it on their own. --json: tagged (with brick, haystack, because), untagged, changed, next"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway points tag --dry-run", description: "What each point would get, and why" },
+    { command: "ot-gateway points tag", description: "Write them into ot-gateway.json (the old file is the .bak)" }
+  ])
+)
+
 const points = Command.make("points").pipe(
   Command.withDescription(
-    "Points: the points list, the CSV (or JSON) that import and init read (its schema, a template, an export), and which points take commands"
+    "Points: the points list, the CSV (or JSON) that import and init read (its schema, a template, an export), which points take commands, and their Brick and Haystack semantics"
   ),
   Command.withSubcommands([
     schemaCommand,
     templateCommand,
     fromEdeCommand,
+    pointsMatchCommand,
     exportCommand,
     allowCommandsCommand,
-    readOnlyCommand
+    readOnlyCommand,
+    pointsTagCommand
   ])
 )
 
@@ -4093,6 +4204,19 @@ const simulateBacnetCommand = Command.make(
       ),
       Flag.withDefault(false)
     ),
+    plant: Flag.Literals("plant", ["room", "heat-pump"] as const).pipe(
+      Flag.withDescription(
+        "What the device is: room (the demo room), or heat-pump, a heat pump plant's controller (heat pump, heating buffer tank, floor heating, hot water tank) with plant-key object names, to rehearse a site that hands over a mapping file"
+      ),
+      Flag.withDefault("room" as const)
+    ),
+    mapping: Flag.String("mapping").pipe(
+      Flag.withDescription(
+        "With --plant heat-pump: write the mapping file a site would hand over for it (object name, AKS, description, equipment; CSV with semicolons) to this file, and exit"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
+    ),
     network: Flag.Int("network").pipe(
       Flag.withDescription(
         "Answer as a device behind a BACnet router: the number of its network, 1 to 65534, with --mac (this machine is the router)"
@@ -4121,8 +4245,31 @@ const simulateBacnetCommand = Command.make(
       Flag.map(Option.getOrUndefined)
     )
   },
-  ({ instance, port, listen, readPropertyOnly, network, mac, bbmd, replay }) =>
+  ({ instance, port, listen, readPropertyOnly, plant, mapping, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
+      if (mapping !== undefined) {
+        if (plant !== "heat-pump") {
+          return yield* new SimulateError({ message: "--mapping goes with --plant heat-pump: the room has no mapping" })
+        }
+        const fs = yield* FileSystem.FileSystem
+        // Never over a file that is there: mapping.csv is also what a site's own mapping is likely called.
+        if (yield* fs.exists(mapping).pipe(Effect.orElseSucceed(() => true))) {
+          return yield* new SimulateError({
+            message: `${mapping} exists; give another file name (the simulated plant's mapping is written only to a new file)`
+          })
+        }
+        const cli = yield* invocation
+        yield* fs
+          .writeFileString(mapping, heatPumpMapping())
+          .pipe(
+            Effect.catchTag("PlatformError", (error) =>
+              Effect.fail(new SimulateError({ message: `could not write ${mapping}: ${error.message}` }))
+            )
+          )
+        return yield* Console.log(
+          `wrote the heat pump plant's mapping (${HEAT_PUMP_OBJECTS.length} objects) to ${mapping}. Next: ${cli} discover --points-list found.csv, then ${cli} points match found.csv ${shellArgument(mapping)} > points.csv`
+        )
+      }
       if ((network === undefined) !== (mac === undefined)) {
         return yield* new SimulateError({
           message: "--network and --mac go together: a device behind a router has both (--network 2001 --mac 12)"
@@ -4165,6 +4312,7 @@ const simulateBacnetCommand = Command.make(
         listen,
         readPropertyOnly,
         bbmd,
+        plant,
         ...(network === undefined || mac === undefined ? {} : { behindRouter: { network, mac } })
       })
     }).pipe(

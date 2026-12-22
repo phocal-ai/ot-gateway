@@ -365,6 +365,8 @@ export const readColumns: ReadonlyArray<string> = [
   "alarm",
   "scale",
   "offset",
+  "brick",
+  "haystack",
   "equip",
   "equip_name",
   "equip_brick",
@@ -504,6 +506,10 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
   const offset = yield* numberIn(row, "offset")
   const equip = row.get("equip")
   const description = row.get("description")
+  // `-` in brick or haystack: the point stays untagged, and nothing tags it later (`points tag`, a new import).
+  const untagged = row.get("brick") === "-" || row.get("haystack") === "-"
+  const brick = untagged ? undefined : row.get("brick")
+  const haystack = untagged ? [] : haystackCell(row.get("haystack") ?? "")
   return {
     id,
     name,
@@ -511,6 +517,11 @@ const commonPoint = Effect.fnUntraced(function* (row: Row, id: string, name: str
     ...(unit === undefined ? {} : { unit: qudtUnit(unit) }),
     ...(equip === undefined ? {} : { equip: slugify(equip) }),
     ...(yield* alarmOf(row, name)),
+    ...(untagged
+      ? { semantics: {} }
+      : brick === undefined && haystack.length === 0
+        ? {}
+        : { semantics: { ...(brick === undefined ? {} : { brick }), ...(haystack.length === 0 ? {} : { haystack }) } }),
     ...publish,
     ...(factor === undefined && offset === undefined
       ? {}
@@ -640,8 +651,12 @@ const expandProfile = Effect.fnUntraced(function* (row: Row, profiles: ReadonlyM
     get: (column) =>
       column === "point"
         ? point.name
-        : // A name or description given on a row that stands for several points would give them all the same one.
-          (column === "name" || column === "description") && picked.length > 1
+        : // A name, description or class given on a row that stands for several points would give them all the same
+          // (`-`, untagged, is the same for all of them).
+          (column === "name" ||
+              column === "description" ||
+              ((column === "brick" || column === "haystack") && row.get(column) !== "-")) &&
+            picked.length > 1
           ? undefined
           : // A row that sets any of its own publishing takes none of the profile's: its deadband or publish_s with
             // the profile's mode would mean something neither said.
@@ -820,6 +835,8 @@ const pointColumn = (path: ReadonlyArray<string | number>): string | undefined =
       return "object_instance"
     case "alarmWhen":
       return "alarm"
+    case "semantics":
+      return inner === "haystack" ? "haystack" : "brick"
     case "equip":
       return "equip"
     case "scaling":

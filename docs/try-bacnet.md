@@ -18,6 +18,8 @@ Left alone, the heating runs for about a minute and a half and rests for about t
 
 `--read-property-only` makes it an older device, as many controllers in existing buildings are: it answers Who-Is, ReadProperty and WriteProperty, and rejects ReadPropertyMultiple and SubscribeCOV as services it does not know. The gateway then logs once that the device does not support ReadPropertyMultiple and reads its points one at a time. It warns once that the device refused change-of-value subscriptions for the setpoint and the heating, and polls those too, so a written setpoint and the heating's switch show at the next poll (every 10 s by default), not within a second. It asks again after an hour. `discover` finds and lists the device the same way.
 
+`--plant heat-pump` makes it a heat pump plant's controller instead, named "HZG01 Heizzentrale", with 27 objects named as a building's automation names them (`HZG01_WP01_VL_T`, with German descriptions): a heat pump with its meters, a heating buffer tank feeding floor heating, and a hot water tank, temperatures that swing slowly and meters that count. It is there to rehearse a site that hands over a mapping file: `ot-gateway simulate bacnet --plant heat-pump --mapping plant-mapping.csv` writes the mapping such a site would (object name, AKS key, description, equipment), then `discover --points-list found.csv`, `points match found.csv plant-mapping.csv > points.csv` and `import points.csv` give tagged points on their equipment ([configuration](configuration.md#points)).
+
 ## 1. Start the device
 
 On the machine that plays the device (the Pi), with Docker:

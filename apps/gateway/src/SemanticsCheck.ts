@@ -471,7 +471,9 @@ export const taggedCount = (config: Pick<GatewayConfig, "devices">) =>
       sum +
       (device.semantics === undefined ? 0 : 1) +
       (device.equipment ?? []).filter((piece) => piece.semantics !== undefined).length +
-      device.points.filter((point) => point.semantics !== undefined).length,
+      device.points.filter(
+        (point) => point.semantics?.brick !== undefined || (point.semantics?.haystack ?? []).length > 0
+      ).length,
     0
   )
 
