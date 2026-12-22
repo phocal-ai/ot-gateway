@@ -103,6 +103,32 @@ describe("matchMapping", () => {
     ])
   })
 
+  it("offers a renamed object for a name not found: by the same description, or by spelling, each one once", () => {
+    const withText = toCsv([
+      ["device", "point", "description", "device_instance", "object_type", "object_instance"],
+      ["plant", "HZG01_WP01_QA_T", "Wärmequelle Austritt Temperatur", "2001", "analog-input", "4"],
+      ["plant", "TEMP_99", "Außentemperatur Nord", "2001", "analog-input", "5"],
+      ["plant", "HZG01_WP01_VL_T", "Vorlauf", "2001", "analog-input", "1"]
+    ])
+    const mapping = [
+      "Objekt-Name,AKS-Nr.,Text",
+      // Renamed on site, a longer name: three letters off, within a sixth of it.
+      "HZG01_WP01_QA_TEMP,=HZG01+WP01-B14,Wärmequelle Austritt",
+      // As far from the same object, and shorter: nothing offered, rather than a wrong one.
+      "HZG01_WP01_HD_P,=HZG01+WP01-B21,Hochdruck Kältekreis",
+      // Nothing alike in the name, the same text as the device's.
+      "HZG01_AT_T,=HZG01+AT01-B11,Außentemperatur  nord"
+    ].join("\n")
+    const match = matchMapping(withText, mapping)
+    expect(match.ok).toBe(true)
+    if (!match.ok) return
+    expect(match.missing).toEqual([
+      { object: "HZG01_WP01_QA_TEMP", didYouMean: "HZG01_WP01_QA_T" },
+      { object: "HZG01_WP01_HD_P" },
+      { object: "HZG01_AT_T", didYouMean: "TEMP_99" }
+    ])
+  })
+
   it("finds an object whose name discover wrote without its device's name in front, or as its id", () => {
     const shortened = toCsv([
       ["device", "point", "device_instance", "object_type", "object_instance"],

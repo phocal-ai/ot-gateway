@@ -44,7 +44,14 @@
  * The forms from before the subcommands keep working, because the systemd unit, the image and scripts use
  * them: `ot-gateway path.json` runs, `--check path.json` checks and `--discover path.json` discovers.
  */
-import { semanticsWarnings, taggedCount, vocabularyMissing, vocabularyVersions, warningLine } from "./SemanticsCheck.ts"
+import {
+  findInVocabulary,
+  semanticsWarnings,
+  taggedCount,
+  vocabularyMissing,
+  vocabularyVersions,
+  warningLine
+} from "./SemanticsCheck.ts"
 import { covPointIds, type Device, type GatewayConfig, mqttPasswordWarning } from "@ot-gateway/core"
 import { endpointText } from "@ot-gateway/modbus"
 import {
@@ -1976,7 +1983,7 @@ const importCommand = Command.make(
     text: listTextFlag,
     replace: Flag.Boolean("replace").pipe(
       Flag.withDescription(
-        "A device of the list that is in the config already takes its place, as the list says it now: for a list changed after its import. What a list cannot carry (a writable point, its limits) goes with the old device"
+        "A device of the list that is in the config already takes its place, as the list says it now: for a list changed after its import. What a list cannot carry (a writable point, its limits) goes with the old device; Brick and Haystack semantics the list gives none of stay"
       ),
       Flag.withDefault(false)
     ),
@@ -1992,7 +1999,8 @@ const importCommand = Command.make(
         against,
         units,
         replaced,
-        tagging
+        tagging,
+        keptSemantics
       } = yield* importPointsList(list, config, {
         dryRun,
         command: yield* invocation,
@@ -2010,6 +2018,7 @@ const importCommand = Command.make(
           points,
           units,
           replaced,
+          keptSemantics,
           tagged: tagging.tagged,
           untagged: tagging.untagged,
           taggedEquipment: tagging.equipment,
@@ -2020,7 +2029,11 @@ const importCommand = Command.make(
       if (against === undefined) yield* Console.error(alone)
       // A dry run prints the devices as JSON on stdout, so the units go to stderr there.
       const unitLines = describeUnits(units)
-      const tagLine = describeTagging(tagging)
+      const keptLine =
+        keptSemantics === 0
+          ? undefined
+          : `kept the tags of ${plural(keptSemantics, "point, equipment or device", "points, equipment and devices")} the list gives none`
+      const tagLine = [keptLine, describeTagging(tagging)].filter((line) => line !== undefined).join("\n") || undefined
       if (written === undefined) {
         if (unitLines.length > 0) yield* Console.error(unitLines.join("\n"))
         if (tagLine !== undefined) yield* Console.error(tagLine)
@@ -2957,6 +2970,48 @@ const pointsTagCommand = Command.make(
   ])
 )
 
+/** A titled list of names, indented, or nothing when there are none. */
+const titledBlock = (title: string, names: ReadonlyArray<string>) =>
+  names.length === 0 ? [] : [`${title}:`, ...names.map((name) => `  ${name}`)]
+
+const pointsVocabularyCommand = Command.make(
+  "vocabulary",
+  {
+    words: Argument.String("words").pipe(
+      Argument.withDescription(
+        "Words of the class or tag looked for, in English: hot water temperature, tank, setpoint"
+      ),
+      Argument.variadic()
+    ),
+    json: jsonFlag
+  },
+  ({ words, json }) =>
+    Effect.gen(function* () {
+      const missing = vocabularyMissing()
+      if (missing !== undefined) return yield* new PointsListError({ message: missing })
+      const found = findInVocabulary(words)
+      if (json) return yield* printJson({ ok: true, ...found })
+      const lines = [
+        ...titledBlock(`Brick ${found.brickVersion} point classes`, found.points),
+        ...titledBlock(`Brick ${found.brickVersion} equipment classes`, found.equipment),
+        ...titledBlock(`Haystack ${found.haystackVersion} tags`, found.tags)
+      ]
+      yield* Console.log(
+        lines.length === 0
+          ? `nothing in Brick ${found.brickVersion} or Haystack ${found.haystackVersion} holds ${words.length === 0 ? "no words: name some" : words.join(" ")}`
+          : [...lines, ...(found.more ? ["more fit: add a word to narrow it"] : [])].join("\n")
+      )
+    }).pipe(jsonFailure(json, {}))
+).pipe(
+  Command.withDescription(
+    "Look up Brick classes and Haystack tags in the vocabularies the gateway checks against: the point and equipment classes whose name holds every word, and the tags that hold one. For tagging points by hand, with classes and tags that exist. --json: brickVersion, haystackVersion, points, equipment, tags, more"
+  ),
+  Command.withExamples([
+    { command: "ot-gateway points vocabulary hot water temperature", description: "Classes for a tank's temperature" },
+    { command: "ot-gateway points vocabulary tank --json", description: "Storage tank classes and tags, as JSON" }
+  ])
+)
+
 const points = Command.make("points").pipe(
   Command.withDescription(
     "Points: the points list, the CSV (or JSON) that import and init read (its schema, a template, an export), which points take commands, and their Brick and Haystack semantics"
@@ -2969,7 +3024,8 @@ const points = Command.make("points").pipe(
     exportCommand,
     allowCommandsCommand,
     readOnlyCommand,
-    pointsTagCommand
+    pointsTagCommand,
+    pointsVocabularyCommand
   ])
 )
 

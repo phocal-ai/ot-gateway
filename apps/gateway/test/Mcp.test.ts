@@ -151,6 +151,12 @@ describe("mcp tools", () => {
     expect(argvOf("otg", { args: ["points", "from-ede", "-", "--text=#EDE"] })).toEqual(
       Exit.succeed(["points", "from-ede", "-", "--text=#EDE"])
     )
+    expect(argvOf("otg", { args: ["points", "match", "found.csv", "mapping.csv"] })).toEqual(
+      Exit.succeed(["points", "match", "found.csv", "mapping.csv"])
+    )
+    expect(argvOf("otg", { args: ["points", "vocabulary", "hot", "water"] })).toEqual(
+      Exit.succeed(["points", "vocabulary", "hot", "water"])
+    )
     expect(argvOf("otg", { args: ["profiles", "get", "eastron-sdm630"] })).toEqual(
       Exit.succeed(["profiles", "get", "eastron-sdm630"])
     )

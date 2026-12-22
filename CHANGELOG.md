@@ -6,6 +6,14 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.42.0 (2026-12-22)
+
+The config and the MQTT contract (2.2) do not change. `import --replace` now keeps the Brick and Haystack tags a point, equipment or device already has when the new list gives none (a point only while its unit, object type, table and data type are unchanged), where it used to draft them again from the point's name.
+
+- **Look up Brick classes and Haystack tags.** `ot-gateway points vocabulary hot water temperature` lists the Brick point and equipment classes whose name holds every word and the Haystack tags that hold one or are its short form (`temp`, `sp`), from the vocabularies `check` judges by (deprecated classes left out; `--json`). The MCP server's `otg` tool now runs it and `points match`.
+- **`points match` finds a renamed object.** A mapping's object name that no device has is offered the unmapped object with the same description, or the one spelled nearly alike (two letters off, or a sixth of a longer name), each offered once; `HZG01_WP01_QA_TEMP` finds `HZG01_WP01_QA_T`.
+- **Tags set by hand stay through a new import.** `import --replace` of a list that gives a point or equipment no `brick` or `haystack` now keeps the semantics the config has for it (set with `config set`, by an agent or drafted at an earlier import) instead of drafting them again from the point's name, as long as the point's unit, object type, table and data type are as they were; a device keeps its own while the list gives it no equipment. The result counts them in `keptSemantics`. The setup guide now has the agent decide each point's tags, with the gateway's own as the draft it starts from.
+
 ## v0.41.0 (2026-12-22)
 
 The config and the MQTT contract (2.2) do not change, and a running gateway's topics stay as they are. What `import`, `init --points`, `discover --save` and `points from-ede` write is new: Brick and Haystack tags on points that had none, and ids with `ss` for `ß`, so a list with such a name imported again makes other ids (below).
