@@ -36,6 +36,7 @@ import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { Console, Deferred, Effect, Result, Schedule, Schema } from "effect"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { networkInterfaces } from "node:os"
+import { HEAT_PUMP_DEVICE_NAME, HEAT_PUMP_OBJECTS, runHeatPump } from "./SimulateHeatPump.ts"
 
 /** The room's temperature and whether its heating runs. */
 export interface RoomState {
@@ -194,6 +195,8 @@ export interface SimulateOptions {
   readonly behindRouter?: { readonly network: number; readonly mac: string }
   /** Also be a BBMD that takes foreign devices: Register-Foreign-Device is accepted and their broadcasts answered. */
   readonly bbmd?: boolean
+  /** What the device is: the demo room (the default), or a heat pump plant's controller (SimulateHeatPump.ts). */
+  readonly plant?: "room" | "heat-pump"
 }
 
 /** A network of this machine as the banner names it. */
@@ -217,13 +220,21 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
   const everyInterface = options.listen === "0.0.0.0"
   const here = everyInterface ? first?.address : options.listen
   const loopback = options.listen.startsWith("127.")
+  const objects =
+    options.plant === "heat-pump"
+      ? [
+          `Simulated BACnet/IP device ${options.instance} "${HEAT_PUMP_DEVICE_NAME}" on UDP ${options.listen}:${options.port}`
+        ]
+      : [
+          `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
+          `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
+          `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
+          `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
+          `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
+          `  analog-input 3   Heating energy         kWh, a meter's counter`
+        ]
   return [
-    `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
-    `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
-    `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
-    `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
-    `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
-    `  analog-input 3   Heating energy         kWh, a meter's counter`,
+    ...objects,
     ...(options.readPropertyOnly === true
       ? [`It answers like an older device: ReadProperty and WriteProperty only (no ReadPropertyMultiple, no COV)`]
       : []),
@@ -332,7 +343,15 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   network?: Pick<Network, "udp">,
   lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
 ) {
-  const device = makeRoomDevice(options.instance, options.readPropertyOnly)
+  const heatPump = options.plant === "heat-pump"
+  const device = heatPump
+    ? makeSimulatedDevice({
+        instance: options.instance,
+        name: HEAT_PUMP_DEVICE_NAME,
+        readPropertyOnly: options.readPropertyOnly ?? false,
+        objects: HEAT_PUMP_OBJECTS
+      })
+    : makeRoomDevice(options.instance, options.readPropertyOnly)
   const mac = options.behindRouter === undefined ? undefined : parseMac(options.behindRouter.mac)
   if (mac !== undefined && Result.isFailure(mac)) return yield* new SimulateError({ message: `--mac: ${mac.failure}` })
   const stopped = yield* Deferred.make<never, DatagramSocket.DatagramSocketError>()
@@ -358,8 +377,13 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
     )
   )
   for (const line of startBanner(options, lans())) yield* Console.log(line)
+  if (heatPump) {
+    yield* Console.log(
+      `It is a heat pump plant's controller, ${HEAT_PUMP_DEVICE_NAME}: ${HEAT_PUMP_OBJECTS.length} objects (heat pump, heating buffer tank, floor heating, hot water tank); simulate bacnet --plant heat-pump --mapping <file> writes the mapping a site would hand over`
+    )
+  }
 
-  yield* runRoom(bacnetRoom(device)).pipe(
+  yield* (heatPump ? runHeatPump(device) : runRoom(bacnetRoom(device))).pipe(
     // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.
     Effect.raceFirst(
       Deferred.await(stopped).pipe(

@@ -10,6 +10,7 @@ import { Effect, Schema } from "effect"
 import { etagOf, makeConfigStore } from "./ConfigStore.ts"
 import { DiscoverError } from "./Discover.ts"
 import type { InitDevice } from "./Init.ts"
+import { tagDevices, type Tagging } from "./AutoTag.ts"
 
 /** The config file as it is, every key kept, to merge devices into. */
 const ConfigObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
@@ -32,6 +33,8 @@ export interface Merged {
   readonly added: ReadonlyArray<string>
   readonly extended: ReadonlyArray<string>
   readonly ungrouped: ReadonlyArray<Ungrouped>
+  /** Each picked device's id, as the id it was saved under: its own, a free one (`ahu-1-2`), or the file's. */
+  readonly savedAs: ReadonlyMap<string, string>
 }
 
 /**
@@ -79,6 +82,7 @@ export const mergeDevices = (
   const added: Array<string> = []
   const extended: Array<string> = []
   const ungrouped: Array<Ungrouped> = []
+  const savedAs = new Map<string, string>()
   for (const device of picked) {
     const at = devices.findIndex((existing) => isRecord(existing) && sameDevice(existing, device))
     const existing = at === -1 ? undefined : devices[at]
@@ -93,6 +97,7 @@ export const mergeDevices = (
       }
       if (left.length > 0) ungrouped.push({ device: device.id, points: left })
       if (points.length === 0) continue
+      savedAs.set(device.id, typeof existing["id"] === "string" ? existing["id"] : device.id)
       devices[at] = { ...existing, points: [...existing["points"], ...points] }
       extended.push(device.id)
       continue
@@ -100,13 +105,23 @@ export const mergeDevices = (
     const taken = new Set(devices.map((other) => (isRecord(other) ? other["id"] : undefined)))
     const id = freeId(taken, device.id)
     devices.push({ ...device, id })
+    savedAs.set(device.id, id)
     added.push(id)
   }
   const bacnet = isRecord(raw["bacnet"]) ? raw["bacnet"] : undefined
   const withNetwork =
     broadcastAddress === undefined || setsNetwork(bacnet) ? raw : { ...raw, bacnet: { ...bacnet, broadcastAddress } }
-  return { text: `${JSON.stringify({ ...withNetwork, devices }, null, 2)}\n`, added, extended, ungrouped }
+  return {
+    text: `${JSON.stringify({ ...withNetwork, devices }, null, 2)}\n`,
+    added,
+    extended,
+    ungrouped,
+    savedAs
+  }
 }
+
+/** A point's place in a config, as one key. */
+const keyOf = (device: string, point: string) => `${device}/${point}`
 
 /**
  * `picked` merged into `fileText`, the config file at `path` as discover read it, and decoded with the gateway's own
@@ -123,7 +138,9 @@ export const mergeDiscovered = Effect.fn("mergeDiscovered")(function* (
       Effect.fail(new DiscoverError({ message: `${path} is not a JSON object; nothing was saved` }))
     )
   )
-  const merged = mergeDevices(raw, picked, broadcastAddress)
+  // Each picked point gets what its own words say for certain about what it is (AutoTag.ts).
+  const tagging = tagDevices(picked)
+  const merged = mergeDevices(raw, tagging.devices, broadcastAddress)
   // The file as it was, decoded the same way, so a diff of the two shows only what the merge changed.
   const before = yield* parseConfig(fileText).pipe(
     Effect.catchTag("SchemaError", (error) =>
@@ -139,7 +156,29 @@ export const mergeDiscovered = Effect.fn("mergeDiscovered")(function* (
       )
     )
   )
-  return { ...merged, before, config }
+  // What the tagging says, of the points the merge saved, under the ids they were saved with: a device may take
+  // another id (ahu-1-2) and an equipment device leaves ungrouped points out.
+  const keysOf = (each: typeof config) =>
+    new Set(each.devices.flatMap((device) => device.points.map((point) => keyOf(device.id, point.id))))
+  const had = keysOf(before)
+  const has = keysOf(config)
+  const saved = <E extends { readonly device: string; readonly point: string }>(entry: E): ReadonlyArray<E> => {
+    const device = merged.savedAs.get(entry.device)
+    if (device === undefined) return []
+    const key = keyOf(device, entry.point)
+    return has.has(key) && !had.has(key) ? [{ ...entry, device }] : []
+  }
+  const savedTagging: Tagging<InitDevice> = {
+    devices: tagging.devices,
+    tagged: tagging.tagged.flatMap(saved),
+    untagged: tagging.untagged.flatMap(saved),
+    // A device's equipment is saved with a device that is new, never into one the config has.
+    equipment: tagging.equipment.flatMap((entry) => {
+      const device = merged.savedAs.get(entry.device)
+      return device === undefined || !merged.added.includes(device) ? [] : [{ ...entry, device }]
+    })
+  }
+  return { ...merged, before, config, tagging: savedTagging }
 })
 
 /**

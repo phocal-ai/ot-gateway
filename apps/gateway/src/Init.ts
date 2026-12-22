@@ -52,6 +52,7 @@ import {
   scanModbus
 } from "./ModbusDiscover.ts"
 import { devicesFromPointsList, type PointsListDevice, PointsListIssue } from "./PointsList.ts"
+import { describeTagging, tagDevices } from "./AutoTag.ts"
 import { libraryProfiles } from "./Profile.ts"
 import { plural } from "./Words.ts"
 
@@ -311,6 +312,21 @@ export const broadcastAddress = (
 const retry = (message: string) =>
   Console.error(`  ${message}`).pipe(Effect.andThen(Effect.suspend(() => devicesFromList)))
 
+/**
+ * The devices of a points list, each point the list gives no brick or haystack tagged from its own words
+ * (AutoTag.ts), said on stderr with how many points that was.
+ */
+const taggedDevicesFromFile = (path: string) =>
+  devicesFromFile(path).pipe(
+    Effect.map((devices) => tagDevices(devices)),
+    Effect.tap((tagging) => {
+      const tags = describeTagging(tagging)
+      const read = `  ${plural(tagging.devices.length, "device")} from ${path}, none writable`
+      return Console.error(tags === undefined ? read : `${read}\n  ${tags}`)
+    }),
+    Effect.map((tagging) => tagging.devices)
+  )
+
 /** Asks for a points list until one reads without a mistake; each mistake is shown with its line. */
 const devicesFromList: Effect.Effect<
   ReadonlyArray<PointsListDevice>,
@@ -318,8 +334,7 @@ const devicesFromList: Effect.Effect<
   Prompt.Environment
 > = Effect.gen(function* () {
   const path = yield* textInput({ message: "Points list (CSV, see docs/first-building.md)", placeholder: "points.csv" })
-  return yield* devicesFromFile(path).pipe(
-    Effect.tap((devices) => Console.error(`  ${plural(devices.length, "device")} from ${path}, none writable`)),
+  return yield* taggedDevicesFromFile(path).pipe(
     Effect.catchTags({
       PointsListError: (error) => retry(error.message),
       ProfileError: (error) => retry(error.message),
@@ -334,8 +349,7 @@ const pointsFlagMessage = (path: string, message: string) =>
 
 /** The devices of the points list a flag named: a mistake ends init, there being nobody to ask again. */
 const devicesFromFlag = (path: string) =>
-  devicesFromFile(path).pipe(
-    Effect.tap((devices) => Console.error(`  ${plural(devices.length, "device")} from ${path}, none writable`)),
+  taggedDevicesFromFile(path).pipe(
     Effect.catchTags({
       PointsListError: (error) =>
         Effect.fail(

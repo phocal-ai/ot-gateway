@@ -59,6 +59,49 @@ const newDevice: DraftedDevice = {
   ]
 }
 
+describe("mergeDiscovered", () => {
+  it.effect("names the points it tagged under the ids they were saved with, and none it left out", () =>
+    Effect.gen(function* () {
+      const elsewhere: DraftedDevice = {
+        ...newPoint,
+        deviceInstance: 1002,
+        address: "192.168.0.172",
+        points: [
+          {
+            id: "room-temperature",
+            name: "Raumtemperatur",
+            unit: "unit:DEG_C",
+            publish: { mode: "sample", intervalMs: 60_000 },
+            objectType: "analog-input",
+            instance: 1
+          }
+        ]
+      }
+      const grouped = {
+        ...base,
+        devices: [
+          {
+            ...base.devices[0],
+            equipment: [{ id: "room", name: "Room" }],
+            points: base.devices[0]?.points.map((point) => ({ ...point, equip: "room" }))
+          }
+        ]
+      }
+      const text = JSON.stringify(grouped)
+      // demo-room groups its points, so the new setpoint is left out; the other device is saved as demo-room-2.
+      const merged = yield* mergeDiscovered("ot-gateway.json", text, [newPoint, elsewhere])
+      expect(merged.added).toEqual(["demo-room-2"])
+      expect(merged.tagging.tagged).toEqual([
+        expect.objectContaining({
+          device: "demo-room-2",
+          point: "room-temperature",
+          brick: "Zone_Air_Temperature_Sensor"
+        })
+      ])
+    })
+  )
+})
+
 describe("mergeDevices", () => {
   it.effect("adds new points to a device the config has, new devices after it, and keeps every other key", () =>
     Effect.gen(function* () {

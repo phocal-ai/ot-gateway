@@ -20,6 +20,7 @@ import {
 } from "./PointsList.ts"
 import { unknownColumns } from "./PointsSchema.ts"
 import { describeTranslation, edeToPointsList, isEde } from "./Ede.ts"
+import { tagDevices, type Tagging } from "./AutoTag.ts"
 import { resolveProfile } from "./Profile.ts"
 import { dirname } from "node:path"
 import { nounFor } from "./Words.ts"
@@ -188,6 +189,8 @@ export interface ImportResult {
   readonly units: ReadonlyArray<UnitMapping>
   /** The ids of the devices that took the place of one in the config (`replace`); empty otherwise. */
   readonly replaced: ReadonlyArray<string>
+  /** The points that got Brick and Haystack semantics from their own words (AutoTag.ts), and those that did not. */
+  readonly tagging: Pick<Tagging<unknown>, "tagged" | "untagged">
 }
 
 /**
@@ -260,7 +263,7 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const existing = checkOnly ? [] : (yield* loadConfig(path)).devices.map((device) => device.id)
   const listText = yield* readPointsList(listPath, options.text)
   const replace = options.replace === true
-  const added = yield* devicesFromText(listText, listPath, replace ? [] : existing).pipe(
+  const listed = yield* devicesFromText(listText, listPath, replace ? [] : existing).pipe(
     Effect.catchTag("PointsListError", (error) =>
       Effect.fail(
         error.message.endsWith("is already in the config")
@@ -272,6 +275,9 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
       )
     )
   )
+  // Points the list gives no brick or haystack get what their own words say for certain.
+  const tagging = tagDevices(listed)
+  const added = tagging.devices
   const units = unitsWritten(listText)
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliRead, the ETag of the text import read)
   // One read: the text the devices are appended to and the ETag the save checks, so a change in between is refused.
@@ -299,7 +305,16 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const addedIds = new Set(added.map((device) => device.id))
   const decoded = replace ? config.devices.filter((device) => addedIds.has(device.id)) : config.devices.slice(devices)
   const against = checkOnly ? undefined : path
-  if (options.dryRun) return { added, decoded, config: undefined, against, units, replaced } satisfies ImportResult
+  if (options.dryRun)
+    return {
+      added,
+      decoded,
+      config: undefined,
+      against,
+      units,
+      replaced,
+      tagging
+    } satisfies ImportResult
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliSave, CliWriteBak, CliWriteFile)
   const store = yield* makeConfigStore(path)
   yield* store.save(text, etag).pipe(
@@ -317,5 +332,5 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
     })
   )
   // tla:config-save end
-  return { added, decoded, config, against, units, replaced } satisfies ImportResult
+  return { added, decoded, config, against, units, replaced, tagging } satisfies ImportResult
 })

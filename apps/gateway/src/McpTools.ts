@@ -602,6 +602,22 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     argv: ({ point, config, dryRun }) => ["points", "read-only", point, config, flag("dry-run", dryRun ?? true)]
   }),
   defineTool({
+    name: "points_tag",
+    title: "Tag points with Brick and Haystack",
+    description:
+      "Give every point of the config that has no Brick class or Haystack tags the ones its own name, description, unit and object type say for certain (English or German words, AHU1.SAT, Zuluft Temperatur Sollwert); points with semantics keep theirs, points that say too little stay untagged. import, init and discover do this on their own; this is for a config made before. A dry run unless dryRun is false. Returns tagged (device, point, brick, haystack, because), untagged, changed and next",
+    input: {
+      config: configArgument,
+      dryRun: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Only check and return what would be tagged (default true: pass false to write the config)"
+        })
+      )
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    argv: ({ config, dryRun }) => ["points", "tag", config, flag("dry-run", dryRun ?? true)]
+  }),
+  defineTool({
     name: "config_set",
     title: "Set a config key",
     description:
