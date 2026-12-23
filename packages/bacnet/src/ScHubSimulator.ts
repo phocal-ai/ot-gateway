@@ -11,7 +11,7 @@
  *
  * `control` lets a test refuse connections, go silent, drop every node, or send a node a message of its own.
  */
-import { Effect, Exit, Result, Scope } from "effect"
+import { Deferred, type Duration, Effect, Exit, Option, Result, Scope } from "effect"
 import type * as Socket from "effect/socket/Socket"
 import {
   BvlcScErrorCode,
@@ -53,7 +53,14 @@ export interface ScHubControl {
    * neither, so its memory does not grow with every heartbeat.
    */
   record: boolean
+  /** Connections at once; more are closed as they come. Not set, any number. */
+  maxConnections?: number
+  /** How long a connected node may send nothing before its connection is closed. Not set, for ever. */
+  idleTimeout?: Duration.Input
 }
+
+/** How long a connection may stay without an accepted Connect-Request: longer than a node waits for its answer. */
+const CONNECT_REQUEST_TIMEOUT = "15 seconds"
 
 export const makeScHubControl = (): ScHubControl => {
   const control: ScHubControl = {
@@ -93,6 +100,7 @@ export const serveScHub = (
 ) =>
   Effect.gen(function* () {
     const nodes = new Map<string, Connected>()
+    let open = 0
     const hubScope = yield* Effect.scope
 
     Object.assign(control, {
@@ -113,6 +121,13 @@ export const serveScHub = (
     })
 
     const serveOne = (socket: Socket.Socket) =>
+      Effect.suspend(() => {
+        if (control.maxConnections !== undefined && open >= control.maxConnections) return Effect.void
+        open++
+        return serveNode(socket).pipe(Effect.ensuring(Effect.sync(() => open--)))
+      })
+
+    const serveNode = (socket: Socket.Socket) =>
       Effect.gen(function* () {
         const scope = yield* Scope.fork(hubScope)
         const ws = yield* acceptWebSocket(socket, {
@@ -126,8 +141,20 @@ export const serveScHub = (
           return Scope.close(scope, Exit.void)
         })
         const serve = Effect.gen(function* () {
+          const connected = yield* Deferred.make<void>()
+          yield* Deferred.await(connected).pipe(
+            Effect.timeoutOption(CONNECT_REQUEST_TIMEOUT),
+            Effect.flatMap((inTime) => (Option.isNone(inTime) ? closed : Effect.void)),
+            Effect.forkIn(scope)
+          )
+          const next =
+            control.idleTimeout === undefined
+              ? Effect.asSome(ws.receive)
+              : Effect.timeoutOption(ws.receive, control.idleTimeout)
           while (true) {
-            const bytes = yield* ws.receive
+            const received = yield* next
+            if (Option.isNone(received)) return
+            const bytes = received.value
             if (control.silent) continue
             const decoded = decodeBvlcSc(bytes)
             if (Result.isFailure(decoded)) continue
@@ -154,7 +181,10 @@ export const serveScHub = (
               }
               // The same device again: its old connection is replaced.
               if (holder !== undefined) yield* Scope.close(holder.scope, Exit.void)
+              // The node under another VMAC: it has one at a time.
+              if (mine !== undefined && mine !== vmac && nodes.get(mine)?.ws === ws) nodes.delete(mine)
               mine = vmac
+              yield* Deferred.succeed(connected, undefined)
               nodes.set(vmac, { vmac: body.vmac, uuid, ws, scope })
               yield* send(ws, {
                 messageId: message.messageId,

@@ -51,6 +51,9 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 - **The status page takes certificate files from the config's folder**, or the ones the gateway runs with. A certificate, config or env file that is no regular file, or far too large, is an error at once.
 - **Lists stay lists.** A points list has at most 500 columns, an error about its header names only columns the gateway knows, and in a written CSV a formula after a separator inside a field is guarded too (`import` takes the guard off again).
 - **An MCP result ends at 4 MB**, with `output-too-large` as its last line.
+- **Sign out says when it did not work.** When the gateway does not answer, the status page stays signed in and says so. A sign-in or sign-out in one tab ends the edit token in every tab of the browser.
+- **The simulated devices are built to run for days.** They hold a limited number of subscriptions, foreign devices and hub connections, let go of silent ones, and print a few writes at once with a count of the rest.
+- **`simulate bacnet --replay` listens on this machine only** unless `--listen` says otherwise, and answers a Who-Is with the devices it asks for.
 
 ## v0.42.0 (2026-12-22)
 

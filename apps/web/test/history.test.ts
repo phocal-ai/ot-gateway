@@ -60,6 +60,12 @@ describe("valueTicks", () => {
     expect(valueTicks(Math.min(), Math.max())).toEqual([0, 1])
     expect(valueTicks(Number.NaN, 1)).toEqual([0, 1])
   })
+
+  it("ends for a range too wide or too narrow to step through", () => {
+    expect(valueTicks(-1.7e308, 1.7e308)).toEqual([0, 1])
+    expect(valueTicks(0, 5e-324)).toEqual([0, 1])
+    expect(valueTicks(1e15, 1e15 + 1)).toEqual([1e15, 1e15 + 1])
+  })
 })
 
 describe("timeTicks", () => {

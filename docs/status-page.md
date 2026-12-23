@@ -20,7 +20,7 @@ ot-gateway secret set page-password          # asked without showing it; 8 chara
 ot-gateway restart
 ```
 
-Then open `http://<the gateway's IP address>:8080` on the phone (`https://…:8443` with [`status.tls`](configuration.md#statustls)). The page asks for the password once and the browser stays signed in for 30 days ("Sign out" is at the bottom of the page).
+Then open `http://<the gateway's IP address>:8080` on the phone (`https://…:8443` with [`status.tls`](configuration.md#statustls)). The page asks for the password once and the browser stays signed in for 30 days ("Sign out" is at the bottom of the page; it signs out every tab of that browser, and says so when the gateway did not answer and the browser is still signed in).
 
 - **No password, no page.** A page on the network without `OT_GATEWAY_PAGE_PASSWORD` (or an edit token) answers another machine nothing but how to set one, and the gateway's log says so when it starts. Values, topics and device addresses are never open to every machine on a building's network. A password shorter than 8 characters is not used.
 - **The gateway's own machine needs no sign-in.** `ot-gateway status`, `curl` and an SSH tunnel reach the page on loopback as before (or at the page's own address, when `bindAddress` is one LAN address).

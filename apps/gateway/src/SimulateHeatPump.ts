@@ -10,7 +10,7 @@
  */
 import { setPresentValue, type SimulatedDevice, type SimulatedObjectConfig } from "@ot-gateway/bacnet"
 import { monotonicMillis } from "@ot-gateway/core"
-import { Effect, Schedule } from "effect"
+import { Console, Effect, Schedule } from "effect"
 
 /** BACnetEngineeringUnits (ASHRAE 135, clause 21). */
 const DEGREES_CELSIUS = 62
@@ -293,10 +293,14 @@ const METERS: ReadonlyArray<readonly [number, number]> = [
 /** One swing of the temperatures, in milliseconds. */
 const PERIOD_MS = 10 * 60_000
 
-/** Move the plant's values every few seconds until interrupted. */
-export const runHeatPump = Effect.fn("runHeatPump")(function* (device: SimulatedDevice) {
+/** Move the plant's values every few seconds until interrupted, and print the writes it took (`takeWrites`). */
+export const runHeatPump = Effect.fn("runHeatPump")(function* (
+  device: SimulatedDevice,
+  takeWrites: () => ReadonlyArray<string>
+) {
   const start = yield* monotonicMillis
   return yield* Effect.gen(function* () {
+    for (const line of takeWrites()) yield* Console.log(line)
     const elapsed = (yield* monotonicMillis) - start
     const phase = Math.sin((2 * Math.PI * elapsed) / PERIOD_MS)
     for (const [instance, amplitude] of SWING) {

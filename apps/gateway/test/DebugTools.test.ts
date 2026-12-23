@@ -642,6 +642,12 @@ describe("replay", () => {
     const replayer = makeReplayer(index)
     const whoIs = encodeFrame({ _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs({}) })
     expect(replayer.answer(whoIs).map((reply) => toHex(reply.subarray(4)))).toEqual([toHex(iAm.subarray(4))])
+    const elsewhere = encodeFrame({
+      _tag: "UnconfirmedRequest",
+      service: UnconfirmedService.WhoIs,
+      body: encodeWhoIs({ range: { low: 4_000_000, high: 4_000_001 } })
+    })
+    expect(replayer.answer(elsewhere)).toEqual([])
     const other = encodeFrame({
       _tag: "ConfirmedRequest",
       invokeId: 1,

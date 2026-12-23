@@ -121,13 +121,17 @@ export const valueTicks = (min: number, max: number, count = 4): ReadonlyArray<n
   const power = 10 ** Math.floor(Math.log10(raw))
   const step = ([1, 2, 5, 10].find((factor) => factor * power >= raw) ?? 10) * power
   const first = Math.floor(min / step) * step
+  // A range too wide or too narrow for a number to step through has no axis of its own.
+  if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(first)) return [0, 1]
   const ticks: Array<number> = []
   // Up to the first tick at or above `max`, so the band never runs off the top.
-  for (let index = 0; ; index++) {
+  for (let index = 0; index <= 2 * count + 2; index++) {
     const tick = Number((first + index * step).toPrecision(12))
     ticks.push(tick)
     if (tick >= max) return ticks
   }
+  // Values so close for their size that 12 digits do not tell them apart: the two ends.
+  return [min, max]
 }
 
 const TIME_STEPS = [60_000, 300_000, 900_000, 1_800_000, 3_600_000, 3 * 3_600_000, 6 * 3_600_000, 86_400_000]

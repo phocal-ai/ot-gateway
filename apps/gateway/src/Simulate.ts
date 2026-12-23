@@ -30,7 +30,7 @@ import {
   serveSimulatedDevice,
   setPresentValue
 } from "@ot-gateway/bacnet"
-import type { SimulatedDevice } from "@ot-gateway/bacnet"
+import type { SimulatedDevice, SimulatedObjectConfig } from "@ot-gateway/bacnet"
 import { describeDatagramSocketError, monotonicMillis, type Network } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { Console, Deferred, Effect, Result, Schedule, Schema } from "effect"
@@ -162,11 +162,23 @@ export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: n
   setPresentValue(device, ROOM_OBJECTS.energy, { type: "real", value: Math.round(energyKWh * 1000) / 1000 })
 }
 
+/** Write lines printed at once: a device that runs for days does not fill its log with what a client writes. */
+const MAX_WRITE_LINES = 5
+
+/** The first few of `lines`, and how many more there are. */
+export const fewLines = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
+  lines.length <= MAX_WRITE_LINES
+    ? lines
+    : [...lines.slice(0, MAX_WRITE_LINES), `… and ${lines.length - MAX_WRITE_LINES} more writes in the same moment`]
+
 /** A line for each write the device took since the last call, which it then forgets (it runs for days). */
-export const takeWrites = (device: SimulatedDevice): ReadonlyArray<string> =>
+export const takeWrites = (
+  device: SimulatedDevice,
+  objects: ReadonlyArray<Pick<SimulatedObjectConfig, "objectType" | "instance" | "name">> = Object.values(ROOM_OBJECTS)
+): ReadonlyArray<string> =>
   device.writes.splice(0).map((write) => {
     const name =
-      Object.values(ROOM_OBJECTS).find(
+      objects.find(
         (object) =>
           ObjectType[object.objectType] === write.object.objectType && object.instance === write.object.instance
       )?.name ?? `object ${write.object.objectType}:${write.object.instance}`
@@ -302,7 +314,7 @@ export const runRoom = Effect.fn("runRoom")(function* (device: RoomDevice) {
     // A written setpoint holds a while; otherwise the schedule moves on.
     const writes = device.takeWrites()
     if (writes.setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
-    for (const line of writes.lines) yield* Console.log(line)
+    for (const line of fewLines(writes.lines)) yield* Console.log(line)
     if (now >= setpointUntil) {
       const setpoint = nextScheduledSetpoint(device.setpoint())
       device.setSetpoint(setpoint)
@@ -383,7 +395,9 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
     )
   }
 
-  yield* (heatPump ? runHeatPump(device) : runRoom(bacnetRoom(device))).pipe(
+  yield* (
+    heatPump ? runHeatPump(device, () => fewLines(takeWrites(device, HEAT_PUMP_OBJECTS))) : runRoom(bacnetRoom(device))
+  ).pipe(
     // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.
     Effect.raceFirst(
       Deferred.await(stopped).pipe(

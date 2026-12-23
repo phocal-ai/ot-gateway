@@ -8,9 +8,11 @@ import { Deferred, Effect, Exit, Fiber, Result } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BvlcScSubprotocol,
+  encodeBvlcSc,
   formatVmac,
   makeBacnetScClient,
   makeScHubConnector,
+  makeScHubControl,
   makeSimulatedDevice,
   ObjectType,
   openWebSocket,
@@ -20,7 +22,8 @@ import {
   type ScHubConnector,
   serveScHub,
   serveSimulatedScDevice,
-  setPresentValue
+  setPresentValue,
+  type WebSocketConnection
 } from "../src/index.ts"
 
 const HUB = "10.0.0.2"
@@ -202,5 +205,62 @@ describe("BACnet client on BACnet/SC", () => {
       expect(failed._tag).toBe("BacnetSocketError")
       expect(failed.message).toContain("no BACnet/SC hub holds the gateway")
     }).pipe(Effect.scoped)
+  )
+})
+
+const ended = (ws: WebSocketConnection) => ws.receive.pipe(Effect.exit, Effect.forkChild)
+const connect = (ws: WebSocketConnection, last: number) =>
+  ws.send(
+    encodeBvlcSc({
+      messageId: last,
+      body: {
+        _tag: "ConnectRequest",
+        vmac: Uint8Array.of(2, 0, 0, 0, 1, last),
+        uuid: new Uint8Array(16).fill(7),
+        maxBvlcLength: 1600,
+        maxNpduLength: 1497
+      }
+    })
+  )
+
+describe("a simulated hub that runs for days", () => {
+  it.effect("lets go of connections that never become a node or fall silent, and takes so many at once", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      const control = { ...makeScHubControl(), maxConnections: 2, idleTimeout: "15 minutes" as const }
+      yield* serveScHub(yield* memory.listen(HUB, 4443), control).pipe(Effect.forkScoped)
+      const open = (host: string) =>
+        Effect.flatMap(memory.host(host).tcp({ host: HUB, port: 4443, openTimeout: "5 seconds" }), (socket) =>
+          openWebSocket(socket, {
+            host: "hub.test",
+            path: "/",
+            protocols: [BvlcScSubprotocol.Hub],
+            maxMessageBytes: 1600,
+            handshakeTimeout: "10 seconds"
+          })
+        )
+      const silent = yield* open("10.0.0.21")
+      const known = yield* open("10.0.0.22")
+      expect(
+        (yield* Effect.exit(open("10.0.0.23")).pipe(
+          Effect.forkChild,
+          Effect.tap(() => TestClock.adjust("11 seconds")),
+          Effect.flatMap(Fiber.join)
+        ))._tag
+      ).toBe("Failure")
+      yield* connect(known, 1)
+      yield* known.receive
+      const gone = yield* ended(silent)
+      yield* TestClock.adjust("5 seconds")
+      expect((yield* Fiber.join(gone))._tag).toBe("Failure")
+      // Another VMAC on the same connection takes the place of the first.
+      yield* connect(known, 2)
+      yield* known.receive
+      expect(control.nodes()).toHaveLength(1)
+      const idle = yield* ended(known)
+      yield* TestClock.adjust("15 minutes")
+      expect((yield* Fiber.join(idle))._tag).toBe("Failure")
+      expect(control.nodes()).toEqual([])
+    })
   )
 })

@@ -105,10 +105,16 @@ const writeReference = (writer: Writer, reference: PropertyReference, firstTag: 
 }
 
 const readReference = (reader: Reader, firstTag: number): PropertyReference => {
-  const property = reader.contextUnsigned(firstTag)
+  const property = readUnsigned32(reader, firstTag)
   return reader.peekContext(firstTag + 1)
-    ? { property, arrayIndex: reader.contextUnsigned(firstTag + 1) }
+    ? { property, arrayIndex: readUnsigned32(reader, firstTag + 1) }
     : { property }
+}
+
+/** An Unsigned32 (clause 21): a property or process identifier, an array index, a lifetime. */
+const readUnsigned32 = (reader: Reader, tagNumber: number) => {
+  const value = reader.contextUnsigned(tagNumber)
+  return value <= 0xffffffff ? value : reader.fail(`context tag ${tagNumber}: ${value} does not fit in 32 bits`)
 }
 
 /** The values between opening and closing tag `tagNumber`. */
@@ -321,10 +327,10 @@ export const encodeSubscribeCov = (request: SubscribeCovRequest): Uint8Array => 
 
 export const decodeSubscribeCov = (body: Uint8Array): Result.Result<SubscribeCovRequest, BacnetCodecError> =>
   decodeWith(body, (reader) => {
-    const processId = reader.contextUnsigned(0)
+    const processId = readUnsigned32(reader, 0)
     const object = reader.contextObjectId(1)
     const confirmed = reader.peekContext(2) ? reader.contextBoolean(2) : undefined
-    const lifetime = reader.peekContext(3) ? reader.contextUnsigned(3) : undefined
+    const lifetime = reader.peekContext(3) ? readUnsigned32(reader, 3) : undefined
     return {
       processId,
       object,

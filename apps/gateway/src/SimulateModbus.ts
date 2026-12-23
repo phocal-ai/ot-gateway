@@ -135,6 +135,9 @@ export const checkSetpointWrite = (bank: RegisterBank, request: WriteRequest): S
     : { _tag: "Refused", setpoint }
 }
 
+/** Refusals kept until the room prints them, a second later at most. */
+const MAX_REFUSED = 100
+
 /** How a write is named in its line: `FC 16, holding 0-1`. */
 const requestText = (request: WriteRequest) => {
   const code = String(request.functionCode).padStart(2, "0")
@@ -159,9 +162,10 @@ export const modbusRoom = (bank: RegisterBank, control: ReturnType<typeof makeSi
       accepted.set(request, judged.setpoint)
       return undefined
     }
-    refused.push(
-      `write refused: ${MODBUS_ROOM.setpoint.name} ${celsius(judged.setpoint)} is not from ${SETPOINT_MIN} to ${SETPOINT_MAX} °C (${requestText(request)}; exception 03, illegal data value)`
-    )
+    if (refused.length < MAX_REFUSED)
+      refused.push(
+        `write refused: ${MODBUS_ROOM.setpoint.name} ${celsius(judged.setpoint)} is not from ${SETPOINT_MIN} to ${SETPOINT_MAX} °C (${requestText(request)}; exception 03, illegal data value)`
+      )
     return ExceptionCode.IllegalDataValue
   }
   return {

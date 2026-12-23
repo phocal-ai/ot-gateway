@@ -4283,8 +4283,11 @@ const simulateBacnetCommand = Command.make(
       Flag.withDefault(47_808)
     ),
     listen: Flag.String("listen").pipe(
-      Flag.withDescription("The IPv4 address to listen on: 0.0.0.0, every interface, receives broadcasts"),
-      Flag.withDefault("0.0.0.0")
+      Flag.withDescription(
+        "The IPv4 address to listen on (default 0.0.0.0, every interface, which receives broadcasts; with --replay 127.0.0.1, this machine only)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     ),
     readPropertyOnly: Flag.Boolean("read-property-only").pipe(
       Flag.withDescription(
@@ -4333,8 +4336,10 @@ const simulateBacnetCommand = Command.make(
       Flag.map(Option.getOrUndefined)
     )
   },
-  ({ instance, port, listen, readPropertyOnly, plant, mapping, network, mac, bbmd, replay }) =>
+  ({ instance, port, listen: listenFlag, readPropertyOnly, plant, mapping, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
+      // A recording is replayed for a gateway on this machine; the simulated room is there to be found by others.
+      const listen = listenFlag ?? (replay === undefined ? "0.0.0.0" : "127.0.0.1")
       if (mapping !== undefined) {
         if (plant !== "heat-pump") {
           return yield* new SimulateError({ message: "--mapping goes with --plant heat-pump: the room has no mapping" })
