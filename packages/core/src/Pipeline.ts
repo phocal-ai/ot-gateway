@@ -148,9 +148,9 @@ interface Outgoing {
 const nothing: Outgoing | undefined = undefined
 
 /**
- * How many of a cycle's values are published at once. QoS 1 waits for the broker's acknowledgement, so one at a time
- * costs a round trip per point; the outbox drains with the same number, and the MQTT client's Receive Maximum bounds
- * it further. Values of one point never overtake each other.
+ * How many values of a cycle, or of the windows one boundary closes, are published at once. QoS 1 waits for the
+ * broker's acknowledgement, so one at a time costs a round trip per point; the outbox drains with the same number, and
+ * the MQTT client's Receive Maximum bounds it further. Values of one point never overtake each other.
  */
 const PUBLISH_CONCURRENCY = 16
 
@@ -564,22 +564,22 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * device is fine: then its value held unchanged (a quiet change-of-value point); otherwise nothing is known.
    *
    * Every window of the interval closes, whether or not the broker takes its message, so no window stays open
-   * across an outage and later reports it as one interval. After the first broker failure the rest are not offered
-   * to it (a broker that is down would make each wait for the publish timeout), and the failure is reported once,
-   * after the loop. A sample point whose latest value was not sent keeps it fresh, so the next boundary offers it.
+   * across an outage and later reports it as one interval. Then the messages go out `PUBLISH_CONCURRENCY` at a
+   * time: a device's windows all close together, and one at a time over a slow uplink a large device would not be
+   * done before the deadline. After the first broker failure no new publish starts (a broker that is down would make
+   * each wait for the publish timeout), and the failure is reported once, after all of them. A sample point whose
+   * latest value was not sent keeps it fresh, so the next boundary offers it.
    */
   /** Closes the `intervalMs` windows labelled to `endMs`, at `atMono`, the monotonic instant of their closing tick. */
   const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number, atMono: number) {
-    let failed: PublishError | undefined
+    const outgoing: Array<{ readonly pointId: string; readonly message: object; readonly onHandled?: () => void }> = []
     for (const point of driver.points) {
       const policy = policyOf(point.id)
       if (windowIntervalMs(policy) !== intervalMs) continue
       if (policy.mode === "sample") {
         const message = latest.get(point.id)
-        if (message === undefined || !fresh.has(point.id) || failed !== undefined) continue
-        const sent = yield* Effect.result(send(point.id, message))
-        if (Result.isFailure(sent)) failed = sent.failure
-        else fresh.delete(point.id)
+        if (message === undefined || !fresh.has(point.id)) continue
+        outgoing.push({ pointId: point.id, message, onHandled: () => fresh.delete(point.id) })
         continue
       }
       const window = windows.get(point.id)
@@ -592,10 +592,19 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         continue
       }
       if (closed.message === undefined || (closed.message.count === 0 && deviceProblem !== undefined)) continue
-      if (failed !== undefined) continue
-      const sent = yield* Effect.result(send(point.id, closed.message))
-      if (Result.isFailure(sent)) failed = sent.failure
+      outgoing.push({ pointId: point.id, message: closed.message })
     }
+    let failed: PublishError | undefined
+    yield* Effect.forEach(
+      outgoing,
+      Effect.fnUntraced(function* ({ message, onHandled, pointId }) {
+        if (failed !== undefined) return
+        const sent = yield* Effect.result(send(pointId, message))
+        if (Result.isFailure(sent)) failed ??= sent.failure
+        else onHandled?.()
+      }),
+      { concurrency: PUBLISH_CONCURRENCY, discard: true }
+    )
     if (failed !== undefined) return yield* failed
   })
 

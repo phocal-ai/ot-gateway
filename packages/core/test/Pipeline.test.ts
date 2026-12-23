@@ -944,6 +944,59 @@ describe("runDevice publishing a cycle concurrently", () => {
 })
 
 describe("runDevice closing aggregate windows", () => {
+  for (const mode of ["aggregate", "sample"] as const) {
+    it.effect(`sends all of a large device's ${mode} values over a slow uplink`, () =>
+      Effect.gen(function* () {
+        const { delivered, layer } = slowPublisher({ delayMs: () => 400 })
+        const fiber = yield* runDevice(
+          { site: "s", building: "b", pollIntervalMs: 5000 },
+          constantDriver("slow-uplink", manyPoints(200, { publish: { mode, intervalMs: 60_000 } }))
+        ).pipe(Effect.provide(layer), Effect.forkChild)
+        yield* TestClock.adjust("100 seconds")
+        yield* Fiber.interrupt(fiber)
+
+        // One at a time they would take 80 s, and the device's deadline ends them after 35 s.
+        expect(new Set(valuesOf(delivered).map((value) => value.topic)).size).toBe(200)
+      })
+    )
+  }
+
+  it.effect("offers a sample the broker did not take again at the next boundary, and a taken one only once", () =>
+    Effect.gen(function* () {
+      let refusing = true
+      const { attempts, delivered, layer } = slowPublisher({
+        failWith: (topic) => (refusing && topic.endsWith("p-1") ? "unavailable" : undefined)
+      })
+      const points = manyPoints(2, { publish: { mode: "sample", intervalMs: 5000 } })
+      let read = false
+      const driver: Driver = {
+        ...constantDriver("sample-outage", points),
+        // Read once, so nothing but the kept value can be sent after the outage.
+        readAll: Effect.sync(() => {
+          if (read) return []
+          read = true
+          return points.map((sampled): Reading => ({ pointId: sampled.id, value: 1, timestamp: 0 }))
+        })
+      }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("6 seconds")
+      const refused = valuesOf(attempts).filter((attempt) => attempt.topic.endsWith("p-1")).length
+      refusing = false
+      yield* TestClock.adjust("10 seconds")
+      yield* Fiber.interrupt(fiber)
+
+      expect(refused).toBe(1)
+      expect(
+        valuesOf(delivered)
+          .map((value) => value.topic)
+          .toSorted()
+      ).toEqual(["v1/s/b/sample-outage/p-0", "v1/s/b/sample-outage/p-1"])
+    })
+  )
+
   it.effect("closes every window at a boundary the broker is down for, and asks it once", () =>
     Effect.gen(function* () {
       const device = "windows-outage"
