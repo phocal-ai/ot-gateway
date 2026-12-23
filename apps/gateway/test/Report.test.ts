@@ -27,7 +27,8 @@ import {
   ReportFailed,
   reportFileName,
   reportsWith,
-  sendReport
+  sendReport,
+  textDigest
 } from "../src/Report.ts"
 
 const site = {
@@ -398,6 +399,13 @@ describe("report draft", () => {
   )
 })
 
+/** The digest of what `report send` shows for a draft: what the user who read it agrees to. */
+const digestOf = (draft: string, config: string) =>
+  sendReport({ draft, config, env: {}, yes: false, link: true, cli: "ot-gateway", machine }).pipe(
+    Effect.provide(gitHub({}).layer),
+    Effect.map((shown) => shown.digest)
+  )
+
 describe("report send", () => {
   const drafted = Effect.gen(function* () {
     const folder = yield* folderWithSite
@@ -427,11 +435,78 @@ describe("report send", () => {
         machine
       }).pipe(Effect.provide(github.layer))
       expect(result).toMatchObject({ filed: false, method: "gh", target: "a new issue", account: "octo-user" })
-      expect(result.next).toBe(`ot-gateway report send ${output} --config ${config} --yes`)
+      expect(result.next).toBe(`ot-gateway report send ${output} --config ${config} --yes --digest ${result.digest}`)
+      expect(result.digest).toBe(textDigest(result.text))
       expect(result.note).toContain("Not filed")
       expect(github.calls.map((call) => call.slice(0, 2).join(" "))).toEqual(["auth status"])
       expect(formatSend(result)).toContain("## What happened")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("files only the text the user read: another one is shown again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { output, config } = yield* drafted
+      const digest = yield* digestOf(output, config)
+      const github = gitHub({ gh: { "auth status": signedIn } })
+      const send = (given?: string) =>
+        sendReport({
+          draft: output,
+          config,
+          env: {},
+          yes: true,
+          digest: given,
+          link: false,
+          cli: "ot-gateway",
+          machine
+        }).pipe(Effect.provide(github.layer))
+      expect(yield* send()).toMatchObject({ filed: false })
+      yield* fs.writeFileString(output, `${yield* fs.readFileString(output)}\nOne more line.\n`)
+      const changed = yield* send(digest)
+      expect(changed).toMatchObject({ filed: false, note: expect.stringContaining("no longer the text") })
+      expect(changed.text).toContain("One more line.")
+      expect(changed.digest).not.toBe(digest)
+      expect(github.calls.map((call) => call.slice(0, 2).join(" "))).toEqual(["auth status", "auth status"])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect(
+    "takes the names from a config that is JSON but not valid, and files nothing with one that is not JSON",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const { output, config } = yield* drafted
+        yield* fs.writeFileString(
+          config,
+          JSON.stringify({
+            site: "acme-tower",
+            nope: 1,
+            mqtt: { url: "mqtt://broker.acme.example", passwordEnv: "ACME_SECRET_WORD" },
+            devices: [{ id: "boiler-7", points: [{ id: "flow-9", name: "Flow of Dr. Muster" }] }]
+          })
+        )
+        yield* fs.writeFileString(
+          output,
+          `${yield* fs.readFileString(output)}\nacme-tower boiler-7/flow-9 (Flow of Dr. Muster) broker.acme.example hunter2245\u202e\u001b[8m\n`
+        )
+        const send = (yes: boolean) =>
+          sendReport({
+            draft: output,
+            config,
+            env: { ACME_SECRET_WORD: "hunter2245" },
+            yes,
+            link: true,
+            cli: "ot-gateway",
+            machine
+          }).pipe(Effect.provide(gitHub({}).layer))
+        const shown = yield* send(false)
+        expect(shown.text).toContain("site-1 name-1/name-2 (name-3) host-1 [redacted][8m\n")
+        yield* fs.writeFileString(config, '{ "site": "acme-tower", ')
+        for (const yes of [false, true]) {
+          expect(yield* Effect.flip(send(yes))).toMatchObject({ code: "report-draft-invalid" })
+        }
+        expect(publicText("hun\u200bter2", { secrets: ["hunter2"] }).text).toBe("[redacted]")
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
   it.effect("files with gh on a yes, after cleaning what was added to the draft by hand", () =>
@@ -445,11 +520,22 @@ describe("report send", () => {
           "issue create": { exitCode: 0, stdout: "https://github.com/phocal-ai/ot-gateway/issues/300\n", stderr: "" }
         }
       })
+      const shown = yield* sendReport({
+        draft: output,
+        config,
+        env: {},
+        yes: false,
+        link: false,
+        cli: "ot-gateway",
+        machine
+      }).pipe(Effect.provide(gitHub({}).layer))
+      expect(shown.replaced).toEqual({ device: 1, address: 1 })
       const result = yield* sendReport({
         draft: output,
         config,
         env: {},
         yes: true,
+        digest: shown.digest,
         link: false,
         cli: "ot-gateway",
         machine
@@ -458,7 +544,8 @@ describe("report send", () => {
         filed: true,
         method: "gh",
         url: "https://github.com/phocal-ai/ot-gateway/issues/300",
-        replaced: { device: 1, address: 1 }
+        // Replaced when the text was shown, and written to the draft then.
+        replaced: {}
       })
       const create = github.calls[1] ?? []
       expect(create.slice(0, 4)).toEqual(["issue", "create", "--repo", "phocal-ai/ot-gateway"])
@@ -469,9 +556,7 @@ describe("report send", () => {
       for (const leak of leaks) expect(body).not.toContain(leak)
       // The file is the text that was filed.
       expect(yield* fs.readFileString(output)).toBe(result.text)
-      expect(formatSend(result)).toBe(
-        "Replaced by placeholders: 1 × device, 1 × address.\nFiled as a new issue: https://github.com/phocal-ai/ot-gateway/issues/300"
-      )
+      expect(formatSend(result)).toBe("Filed as a new issue: https://github.com/phocal-ai/ot-gateway/issues/300")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
@@ -494,6 +579,7 @@ describe("report send", () => {
         env: {},
         to: 212,
         yes: true,
+        digest: yield* digestOf(output, config),
         link: false,
         cli: "ot-gateway",
         machine
@@ -512,6 +598,7 @@ describe("report send", () => {
         config,
         env: {},
         yes: true,
+        digest: yield* digestOf(output, config),
         link: false,
         cli: "ot-gateway",
         machine
@@ -527,6 +614,7 @@ describe("report send", () => {
         env: {},
         to: 212,
         yes: true,
+        digest: yield* digestOf(output, config),
         link: true,
         cli: "ot-gateway",
         machine
@@ -552,6 +640,7 @@ describe("report send", () => {
         config,
         env: {},
         yes: true,
+        digest: yield* digestOf(output, config),
         link: false,
         cli: "ot-gateway",
         machine
@@ -610,6 +699,7 @@ describe("a gh that does not finish", () => {
         config,
         env: {},
         yes: true,
+        digest: yield* digestOf(output, config),
         link: false,
         cli: "ot-gateway",
         machine
@@ -623,6 +713,7 @@ describe("a gh that does not finish", () => {
         config,
         env: {},
         yes: true,
+        digest: yield* digestOf(output, config),
         link: false,
         cli: "ot-gateway",
         machine

@@ -3,6 +3,7 @@
  * can live in a file, in a database, or be edited by a web app.
  */
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect"
+import { jsonErrorMessage } from "./Text.ts"
 import { BacnetPoint, Equipment, isPresentValue, ModbusPoint, Semantics, SimulatedPoint, Slug } from "./Point.ts"
 import { maxTopicPrefixLength, TopicPrefix, topicPrefixOf } from "./Topic.ts"
 import { Publish, publishOf, readIntervalMs, takesChangeOfValue, windowIntervalMs } from "./Publish.ts"
@@ -834,8 +835,8 @@ export const GatewayConfig = Schema.Struct({
 export type GatewayConfig = typeof GatewayConfig.Type
 
 /**
- * JSON text to a value. Unlike `Schema.fromJsonString`, a syntax error keeps
- * `JSON.parse`'s message, which says where it is (position, line and column).
+ * JSON text to a value. Unlike `Schema.fromJsonString`, a syntax error says where
+ * it is (line and column), and unlike `JSON.parse`, it quotes none of the text.
  */
 const JsonText = Schema.String.pipe(
   Schema.decodeTo(
@@ -844,10 +845,7 @@ const JsonText = Schema.String.pipe(
       decode: (text: string) =>
         Effect.try({
           try: (): unknown => JSON.parse(text),
-          catch: (error) =>
-            new SchemaIssue.InvalidValue({
-              message: `invalid JSON: ${error instanceof Error ? error.message : String(error)}`
-            })
+          catch: () => new SchemaIssue.InvalidValue({ message: jsonErrorMessage(text) })
         }),
       encode: (value: unknown) => Effect.succeed(JSON.stringify(value))
     })

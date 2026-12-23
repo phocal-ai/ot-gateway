@@ -1445,7 +1445,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "cli",
     reportedBy: ["report draft", "report send"],
     meaning:
-      "The report has no title or text, is longer than an issue takes here (16,000 characters), could not be written, or the file given to report send is not a draft of report draft.",
+      "The report has no title or text, is longer than an issue takes here (16,000 characters), could not be written, the file given to report send is not a draft of report draft, or the config is not JSON, so the names in it cannot be replaced before filing.",
     fix: "Give report draft a title and the lines that show the failure, not the whole log; give report send the file report draft wrote.",
     next: "ot-gateway report draft --help"
   },

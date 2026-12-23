@@ -747,7 +747,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "report_send",
     title: "File a bug report",
     description:
-      "File a draft of report_draft as a public issue on GitHub. Only with confirmed true does anything leave the machine, and only after the user has read the draft's text and said yes to filing it: with the GitHub CLI (gh) signed in it is filed under the user's account, otherwise the result is a link (url) for the user to open, with the text filled in. Without confirmed it returns what it would file and where. to: the number of an issue that reports the same bug (report_draft's existing), to add a comment there instead",
+      "File a draft of report_draft as a public issue on GitHub. Only with confirmed true does anything leave the machine, and only after the user has read the draft's text and said yes to filing it: with the GitHub CLI (gh) signed in it is filed under the user's account, otherwise the result is a link (url) for the user to open, with the text filled in. Without confirmed it returns what it would file and where, with the digest that stands for that text: call it so first, show the user the text, then file with confirmed and digest. to: the number of an issue that reports the same bug (report_draft's existing), to add a comment there instead",
     input: {
       draft: text("The draft's path, as report_draft returned it (path)"),
       config: flagText("Path of the gateway's JSON config (default ./config/ot-gateway.json)"),
@@ -757,6 +757,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
           description: "The user has read the text and agreed to file it publicly (default false: file nothing)"
         })
       ),
+      digest: flagText("The digest this tool returned with the text the user read; another text is not filed"),
       link: Schema.optionalKey(
         Schema.Boolean.annotate({
           description: "Return the link to the filled-in issue form instead of filing with gh"
@@ -764,13 +765,14 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    argv: ({ draft, config, to, confirmed, link }) => [
+    argv: ({ draft, config, to, confirmed, digest, link }) => [
       "report",
       "send",
       draft,
       flag("config", config),
       flag("to", to),
       flag("yes", confirmed),
+      flag("digest", digest),
       flag("link", link)
     ]
   }),

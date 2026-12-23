@@ -8,6 +8,7 @@
 import type { DeviceStatus, GatewayStatus } from "@ot-gateway/api"
 import { type GatewayConfig, monotonicMillis, topicPrefixOf } from "@ot-gateway/core"
 import { Cause, Console, Effect, Logger, References } from "effect"
+import { terminalText } from "./Output.ts"
 import type { GatewayEventsShape } from "./Events.ts"
 import type { StatusState } from "./Status.ts"
 import { allEvents, type AnyEvent, eventLine } from "./StatusReport.ts"
@@ -236,5 +237,5 @@ export const humanLogger = (ui: Ui) =>
       cause: options.cause.reasons.length === 0 ? undefined : (Cause.pretty(options.cause).split("\n")[0] ?? ""),
       annotations: options.fiber.getRef(References.CurrentLogAnnotations)
     })
-    if (line !== undefined) globalThis.console.error(line)
+    if (line !== undefined) globalThis.console.error(terminalText(line))
   })

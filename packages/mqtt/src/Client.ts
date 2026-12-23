@@ -28,7 +28,8 @@ import {
   mqttConnected,
   mqttConnects,
   mqttDiscarded,
-  mqttSubscribes
+  mqttSubscribes,
+  peerText
 } from "@ot-gateway/core"
 import { Deferred, Duration, Effect, Exit, Latch, Metric, Random, Redacted, Result, Schema, Semaphore } from "effect"
 import type * as Socket from "effect/socket/Socket"
@@ -60,7 +61,7 @@ export const describeDisconnect = (reasonCode: number, reasonString: string | un
   const code = `0x${reasonCode.toString(16)}`
   const name = disconnectReasonName(reasonCode)
   const described = name === undefined ? code : `${name} (${code})`
-  return reasonString === undefined ? described : `${described} ${reasonString}`
+  return reasonString === undefined ? described : `${described} ${peerText(reasonString)}`
 }
 
 /**

@@ -16,6 +16,12 @@ describe("describeDisconnect", () => {
     expect(describeDisconnect(0x8b, "restarting")).toBe("server shutting down (0x8b) restarting")
     expect(describeDisconnect(0xa0, undefined)).toBe("0xa0")
   })
+
+  it("keeps a broker's reason string short and without control characters", () => {
+    const reason = describeDisconnect(0x8b, `\u001b[2J\u202e${"x".repeat(5_000)}`)
+    expect(reason).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    expect(reason.length).toBeLessThan(500)
+  })
 })
 
 describe("explainQuickDrops", () => {

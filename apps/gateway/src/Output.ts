@@ -58,6 +58,56 @@ export const ResultConsole = Context.Reference<Console.Console | undefined>("@ot
   defaultValue: () => undefined
 })
 
+/**
+ * What styles a line in a terminal (Ui.ts, the CLI's help): reset, bold, dim, italic, underline and the colors. Not
+ * the ones that hide text, and no other escape sequence.
+ */
+// oxlint-disable-next-line no-control-regex
+const styles = /(\u001b\[(?:(?:0|1|2|3|4|2[2-4]|3[0-79]|9[0-7])(?:;(?=\d)|(?=m)))+m)/
+
+/**
+ * `text` as a terminal may get it: lines, tabs and the CLI's own styles stay, every other control or format character
+ * becomes `?`. Names, errors and payloads come from devices, brokers and files, and an escape sequence in one could
+ * change what the screen shows.
+ */
+export const terminalText = (text: string) =>
+  text
+    .split(styles)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")))
+    .join("")
+
+const shown = (values: ReadonlyArray<unknown>) =>
+  values.map((value) => (typeof value === "string" ? terminalText(value) : value))
+
+/** `base` with every text it prints as `terminalText`. */
+export const terminalConsole = (base: Console.Console): Console.Console => ({
+  assert: (condition, ...args) => base.assert(condition, ...shown(args)),
+  clear: () => base.clear(),
+  count: (label) => base.count(label),
+  countReset: (label) => base.countReset(label),
+  debug: (...args) => base.debug(...shown(args)),
+  dir: (item, options) => base.dir(item, options),
+  dirxml: (...args) => base.dirxml(...shown(args)),
+  error: (...args) => base.error(...shown(args)),
+  group: (...args) => base.group(...shown(args)),
+  groupCollapsed: (...args) => base.groupCollapsed(...shown(args)),
+  groupEnd: () => base.groupEnd(),
+  info: (...args) => base.info(...shown(args)),
+  log: (...args) => base.log(...shown(args)),
+  table: (data, properties) => base.table(data, properties),
+  time: (label) => base.time(label),
+  timeEnd: (label) => base.timeEnd(label),
+  timeLog: (label, ...args) => base.timeLog(label, ...shown(args)),
+  trace: (...args) => base.trace(...shown(args)),
+  warn: (...args) => base.warn(...shown(args))
+})
+
+/** `text` to stdout byte for byte (a CSV list), but to a terminal as `terminalText`. */
+export const writeOut = (text: string) =>
+  Effect.sync(() => {
+    process.stdout.write(process.stdout.isTTY ? terminalText(text) : text)
+  })
+
 /** A result: on stdout, and with `--json` the only thing there. */
 export const printResult = (text: string) =>
   Effect.flatMap(ResultConsole, (results) =>
@@ -68,7 +118,18 @@ export const printResult = (text: string) =>
         })
   )
 
-export const printJson = (value: unknown) => printResult(JSON.stringify(value, null, 2))
+/** `value` as JSON whose text is plain in a terminal too: what JSON leaves of control characters, as `\uXXXX`. */
+export const jsonText = (value: unknown, space?: number) =>
+  (JSON.stringify(value, null, space) as string | undefined)?.replace(
+    /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (character) =>
+      Array.from(
+        { length: character.length },
+        (_, index) => `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`
+      ).join("")
+  ) ?? "null"
+
+export const printJson = (value: unknown) => printResult(jsonText(value, 2))
 
 const twoDigits = (value: number) => String(value).padStart(2, "0")
 

@@ -13,7 +13,7 @@
  *   server does not take within 5 s ends the connection, so a server that stops reading cannot hold it open.
  */
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { describeSocketError } from "@ot-gateway/core"
+import { describeSocketError, peerText } from "@ot-gateway/core"
 import { Deferred, Duration, Effect, Exit, Queue, Result, Schema, Scope } from "effect"
 import type * as Socket from "effect/socket/Socket"
 import { createHash, randomBytes } from "node:crypto"
@@ -31,7 +31,6 @@ import {
   encodeWebSocketFrame,
   makeWebSocketReader,
   Opcode,
-  peerText,
   WEBSOCKET_GUID,
   type WebSocketCodecError
 } from "./WebSocketCodec.ts"

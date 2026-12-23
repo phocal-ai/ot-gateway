@@ -38,7 +38,8 @@ import {
   ResultConsole,
   runsUnderAgent,
   stderrConsole,
-  stdoutClosed
+  stdoutClosed,
+  terminalConsole
 } from "./Output.ts"
 import { gatewayTeardown } from "./Shutdown.ts"
 import { configFolder, installedScript, updateCommand, updateNoticeWanted, withUpdateNotice } from "./UpdateNotice.ts"
@@ -98,6 +99,8 @@ runCli(argv).pipe(
           Effect.provideService(ResultConsole, globalThis.console)
         )
     : identity,
+  // Whatever a command prints, no text of a device, a broker or a file reaches the terminal as an escape sequence.
+  Effect.updateService(Console.Console, terminalConsole),
   Effect.provideService(AgentHints, agentHints),
   // Logs, a long-running command's final failure among them, go to stderr: stdout is for results, so `check --json | jq` gets JSON only.
   Effect.provideService(Logger.LogToStderr, true),

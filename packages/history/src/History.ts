@@ -29,7 +29,8 @@ import {
   historyDropped,
   historyFailures,
   historyWritten,
-  monotonicMillis
+  monotonicMillis,
+  keepDatabasePrivate
 } from "@ot-gateway/core"
 import {
   Clock,
@@ -225,6 +226,7 @@ export const mergeChanges = (
 /** Open and migrate the file at `path` in `scope`; `corrupt` when moving it aside could help. */
 const openStore = (path: string, scope: Scope.Scope) =>
   Effect.gen(function* () {
+    yield* keepDatabasePrivate(path)
     const context = yield* Layer.buildWithScope(
       Layer.fresh(SqliteClient.layer({ filename: path, busyTimeout: "200 millis", disableWAL: true })),
       scope

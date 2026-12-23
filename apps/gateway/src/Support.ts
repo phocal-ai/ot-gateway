@@ -50,29 +50,39 @@ export const EVENTS_WINDOW_MS = 24 * 60 * 60_000
 const MIN_SECRET_LENGTH = 4
 
 /** Config keys whose value is a secret, wherever they are: never in a valid config, but a file may be invalid. */
-const secretKey = /(password|passwd|secret|token|api[-_]?key|credential)/i
-/** A key that names where a secret is (`passwordEnv`), which is not one. */
-const namesSecret = /env$/i
+const secretKey =
+  /(password|passwd|passphrase|pass$|pwd$|psk$|secret|token|api[-_]?key|private[-_]?key|credential|authorization|headers$)/i
+/** A key that names where a secret is (`passwordEnv`, a key's file), which is not one. */
+const namesSecret = /(env|file)$/i
+const holdsSecret = (key: string) => secretKey.test(key) && !namesSecret.test(key)
+
+/** One URL without its login, whatever characters the password holds: everything before the last @ goes. */
+export const redactUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/).*@/is, `$1${REDACTED}@`)
+
+/** What a person gave as a URL, for an error about it: without its login also when the scheme is missing or wrong. */
+export const redactGivenUrl = (given: string) =>
+  given.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:?\/+)?).*@/is, `$1${REDACTED}@`)
 
 /** `value` with every key that holds a secret redacted, at any depth. */
 export const redactJson = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(redactJson)
   // A URL anywhere, under any key, loses its login (`mqtt://user:pass@host`).
-  if (typeof value === "string") return redactText(value, [])
+  if (typeof value === "string") return redactText(redactUrl(value), [])
   if (typeof value !== "object" || value === null) return value
   return Object.fromEntries(
     Object.entries(value).map(([key, inner]) => [
       key,
-      secretKey.test(key) && !namesSecret.test(key) && inner !== null ? REDACTED : redactJson(inner)
+      holdsSecret(key) && inner !== null ? REDACTED : redactJson(inner)
     ])
   )
 }
 
 /** `text` without the credentials of any URL in it (`mqtt://user:pass@host`) and without each of `secrets`. */
 export const redactText = (text: string, secrets: Iterable<string>) => {
-  // Up to the last @ of the address, so a password with an @ or a / in it goes whole, and one with a quote escaped in
-  // JSON (\") too.
-  let clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s"'<>]|\\["'])*@/gi, `$1${REDACTED}@`)
+  // Up to the last @ before a space or a double quote, so a password with an @, a / or an apostrophe in it goes whole,
+  // and one with a quote escaped in JSON (\") too.
+  // A login has a length, so that a long text without spaces takes no time.
+  let clean = text.replace(/\b([a-z][a-z0-9+.-]{0,31}:\/\/)(?:[^\s"]|\\"){0,512}@/gi, `$1${REDACTED}@`)
   // Longest first, so a secret that contains another is replaced whole.
   const sorted = [...new Set(secrets)].filter((secret) => secret.length >= MIN_SECRET_LENGTH)
   for (const secret of sorted.toSorted((left, right) => right.length - left.length)) {
@@ -158,14 +168,56 @@ const hostSection = Effect.gen(function* () {
   } satisfies SupportSection
 })
 
+const indentOf = (line: string) => line.length - line.trimStart().length
+
+/**
+ * Which line after `line` no longer belongs to the value that starts with `rest` on it, in a text that is not JSON:
+ * after an open bracket the one that closes it, after an open quote the one after its end, else the first line that
+ * is not indented further, with one line taken whatever its indent when the value has not started yet.
+ */
+const valueEnd = (line: string, rest: string) => {
+  const indent = indentOf(line)
+  if (/[[{]$/.test(rest)) return (next: string) => indentOf(next) <= indent && /^\s*[\]}]/.test(next)
+  const quote = /^["'`]/.exec(rest)?.[0]
+  let quoted = quote !== undefined && rest.replaceAll(/\\./g, "").split(quote).length === 2
+  let started = rest !== "" && rest !== ":"
+  return (next: string) => {
+    if (quoted) {
+      quoted = !next.includes(quote ?? "")
+      return false
+    }
+    if (!started) {
+      started = true
+      return false
+    }
+    return indentOf(next) <= indent
+  }
+}
+
 /** The config file's text, as JSON with its secrets redacted when it is JSON, else as it is. */
 export const configText = (text: string) => {
   const parsed = Result.try((): unknown => JSON.parse(text))
   if (Result.isSuccess(parsed)) return JSON.stringify(redactJson(parsed.success), null, 2)
-  // Not JSON: the value after each key that holds a secret, as far as a string or a word goes.
-  return text.replace(/("([^"]*)"\s*:\s*)("(?:[^"\\]|\\.)*"|[^\s,{}[\]"]+)/g, (whole, head: string, key: string) =>
-    secretKey.test(key) && !namesSecret.test(key) ? `${head}"${REDACTED}"` : whole
-  )
+  // Not JSON, so where a value ends is not known: after a key that holds a secret, quoted or not, the rest of the line
+  // goes, and what may still belong to the value on the next lines.
+  let ends: ((line: string) => boolean) | undefined
+  return text
+    .split("\n")
+    .map((line) => {
+      if (ends !== undefined) {
+        if (line.trim() === "") return line
+        if (!ends(line)) return REDACTED
+        ends = undefined
+      }
+      for (const key of line.matchAll(/([\w-]+)\s*["'`]?\s*(?:[:=]|$)/g)) {
+        if (!holdsSecret(key[1] ?? "")) continue
+        const end = key.index + key[0].length
+        ends = valueEnd(line, line.slice(end).trim())
+        return `${line.slice(0, end)} ${REDACTED}`
+      }
+      return line
+    })
+    .join("\n")
 }
 
 const notFilled = (name: SupportSection["name"], note: string): SupportSection => ({

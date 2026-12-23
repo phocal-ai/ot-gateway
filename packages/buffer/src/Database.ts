@@ -20,6 +20,7 @@
  * handle, is moved aside under a timestamped name and a fresh one is opened.
  */
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node"
+import { keepDatabasePrivate } from "@ot-gateway/core"
 import { Clock, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
 import { SqlClient } from "effect/sql"
 import type { MigrationError } from "effect/sql/Migrator"
@@ -97,6 +98,7 @@ const openOnce = (
   Effect.gen(function* () {
     const scope = yield* Scope.make()
     const opened = Effect.gen(function* () {
+      yield* keepDatabasePrivate(path)
       const context = yield* Layer.buildWithScope(
         // Fresh: a reopen must get a new connection, not the memoized one.
         Layer.fresh(SqliteClient.layer({ filename: path, busyTimeout, disableWAL: true })),
