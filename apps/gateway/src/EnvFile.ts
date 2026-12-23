@@ -102,6 +102,12 @@ export const loadEnvFile = (
       return !("overOthersBut" in options) || before.file === resolve(options.overOthersBut ?? "")
     })
   )
+  // Already set to what the file says, as a process the CLI started has it from its parent: it is the file's value.
+  for (const [name, value] of Object.entries(parseEnv(text))) {
+    if (value !== undefined && value !== "" && own[name] === value && !set.has(name)) {
+      set.set(name, { file: resolve(file), value })
+    }
+  }
   for (const [name, value] of missingFromEnv(text, own)) {
     if (value === undefined) continue
     if (isRefusedFromFile(name)) {

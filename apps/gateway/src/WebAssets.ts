@@ -96,8 +96,8 @@ const reallyIn = (fs: FileSystem.FileSystem, path: Path.Path, root: string, cand
   }).pipe(Effect.orElseSucceed(() => false))
 
 /**
- * The folder the page is served from: `status.webRoot`, unless it is in the folder of the config that names it, or
- * the default. That folder is the gateway's to write and holds its secrets, so it is never served as a page.
+ * The folder the page is served from: `status.webRoot`, unless it is in the folder of the config that names it or
+ * holds that folder, else the default. That folder is the gateway's to write and holds its secrets, so it is never served as a page.
  */
 export const servedWebRoot = Effect.fn("servedWebRoot")(function* (
   webRoot: string | undefined,
@@ -109,9 +109,10 @@ export const servedWebRoot = Effect.fn("servedWebRoot")(function* (
   const folder = path.dirname(path.resolve(configPath))
   const named = path.resolve(webRoot)
   const inFolder = named === folder || named.startsWith(`${folder}${path.sep}`)
-  if (!inFolder && !(yield* reallyIn(fs, path, folder, named))) return webRoot
+  const holdsFolder = yield* reallyIn(fs, path, named, folder)
+  if (!inFolder && !holdsFolder && !(yield* reallyIn(fs, path, folder, named))) return webRoot
   yield* Effect.logWarning(
-    "status.webRoot is in the config's own folder: the page that comes with the gateway is served"
+    "status.webRoot is in the config's own folder or holds it: the page that comes with the gateway is served"
   ).pipe(
     Effect.annotateLogs({ webRoot, fix: "put the page in a folder outside the config's, or take status.webRoot out" })
   )

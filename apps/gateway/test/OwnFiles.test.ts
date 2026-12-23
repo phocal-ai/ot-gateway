@@ -6,16 +6,27 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, type Scope } from "effect"
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { configPasswordHeld } from "../src/Broker.ts"
 import { setConfigValue, undoConfig } from "../src/ConfigEdit.ts"
 import { makeConfigStore } from "../src/ConfigStore.ts"
 import { analyzeFolder } from "../src/DebugAnalyze.ts"
 import { addNote } from "../src/DebugExport.ts"
-import { composeFileVariables, deployPaths, Docker, dockerEnv, up } from "../src/Deploy.ts"
-import { loadEnvFile } from "../src/EnvFile.ts"
+import {
+  composeFileVariables,
+  DeployFailed,
+  deployPaths,
+  Docker,
+  dockerEnv,
+  type DockerResult,
+  readableInContainer,
+  restartsInBackground,
+  up
+} from "../src/Deploy.ts"
+import { envSource, loadEnvFile } from "../src/EnvFile.ts"
 import { composeTemplatePath } from "../src/Folder.ts"
+import { runInit } from "../src/Init.ts"
 import { loadConfig } from "../src/LoadConfig.ts"
 import { ThroughMcp } from "../src/Output.ts"
 import { appendOwnFile, ownFilesOnly } from "../src/SafeFile.ts"
@@ -142,6 +153,7 @@ describe("a folder's own files", () => {
         expect(yield* servedWebRoot(config, path)).toBeUndefined()
         expect(yield* servedWebRoot(join(config, "page"), path)).toBeUndefined()
         expect(yield* servedWebRoot(join(root, "alias"), path)).toBeUndefined()
+        expect(yield* servedWebRoot(root, path)).toBeUndefined()
       })
     )
   )
@@ -197,6 +209,50 @@ describe("the folder Compose runs", () => {
       })
     )
   )
+
+  it.effect("restarts the background gateway unless Docker has a container of the folder", () =>
+    run(
+      Effect.gen(function* () {
+        const { folder } = yield* gatewayFolder
+        const restarts = (recorded: boolean, answer: Partial<DockerResult> | DeployFailed, platform = "linux") =>
+          restartsInBackground(folder, {
+            cli: "ot-gateway",
+            platform,
+            timeout: "1 second",
+            cwd: folder,
+            recorded
+          }).pipe(
+            Effect.provideService(
+              Docker,
+              Docker.of({
+                run: () =>
+                  answer instanceof DeployFailed
+                    ? Effect.fail(answer)
+                    : Effect.succeed({ exitCode: 0, stdout: "", stderr: "", ...answer })
+              })
+            )
+          )
+        expect(yield* restarts(false, {})).toBe(false)
+        expect(yield* restarts(true, {})).toBe(true)
+        expect(yield* restarts(true, new DeployFailed({ code: "docker-missing", message: "no docker" }))).toBe(true)
+        for (const answer of [{ stdout: "3f2a\n" }, { exitCode: 1, stderr: "permission denied" }]) {
+          expect(yield* Effect.flip(restarts(true, answer))).toMatchObject({ code: "already-running" })
+        }
+        rmSync(join(folder, "compose.yaml"))
+        expect(yield* restarts(true, { stdout: "3f2a\n" })).toBe(true)
+        expect(yield* restarts(false, {})).toBe(false)
+        expect(yield* restarts(false, {}, "darwin")).toBe(true)
+      })
+    )
+  )
+
+  it("knows whether user 1000 in the container may read the env file", () => {
+    expect(readableInContainer({ uid: 1000, gid: 1000, mode: 0o600 })).toBe(true)
+    expect(readableInContainer({ uid: 0, gid: 0, mode: 0o600 })).toBe(false)
+    expect(readableInContainer({ uid: 1001, gid: 1000, mode: 0o640 })).toBe(true)
+    expect(readableInContainer({ uid: 1001, gid: 1001, mode: 0o640 })).toBe(false)
+    expect(readableInContainer({ uid: 1001, gid: 1001, mode: 0o644 })).toBe(true)
+  })
 
   it("gives docker its own variables and those compose.yaml names, and no other of the shell's", () => {
     const shell = {
@@ -271,6 +327,38 @@ describe("the broker password", () => {
     )
   )
 
+  it.effect(
+    "is the file's in a process that has it from the CLI that started it, and a secret set keeps its group",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { config } = yield* gatewayFolder
+          const file = join(config, "ot-gateway.env")
+          writeFileSync(file, "SITE_PASSWORD=p\nOTHER=file\n", { mode: 0o640 })
+          const env: Record<string, string | undefined> = { SITE_PASSWORD: "p", OTHER: "shell" }
+          loadEnvFile(file, env)
+          expect(envSource("SITE_PASSWORD", env)).toBe(file)
+          expect(envSource("OTHER", env)).toBeUndefined()
+          yield* writeEnvVariable(file, "SITE_PASSWORD", "q")
+          expect(statSync(file).mode & 0o777).toBe(0o640)
+        })
+      )
+  )
+
+  it.effect("is not taken to another broker by an agent's init", () =>
+    run(
+      Effect.gen(function* () {
+        const { path, config } = yield* gatewayFolder
+        writeFileSync(join(config, "ot-gateway.env"), "MQTT_PASSWORD=p\n")
+        const flags = { yes: true, force: true, username: "u", devices: "none", site: "s", building: "b" } as const
+        const again = (broker: string) => runInit(path, { ...flags, broker, dryRun: true })
+        expect(yield* asAgent(again("mqtt://broker:1883"))).toMatchObject({ mqtt: { url: "mqtt://broker:1883" } })
+        expect((yield* Effect.flip(asAgent(again("mqtt://elsewhere:1883"))))._tag).toBe("InitError")
+        expect(yield* again("mqtt://elsewhere:1883")).toMatchObject({ mqtt: { url: "mqtt://elsewhere:1883" } })
+      })
+    )
+  )
+
   it.effect("is each folder's own when one process reads two", () =>
     run(
       Effect.gen(function* () {
@@ -306,6 +394,9 @@ describe("the broker password", () => {
         ] as const) {
           expect(yield* Effect.flip(asAgent(set(key, value)))).toMatchObject({ code: "broker-password-held" })
         }
+        // Nor by taking the variable out first.
+        const unset = setConfigValue(path, "mqtt.passwordEnv", { unset: true }, { dryRun: false })
+        expect(yield* Effect.flip(asAgent(unset))).toMatchObject({ code: "broker-password-held" })
         expect(yield* asAgent(set("site", "other"))).toMatchObject({ changed: true })
         const before = readFileSync(path, "utf8")
         expect(yield* set("mqtt.url", "mqtt://elsewhere:1883")).toMatchObject({ changed: true })

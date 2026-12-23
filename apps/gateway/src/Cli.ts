@@ -105,7 +105,7 @@ import { backgroundRuns, processesLayer, restartBackground, startBackground, sto
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
 import { existsSync } from "node:fs"
-import { DeployFailed, deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { dockerLayer, down, isDockerTag, nextLine, restartsInBackground, up, upgrade } from "./Deploy.ts"
 import { DEPLOY_FILE } from "./DeployRecord.ts"
 import { makeConfigStore, type Recovered } from "./ConfigStore.ts"
 import {
@@ -5000,13 +5000,6 @@ const deployDone = (
   return lines.length === 0 ? Effect.void : Console.log(lines.join("\n"))
 }
 
-/** Whether the folder of `target` has a compose.yaml. */
-const hasCompose = Effect.fnUntraced(function* (target: string) {
-  const fs = yield* FileSystem.FileSystem
-  const paths = yield* deployPaths(target)
-  return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
-})
-
 /** `--debug-hours` as a hint repeats it: the hours given when they are allowed, the most there are when too many. */
 const debugHoursHint = (hours: number | undefined) =>
   hours === undefined || !(hours > 0)
@@ -5055,22 +5048,12 @@ const upOrRestart = (recreate: boolean) =>
         }
         // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
         // --force keeps asking for the container, as it does for up.
-        // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
-        // (up --force), and a second gateway next to it would fight it for its topics; restart then refuses as up.
-        // The record of a background gateway is in config/, which a gateway under Compose may write, so with a
-        // compose.yaml it does not decide what runs: the person says which of the two is meant.
-        const composed = recreate && (yield* hasCompose(config))
-        const inBackground = recreate && !force && (yield* backgroundRuns(config))
-        if (composed && inBackground) {
-          const at = config === DEFAULT_CONFIG ? "" : ` ${shellArgument(config)}`
-          return yield* new DeployFailed({
-            code: "already-running",
-            message: `this folder has a compose.yaml and a record of a gateway in the background (${context.cli} start): restart does not choose between them`,
-            hint: `For Docker Compose: ${context.cli} stop${at}, then ${context.cli} up${at}. For the background: ${context.cli} stop${at}, then ${context.cli} start${at}. If you never ran start here, look at the .pid file next to the config first`,
-            next: `${context.cli} status${at}`
-          })
-        }
-        const background = !composed && recreate && !force && (inBackground || context.platform === "darwin")
+        // On macOS without one running only where the folder has no compose.yaml: with one, its gateway may run as a
+        // container (up --force), and a second gateway next to it would fight it for its topics.
+        const background =
+          recreate &&
+          !force &&
+          (yield* restartsInBackground(config, { ...context, ...wait, recorded: yield* backgroundRuns(config) }))
         const report = background
           ? yield* restartBackground(config, { ...context, ...wait })
           : yield* up(config, { ...context, recreate, force, ...wait })

@@ -364,7 +364,6 @@ export const deployPaths = Effect.fn("deployPaths")(function* (target: string) {
     })
   }
   const folder = composeFolderOf(resolve(config))
-  // A gateway writes in its config folder: a compose.yaml in there would be its own, never the person's.
   const within = yield* gatewayFolderAround(folder)
   if (within !== undefined) {
     return yield* new DeployFailed({
@@ -758,9 +757,19 @@ const refuseDockerDesktop = (options: DeployOptions, config: string) =>
 /** The user the image runs the gateway as (Dockerfile), which reads the env file itself. */
 const CONTAINER_USER = 1000
 
+/** Whether the gateway's user in the container (and its group of the same number) may read a file, by its mode. */
+export const readableInContainer = (file: {
+  readonly uid: number | undefined
+  readonly gid: number | undefined
+  readonly mode: number
+}) => {
+  if (file.uid === undefined) return true
+  const bit = file.uid === CONTAINER_USER ? 0o400 : file.gid === CONTAINER_USER ? 0o040 : 0o004
+  return (file.mode & bit) !== 0
+}
+
 /**
- * The env file beside the config, before Compose starts what reads it: a file of its own (Compose would read
- * through a link as the person running it), and one the gateway's user can read when compose.yaml leaves the
+ * The env file beside the config, before Compose starts what reads it: a file of its own, and one the gateway's user can read when compose.yaml leaves the
  * reading to the gateway.
  */
 const checkedEnvFile = Effect.fn("checkedEnvFile")(function* (paths: DeployPaths) {
@@ -778,15 +787,18 @@ const checkedEnvFile = Effect.fn("checkedEnvFile")(function* (paths: DeployPaths
   }
   if (Option.isNone(info)) return
   const compose = yield* fs.readFileString(paths.compose).pipe(Effect.orElseSucceed(() => ""))
-  const owner = Option.getOrUndefined(info.value.uid)
-  const readable =
-    owner === undefined || (owner === CONTAINER_USER ? info.value.mode & 0o400 : info.value.mode & 0o004) !== 0
-  if (readable || /^\s*env_file:/m.test(compose)) return
+  if (/^\s*env_file:/m.test(compose)) return
+  const owner = {
+    uid: Option.getOrUndefined(info.value.uid),
+    gid: Option.getOrUndefined(info.value.gid),
+    mode: info.value.mode
+  }
+  if (readableInContainer(owner)) return
   return yield* new DeployFailed({
     code: "env-file-unusable",
-    message: `the gateway runs as user ${CONTAINER_USER} and may not read ${file}, which belongs to user ${owner}: its broker password would be missing`,
-    hint: `Give the gateway's folder to that user, who then also saves the config from the status page`,
-    next: `sudo chown -R ${CONTAINER_USER} ${shellArgument(paths.configFolder)}`
+    message: `the gateway runs as user ${CONTAINER_USER} and may not read ${file}, which belongs to user ${owner.uid}: its broker password would be missing`,
+    hint: `Let group ${CONTAINER_USER} read it, so you keep it too; for a page that saves the config, give that group ${paths.configFolder} as well`,
+    next: `sudo chgrp ${CONTAINER_USER} ${shellArgument(file)} && sudo chmod 640 ${shellArgument(file)}`
   })
 })
 
@@ -870,6 +882,46 @@ const composeDebug = Effect.fn("composeDebug")(function* (target: string, paths:
       : `✓ debug mode for ${plural(options.debugHours, "hour")} after each start in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; a reboot or a restart starts it again, and ${options.cli} up${target === defaultConfigPath ? "" : ` ${shellArgument(target)}`} without --debug ends it`
   )
   return changed
+})
+
+/**
+ * Whether `restart` restarts the gateway that `start` runs in the background, rather than the container. With a
+ * compose.yaml Docker says it: a container of the folder, running or stopped, is what `up` made, and then a record
+ * of a background gateway beside it is not acted on.
+ */
+export const restartsInBackground = Effect.fn("restartsInBackground")(function* (
+  target: string,
+  options: DeployOptions & { readonly recorded: boolean }
+) {
+  const fs = yield* FileSystem.FileSystem
+  const docker = yield* Docker
+  const paths = yield* deployPaths(target)
+  if (!(yield* fs.exists(paths.compose))) return options.recorded || options.platform === "darwin"
+  if (!options.recorded) return false
+  const containers = yield* docker.run(composeArgs(paths, "ps", "-aq"), { timeout: "20 seconds" }).pipe(
+    Effect.flatMap((result) =>
+      result.exitCode === 0
+        ? Effect.succeed(result.stdout.trim() !== "")
+        : Effect.fail(dockerFailure(result, "compose-failed", "docker compose ps failed", "docker ps"))
+    ),
+    // No Docker running, no container running; a Docker that does not answer this user says nothing.
+    Effect.catchTag("DeployFailed", (error) =>
+      Effect.succeed(
+        ["docker-missing", "docker-not-running", "compose-missing"].includes(error.code) ? false : undefined
+      )
+    )
+  )
+  if (containers === false) return true
+  const at = shellArgument(paths.config)
+  return yield* new DeployFailed({
+    code: "already-running",
+    message:
+      containers === true
+        ? `${paths.folder} has a container, and a record of a gateway started with ${options.cli} start: restart does not choose between them`
+        : `Docker does not say whether ${paths.folder} has a container, and there is a record of a gateway started with ${options.cli} start: nothing was restarted`,
+    hint: `Stop the background one (${options.cli} stop ${at}), then ${options.cli} up ${at} for the container or ${options.cli} start ${at} for the background. If start was never run here, look at the .pid file next to the config first`,
+    next: `${options.cli} stop ${at}`
+  })
 })
 
 const logsCommand = (paths: DeployPaths, options: DeployOptions) =>

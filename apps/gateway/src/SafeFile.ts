@@ -8,7 +8,17 @@
  * opened (`fstat`), so a name that changes between a check and the read changes nothing.
  */
 import { Effect, type FileSystem, PlatformError } from "effect"
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs"
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  writeSync
+} from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
 
 /** A file that is not one of its folder's own: said as it is, without what it holds. */
@@ -26,6 +36,16 @@ const NO_FOLLOW = constants.O_NOFOLLOW ?? 0
 const NON_BLOCK = constants.O_NONBLOCK ?? 0
 
 const isWithin = (folder: string, path: string) => path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`)
+
+/** Where an open file is, as Linux says it; undefined where nothing says it (another platform, no /proc). */
+const placeOf = (descriptor: number) => {
+  if (process.platform !== "linux") return undefined
+  try {
+    return readlinkSync(`/proc/self/fd/${descriptor}`)
+  } catch {
+    return undefined
+  }
+}
 
 /** The file `path` names, opened, once it is known to be a regular file of its own folder. The caller closes it. */
 const openOwn = (path: string, flags: number) => {
@@ -50,10 +70,8 @@ const openOwn = (path: string, flags: number) => {
   }
   try {
     if (!fstatSync(descriptor).isFile()) throw outside(path)
-    // Where the open file really is, when a folder on the way was swapped for a link meanwhile (Linux says it).
-    if (process.platform === "linux" && !isWithin(folder, realpathSync(`/proc/self/fd/${descriptor}`))) {
-      throw outside(path)
-    }
+    const opened = placeOf(descriptor)
+    if (opened !== undefined && !isWithin(folder, opened)) throw outside(path)
     return descriptor
   } catch (error) {
     closeSync(descriptor)

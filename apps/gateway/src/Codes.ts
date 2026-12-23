@@ -728,7 +728,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["up", "restart", "upgrade"],
     meaning:
       "config/ot-gateway.env is a link or not a regular file, or the gateway's user in the container (1000) may not read it.",
-    fix: "Put the file itself there, not a link; for a file the gateway may not read, give config/ to user 1000 (sudo chown -R 1000 config). If you did not make the link, find out who did first."
+    fix: "Put the file itself there, not a link; for a file the gateway may not read, let group 1000 read it (sudo chgrp 1000 config/ot-gateway.env && sudo chmod 640 config/ot-gateway.env). If you did not make the link, find out who did first."
   },
   {
     code: "no-compose",

@@ -472,7 +472,7 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
 })
 
 /** What a recording's manifest holds (DebugRecording.ts): a key of any other name is not copied. */
-const MANIFEST_KEYS = [
+export const MANIFEST_KEYS = [
   "tool",
   "version",
   "startedAt",

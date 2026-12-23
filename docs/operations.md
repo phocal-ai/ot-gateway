@@ -27,7 +27,7 @@ Fill in the password (`ot-gateway secret set broker-password` asks for it and wr
 curl -fsSLO --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/v0.42.0/packaging/compose.yaml
 ```
 
-and copy `ot-gateway.json` into a `config/` folder beside it, and `ot-gateway.env` too if the config names secrets (the broker password under `mqtt.passwordEnv`, `OTEL_*` variables). The gateway reads the env file itself, as user 1000, so keep it that user's alone: `chmod 600 config/ot-gateway.env`. Check the config with the gateway itself, then start it:
+and copy `ot-gateway.json` into a `config/` folder beside it, and `ot-gateway.env` too if the config names secrets (the broker password under `mqtt.passwordEnv`, `OTEL_*` variables). The gateway reads the env file itself, as user 1000, so keep it that user's alone: `chmod 600 config/ot-gateway.env`. The first user of a Pi is user 1000; as another one, let that group read it and you keep it too: `sudo chgrp 1000 config/ot-gateway.env && sudo chmod 640 config/ot-gateway.env`. Check the config with the gateway itself, then start it:
 
 ```bash
 docker compose run --rm gateway --check /etc/ot-gateway/ot-gateway.json
@@ -166,7 +166,7 @@ The outbox and the history stay in the `ot-gateway_data` volume. `ot-gateway.env
 
 ### From a `compose.yaml` with `env_file` (v0.42.0 and earlier)
 
-Until v0.42.0, `compose.yaml` passed `config/ot-gateway.env` to the container with `env_file`. Now the gateway reads it itself, and takes from it only what a gateway needs. An existing `compose.yaml` keeps working, as `up` and `upgrade` never rewrite more than its tag. To take the change over, delete the `env_file` block and add this under `environment`:
+Until v0.42.0, `compose.yaml` passed `config/ot-gateway.env` to the container with `env_file`. Now the gateway reads it itself, and takes from it only what a gateway needs. An existing `compose.yaml` keeps working: `up` and `upgrade` change only its tag and `--debug`. To take the change over, delete the `env_file` block and add this under `environment`:
 
 ```yaml
 environment:
@@ -175,7 +175,7 @@ environment:
   OPENSSL_CONF: ""
 ```
 
-then run `ot-gateway up`. The file must be readable by user 1000 (`up` says so when it is not). The gateway takes no proxy, certificate or loader variable from it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `NODE_OPTIONS`): put those under `environment` in `compose.yaml`, which is yours. A value Compose used to fill in (`${NAME}`) is now taken as it is written.
+then run `ot-gateway up`. The file must be readable by user 1000 (`up` says so when it is not). The gateway takes no proxy, certificate or loader variable from it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `NODE_OPTIONS`): put those under `environment` in `compose.yaml`, which is yours. A value Compose used to fill in (`${NAME}`) is now taken as it is written, and one with a `#` needs single quotes (`'abc#123'`), as `ot-gateway secret set` writes it.
 
 ## A gateway on two networks, operated over a VPN
 

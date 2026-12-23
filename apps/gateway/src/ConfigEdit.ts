@@ -224,13 +224,15 @@ const pathsStayAsTheyAre = (path: string) => (before: GatewayConfig, after: Gate
  * variable the password is read from stay as they are. A person changes them, on the command line or the status page.
  */
 const passwordStaysWithItsBroker = (path: string) => (before: GatewayConfig, after: GatewayConfig) => {
-  const variable = after.mqtt.passwordEnv
-  if (variable === undefined) return undefined
-  const another = variable !== before.mqtt.passwordEnv && variable !== DEFAULT_PASSWORD_ENV
-  if (!another && brokerMove(after.mqtt, before.mqtt) === undefined) return undefined
+  const [was, variable] = [before.mqtt.passwordEnv, after.mqtt.passwordEnv]
+  // Named for the first time: the usual variable, and only while it holds no password yet.
+  const first = was === undefined && variable === DEFAULT_PASSWORD_ENV && (process.env[variable] ?? "") === ""
+  const another = variable !== was && !first
+  const moved = was !== undefined && brokerMove(after.mqtt, before.mqtt) !== undefined
+  if (!another && !moved) return undefined
   return new ConfigEditFailed({
     message: another
-      ? `an agent does not choose the variable the broker password is read from (${variable})`
+      ? "an agent does not choose the variable the broker password is read from, or take it out"
       : "an agent does not move the gateway to another broker, or change its TLS settings, while a password goes there",
     code: "broker-password-held",
     hint: `the person changes mqtt.url, mqtt.tls or mqtt.passwordEnv in a terminal with ot-gateway config set${configFlag(path)}, or on the status page under Settings, Broker`

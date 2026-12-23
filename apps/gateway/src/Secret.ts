@@ -9,7 +9,7 @@
  * temporary one and is the owner's alone (0600).
  */
 import type { GatewayConfig } from "@ot-gateway/core"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { randomBytes } from "node:crypto"
 import { parseEnv } from "node:util"
 import { EDIT_TOKEN_VARIABLE, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
@@ -160,8 +160,12 @@ const notWritten = (what: string, file: string) => (error: { readonly message: s
     hint: `the user running this must be able to write ${file} and its folder`
   })
 
+/** The mode of a new env file: the owner's alone. */
+const OWNER_ONLY = 0o600
+
 /**
- * Replaces the env file's text: written beside it, the owner's alone from the first byte, then moved over it, so
+ * Replaces the env file's text, its owner, and its group and their reading of it, kept (a gateway in a container may
+ * read it by its group): written beside it, the owner's alone from the first byte, then moved over it, so
  * there is never half a file of secrets.
  */
 export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, text: string) {
@@ -170,12 +174,23 @@ export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, t
   yield* Effect.gen(function* () {
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const handle = yield* fs.open(temporary, { flag: "wx", mode: 0o600 })
+        const handle = yield* fs.open(temporary, { flag: "wx", mode: OWNER_ONLY })
         yield* handle.writeAll(new TextEncoder().encode(text))
         yield* handle.sync
       })
     )
-    yield* fs.chmod(temporary, 0o600)
+    const before = yield* fs.stat(file).pipe(Effect.option)
+    const [uid, gid] = [Option.flatMap(before, (info) => info.uid), Option.flatMap(before, (info) => info.gid)]
+    const kept =
+      Option.isSome(uid) && Option.isSome(gid)
+        ? yield* fs.chown(temporary, uid.value, gid.value).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false)
+          )
+        : false
+    // 640 is someone's choice of a group; a file every user could read is closed to the owner's alone.
+    const group = kept && Option.isSome(before) && (before.value.mode & 0o044) === 0o040 ? 0o040 : 0
+    yield* fs.chmod(temporary, OWNER_ONLY | group)
     yield* fs.rename(temporary, file)
   }).pipe(
     Effect.mapError(notWritten("write", file)),
