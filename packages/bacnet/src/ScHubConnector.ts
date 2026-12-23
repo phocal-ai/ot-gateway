@@ -27,7 +27,13 @@
  * `ot_gateway_bacnet_sc_connects` by hub and outcome, and `ot_gateway_bacnet_sc_connected` is 1 while a hub holds
  * the node. test/tla/sc-hub models the connection's life.
  */
-import { bacnetScConnected, bacnetScConnects, bacnetScReceivedDropped, monotonicMillis } from "@ot-gateway/core"
+import {
+  bacnetScConnected,
+  bacnetScConnects,
+  bacnetScReceivedDropped,
+  monotonicMillis,
+  peerText
+} from "@ot-gateway/core"
 import { Duration, Effect, Exit, Fiber, Metric, Option, Queue, Random, Result, Schema, Scope } from "effect"
 import {
   answerWithNak,
@@ -48,7 +54,6 @@ import {
   VMAC_LENGTH
 } from "./BvlcSc.ts"
 import { tryEncode } from "./Encoding.ts"
-import { peerText } from "./WebSocketCodec.ts"
 import type { WebSocketConnection, WebSocketError } from "./WebSocket.ts"
 
 export type ScHubRole = "primary" | "failover"

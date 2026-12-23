@@ -45,6 +45,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { redactText } from "./Support.ts"
 import { DEFAULT_DEBUG_HOURS } from "./DebugRun.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
@@ -266,8 +267,14 @@ export const lastLogEntry = (log: string): string | undefined => {
   return text.length > 300 ? `${text.slice(0, 299)}…` : text
 }
 
-/** The last line Docker wrote on stderr (else stdout): its reason, in its words. */
+/**
+ * The last line Docker wrote on stderr (else stdout): its reason, in its words, without what it quotes of an env file
+ * (`failed to read …/ot-gateway.env: line 3: unexpected character …`), which holds the passwords.
+ */
 export const lastLine = (result: DockerResult) =>
+  redactText(whole(result), []).replace(/(\benv\b.*?\bline \d+)\b.*$/i, "$1 is not a line NAME=value")
+
+const whole = (result: DockerResult) =>
   (result.stderr.trim() === "" ? result.stdout : result.stderr)
     .split("\n")
     .map((line) => line.trim())

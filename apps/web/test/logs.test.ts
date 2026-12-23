@@ -128,6 +128,12 @@ describe("the lines as text", () => {
     )
   })
 
+  it("keeps control characters of a device's text out of the copied and downloaded lines", () => {
+    const text = logsAsText([line(1, "WARN", "pump\u001b[8m\u202e", { fields: { device: "p\u009b2J" } })])
+    expect(text).toContain("pump")
+    expect(text).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  })
+
   it("names the download by the minute", () => {
     expect(logFileName(new Date(2026, 10, 24, 14, 5).getTime())).toBe("ot-gateway-log-2026-11-24T14-05.txt")
   })

@@ -269,7 +269,8 @@ import {
   agentHint,
   isJsonFlag,
   jsonFromEnvironment,
-  ThroughMcp
+  ThroughMcp,
+  writeOut
 } from "./Output.ts"
 import { installedScript, runsFromPackageCache, updateCommand } from "./UpdateNotice.ts"
 import { readVersion } from "./Version.ts"
@@ -2133,9 +2134,7 @@ const templateCommand = Command.make(
   },
   ({ protocol, json }) => {
     const csv = pointsListTemplate(Option.getOrUndefined(protocol))
-    return json
-      ? printJson({ ok: true, protocol: Option.getOrElse(protocol, () => "all"), csv })
-      : Effect.sync(() => process.stdout.write(csv))
+    return json ? printJson({ ok: true, protocol: Option.getOrElse(protocol, () => "all"), csv }) : writeOut(csv)
   }
 ).pipe(
   Command.withDescription(
@@ -2184,7 +2183,7 @@ const fromEdeCommand = Command.make(
           `${describeSuggestion(suggestion)}${equipment ? "; written as the equip column" : "; --equipment writes them as the equip column"}`
         )
       }
-      yield* Effect.sync(() => process.stdout.write(translation.list))
+      yield* writeOut(translation.list)
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
@@ -2226,7 +2225,7 @@ const pointsMatchCommand = Command.make(
         })
       }
       for (const line of describeMatch(match, mapping)) yield* Console.error(line)
-      yield* Effect.sync(() => process.stdout.write(match.list))
+      yield* writeOut(match.list)
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
@@ -2299,7 +2298,7 @@ const deliverExport = Effect.fnUntraced(function* (
       ...(options.format === "csv" && written === undefined ? { csv: text } : {})
     })
   }
-  if (written === undefined) yield* Effect.sync(() => process.stdout.write(text))
+  if (written === undefined) yield* writeOut(text)
   const summary = `✓ ${options.summary}${written === undefined ? "" : ` in ${written.path}`}`
   yield* written === undefined ? Console.error(summary) : printResult(summary)
 })
@@ -2361,7 +2360,7 @@ const exportCommand = Command.make(
           next
         })
       }
-      if (written === undefined) yield* Effect.sync(() => process.stdout.write(text))
+      if (written === undefined) yield* writeOut(text)
       const summary = [
         `✓ ${plural(list.rows.length, "point")} of ${plural(list.devices, "device")} from ${config}${written === undefined ? "" : ` in ${written.path}`}`,
         ...describeNotCarried(list.notCarried),
@@ -4470,7 +4469,7 @@ const simulateModbusCommand = Command.make(
         }
         const csv = modbusRoomPointsList(target.host, target.port, unitId)
         // Written by the command, not by a shell redirect, which on Windows PowerShell is UTF-16 that import cannot read.
-        if (output === undefined) return yield* Effect.sync(() => process.stdout.write(csv))
+        if (output === undefined) return yield* writeOut(csv)
         const written = yield* writeExport(output, csv, { force, visibleFolder: yield* visibleFolder })
         yield* printResult(`✓ the demo room's points list in ${written.path}`)
         return yield* printResult(`next: ${yield* invocation} import ${shellArgument(written.path)} --dry-run`)
@@ -4838,9 +4837,14 @@ const reportSendCommand = Command.make(
     ),
     yes: Flag.Boolean("yes").pipe(
       Flag.withDescription(
-        "File it: the user has read the text and agreed. Without it, send only shows what it would file and where"
+        "File it, with --digest: the user has read the text and agreed. Without them, send only shows what it would file and where"
       ),
       Flag.withDefault(false)
+    ),
+    digest: Flag.String("digest").pipe(
+      Flag.withDescription("What send printed with the text the user read: only that text is filed"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     ),
     link: Flag.Boolean("link").pipe(
       Flag.withDescription("Print a link that opens the issue form filled in, instead of filing with the GitHub CLI"),
@@ -4848,22 +4852,28 @@ const reportSendCommand = Command.make(
     ),
     json: jsonFlag
   },
-  ({ draft, config, to, yes, link, json }) =>
+  ({ draft, config, to, yes, digest, link, json }) =>
     Effect.gen(function* () {
-      const result = yield* sendReport({ draft, config, to, yes, link, cli: yield* invocation })
+      const result = yield* sendReport({ draft, config, to, yes, digest, link, cli: yield* invocation })
       yield* json ? printJson({ ok: true, ...result }) : printResult(formatSend(result))
     }).pipe(Effect.provide(gitHubLayer), jsonFailure(json, { path: draft }))
 ).pipe(
   Command.withDescription(
-    "File a draft of report draft as a public issue on GitHub, after the user has read it: with the GitHub CLI (gh) signed in and --yes it is filed under the user's account, otherwise a link opens the issue form filled in. The draft is checked for names and addresses once more first"
+    "File a draft of report draft as a public issue on GitHub, after the user has read it: with the GitHub CLI (gh) signed in, --yes and the --digest of the text it is filed under the user's account, otherwise a link opens the issue form filled in. The draft is checked for names and addresses once more first"
   ),
   Command.withExamples([
     {
       command: "ot-gateway report send ot-gateway-report-20261127-101500.md",
       description: "What it would file, and how"
     },
-    { command: "ot-gateway report send ot-gateway-report-20261127-101500.md --yes", description: "File it" },
-    { command: "ot-gateway report send draft.md --to 212 --yes", description: "Add it to the issue that reports it" }
+    {
+      command: "ot-gateway report send ot-gateway-report-20261127-101500.md --yes --digest 3f9a0c51d27be846",
+      description: "File the text it showed"
+    },
+    {
+      command: "ot-gateway report send draft.md --to 212",
+      description: "The same as a comment on the issue that reports it"
+    }
   ])
 )
 

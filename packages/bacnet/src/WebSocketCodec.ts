@@ -11,6 +11,7 @@
  * - A message longer than the reader's limit is refused as soon as a frame header says so, before its bytes are
  *   buffered (§7.4.1 code 1009).
  */
+import { peerText } from "@ot-gateway/core"
 import { Result, Schema } from "effect"
 
 /** The GUID the server appends to the key before hashing it into Sec-WebSocket-Accept (§1.3, §4.2.2). */
@@ -31,17 +32,6 @@ export const CloseCode = {
   MessageTooBig: 1009,
   InternalError: 1011
 } as const
-
-/**
- * Text a peer chose (a reason phrase, a close reason, a subprotocol, a hub's error details) as it may go into a
- * message a person reads in a terminal, a log or doctor's report: every control and format character (C0, C1,
- * escape sequences, bidi overrides) and line or paragraph separator becomes `?`, and it is cut to `max` characters
- * (code points, so no surrogate pair is split).
- */
-export const peerText = (text: string, max = 120): string => {
-  const shown = Array.from(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?"))
-  return shown.length > max ? `${shown.slice(0, max).join("")}…` : shown.join("")
-}
 
 export class WebSocketCodecError extends Schema.TaggedError<WebSocketCodecError>()("WebSocketCodecError", {
   message: Schema.String

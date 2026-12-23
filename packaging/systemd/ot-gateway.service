@@ -28,6 +28,9 @@ RestartSec=5
 StartLimitIntervalSec=0
 
 StateDirectory=ot-gateway
+# The buffer and the history are the gateway's alone.
+StateDirectoryMode=0700
+UMask=0077
 ReadOnlyPaths=/etc/ot-gateway
 NoNewPrivileges=true
 ProtectSystem=strict

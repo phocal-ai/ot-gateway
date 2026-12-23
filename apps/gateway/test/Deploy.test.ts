@@ -385,7 +385,20 @@ describe("waitForValues", () => {
   )
 })
 
+/** Everything dockerFailure says of a failed command that said `stderr`. */
+const said = (stderr: string) =>
+  JSON.stringify(dockerFailure(failed(stderr), "compose-failed", "up failed", "docker ps"))
+
 describe("dockerFailure", () => {
+  it("keeps the line of the env file and a URL's login that Compose quotes out of its message", () => {
+    expect(
+      said('failed to read config/ot-gateway.env: line 3: unexpected character "!" in variable name "hunter2245!"')
+    ).not.toContain("hunter2245")
+    expect(said("Error response from daemon: Get https://u:hunter2245@registry.example/v2/: denied")).not.toContain(
+      "hunter2245"
+    )
+  })
+
   it("tells Docker that refuses this user, Docker not running and Compose missing apart", () => {
     expect(
       failureCode(

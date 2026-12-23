@@ -91,6 +91,15 @@ describe("rollup and stepFor", () => {
 })
 
 describe("openHistory", () => {
+  it.effect("keeps its file for the gateway's user alone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* tempPath
+      yield* openHistory({ path, retentionDays: 1 })
+      expect((yield* fs.stat(path)).mode & 0o077).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("writes reads in batches and returns them in buckets", () =>
     Effect.gen(function* () {
       const history = yield* openHistory({ path: yield* tempPath, retentionDays: 7 }, { flushEveryMs: 5_000 })

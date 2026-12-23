@@ -31,6 +31,7 @@ import {
   FileSystem,
   Layer,
   Option,
+  Predicate,
   type PlatformError,
   Result,
   Schema,
@@ -254,6 +255,54 @@ export const identifiersOf = (config: GatewayConfig): ReadonlyArray<Identifier> 
   return found.filter((each) => replaceable(each.value) && each.value !== each.placeholder)
 }
 
+const identifierKinds: Readonly<Record<string, string>> = {
+  site: "site",
+  building: "building",
+  topicPrefix: "prefix",
+  host: "host",
+  serverName: "host",
+  hostNames: "host",
+  primaryHubUri: "host",
+  failoverHubUri: "host",
+  url: "host",
+  username: "login",
+  clientId: "login",
+  id: "name",
+  name: "name",
+  description: "name"
+}
+
+/** The names of a config that is JSON but not valid, by the keys they are under: what `identifiersOf` cannot read. */
+export const identifiersIn = (value: unknown): ReadonlyArray<Identifier> => {
+  const found = new Map<string, Identifier>()
+  const counts: Record<string, number> = {}
+  const add = (kind: string, text: string) => {
+    const name = kind === "host" ? (hostOfUrl(text) ?? text) : text
+    if (found.has(name) || name === "main" || name === "v1" || !replaceable(name)) return
+    if (kind === "host" && (isAddress(name) || publicHosts.has(name.toLowerCase()))) return
+    counts[kind] = (counts[kind] ?? 0) + 1
+    found.set(name, { kind, value: name, placeholder: `${kind}-${counts[kind]}`, phrase: true })
+  }
+  const visit = (inner: unknown, kind: string | undefined): void => {
+    if (typeof inner === "string") {
+      if (kind === "prefix") inner.split("/").forEach((level) => add(kind, level))
+      else if (kind !== undefined) add(kind, inner)
+    } else if (Array.isArray(inner)) inner.forEach((each) => visit(each, kind))
+    else if (typeof inner === "object" && inner !== null) {
+      for (const [key, each] of Object.entries(inner)) visit(each, identifierKinds[key])
+    }
+  }
+  visit(value, undefined)
+  return [...found.values()]
+}
+
+/** The variable a config that is not valid names for the broker password. */
+const passwordEnvIn = (value: unknown) => {
+  const mqtt = Predicate.isObject(value) && Predicate.hasProperty(value, "mqtt") ? value.mqtt : undefined
+  const name = Predicate.isObject(mqtt) && Predicate.hasProperty(mqtt, "passwordEnv") ? mqtt.passwordEnv : undefined
+  return typeof name === "string" ? name : undefined
+}
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 /** Not inside a longer word or id: `meter` is not replaced in `meter-2` or `kilometer`. */
@@ -327,6 +376,8 @@ export const publicText = (text: string, options: PublicTextOptions = {}) => {
   // Not `<redacted>`: GitHub would render it as a tag, which is nothing.
   let clean = redactText(text, secrets).replaceAll(REDACTED, "[redacted]")
   if (clean !== text) count("secret")
+  // What the user reads in a terminal is what is filed: no escape sequence, no invisible or reordering character.
+  clean = clean.replace(/\r\n?/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
 
   const home = options.machine?.home ?? ""
   if (home.length > 1) {
@@ -676,15 +727,21 @@ const readSite = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem
   const loaded = yield* Effect.result(loadConfig(path))
   const config = Result.isSuccess(loaded) ? loaded.success : undefined
+  // A config that is not valid still says what the names and the password's variable are.
+  const raw =
+    config === undefined
+      ? yield* ownFilesOnly(fs).readFileString(path).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+      : undefined
+  const parsed = raw === undefined ? undefined : Result.getOrUndefined(Result.try((): unknown => JSON.parse(raw)))
   const envFile = yield* ownFilesOnly(fs)
     .readFileString(join(dirname(resolve(path)), envFileName))
     .pipe(Effect.option, Effect.map(Option.getOrUndefined))
   const options: PublicTextOptions = {
-    identifiers: config === undefined ? [] : identifiersOf(config),
-    secrets: secretsOf(env, envFile, config?.mqtt.passwordEnv),
+    identifiers: config === undefined ? identifiersIn(parsed) : identifiersOf(config),
+    secrets: secretsOf(env, envFile, config?.mqtt.passwordEnv ?? passwordEnvIn(parsed)),
     machine: machine ?? { hostname: hostname(), home: homedir() }
   }
-  return { config, options }
+  return { config, options, unreadable: raw !== undefined && parsed === undefined }
 })
 
 const noConfigWarning = (path: string): DraftWarning => ({
@@ -712,14 +769,20 @@ const sendLine = (given: {
   readonly draft: string
   readonly config?: string | undefined
   readonly to?: number | undefined
-  readonly flag?: "--yes" | "--link"
+  /** The text the user agreed to (`textDigest`): only that is filed. */
+  readonly digest?: string
+  readonly link?: boolean
 }) =>
   [
     `${given.cli} report send ${shellArgument(given.draft)}`,
     ...(given.config === undefined ? [] : [`--config ${shellArgument(given.config)}`]),
     ...(given.to === undefined ? [] : [`--to ${given.to}`]),
-    ...(given.flag === undefined ? [] : [given.flag])
+    ...(given.digest === undefined ? [] : [`--yes --digest ${given.digest}`]),
+    ...(given.link === true ? ["--link"] : [])
   ].join(" ")
+
+/** What stands for the text a user read: `send` files the draft only while it is still that text. */
+export const textDigest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16)
 
 /** The draft of a report: its text in a file, and what to settle before it is filed. Sends nothing but a search. */
 export const draftReport = Effect.fn("draftReport")(function* (options: DraftOptions) {
@@ -887,6 +950,8 @@ export interface SendOptions {
   readonly to?: number | undefined
   /** The user has read the text and agreed to file it. */
   readonly yes: boolean
+  /** The digest `send` gave with the text the user read. */
+  readonly digest?: string | undefined
   /** A link to open instead of filing with `gh`. */
   readonly link: boolean
   readonly cli: string
@@ -908,6 +973,8 @@ export interface SendResult {
   readonly title: string
   /** The text as filed: the draft after the same replacements as `draft` makes. */
   readonly text: string
+  /** Stands for `text` (`textDigest`): filing it takes this and `yes`. */
+  readonly digest: string
   readonly replaced: Replaced
   readonly warnings: ReadonlyArray<DraftWarning>
   readonly note: string
@@ -984,12 +1051,22 @@ export const sendReport = Effect.fn("sendReport")(function* (options: SendOption
     )
   }
   const warnings = site.config === undefined ? [noConfigWarning(path)] : []
+  const digest = textDigest(cleaned.text)
+  if (options.yes && site.unreadable) {
+    return yield* new ReportFailed({
+      code: "report-draft-invalid",
+      message: `${path} is not JSON, so its names and secrets cannot be looked for in the report; nothing is filed`,
+      hint: "Fix the config first, or name another with --config",
+      next: `${options.cli} check ${shellArgument(path)}`
+    })
+  }
   const target = options.to === undefined ? "a new issue" : `a comment on #${options.to}`
   const common = {
     target,
     path: options.draft,
     title: draft.title,
     text: cleaned.text,
+    digest,
     replaced: cleaned.replaced,
     warnings
   }
@@ -1021,16 +1098,17 @@ export const sendReport = Effect.fn("sendReport")(function* (options: SendOption
   const said = `${status.value.stdout}\n${status.value.stderr}`
   const account = /account\s+(\S+)/.exec(said)?.[1] ?? /Logged in to \S+ as (\S+)/.exec(said)?.[1]
   const who = account === undefined ? {} : { account }
-  if (!options.yes) {
+  if (!options.yes || options.digest !== digest) {
+    const changed = options.yes && options.digest !== undefined
     return sendResult({
       ...common,
       ...who,
       filed: false,
       method: "gh",
-      note: `Not filed. With --yes this text becomes ${target} on github.com/${REPORT_REPOSITORY}, public${
+      note: `Not filed${changed ? ": the draft is no longer the text that was agreed to" : ""}. With --yes and --digest ${digest} this text becomes ${target} on github.com/${REPORT_REPOSITORY}, public${
         account === undefined ? "" : `, under the GitHub account ${account}`
-      }. Add --yes only after the user has read it and agreed.`,
-      next: sendLine({ ...options, flag: "--yes" })
+      }. Run that only after the user has read it and agreed.`,
+      next: sendLine({ cli: options.cli, draft: options.draft, config: options.config, to: options.to, digest })
     })
   }
   const args =
@@ -1065,7 +1143,7 @@ export const sendReport = Effect.fn("sendReport")(function* (options: SendOption
       code: "report-not-filed",
       message: `gh did not file the report: ${Option.isNone(result) ? "it could not be started" : lastLineOf(result.value)}`,
       hint: "Open the form in a browser instead",
-      next: sendLine({ ...options, flag: "--link" })
+      next: sendLine({ cli: options.cli, draft: options.draft, config: options.config, to: options.to, link: true })
     })
   }
   const url = /https:\/\/github\.com\/\S+/.exec(result.value.stdout)?.[0]

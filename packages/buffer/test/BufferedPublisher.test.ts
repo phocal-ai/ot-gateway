@@ -81,6 +81,20 @@ describe("BufferedPublisher", () => {
     }).pipe(withMetricAttributes({ test: "through" }))
   )
 
+  it.live("keeps the database for the gateway's user alone, one from an earlier version too", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* tempDatabase
+      yield* fs.makeDirectory(path.slice(0, path.lastIndexOf("/")))
+      yield* fs.writeFileString(path, "", { mode: 0o644 })
+      const broker = makeBroker()
+      broker.state.up = false
+      const publisher = yield* openBuffer(path, broker, yield* Effect.scope)
+      yield* publisher.publish("t", "1")
+      for (const file of [path, `${path}-wal`]) expect((yield* fs.stat(file)).mode & 0o077).toBe(0)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.live("stores values while the broker is down and delivers them in order once it is back", () =>
     Effect.gen(function* () {
       const broker = makeBroker()
