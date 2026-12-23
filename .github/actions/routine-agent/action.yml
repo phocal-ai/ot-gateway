@@ -109,9 +109,12 @@ runs:
       run: |
         # Without pipefail, tee hides a Claude failure (bad token, CLI error) and the job passes.
         set -o pipefail
-        # Claude Code takes these files as instructions: the ones of this commit, or none.
-        changed=$(git status --porcelain --untracked-files=all -- ':(glob)**/CLAUDE.md' ':(glob)**/AGENTS.md'
-          find . -name CLAUDE.local.md -not -path '*/node_modules/*')
+        # Claude Code takes these files as instructions when it starts: the ones of this commit, or none.
+        known="$RUNNER_TEMP/instructions-known"
+        git ls-tree -r --name-only HEAD | grep -E '(^|/)(CLAUDE|AGENTS)\.md$' > "$known"
+        changed=$(git diff --name-only HEAD -- ':(glob)**/CLAUDE.md' ':(glob)**/AGENTS.md')
+        changed+=$(find . \( -name node_modules -o -name .git \) -prune -o \
+          \( -name CLAUDE.md -o -name AGENTS.md -o -name CLAUDE.local.md \) -print | cut -c3- | { grep -vxFf "$known" || true; })
         if [ -n "$changed" ]; then
           echo "::error::Installing the packages changed what the agent reads as instructions; it does not run:"
           printf '%s\n' "$changed"

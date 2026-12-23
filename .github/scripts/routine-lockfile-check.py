@@ -9,18 +9,26 @@ files. One line on stdout for each reason a person has to look; none when there 
 
 - every package comes from the registry: its resolution is an integrity and nothing else;
 - no package that the lockfile did not have, and the same integrity for a version it had;
+- a version it did not have is newer than the ones it had, and as old as pnpm-workspace.yaml's minimumReleaseAge asks
+  for, with the registry's own integrity: pnpm looks at the age only when it writes the lockfile, which the agent does;
 - every importer entry is the one its package.json asks for: the same specifier, a version that satisfies it, an npm
   alias only where the specifier is one, a link only for workspace:*;
 - no direct dependency goes back to an older version;
 - every version named in the lockfile is one of its packages, and no setting, override or patch changes.
 
+It asks ROUTINE_REGISTRY (https://registry.npmjs.org) about each version that is new.
+
 Standard library and PyYAML (python3-yaml, on GitHub's Ubuntu runners). scripts/test-routines.sh tests it.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import yaml
 
@@ -148,6 +156,50 @@ def check_importer(path, importer, before, packages):
                 no(f"{where}: {name} is not one of the lockfile's packages")
 
 
+def check_versions(old_packages, packages):
+    """The versions the lockfile did not have, against the ones it had and against the registry."""
+    had, has = {}, {}
+    for versions, keys in ((had, old_packages), (has, packages)):
+        for name, version in map(split, keys):
+            if order(version):
+                versions.setdefault(name, set()).add(version)
+    setting = re.search(r"^minimumReleaseAge: *(\d+)$", shown("HEAD", "pnpm-workspace.yaml"), re.MULTILINE)
+    if setting is None:
+        no("pnpm-workspace.yaml has no minimumReleaseAge to hold new versions to")
+        return
+    newest_allowed = datetime.now(timezone.utc) - timedelta(minutes=int(setting[1]))
+    for name, versions in has.items():
+        old = had.get(name)
+        if old is None:
+            continue
+        highest = max(old, key=order)
+        if order(max(versions, key=order)) < order(highest):
+            no(f"{LOCK}: {name} goes back from {highest} to {max(versions, key=order)}")
+            continue
+        added = versions - old
+        for version in sorted(added, key=order):
+            # Newer than every version there was, or than every one of its own major.
+            same_major = [other for other in old if order(other)[0][0] == order(version)[0][0]]
+            if order(version) < order(max(same_major or old, key=order)):
+                no(f"{LOCK} adds an old version, {name} {version}")
+        if added:
+            check_registry(name, added, packages, newest_allowed)
+
+
+def check_registry(name, versions, packages, newest_allowed):
+    registry = os.environ.get("ROUTINE_REGISTRY", "https://registry.npmjs.org").rstrip("/")
+    with urllib.request.urlopen(f"{registry}/{quote(name, safe='@')}", timeout=30) as answer:
+        about = json.load(answer)
+    for version in versions:
+        published = about.get("time", {}).get(version)
+        if published is None or version not in about.get("versions", {}):
+            no(f"{LOCK}: the registry has no {name} {version}")
+        elif datetime.fromisoformat(published.replace("Z", "+00:00")) > newest_allowed:
+            no(f"{LOCK}: {name} {version} came out on {published}, too recently")
+        elif about["versions"][version]["dist"].get("integrity") != packages[f"{name}@{version}"]["resolution"]["integrity"]:
+            no(f"{LOCK}: {name} {version} has another integrity than in the registry")
+
+
 def check():
     before, after = lockfile("HEAD"), lockfile("")
     held = ("importers", "packages", "snapshots")
@@ -166,6 +218,8 @@ def check():
             no(f"{LOCK}: {key} has another integrity than before")
         if name not in names:
             no(f"{LOCK} adds the package {name}")
+    if not problems:
+        check_versions(old_packages, packages)
     aliases = {
         (name, resolved(name, version)[0])
         for snapshot in (before.get("snapshots") or {}).values()

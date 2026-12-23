@@ -91,6 +91,8 @@ confined() {
     -u SSH_AUTH_SOCK -u GIT_DIR -u GIT_WORK_TREE
     # ~/.npmrc can hold a registry token and is out of reach: without this pnpm stops at it.
     npm_config_userconfig=/dev/null
+    # So is the person's git config, and git stops at one it may not read.
+    GIT_CONFIG_GLOBAL=/dev/null
     # Turborepo would share the main checkout's cache with a worktree, and read its login from the home folder.
     TURBO_CACHE_DIR="$worktree/node_modules/.cache/turbo" TURBO_CONFIG_DIR_PATH="$worktree/node_modules/.cache/turbo-config"
     VERCEL_CONFIG_DIR_PATH="$worktree/node_modules/.cache/turbo-config")
@@ -124,10 +126,10 @@ self_test() {
     fi
   }
   allows() {
-    local what=$1
+    local what=$1 said
     shift
-    confined "$@" >/dev/null 2>&1 || {
-      echo "field-review-sandbox: the sandbox did not let $what" >&2
+    said=$(confined "$@" 2>&1) || {
+      echo "field-review-sandbox: the sandbox did not let $what: $said" >&2
       failed=1
     }
   }

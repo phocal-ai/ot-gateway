@@ -87,7 +87,7 @@ if [[ $command =~ ^git ]] && ! [[ $command =~ ^git\ +commit ]]; then
   set -f
   for arg in ${command//\'/}; do
     case $arg in
-      --ou* | --no-i* | --ext* | --tex* | -O* | -f | --force* | --no-verify)
+      --ou* | --no-i* | --ext* | --tex* | -O* | -f | --force* | --no-verify | --pathspec-from*)
         deny "git $arg is not allowed here."
         ;;
       /* | .. | ../* | */.. | */../* | *=/*)
@@ -180,10 +180,10 @@ for pattern in "${publishes[@]}"; do
         deny "Could not read what this publishes: $head has no commit in common with origin/dev, or is no branch here."
       check_paths "$base" "$head" "$base" "$head"
       # -m: a merge's own changes too. --text: no .gitattributes hides a file as binary. A message has no + in front,
-      # so everything but removed lines and hunk marks counts.
+      # so everything but removed lines and git's own marks counts.
       log=$(git -C "$cwd" log -m -p -U0 --no-color --no-ext-diff --no-textconv --text --format=%B "$base..$head" 2>/dev/null) ||
         deny "Could not read the commits this publishes (git log failed)."
-      published+=$'\n'"$(grep -vE '^(-|@@ )' <<<"$log" || true)"
+      published+=$'\n'"$(grep -vE '^(-|@@ |index [0-9a-f]+\.\.|(new|deleted) file mode |(old|new) mode )' <<<"$log" || true)"
     fi
     # A token's value is public the moment it is pushed. Values are compared, never shown.
     for variable in GRAFANA_MCP_READ_TOKEN GRAFANA_MCP_URL GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN \

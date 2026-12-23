@@ -103,6 +103,10 @@ passes deps "$r pnpm update -r"
 passes deps "$r pnpm update -r effect@^4.1.3"
 passes deps "$r pnpm -w add -D @effect/vitest@4.1.3"
 passes deps "$r pnpm --filter @ot-gateway/core add effect@4.1.3"
+denied deps "$r pnpm update -r --config.minimumReleaseAge=0"
+denied deps "$r pnpm update -r '--config.registry=https://x'"
+denied deps "$r pnpm install --minimum-release-age=0"
+denied deps "$r pnpm --filter @ot-gateway/core add effect@4.1.0 --registry=https://x"
 denied deps "$r pnpm add left-pad"
 denied deps "$r pnpm --filter @ot-gateway/gateway sim"
 denied deps "$r SOAK_SPEED=60 scripts/soak.sh 5m"
@@ -200,6 +204,21 @@ manifests() {
 }
 
 manifests "empty change" "" 1
+# The registry the lockfile check asks: every version came out long ago, but for effect 4.1.8, an hour ago.
+export ROUTINE_REGISTRY="file://$work/registry"
+mkdir -p "$work/registry/@s"
+about() { # <name> <version> <integrity> <time> ...
+  local file="$work/registry/$1" answer='{"time":{},"versions":{}}'
+  shift
+  while [ $# -gt 0 ]; do
+    answer=$(jq -c --arg v "$1" --arg i "sha512-$2" --arg t "$3" '.time[$v] = $t | .versions[$v].dist.integrity = $i' <<<"$answer")
+    shift 3
+  done
+  printf '%s\n' "$answer" >"$file"
+}
+about a 1.1.0 NEW= 2026-01-01T00:00:00.000Z
+about effect 4.1.7 NEW= 2026-01-01T00:00:00.000Z 4.1.8 NEW= "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+printf 'minimumReleaseAge: 10080\n' >"$repo/pnpm-workspace.yaml"
 # lock [<sed expression>]: the lockfile of the manifests below, with one thing changed.
 lock() {
   sed -E "${1:-}" >"$repo/pnpm-lock.yaml" <<'LOCK'
@@ -272,6 +291,15 @@ manifests "versions in a package manifest" true 0
 echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "a package manifest the lockfile does not follow" false 0
 
+effect_update='s/^(  effect@|.*effect@|.*: )4\.1\.0/\14.1.X/; s/CCC=/NEW=/; s/4\.1\.0\)/4.1.X)/'
+for case in "8:a release an hour old:came out on" "9:a release the registry does not have:the registry has no"; do
+  IFS=: read -r patch what reason <<<"$case"
+  lock "${effect_update//X/$patch}" &&
+    echo "{\"name\":\"core\",\"dependencies\":{\"effect\":\"4.1.$patch\",\"core\":\"workspace:*\"}}" >"$repo/packages/core/package.json" && git -C "$repo" add -A
+  manifests "$what" false 0
+  grep -q "$reason" "$work/err" || fail "manifests only: $what is refused for another reason"
+done
+
 # What only the lockfile says
 lockfile() { lock "$2" && git -C "$repo" add -A && manifests "lockfile: $1" false 0; }
 lockfile "a version that goes back" 's/a@1\.0\.0/a@0.9.0/; s/version: 1\.0\.0\(/version: 0.9.0(/'
@@ -283,6 +311,12 @@ lockfile "an alias that names another package" "s/version: a@1\\.0\\.0.*/version
 lockfile "a package from an address" 's/version: 4\.1\.0$/version: https:\/\/x\/effect.tgz/'
 lockfile "a dependency's dependency from an address" "s/'@s\\/b': 2\\.0\\.0/'@s\\/b': https:\\/\\/x\\/b.tgz/"
 lockfile "a new package" 's/@s\/b/@s\/c/'
+lockfile "a dependency's dependency that goes back" "s/@s\\/b@2\\.0\\.0/@s\\/b@1.0.0/; s/'@s\\/b': 2\\.0\\.0/'@s\\/b': 1.0.0/"
+grep -q '@s/b goes back from 2.0.0 to 1.0.0' "$work/err" || fail "manifests only: a dependency's dependency that goes back is not named"
+lockfile "an old version next to the one it had" "s/^  '@s\\/b@2\\.0\\.0':\$/  '@s\\/b@1.0.0':\\n    resolution: {integrity: sha512-OLD=}\\n\\n&/"
+grep -q 'adds an old version, @s/b 1.0.0' "$work/err" || fail "manifests only: an old version next to a newer one is not named"
+lockfile "an integrity that is not the registry's" 's/a@1\.0\.0/a@1.1.0/; s/version: 1\.0\.0\(/version: 1.1.0(/; s/AAA=/XXX=/'
+grep -q "another integrity than in the registry" "$work/err" || fail "manifests only: an integrity that is not the registry's is not named"
 lockfile "another integrity for the same version" 's/CCC=/DDD=/'
 lockfile "a weak integrity" 's/sha512-CCC=/sha1-CCC=/'
 lockfile "a tarball next to the integrity" 's/integrity: sha512-CCC=/integrity: sha512-CCC=, tarball: https:\/\/x\/a.tgz/'

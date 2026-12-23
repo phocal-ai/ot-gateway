@@ -12,7 +12,8 @@
 #   pnpm version, and every such value is a version range, workspace:* or an npm: alias
 #   with a version (no file:, link:, git or URL source);
 # - no such value goes back to an older version;
-# - the lockfile holds newer versions of the packages it had, from the registry and as the
+# - the lockfile holds newer versions of the packages it had, from the registry, none of
+#   them a recent release, and as the
 #   package.json files ask for them (routine-lockfile-check.py, which must lie next to this
 #   script).
 # Otherwise it prints `false`, with the reasons on stderr: scripts, pnpm settings,

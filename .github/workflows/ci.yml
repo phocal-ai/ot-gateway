@@ -157,25 +157,6 @@ jobs:
   # tools/rules/platform-tests.json to the files a change touches (changes decides, on Linux, so a change that needs
   # none starts no macOS runner), all of them with the ci:macos label (from the next push), on a manual start and on a
   # pull request into main. macOS runners are few.
-  # The sandbox of the weekly field review (scripts/field-review-sandbox.sh) holds, and the commands of the review work in it.
-  field-review-sandbox:
-    needs: changes
-    if: needs.changes.outputs.sandbox == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: scripts/field-review-sandbox.sh --self-test
-      - run: scripts/field-review-sandbox.sh pnpm lint
-      - run: scripts/field-review-sandbox.sh pnpm typecheck
-      - run: scripts/field-review-sandbox.sh pnpm --filter @ot-gateway/bacnet test
-
   macos:
     needs: changes
     if: needs.changes.outputs.macos != ''
@@ -203,6 +184,28 @@ jobs:
             done
             (cd "$package" && pnpm exec vitest run "${relative[@]}")
           done
+
+  # The sandbox of the weekly field review (scripts/field-review-sandbox.sh) holds, and the commands of the review work in it.
+  field-review-sandbox:
+    needs: changes
+    if: needs.changes.outputs.sandbox == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # What the sandbox tries reads the git config, which would point to a credentials file outside the checkout.
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/field-review-sandbox.sh --self-test
+      - run: scripts/field-review-sandbox.sh pnpm lint
+      - run: scripts/field-review-sandbox.sh pnpm typecheck
+      - run: scripts/field-review-sandbox.sh pnpm --filter @ot-gateway/bacnet test
 
   # What ships, measured against the base (RULES.md R10.4, scripts/size.sh): the bundle's size and start time in the
   # run's summary, and a failure only over the ceilings in size-budget.json.
