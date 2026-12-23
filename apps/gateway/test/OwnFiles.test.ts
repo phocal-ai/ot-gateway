@@ -54,7 +54,7 @@ const gatewayFolder = Effect.gen(function* () {
   writeFileSync(join(folder, "compose.yaml"), readFileSync(composeTemplatePath, "utf8"))
   writeFileSync(join(config, "ot-gateway.json"), configText())
   const outside = join(root, "mine.txt")
-  writeFileSync(outside, "MINE=private\n")
+  writeFileSync(outside, "MINE=kept-aside\n")
   return { fs, root, folder, config, path: join(config, "ot-gateway.json"), outside }
 })
 
@@ -74,7 +74,7 @@ describe("a folder's own files", () => {
         symlinkSync(outside, at("link"))
         const refused = yield* Effect.flip(own.readFileString(at("link")))
         expect(refused.reason._tag).toBe("PermissionDenied")
-        expect(refused.message).not.toContain("private")
+        expect(refused.message).not.toContain("kept-aside")
         expect((yield* Effect.flip(own.readFile(config))).reason._tag).not.toBe("NotFound")
         expect((yield* Effect.flip(own.readFileString(at("none")))).reason._tag).toBe("NotFound")
 
@@ -82,7 +82,7 @@ describe("a folder's own files", () => {
         yield* appendOwnFile(at("notes"), "two\n")
         expect(readFileSync(at("notes"), "utf8")).toBe("one\ntwo\n")
         yield* Effect.flip(appendOwnFile(at("link"), "more"))
-        expect(readFileSync(outside, "utf8")).toBe("MINE=private\n")
+        expect(readFileSync(outside, "utf8")).toBe("MINE=kept-aside\n")
         // A link to a file that is not there yet makes none.
         symlinkSync(`${outside}.new`, at("dangling"))
         yield* Effect.flip(appendOwnFile(at("dangling"), "more"))
@@ -109,7 +109,7 @@ describe("a folder's own files", () => {
         expect(variables).toEqual({})
         // A file the person names themselves may be a link.
         loadEnvFile(env, variables, { followLinks: true })
-        expect(variables).toEqual({ MINE: "private" })
+        expect(variables).toEqual({ MINE: "kept-aside" })
 
         renameSync(path, join(config, "real.json"))
         symlinkSync(join(outside), path)
@@ -127,7 +127,7 @@ describe("a folder's own files", () => {
         writeFileSync(join(recording, "manifest.json"), "{}")
         symlinkSync(outside, join(recording, "notes.ndjson"))
         yield* Effect.flip(addNote(join(config, "debug"), "unplugged the router"))
-        expect(readFileSync(outside, "utf8")).toBe("MINE=private\n")
+        expect(readFileSync(outside, "utf8")).toBe("MINE=kept-aside\n")
         yield* Effect.flip(analyzeFolder(recording))
 
         const elsewhere = join(root, "elsewhere")
