@@ -69,6 +69,12 @@ const scriptedClient = () => {
     /** Subscriptions are rejected, as by a device without SubscribeCOV. */
     subscriptionsRejected: false,
     subscribes: [] as Array<{ readonly at: string; readonly instance: number; readonly cancel: boolean }>,
+    /** The process identifier of each subscription asked for, in order. */
+    processIds: [] as Array<number>,
+    nextProcessId: 1,
+    /** The process identifier notifications are taken for. */
+    listeningFor: undefined as number | undefined,
+    hubSession: 0,
     listener: undefined as
       | ((notification: Parameters<NotificationListener>[0], from: DeviceAddress) => void)
       | undefined
@@ -80,6 +86,7 @@ const scriptedClient = () => {
     message: "rejected: UnrecognizedService"
   })
   const client: BacnetClient = {
+    hubSession: Effect.sync(() => state.hubSession),
     foreignDevice: Effect.succeed({ _tag: "Off" }),
     confirmed: () => Effect.die("not scripted"),
     writeProperty: () => Effect.die("not scripted"),
@@ -122,6 +129,7 @@ const scriptedClient = () => {
       ),
     subscribeCov: (target, request) =>
       Effect.suspend((): Effect.Effect<void, BacnetTimeout | BacnetDeviceError> => {
+        state.processIds.push(request.processId)
         state.subscribes.push({
           at: formatLinkAddress(target.address),
           instance: request.object.instance,
@@ -130,15 +138,18 @@ const scriptedClient = () => {
         if (state.offline || state.subscriptionsTimeOut) return Effect.fail(timeout)
         return state.subscriptionsRejected && request.lifetime !== undefined ? Effect.fail(unrecognized) : Effect.void
       }),
-    newProcessId: Effect.succeed(1),
-    onCovNotification: (_processId, listener) =>
+    newProcessId: Effect.sync(() => state.nextProcessId++),
+    onCovNotification: (processId, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           state.listener = listener
+          state.listeningFor = processId
         }),
         () =>
           Effect.sync(() => {
+            if (state.listeningFor !== processId) return
             state.listener = undefined
+            state.listeningFor = undefined
           })
       )
   }
@@ -313,6 +324,46 @@ describe("change of value, over time", () => {
       notify(21)
       yield* settle
       expect(yield* poll).toEqual(["supply-temp", "heating"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("subscribes with a new process identifier once the device is found at another address", () =>
+    Effect.gen(function* () {
+      const { state, notify, poll } = yield* start([supplyTemp, objectType])
+      notify(21)
+      yield* settle
+      expect(yield* poll).toEqual(["ai-type"])
+      expect(state.processIds).toEqual([1])
+
+      // Lost long enough to be looked for again, and found elsewhere.
+      state.offline = true
+      for (let cycle = 0; cycle < 3; cycle++) yield* Effect.ignore(poll)
+      state.at = elsewhere
+      state.offline = false
+      yield* poll
+      yield* TestClock.adjust(timing.checkMs)
+      expect(state.processIds.at(-1)).toBe(2)
+      expect(state.listeningFor).toBe(2)
+      expect(yield* poll).toEqual(["supply-temp", "ai-type"])
+      notify(22)
+      yield* settle
+      expect(yield* poll).toEqual(["ai-type"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("polls every point and subscribes again after a BACnet/SC hub took the gateway anew", () =>
+    Effect.gen(function* () {
+      const { state, notify, poll, subscribed } = yield* start([supplyTemp, objectType], "10.0.0.5")
+      notify(21)
+      yield* settle
+      expect(yield* poll).toEqual(["ai-type"])
+      state.hubSession++
+      expect(yield* poll).toEqual(["supply-temp", "ai-type"])
+      yield* TestClock.adjust(timing.checkMs)
+      expect(subscribed()).toHaveLength(2)
+      notify(22)
+      yield* settle
+      expect(yield* poll).toEqual(["ai-type"])
     }).pipe(Effect.scoped)
   )
 

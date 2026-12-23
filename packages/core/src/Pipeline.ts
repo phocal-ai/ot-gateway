@@ -586,6 +586,11 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       if (window === undefined) continue
       const closed = closeWindow(window, atMono, endMs, intervalMs, point.unit)
       windows.set(point.id, closed.next)
+      // Values so large that their sum is past the largest number have no average a message could carry.
+      if (typeof closed.message?.avg === "number" && !Number.isFinite(closed.message.avg)) {
+        yield* Metric.update(Metric.withAttributes(pointReadFailures, { reason: "not_finite" }), 1)
+        continue
+      }
       if (closed.message === undefined || (closed.message.count === 0 && deviceProblem !== undefined)) continue
       if (failed !== undefined) continue
       const sent = yield* Effect.result(send(point.id, closed.message))

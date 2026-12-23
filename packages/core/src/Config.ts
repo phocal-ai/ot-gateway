@@ -747,6 +747,12 @@ export const publicTestBrokers: ReadonlySet<string> = new Set([
   "mqtt.eclipseprojects.io"
 ])
 
+/** Whether an MQTT URL names a public test broker. */
+export const isPublicTestBroker = (url: string) => {
+  const host = URL.parse(url)?.hostname.toLowerCase()
+  return host !== undefined && publicTestBrokers.has(host)
+}
+
 const onThisMachine = (host: string) => host === "localhost" || host === "::1" || loopbackIpv4.test(host)
 
 const isOnThisMachine = (device: Device) =>

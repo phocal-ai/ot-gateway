@@ -17,7 +17,7 @@
  * starts and when the point reads a value that fits again.
  */
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { DriverError, driverRefusals, pointReadFailures } from "@ot-gateway/core"
+import { DriverError, driverRefusals, makeLogLimit, pointReadFailures } from "@ot-gateway/core"
 import type { Driver, ModbusDevice, ModbusPoint, Network, Reading, WriteValue } from "@ot-gateway/core"
 import { Clock, Duration, Effect, Metric, Schedule } from "effect"
 import { makeModbusClient, makeModbusLink } from "./Client.ts"
@@ -109,6 +109,9 @@ const blockAnnotations = (block: ReadBlock) => ({
   points: block.points.map((point) => point.id).join(",")
 })
 
+/** A block's name for the limit on its log lines: with a space, which no point id has, so the two never share one. */
+const blockKey = (block: ReadBlock) => `${block.table} ${block.address}`
+
 /** A driver over an existing client. `makeModbusDriver` builds the client; tests can pass their own. */
 export const makeModbusDriverFromClient = (
   device: ModbusDevice,
@@ -123,6 +126,9 @@ export const makeModbusDriverFromClient = (
   const fail = (reason: DriverError["reason"], message: string) =>
     Effect.fail(new DriverError({ device: device.id, reason, message }))
 
+  /** A block or point that keeps changing back and forth writes a few lines an hour, not one a cycle. */
+  const logLimit = makeLogLimit()
+
   /** The blocks the device refuses right now, with the exception it gave. */
   const refusedBlocks = new Map<ReadBlock, string>()
 
@@ -131,15 +137,21 @@ export const makeModbusDriverFromClient = (
     yield* Metric.update(Metric.withAttributes(driverRefusals, { exception: reason }), 1)
     if (refusedBlocks.get(block) === reason) return reason
     refusedBlocks.set(block, reason)
-    yield* Effect.logWarning("device refused a read; counting further refusals without logging them").pipe(
-      Effect.annotateLogs({ reason, ...blockAnnotations(block) })
+    yield* logLimit.changed(
+      blockKey(block),
+      Effect.logWarning("device refused a read; counting further refusals without logging them").pipe(
+        Effect.annotateLogs({ reason, ...blockAnnotations(block) })
+      )
     )
     return reason
   })
 
   const recordAnswer = (block: ReadBlock) =>
     refusedBlocks.delete(block)
-      ? Effect.logInfo("device answers a block it refused before").pipe(Effect.annotateLogs(blockAnnotations(block)))
+      ? logLimit.changed(
+          blockKey(block),
+          Effect.logInfo("device answers a block it refused before").pipe(Effect.annotateLogs(blockAnnotations(block)))
+        )
       : Effect.void
 
   /** The points whose last value was a 64-bit integer beyond what a number holds exactly. */
@@ -153,24 +165,30 @@ export const makeModbusDriverFromClient = (
     for (const { point, exact } of read.inexact) {
       if (inexactPoints.has(point.id)) continue
       inexactPoints.add(point.id)
-      yield* Effect.logWarning(
-        "64-bit value is beyond what a number holds exactly (2^53), not publishing it; is the byte order right?"
-      ).pipe(
-        Effect.annotateLogs({
-          point: point.id,
-          table: block.table,
-          address: point.address,
-          dataType: point.dataType,
-          byteOrder: point.byteOrder,
-          raw: exact.toString()
-        })
+      yield* logLimit.changed(
+        point.id,
+        Effect.logWarning(
+          "64-bit value is beyond what a number holds exactly (2^53), not publishing it; is the byte order right?"
+        ).pipe(
+          Effect.annotateLogs({
+            point: point.id,
+            table: block.table,
+            address: point.address,
+            dataType: point.dataType,
+            byteOrder: point.byteOrder,
+            raw: exact.toString()
+          })
+        )
       )
     }
     if (inexactPoints.size === 0) return
     for (const reading of read.readings) {
       if (reading.unusable !== undefined || !inexactPoints.delete(reading.pointId)) continue
-      yield* Effect.logInfo("point reads a value a number holds exactly again").pipe(
-        Effect.annotateLogs({ point: reading.pointId })
+      yield* logLimit.changed(
+        reading.pointId,
+        Effect.logInfo("point reads a value a number holds exactly again").pipe(
+          Effect.annotateLogs({ point: reading.pointId })
+        )
       )
     }
   })
@@ -197,6 +215,7 @@ export const makeModbusDriverFromClient = (
         yield* reportInexact(block, read)
         readings.push(...read.readings)
       }
+      yield* logLimit.settle
       yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": wanted.length, "ot_gateway.refused": refusals.length })
       // Only every block refused is the device refusing: a few blocks due at this tick are counted and logged above.
       if (wanted.length === blocks.length && wanted.length > 0 && refusals.length === wanted.length) {

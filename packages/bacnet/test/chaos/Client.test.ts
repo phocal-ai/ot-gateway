@@ -107,10 +107,10 @@ describe("chaos: client over UDP", () => {
     }).pipe(Effect.scoped, Effect.provide(logs.layer))
   })
 
-  it.live("takes an answer the configured BBMD forwards", () =>
+  it.live("drops an answer the configured BBMD forwards: a device answers the gateway itself", () =>
     Effect.gen(function* () {
       const result = yield* readWhileForging({}, "bbmd")
-      expect(result).toMatchObject({ _tag: "Success", success: [{ type: "real", value: 666 }] })
+      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "BacnetTimeout" } })
     }).pipe(Effect.scoped)
   )
 

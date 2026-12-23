@@ -53,6 +53,7 @@ import {
   bearerOf,
   isLocalRequest,
   issueSession,
+  isLoopbackPeer,
   isValidSession,
   type LoginThrottle,
   type EditThrottle,
@@ -328,6 +329,8 @@ export const makeStatusState = (
   return {
     recordPublish: (topic, payload, message) => {
       if (!topic.startsWith(prefix) || topic.length > MAX_TOPIC_LENGTH) return
+      // The answer to a command on a point that does not exist: who sends it chooses the topic, so it is not listed.
+      if (topic.endsWith("/$set/result") && !configured.has(topic.slice(prefix.length, -"/$set/result".length))) return
       // An empty retained message clears the topic at the broker (StaleMeta.ts): the page forgets it too.
       if (message.retained && payload === "") {
         if (latest.delete(topic)) sorted = undefined
@@ -783,7 +786,7 @@ export const serveStatus = (
           listener.tls === undefined ? "http" : "https"
         ),
         pageGate(login),
-        writeGuard(editor, editThrottle, listener.host)
+        writeGuard(editor, editThrottle, page, listener.host)
       )
       const options = {
         headersTimeout: 10_000,
@@ -811,6 +814,9 @@ export const serveStatus = (
                       handshakeTimeout: 10_000
                     })
               node.maxConnections = MAX_CONNECTIONS
+              // The deadlines above end with the request: an answer nobody reads would hold its connection.
+              node.setTimeout(SOCKET_IDLE_MS)
+              limitPerAddress(node, MAX_CONNECTIONS_PER_ADDRESS)
               return node
             },
             { port: listener.port, host: listener.host }
@@ -874,6 +880,42 @@ class HardenedResponse extends ServerResponse {
   }
 }
 
+/**
+ * A connection on which nothing moves either way ends after this. Longer than the slowest answer: a discovery or an
+ * import from the page takes a minute or two.
+ */
+const SOCKET_IDLE_MS = 5 * 60_000
+
+/** The connections one other machine may hold: a browser opens six to a host, a proxy in front a few more. */
+const MAX_CONNECTIONS_PER_ADDRESS = MAX_CONNECTIONS - 8
+
+/** A connection, as far as `limitPerAddress` needs it. */
+interface Connection {
+  readonly remoteAddress?: string | undefined
+  readonly destroy: () => unknown
+  readonly once: (event: "close", closed: () => void) => unknown
+}
+
+/** Leaves room on `server` for this machine (the CLI, a proxy on it) and others, whatever one address holds. */
+export const limitPerAddress = (
+  server: { readonly on: (event: "connection", opened: (socket: Connection) => void) => unknown },
+  most: number
+) => {
+  const open = new Map<string, number>()
+  server.on("connection", (socket) => {
+    const address = socket.remoteAddress
+    if (address === undefined || isLoopbackPeer(address)) return
+    const count = open.get(address) ?? 0
+    if (count >= most) return void socket.destroy()
+    open.set(address, count + 1)
+    socket.once("close", () => {
+      const left = (open.get(address) ?? 1) - 1
+      if (left > 0) open.set(address, left)
+      else open.delete(address)
+    })
+  })
+}
+
 /** Without a config file (the demo, a test) there is nothing to edit: why, and how to get a gateway that can. */
 const noEditor = {
   reason: "This gateway runs without a config file (the demo), so there is nothing to edit here.",
@@ -885,11 +927,11 @@ const noEditorStatus: EditStatus = { enabled: false, auth: "none", path: "", ...
  * Every request that is not a GET or HEAD goes through the edit guard (EditGuard.ts): same origin, the
  * `X-OT-Gateway` header, a loopback bind or the token. Refused with 403 and the reason, as `EditingDisabled`, so
  * the page's typed client reads it like any other answer. CORS preflights (OPTIONS) are refused too: never granted.
- * A wrong edit token from another machine counts in `throttle`, whatever path it is sent to: while it waits, such a
- * write is refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
+ * A wrong edit token from another machine counts in `throttle` against its session and its address, whatever path it is sent to: while
+ * that waits, such a write is refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
  * tunnel) is never made to wait, so a stranger on the LAN cannot lock the owner out of the config.
  */
-const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bindAddress: string) =>
+const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, page: PageAccess, bindAddress: string) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
@@ -904,7 +946,17 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bi
           bearerOf(request.headers["authorization"]) !== undefined &&
           !local
         const nowMs = yield* monotonicMillis
-        const waitMs = judgesToken ? throttle.waitMs(nowMs) : 0
+        // A session is one the gateway gave; any other cookie counts for the address that sent it.
+        const session = request.cookies[SESSION_COOKIE]
+        const signedIn =
+          session !== undefined &&
+          page._tag === "login" &&
+          isValidSession(session, page.secrets, page.sessionKey, yield* Clock.currentTimeMillis)
+        const sender = {
+          address: Option.getOrElse(request.remoteAddress, () => ""),
+          ...(signedIn ? { session } : {})
+        }
+        const waitMs = judgesToken ? throttle.waitMs(sender, nowMs) : 0
         if (waitMs > 0) {
           const seconds = Math.ceil(waitMs / 1000)
           return HttpServerResponse.jsonUnsafe(
@@ -929,7 +981,7 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bi
               )
         // Only the token's own verdict counts: a request from another site or without the header never got that far.
         if (judgesToken && (refusal === undefined || refusal === TOKEN_REFUSAL)) {
-          const lockMs = throttle.judged(refusal === undefined, nowMs)
+          const lockMs = throttle.judged(sender, refusal === undefined, nowMs)
           if (lockMs > 0)
             yield* Effect.logWarning("wrong edit tokens in a row: writes with a token wait before the next try").pipe(
               Effect.annotateLogs({ waitSeconds: lockMs / 1000 })
@@ -1250,8 +1302,16 @@ const hostCheck = (
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        if (isServedHost(request.headers.host ?? "", settings, machineNames)) return yield* httpEffect
-        return HttpServerResponse.text(misdirected, { status: 421 })
+        if (!isServedHost(request.headers.host ?? "", settings, machineNames)) {
+          return HttpServerResponse.text(misdirected, { status: 421 })
+        }
+        // Another website cannot read an answer of the API, so it has no reason to make a browser ask for one. A link
+        // to it, which the person follows, is no such request.
+        const { "sec-fetch-site": from, "sec-fetch-mode": mode } = request.headers
+        if (from === "cross-site" && mode !== "navigate" && isApiPath(pathOf(request.url))) {
+          return HttpServerResponse.text("Refused: another website asked for this.", { status: 403 })
+        }
+        return yield* httpEffect
       }),
     { global: true }
   )

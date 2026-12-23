@@ -60,6 +60,23 @@ describe("takePacket", () => {
 })
 
 describe("makeFrameReader", () => {
+  it("reads packets that come in small pieces, and leaves the ones it has given out alone", () => {
+    const payload = Uint8Array.from({ length: 50_000 }, (_, index) => index % 251)
+    // PUBLISH, remaining length 50,000 (§1.5.5: 0xd0 0x86 0x03), then the body.
+    const packet = Uint8Array.of(0x30, 0xd0, 0x86, 0x03, ...payload)
+    const frames = makeFrameReader()
+    const bodies: Array<Uint8Array> = []
+    // Two packets in pieces of 7 bytes, so the second begins in the middle of the pieces of the first.
+    const stream = Uint8Array.of(...packet, ...packet)
+    for (let at = 0; at < stream.length; at += 7) {
+      frames.push(stream.slice(at, at + 7))
+      const frame = frames.next()
+      if (frame._tag === "Packet") bodies.push(frame.body)
+    }
+    expect(bodies).toHaveLength(2)
+    for (const body of bodies) expect(Buffer.compare(body, payload)).toBe(0)
+  })
+
   it("reassembles packets split across chunks and keeps what follows", () => {
     const stream = new Uint8Array([...encodePuback(7), ...encodePingresp()])
     const frames = makeFrameReader()

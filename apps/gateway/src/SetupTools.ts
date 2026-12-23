@@ -9,6 +9,7 @@
  * asked for once. One test runs at a time, each within a deadline, and the same device or broker is not tested
  * again within a moment. The edit guard has passed every request before it gets here.
  */
+import { randomUUID } from "node:crypto"
 import {
   type BrokerTest,
   type ConfigIssue,
@@ -322,7 +323,7 @@ const testBacnetSc = Effect.fnUntraced(function* (
   }
   const { uuid: _uuid, vmac: _vmac, ...own } = sc
   const opened = yield* makeBacnetScNetwork(own, {
-    identity: { site: config.site, building: config.building, gateway: `${config.id}/test` },
+    uuid: randomUUID(),
     requestTimeoutMs: config.bacnet.requestTimeoutMs,
     retries: config.bacnet.retries,
     // The gateway's hub metrics are its own node's: this test's connect and end would read as the gateway's.

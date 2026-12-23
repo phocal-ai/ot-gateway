@@ -25,10 +25,14 @@ const page = (request: PageRequest, keys = topics, rowOf = (topic: string) => ro
   messagesOf(keys, rowOf, toMessage, request)
 
 describe("messagesOf", () => {
-  it("lists every topic and no page when none is asked for, without the ones it cannot read", () => {
+  it("lists the first page when none is asked for, without the topics it cannot read", () => {
     const all = page({}, [...topics, "gone"])
     expect(all.messages.map((message) => message.topic)).toEqual(topics)
-    expect(all.page).toBeUndefined()
+    expect(all.page).toMatchObject({ offset: 0, matching: 3 })
+    const many = Array.from({ length: 1_200 }, (_, index) => `site/hq/ahu-1/p${index}`)
+    const first = page({}, many, () => value)
+    expect(first.messages).toHaveLength(500)
+    expect(first.page.matching).toBe(1_200)
   })
 
   it("lists the topics matching every word in the topic or the whole payload, in any case, and one kind", () => {

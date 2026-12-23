@@ -425,6 +425,31 @@ describe("command guard", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("logs every write that was sent and failed, since the device may have taken it", () =>
+    Effect.gen(function* () {
+      const { meter, send, logs } = yield* setup()
+      meter.state.fail = new DriverError({ device: "meter", reason: "timeout", message: "no reply" })
+      yield* send("meter/setpoint", { value: 20 })
+      yield* send("meter/setpoint", { value: 25 })
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed", "Warn: command failed"])
+      expect(logs.map(({ annotations }) => annotations["payload"])).toEqual(['{"value":20}', '{"value":25}'])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a write on record that the gateway's stop cut off", () =>
+    Effect.gen(function* () {
+      const { meter, send, logs, outcomes } = yield* setup()
+      meter.state.hang = true
+      const hanging = yield* send("meter/setpoint", { value: 20 }).pipe(Effect.forkChild)
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.interrupt(hanging)
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed"])
+      expect(logs[0]?.annotations).toMatchObject({ device: "meter", point: "setpoint", reason: "interrupted" })
+      expect(outcomes).toEqual([{ device: "meter", point: "setpoint" }])
+      expect(yield* count({ test: "interrupted", outcome: "failed", reason: "interrupted" })).toBe(1)
+    }).pipe(Effect.scoped, withMetricAttributes({ test: "interrupted" }))
+  )
+
   it.effect("counts every command by outcome and reason", () =>
     Effect.gen(function* () {
       const { send } = yield* setup()

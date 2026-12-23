@@ -136,6 +136,8 @@ export interface ScHubConnectorOptions {
 
 export interface ScHubConnector {
   readonly status: Effect.Effect<ScHubStatus>
+  /** How many times a hub has taken the node: it goes up with every new connection, whose VMAC may be another. */
+  readonly session: Effect.Effect<number>
   /** Send an NPDU to a node's VMAC, or to `BROADCAST_VMAC`. Fails at once while no hub holds the node. */
   readonly send: (destination: Uint8Array, npdu: Uint8Array) => Effect.Effect<void, ScNotConnected | ScSendRefused>
   /** NPDUs from other nodes, oldest first. */
@@ -203,6 +205,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   const countConnect = (hub: ScHubRole, outcome: string) => (counts ? count(hub, outcome) : Effect.void)
   const markConnected = (hub: ScHubRole, connected: boolean) => (counts ? setConnected(hub, connected) : Effect.void)
   let current: Session | undefined
+  let sessionsStarted = 0
   let vmac = options.vmac ?? (yield* randomVmac)
   let messageId = yield* Random.nextIntBetween(0, 0xff_ff)
   const nextMessageId = () => {
@@ -541,6 +544,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   const connected = (session: Session, quiet: boolean, primaryFailure?: string) =>
     Effect.gen(function* () {
       current = session
+      sessionsStarted++
       vmac = session.vmac
       const since = yield* monotonicMillis
       status = {
@@ -699,6 +703,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
 
   return {
     status: Effect.sync(() => status),
+    session: Effect.sync(() => sessionsStarted),
     send: (destination, npdu) =>
       Effect.suspend(() => {
         const session = current

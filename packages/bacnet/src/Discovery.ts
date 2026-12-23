@@ -7,7 +7,8 @@
  * clause 12.1.6.1 and 15.5.1.1.3), so a device whose whole list would need a
  * segmented answer still describes itself.
  */
-import { Effect } from "effect"
+import { Duration, Effect } from "effect"
+import { BacnetTimeout } from "./Client.ts"
 import type { BacnetClient, DeviceAddress } from "./Client.ts"
 import type { BacnetValue } from "./Encoding.ts"
 import { ObjectType, PropertyId } from "./Enums.ts"
@@ -99,15 +100,21 @@ const text = (values: ReadonlyArray<BacnetValue>) => {
 }
 
 /**
- * Read a device's name and its pollable objects, at most `concurrency` requests at a time, from the first
- * `maxObjects` entries of its object list (at most `MAX_OBJECTS`).
+ * How long reading one device may take: `MAX_OBJECTS` behind a slow MS/TP router (four requests each, seven a second)
+ * take some 20 minutes, and a device that lets most requests time out would otherwise need hours.
  */
-export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
+const DESCRIBE_WITHIN = Duration.minutes(30)
+
+/** Objects in a row that stay silent about their Description, after which the device is not asked for it any more. */
+const SILENT_DESCRIPTIONS = 8
+
+/** `describeDevice` without its limit. */
+const readDevice = Effect.fn("Bacnet.describeDevice")(function* (
   client: BacnetClient,
   target: DeviceAddress,
   instance: number,
-  concurrency = 4,
-  maxObjects: number = MAX_OBJECTS
+  concurrency: number,
+  maxObjects: number
 ) {
   const device = { objectType: ObjectType.device, instance }
   const read = (
@@ -130,6 +137,7 @@ export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
     const objectType = pointTypeOf.get(entry.value.objectType)
     return objectType === undefined ? [] : [{ objectType, id: entry.value }]
   })
+  let silent = 0
   const described = yield* Effect.forEach(
     objects,
     ({ objectType, id }) =>
@@ -139,13 +147,22 @@ export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
           // A device that refuses to name an object (unknown-property) still has the object.
           Effect.catchTag("BacnetDeviceError", () => Effect.succeed(""))
         )
-        const description = yield* read(id, PropertyId.description).pipe(
+        const asked =
+          silent >= SILENT_DESCRIPTIONS
+            ? Effect.succeed<ReadonlyArray<BacnetValue>>([])
+            : read(id, PropertyId.description)
+        const description = yield* asked.pipe(
+          Effect.tap(() => Effect.sync(() => (silent = silent >= SILENT_DESCRIPTIONS ? silent : 0))),
           Effect.map((values) => text(values).trim()),
           // Description is optional (ASHRAE 135 12.x): a device without it answers unknown-property, and some stay
           // silent instead. Neither costs the device its place in the draft.
           Effect.catchTags({
             BacnetDeviceError: () => Effect.succeed(""),
-            BacnetTimeout: () => Effect.succeed("")
+            BacnetTimeout: () =>
+              Effect.sync(() => {
+                silent++
+                return ""
+              })
           })
         )
         const units = objectType.startsWith("analog-")
@@ -167,3 +184,25 @@ export const describeDevice = Effect.fn("Bacnet.describeDevice")(function* (
   )
   return { name, listed, objects: described } satisfies DescribedDevice
 })
+
+/**
+ * Read a device's name and its pollable objects, at most `concurrency` requests at a time, from the first
+ * `maxObjects` entries of its object list (at most `MAX_OBJECTS`). One that takes longer than `DESCRIBE_WITHIN` fails
+ * with `BacnetTimeout`.
+ */
+export const describeDevice = (
+  client: BacnetClient,
+  target: DeviceAddress,
+  instance: number,
+  concurrency = 4,
+  maxObjects: number = MAX_OBJECTS
+) =>
+  readDevice(client, target, instance, concurrency, maxObjects).pipe(
+    Effect.timeoutOrElse({
+      duration: DESCRIBE_WITHIN,
+      orElse: () =>
+        new BacnetTimeout({
+          message: `device ${instance} answers too slowly: its objects were not read within ${Duration.format(DESCRIBE_WITHIN)}`
+        })
+    })
+  )

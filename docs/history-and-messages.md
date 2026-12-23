@@ -9,7 +9,7 @@ What did a point do, and did its values reach the broker? `ot-gateway history` s
 - **The range**: the last 10 minutes in about 10 buckets, unless `--since 30s|10m|2h|1d` and `--buckets N` say otherwise, ending at the gateway's own clock.
 - **The points**: a device alone gives all of its points, and several are comma-separated (`meter/power,meter/energy`).
 - **Each bucket** is a line in local time with the average and its unit, the minimum, the maximum and the number of reads.
-- **The heading** says whether the buckets come from every read (buckets finer than a minute, or a range of an hour or less, that starts within the last day: so the default 10 minutes end at now) or from the per-minute rollups.
+- **The heading** says whether the buckets come from every read (buckets finer than a minute over at most two hours, or a range of an hour or less, that starts within the last day: so the default 10 minutes end at now) or from the per-minute rollups.
 - **The newest bucket**, when it reaches past the end of the range, is still filling and is marked `so far` (`soFar: true` in `--json`).
 
 ```

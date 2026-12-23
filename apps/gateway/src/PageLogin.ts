@@ -288,19 +288,25 @@ export interface LoginThrottle {
   readonly attempt: (given: string, secrets: ReadonlyArray<Redacted.Redacted>, nowMs: number) => Attempt
 }
 
+/** How long until one wrong try fewer counts, where a right one does not clear them. */
+export const FORGET_MS = 5 * 60_000
+
 export const makeLoginThrottle = (): LoginThrottle => {
   let failures = 0
+  let failedAt = 0
   let lockedUntil = 0
   return {
     attempt: (given, secrets, nowMs) => {
       if (lockedUntil > nowMs) return { _tag: "throttled", waitMs: lockedUntil - nowMs }
       const secret = matchingSecret(given, secrets)
       if (secret !== undefined) {
-        failures = 0
+        // Only the last one, the strongest (`pageAccess`), starts the count over.
+        if (secret === secrets.at(-1)) failures = 0
         lockedUntil = 0
         return { _tag: "right", secret }
       }
-      failures += 1
+      failures = Math.max(0, failures - Math.floor((nowMs - failedAt) / FORGET_MS)) + 1
+      failedAt = nowMs
       const lockMs = lockMsAfter(failures)
       lockedUntil = nowMs + lockMs
       return { _tag: "wrong", lockMs }
@@ -309,27 +315,56 @@ export const makeLoginThrottle = (): LoginThrottle => {
 }
 
 /**
- * Wrong edit tokens in a row, for everyone at once (an address is free to choose on a LAN), waited out as the
- * sign-in does (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are monotonic milliseconds.
+ * Wrong edit tokens in a row, for each of a write's `senders`: its session of the page, so that one browser cannot keep
+ * the others from saving with the right token, and its address, which counts ten to one, so that a new session does not
+ * start over. Waited out as the sign-in does (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are
+ * monotonic milliseconds.
  */
 export interface EditThrottle {
   /** How long a write must still wait before its token is looked at; 0 when it may be. */
-  readonly waitMs: (nowMs: number) => number
+  readonly waitMs: (sender: EditSender, nowMs: number) => number
   /** The write's token was judged: wrong counts, right starts the count over. The wait it starts, in ms. */
-  readonly judged: (right: boolean, nowMs: number) => number
+  readonly judged: (sender: EditSender, right: boolean, nowMs: number) => number
 }
 
+export interface EditSender {
+  readonly address: string
+  /** Its session, when it is one the gateway gave. */
+  readonly session?: string | undefined
+}
+
+/** The senders the throttle remembers; past it the one that failed longest ago is forgotten. */
+const MAX_SENDERS = 256
+/** Wrong tokens from one address that count as one from one session. */
+const PER_ADDRESS = 10
+
+/** Each key of a sender and how many wrong tokens count as one for it; an address without a session is one. */
+const keysOf = ({ address, session }: EditSender): ReadonlyArray<readonly [key: string, perCount: number]> =>
+  session === undefined
+    ? [[`address ${address}`, 1]]
+    : [
+        [`session ${session}`, 1],
+        [`sessions of ${address}`, PER_ADDRESS]
+      ]
+
 export const makeEditThrottle = (): EditThrottle => {
-  let failures = 0
-  let lockedUntil = 0
+  /** In the order of their last wrong token. */
+  const senders = new Map<string, { readonly failures: number; readonly lockedUntil: number }>()
+  const waitOf = (key: string, nowMs: number) => Math.max(0, (senders.get(key)?.lockedUntil ?? 0) - nowMs)
+  const judge = (key: string, perCount: number, right: boolean, nowMs: number) => {
+    const failures = (senders.get(key)?.failures ?? 0) + 1
+    senders.delete(key)
+    if (right) return 0
+    const oldest = senders.size >= MAX_SENDERS ? senders.keys().next() : undefined
+    if (oldest !== undefined && oldest.done !== true) senders.delete(oldest.value)
+    const lockMs = lockMsAfter(Math.floor(failures / perCount))
+    senders.set(key, { failures, lockedUntil: nowMs + lockMs })
+    return lockMs
+  }
   return {
-    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
-    judged: (right, nowMs) => {
-      failures = right ? 0 : failures + 1
-      const lockMs = right ? 0 : lockMsAfter(failures)
-      lockedUntil = nowMs + lockMs
-      return lockMs
-    }
+    waitMs: (sender, nowMs) => Math.max(...keysOf(sender).map(([key]) => waitOf(key, nowMs))),
+    judged: (sender, right, nowMs) =>
+      Math.max(...keysOf(sender).map(([key, perCount]) => judge(key, perCount, right, nowMs)))
   }
 }
 

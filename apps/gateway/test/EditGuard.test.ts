@@ -182,19 +182,38 @@ describe("describeConfigChange", () => {
 })
 
 describe("makeEditThrottle", () => {
+  const a = { address: "10.0.0.7", session: "a" }
+  const b = { address: "10.0.0.7", session: "b" }
+
   it("lets five wrong tokens through, then waits 1 s doubling, and starts over after a right one", () => {
     const throttle = makeEditThrottle()
-    for (let i = 0; i < 4; i++) throttle.judged(false, 0)
-    expect(throttle.waitMs(0)).toBe(0)
-    throttle.judged(false, 0)
-    expect(throttle.waitMs(0)).toBe(1000)
-    expect(throttle.waitMs(1000)).toBe(0)
-    throttle.judged(false, 1000)
-    expect(throttle.waitMs(1000)).toBe(2000)
-    throttle.judged(true, 3000)
-    expect(throttle.waitMs(3000)).toBe(0)
-    throttle.judged(false, 3000)
-    expect(throttle.waitMs(3000)).toBe(0)
+    for (let i = 0; i < 4; i++) throttle.judged(a, false, 0)
+    expect(throttle.waitMs(a, 0)).toBe(0)
+    throttle.judged(a, false, 0)
+    expect(throttle.waitMs(a, 0)).toBe(1000)
+    expect(throttle.waitMs(a, 1000)).toBe(0)
+    throttle.judged(a, false, 1000)
+    expect(throttle.waitMs(a, 1000)).toBe(2000)
+    throttle.judged(a, true, 3000)
+    expect(throttle.waitMs(a, 3000)).toBe(0)
+    throttle.judged(a, false, 3000)
+    expect(throttle.waitMs(a, 3000)).toBe(0)
+  })
+
+  it("makes only the sender of the wrong tokens wait", () => {
+    const throttle = makeEditThrottle()
+    for (let i = 0; i < 20; i++) throttle.judged(a, false, 0)
+    expect(throttle.waitMs(a, 0)).toBe(60_000)
+    expect(throttle.waitMs(b, 0)).toBe(0)
+  })
+
+  it("counts an address over all its sessions, ten to one", () => {
+    const throttle = makeEditThrottle()
+    for (let i = 0; i < 49; i++) throttle.judged({ address: "10.0.0.7", session: `s-${i}` }, false, 0)
+    expect(throttle.waitMs(b, 0)).toBe(0)
+    throttle.judged(a, false, 0)
+    expect(throttle.waitMs(b, 0)).toBe(1000)
+    expect(throttle.waitMs({ address: "10.0.0.8", session: "c" }, 0)).toBe(0)
   })
 })
 

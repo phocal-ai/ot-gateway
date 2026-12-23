@@ -42,7 +42,7 @@ import {
   parseMac,
   PropertyId
 } from "@ot-gateway/bacnet"
-import { parseConfig } from "@ot-gateway/core"
+import { monotonicMillis, parseConfig } from "@ot-gateway/core"
 import type { BacnetDevice, BacnetScDevice, GatewayConfig, Network } from "@ot-gateway/core"
 import { Console, Context, Effect, FileSystem, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
@@ -449,7 +449,7 @@ const identityAt = (client: BacnetClient, target: DeviceAddress, instance: numbe
 /**
  * `device` with the one address to read it at, when every address that answered for its instance is the same
  * device on another of this machine's networks: a Pi on a cable and on Wi-Fi answers a Who-Is on each. That holds
- * when no two addresses are on one network (two devices on one network can share an instance by mistake, one device
+ * when each address is on a network of this machine and no two are on one (two devices on one network can share an instance by mistake, one device
  * has one address there), none is behind a router, and the device object of the instance answers at each address
  * with the same name (not empty), vendor and model. The address kept is the one on the network listed first
  * (`lanInterfaces`: wired before Wi-Fi by the interface's name, which macOS does not tell apart). Otherwise
@@ -465,8 +465,8 @@ export const oneDeviceOnSeveralNetworks = (
     const all: ReadonlyArray<DeviceAddress> = [device, ...device.conflicts]
     if (all.some((each) => each.network !== undefined)) return device
     const on = all.map((each) => networkOf(NetAddress.formatHost(each.address), lans))
-    // An address on none of this machine's networks counts as one more network, once.
-    if (new Set(on.map((lan) => lan?.name)).size !== all.length) return device
+    // One on none of them came over a router: it is no second cable of a device here.
+    if (on.includes(undefined) || new Set(on.map((lan) => lan?.name)).size !== all.length) return device
     const identities = yield* Effect.forEach(
       all,
       (each) => identityAt(clientFor(NetAddress.formatHost(each.address)), each, device.instance),
@@ -523,17 +523,26 @@ const describeConfigured = (client: BacnetClient, configured: BacnetDevice, addr
 /**
  * A configured device that answered Who-Is from another address than its own: asked at its own first, since a
  * device on two networks may answer a broadcast on the other one. Only when it does not answer there has it moved.
- * One whose points take commands is not read at the new address: a person checks that address first.
+ * It has moved only when it answers a read there, not on its word alone. One whose points take commands is not read at
+ * the new address: a person checks that address first.
  */
 const describeMoved = (clientFor: ClientFor, configured: BacnetDevice, address: string, candidate: MovedDevice) =>
   Effect.gen(function* () {
     const there = yield* Effect.result(describeConfiguredAt(clientFor(address), configured, address))
     if (Result.isSuccess(there)) return { inputs: there.success, moved: [] }
+    if (candidate.writable) {
+      yield* Console.error(movedLine(candidate))
+      return { inputs: [], moved: [candidate] }
+    }
+    const moved = yield* Effect.result(describeConfiguredAt(clientFor(candidate.to), configured, candidate.to))
+    if (Result.isFailure(moved)) {
+      yield* Console.error(
+        `  device ${candidate.deviceInstance}: left out, ${candidate.id} answers neither at ${candidate.from}, its address in the config, nor at ${candidate.to}, where a Who-Is was answered for it`
+      )
+      return { inputs: [], moved: [] }
+    }
     yield* Console.error(movedLine(candidate))
-    const inputs = candidate.writable
-      ? []
-      : yield* describeConfigured(clientFor(candidate.to), configured, candidate.to)
-    return { inputs, moved: [candidate] }
+    return { inputs: moved.success, moved: [candidate] }
   })
 
 /** Discovery could not run or find anything; `code` and `hint` (Codes.ts) where a known cause has them. */
@@ -730,10 +739,20 @@ export const movedDevices = (
 /** What stderr says about a device that moved: where it was, where it is, and the command that updates the config. */
 const movedLine = (device: MovedDevice) =>
   `  device ${device.deviceInstance}: in the config as ${device.id} at ${device.from}, answered at ${device.to}: ` +
-  `its address changed (DHCP, or a reboot on a direct cable). ${device.command} updates it` +
+  `its address may have changed (DHCP, or a reboot on a direct cable). ${device.command} updates it` +
   (device.writable
     ? `, once its points are read-only: they take commands, so check that ${device.to} is that device against ${TRUSTED_SOURCE}, make them read-only (points read-only), set the address, and allow commands again`
-    : "")
+    : `. Check first that ${device.to} is that device against ${TRUSTED_SOURCE}`)
+
+/** How long one discovery goes on starting to read devices; each one has a limit of its own (`describeDevice`). */
+export const READ_WITHIN_MS = 30 * 60_000
+
+/** What reading one device that answered gave. */
+interface ReadDevice {
+  readonly inputs: ReadonlyArray<DraftInput>
+  readonly moved: ReadonlyArray<MovedDevice>
+}
+const NOT_READ: ReadDevice = { inputs: [], moved: [] }
 
 /**
  * The BACnet devices that answer: their draft `devices` entries and the name each gave, by instance, with progress
@@ -827,29 +846,45 @@ export const discoverFound = (given: GatewayConfig, network?: Pick<Network, "udp
         `  device ${device.instance}: already in the config as ${known.id}; with an address it is read there and its other points drafted`
       ).pipe(Effect.as(false))
     })
+    const startedAt = yield* monotonicMillis
+    /** Reads a device only while there is time left, so that many slow or made-up ones do not hold the command. */
+    const inTime = <A, E, R>(instance: number, none: A, read: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        if ((yield* monotonicMillis) - startedAt < READ_WITHIN_MS) return yield* read
+        yield* skip(
+          instance,
+          `the devices before it took ${READ_WITHIN_MS / 60_000} minutes: ask it alone with --address`
+        )
+        return none
+      })
     const atAddress = [...configured.values()].flatMap((device) => {
       if (device.address === undefined) return []
       const candidate = candidates.get(device.deviceInstance)
       return [
         candidate === undefined
-          ? Effect.map(describeConfigured(clientFor(device.address), device, device.address), (inputs) => ({
-              inputs,
-              moved: []
-            }))
-          : describeMoved(clientFor, device, device.address, candidate)
+          ? inTime(
+              device.deviceInstance,
+              NOT_READ,
+              Effect.map(describeConfigured(clientFor(device.address), device, device.address), (inputs) => ({
+                inputs,
+                moved: []
+              }))
+            )
+          : inTime(device.deviceInstance, NOT_READ, describeMoved(clientFor, device, device.address, candidate))
       ]
     })
     const freshly = fresh.map((device) =>
-      Effect.map(describeFound(clientFor(NetAddress.formatHost(device.address)), device, lans), (inputs) => ({
-        inputs,
-        moved: []
-      }))
+      inTime(
+        device.instance,
+        NOT_READ,
+        Effect.map(describeFound(clientFor(NetAddress.formatHost(device.address)), device, lans), (inputs) => ({
+          inputs,
+          moved: []
+        }))
+      )
     )
     // A few devices at once; the client keeps the requests within its invoke IDs and deadlines.
-    const described: ReadonlyArray<{
-      readonly inputs: ReadonlyArray<DraftInput>
-      readonly moved: ReadonlyArray<MovedDevice>
-    }> = yield* Effect.all([...freshly, ...atAddress], { concurrency: 4 })
+    const described: ReadonlyArray<ReadDevice> = yield* Effect.all([...freshly, ...atAddress], { concurrency: 4 })
     const moved = described.flatMap((each) => each.moved)
     const existing = config.devices.map((device) => device.id)
     const inputs = described.flatMap((each) => each.inputs)
@@ -1092,9 +1127,6 @@ export const discoveredJson = (
     // Found through a BBMD, the devices are found again only through it.
     (options.bbmd === undefined ? "" : ` --bbmd ${shellArgument(options.bbmd)}`)
   const usable = drafts.filter((draft) => draft.points.length > 0)
-  // A device that moved is unreachable until its address is set: that comes first. One that takes commands is a
-  // person's decision, so its command stays in `moved` alone.
-  const readdress = moved.filter((device) => !device.writable).map((device) => device.command)
   const save =
     usable.length === 0
       ? []
@@ -1112,7 +1144,7 @@ export const discoveredJson = (
     devices: drafts,
     found: foundOverview(drafts, names, configured, networks),
     moved,
-    next: [...readdress, ...save]
+    next: save
   }
 }
 

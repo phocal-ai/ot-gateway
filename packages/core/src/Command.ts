@@ -254,6 +254,22 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
         DriverError: (error) =>
           Effect.succeed<CommandOutcome>({ status: "failed", reason: error.reason, message: error.message }),
         WriteExpired: (error) => Effect.succeed(rejected("expired", error.message))
+      }),
+      // The gateway stops, or applies another config, during the write: there is nobody left to answer, but the
+      // write stays on record, as every one does.
+      Effect.onInterrupt(() => {
+        const message = "the gateway stopped or applied a config during the write; the device may have applied it"
+        options.onOutcome?.({ device: device.id, point: point.id }, { status: "failed", reason: "timeout", message })
+        return Metric.update(Metric.withAttributes(commands, { outcome: "failed", reason: "interrupted" }), 1).pipe(
+          Effect.andThen(Effect.logWarning("command failed")),
+          Effect.annotateLogs({
+            device: device.id,
+            point: point.id,
+            payload: command.payload.slice(0, 200),
+            reason: "interrupted",
+            message
+          })
+        )
       })
     )
   })
@@ -268,7 +284,8 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
   const logThrottled = Effect.fnUntraced(function* (
     key: string,
     log: Effect.Effect<void>,
-    annotations: Readonly<Record<string, string>>
+    annotations: Readonly<Record<string, string>>,
+    summary: { readonly message: string; readonly count: string } = { message: "commands rejected", count: "rejected" }
   ) {
     const now = yield* monotonicMillis
     const throttle = throttles.get(key)
@@ -278,12 +295,12 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     }
     throttle.since++
     if (now - throttle.loggedAt < SUMMARY_INTERVAL_MS) return
-    const rejectedSince = throttle.since
+    const since = throttle.since
     throttles.set(key, { loggedAt: now, since: 0 })
     // The run's device, point and reason (one reason unless the run is the unknown and read-only one), not the last
     // command's payload or message, which need not be any other's.
     const { payload: _payload, message: _message, ...run } = annotations
-    yield* Effect.logWarning("commands rejected").pipe(Effect.annotateLogs({ ...run, rejected: rejectedSince }))
+    yield* Effect.logWarning(summary.message).pipe(Effect.annotateLogs({ ...run, [summary.count]: since }))
   })
 
   /**
@@ -333,7 +350,13 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
             log,
             details
           )
-        : log
+        : // A write that was sent may have reached the device whatever its answer, so each one stays on record.
+          outcome.reason === "device-unavailable"
+          ? logThrottled(`${ids.device}/${ids.point}/${outcome.reason}`, log, details, {
+              message: "commands failed",
+              count: "failed"
+            })
+          : log
     }
     if (!wellFormed) return
     const ts = yield* Clock.currentTimeMillis
@@ -345,7 +368,12 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       })
       .pipe(
         Effect.catchTag("PublishError", (error) =>
-          Effect.logWarning("command result not delivered").pipe(Effect.annotateLogs({ error: error.message }))
+          logThrottled(
+            "result",
+            Effect.logWarning("command result not delivered").pipe(Effect.annotateLogs({ error: error.message })),
+            {},
+            { message: "command results not delivered", count: "results" }
+          )
         )
       )
   })

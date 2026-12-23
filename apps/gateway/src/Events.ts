@@ -18,6 +18,12 @@ import { Clock, Context, Effect, Layer } from "effect"
 /** Events kept: a few hundred, about 100 kB at most, and weeks of incidents on a site that has a few a day. */
 export const EVENT_CAPACITY = 500
 
+/**
+ * The most of the ring one device's outages take: past it, its own oldest make room and not the other events, so a
+ * device that comes and goes does not push out what happened at the rest of the site.
+ */
+const DEVICE_SHARE = 0.2
+
 /** Any event the ring keeps. */
 type StoredEvent = GatewayEvent | ValueEvent
 
@@ -86,12 +92,20 @@ export class GatewayEvents extends Context.Service<GatewayEvents, GatewayEventsS
 const isValueEvent = (event: StoredEvent): event is ValueEvent =>
   event.type === "counter-went-back" || event.type === "counter-jumped"
 
+/** Whether an event is a device's outage, begun or ended. */
+const isOutage = <E extends { readonly type: string }>(
+  event: E
+): event is E & { readonly type: `device-${string}`; readonly device: string } =>
+  event.type === "device-failing" || event.type === "device-recovered"
+
 /**
  * The ring on `clock`: `at` from its wall clock, durations from its monotonic clock, because NTP steps the wall
  * clock of a Pi without a real-time clock while it is down.
  */
 export const makeGatewayEvents = (clock: Clock.Clock, capacity: number = EVENT_CAPACITY): GatewayEventsShape => {
-  const slots: Array<StoredEvent | undefined> = Array.from({ length: capacity }, () => undefined)
+  /** The events kept, oldest first. */
+  const kept: Array<StoredEvent> = []
+  const perDevice = Math.max(2, Math.floor(capacity * DEVICE_SHARE))
   /** Events recorded since start; also the id of the newest. */
   let total = 0
   const monotonicMs = () => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n)
@@ -106,7 +120,13 @@ export const makeGatewayEvents = (clock: Clock.Clock, capacity: number = EVENT_C
 
   const record = (event: EventInput) => {
     total++
-    slots[(total - 1) % capacity] = { ...event, id: total, at: clock.currentTimeMillisUnsafe() }
+    if (isOutage(event)) {
+      const { device } = event
+      const same = kept.filter((each) => isOutage(each) && each.device === device)
+      if (same[0] !== undefined && same.length >= perDevice) kept.splice(kept.indexOf(same[0]), 1)
+    }
+    if (kept.length >= capacity) kept.shift()
+    kept.push({ ...event, id: total, at: clock.currentTimeMillisUnsafe() })
   }
 
   return {
@@ -177,13 +197,10 @@ export const makeGatewayEvents = (clock: Clock.Clock, capacity: number = EVENT_C
     value: record,
     log: (query = {}) =>
       Effect.sync(() => {
-        const kept = Math.min(total, capacity)
         const events: Array<GatewayEvent> = []
         const valueEvents: Array<ValueEvent> = []
         const after = query.after !== undefined && query.after <= total ? query.after : undefined
-        for (let index = total - kept; index < total; index++) {
-          const event = slots[index % capacity]
-          if (event === undefined) continue
+        for (const event of kept) {
           if (query.since !== undefined && event.at < query.since) continue
           if (after !== undefined && event.id <= after) continue
           if (isValueEvent(event)) valueEvents.push(event)
@@ -195,7 +212,7 @@ export const makeGatewayEvents = (clock: Clock.Clock, capacity: number = EVENT_C
           // Only when there are some: an answer without value events stays as it was.
           ...(valueEvents.length === 0 ? {} : { valueEvents }),
           capacity,
-          dropped: total - kept
+          dropped: total - kept.length
         }
       })
   }

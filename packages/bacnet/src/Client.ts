@@ -341,6 +341,11 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   readonly newProcessId: Effect.Effect<number>
   /** Where the foreign device registration stands, once its first attempt has ended. */
   readonly foreignDevice: Effect.Effect<ForeignDeviceState>
+  /**
+   * How often a BACnet/SC hub has taken the gateway (0 on BACnet/IP). When it goes up, the connection before it ended
+   * and the gateway may have another VMAC, so what devices were to send it unasked did not come.
+   */
+  readonly hubSession: Effect.Effect<number>
   /** Hand every COV notification for `processId` to `listener`, until the scope closes. */
   readonly onCovNotification: (
     processId: number,
@@ -349,6 +354,14 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
 }
 
 const keyOf = formatLinkAddress
+
+/** Whether `apdu` ends a confirmed request. */
+const isAnswer = (apdu: Frame["apdu"]) =>
+  apdu._tag === "SimpleAck" ||
+  apdu._tag === "ComplexAck" ||
+  apdu._tag === "Error" ||
+  apdu._tag === "Reject" ||
+  apdu._tag === "Abort"
 
 /** Of the 256 invoke IDs, how many COV subscriptions may hold at once, across every device. */
 const COV_REQUESTS = 64
@@ -924,6 +937,13 @@ const makeClient = <L extends LinkAddress>(
             : Effect.logDebug("ignored a Forwarded-NPDU that did not come from the BBMD")
           return log.pipe(
             Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), bbmdAddress: bbmd ?? "not set" })
+          )
+        }
+        // A BBMD forwards broadcasts (Annex J.4.5). An answer to a request is sent to the gateway itself, so one that
+        // comes forwarded for another address is not from the device that was asked.
+        if (sender !== keyOf(frame.forwardedFrom) && isAnswer(frame.apdu)) {
+          return Effect.logDebug("ignored an answer in a Forwarded-NPDU").pipe(
+            Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), answer: frame.apdu._tag })
           )
         }
       }
@@ -1814,6 +1834,7 @@ const makeClient = <L extends LinkAddress>(
       foreignDevice: Effect.as(foreign === undefined ? Effect.void : Deferred.await(firstRegistration), undefined).pipe(
         Effect.map(() => foreignState)
       ),
+      hubSession: link._tag === "ip" ? Effect.succeed(0) : link.connector.session,
       onCovNotification: (processId, listener) =>
         Effect.acquireRelease(
           Effect.sync(() => covListeners.set(processId, listener)),

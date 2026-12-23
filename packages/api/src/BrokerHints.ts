@@ -154,7 +154,7 @@ export const brokerHintRules: ReadonlyArray<BrokerRule> = [
     ]
   },
   {
-    error: /host name .* not found|ENOTFOUND|EAI_AGAIN/i,
+    error: /host name .{0,255} not found|ENOTFOUND|EAI_AGAIN/i,
     kind: "address",
     meaning: "The gateway cannot find the broker's host name.",
     checks: (_context, address) => [
@@ -218,6 +218,9 @@ const fallback = (address: BrokerAddressParts | undefined): BrokerHint => ({
   ]
 })
 
+/** How much of an error is searched for its cause. */
+const MAX_ERROR_LENGTH = 1000
+
 /**
  * What to check for a broker that does not connect. `error` is what the last attempt said; without one (not tried
  * yet, or an older gateway) the general list.
@@ -226,7 +229,9 @@ export const brokerWhatToCheck = (error: string | undefined, context: BrokerCont
   const address = brokerAddressParts(context.url)
   if (error === undefined) return fallback(address)
   // Without the host's own name: a broker called tls.example or lost.example is not a TLS or a session problem.
-  const words = address === undefined || address.host === "" ? error : error.replaceAll(address.host, "the-host")
+  // Cut: the broker may choose the text, and what tells the cause comes first.
+  const said = error.slice(0, MAX_ERROR_LENGTH)
+  const words = address === undefined || address.host === "" ? said : said.replaceAll(address.host, "the-host")
   const rule = brokerHintRules.find((candidate) => candidate.error.test(words))
   return rule === undefined
     ? fallback(address)

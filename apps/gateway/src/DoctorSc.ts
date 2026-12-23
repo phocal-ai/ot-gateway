@@ -15,7 +15,7 @@ import {
 } from "@ot-gateway/bacnet"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
 import { Clock, Duration, Effect, type Scope } from "effect"
-import { X509Certificate } from "node:crypto"
+import { randomUUID, X509Certificate } from "node:crypto"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
 /** How many days before a certificate runs out doctor warns about it. */
@@ -203,7 +203,7 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
   if (sc === undefined) return { hub: [], devices: [] }
   const { uuid: _uuid, vmac: _vmac, ...own } = sc
   const opened = yield* makeBacnetScNetwork(own, {
-    identity: { site: config.site, building: config.building, gateway: `${config.id}/doctor` },
+    uuid: randomUUID(),
     requestTimeoutMs: config.bacnet.requestTimeoutMs,
     retries: config.bacnet.retries,
     ...(network === undefined ? {} : { network })
