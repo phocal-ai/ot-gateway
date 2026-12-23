@@ -171,6 +171,7 @@ describe("takeWrites", () => {
         value: { type: "real", value: 24 }
       } as const
       device.writes.push(written)
+      expect(fewLines(["a"], 3)).toEqual(["a", "… and 3 more writes in the same moment"])
       yield* runHeatPump(device, () => takeWrites(device)).pipe(Effect.forkScoped)
       yield* TestClock.adjust("5 seconds")
       expect(device.writes).toEqual([])

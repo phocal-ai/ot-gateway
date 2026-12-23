@@ -282,6 +282,7 @@ export const serveReplay = Effect.fn("serveReplay")(function* (
   let lastUnanswered = 0
   let second = yield* monotonicMillis
   let extra = 0
+  let cut = false
   return yield* Effect.forever(
     Effect.gen(function* () {
       const datagrams = yield* reader.pull
@@ -292,7 +293,15 @@ export const serveReplay = Effect.fn("serveReplay")(function* (
           extra = 0
         }
         for (const [index, reply] of replayer.answer(datagram.payload).entries()) {
-          if (index > 0 && ++extra > MAX_EXTRA_ANSWERS_PER_SECOND) break
+          if (index > 0 && ++extra > MAX_EXTRA_ANSWERS_PER_SECOND) {
+            if (!cut) {
+              yield* Console.log(
+                `a Who-Is asked for more devices than the ${MAX_EXTRA_ANSWERS_PER_SECOND} I-Ams a second sent here: the rest are left out (ask for a smaller range of instances)`
+              )
+            }
+            cut = true
+            break
+          }
           yield* writer.write({ payload: reply, address: datagram }).pipe(Effect.ignore)
         }
       }

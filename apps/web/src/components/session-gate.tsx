@@ -7,7 +7,7 @@
  * that ended (after 30 days, a restart of the gateway, or with a new password) brings the sign-in back instead of a page that says
  * "unreachable".
  */
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react"
+import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -88,6 +88,8 @@ const SignInForm = ({ onSignedIn }: { readonly onSignedIn: () => void }) => {
 
 export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
   const [session, setSession] = useState<Session>({ state: "checking" })
+  /** Counts the sessions other tabs began or ended: the page below starts afresh with each. */
+  const [tabsSession, setTabsSession] = useState(0)
   const [problem, setProblem] = useState<string | undefined>(undefined)
   const check = useCallback(() => {
     void fetchSession().then((next) => {
@@ -107,7 +109,7 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
     // Another tab signed in or out: what this one has open (a form with the edit token in it) goes, and it asks again.
     const onStorage = (event: StorageEvent) => {
       if (event.key !== SESSION_KEY) return
-      setSession({ state: "login" })
+      setTabsSession((count) => count + 1)
       check()
     }
     window.addEventListener("storage", onStorage)
@@ -152,7 +154,7 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
   }
   return (
     <>
-      {children}
+      <Fragment key={tabsSession}>{children}</Fragment>
       {session.state === "signed-in" ? (
         <footer className="mx-auto flex max-w-6xl items-center justify-end gap-3 px-4 pb-6 sm:px-8">
           {problem === undefined ? null : (
@@ -165,12 +167,14 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
             size="sm"
             className="text-muted-foreground"
             onClick={() => {
-              // The edit token goes with the session, in every tab: the next person here signs in to read only.
-              forgetTokens()
+              // The edit token goes with the session: the next person here signs in to read only. The other tabs hear
+              // of it once the gateway ended the session, and go to the sign-in too.
+              storeToken(undefined)
               setProblem(undefined)
               void signOut().then((why) => {
-                if (why === undefined) setSession({ state: "login" })
-                else setProblem(why)
+                if (why !== undefined) return setProblem(why)
+                forgetTokens()
+                setSession({ state: "login" })
               })
             }}
           >

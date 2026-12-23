@@ -64,7 +64,8 @@ describe("valueTicks", () => {
   it("ends for a range too wide or too narrow to step through", () => {
     expect(valueTicks(-1.7e308, 1.7e308)).toEqual([0, 1])
     expect(valueTicks(0, 5e-324)).toEqual([0, 1])
-    expect(valueTicks(1e15, 1e15 + 1)).toEqual([1e15, 1e15 + 1])
+    expect(valueTicks(1e16, 1e16 + 2)).toEqual([1e16, 1e16 + 2])
+    expect(valueTicks(1e12, 1e12 + 3)).toEqual([1e12, 1e12 + 1, 1e12 + 2, 1e12 + 3])
   })
 })
 

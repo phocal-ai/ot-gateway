@@ -205,7 +205,7 @@ export type ListenTls = (
   options: Parameters<typeof NodeSocketServer.makeTls>[0]
 ) => Effect.Effect<SocketServer.SocketServer["Service"], SocketServer.SocketServerError, Scope.Scope>
 
-/** How long a node may send nothing before the hub lets it go: three of the longest heartbeat period (AB.6.3). */
+/** How long a node may send nothing before the hub asks whether it is still there (AB.6.3). */
 const IDLE_TIMEOUT = "15 minutes"
 
 /** Run the simulated hub and the room on it until interrupted; `onListening` hears the port the hub took. */

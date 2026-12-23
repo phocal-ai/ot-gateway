@@ -30,7 +30,7 @@ import {
   serveSimulatedDevice,
   setPresentValue
 } from "@ot-gateway/bacnet"
-import type { SimulatedDevice, SimulatedObjectConfig } from "@ot-gateway/bacnet"
+import type { BacnetValue, SimulatedDevice, SimulatedObjectConfig } from "@ot-gateway/bacnet"
 import { describeDatagramSocketError, monotonicMillis, type Network } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { Console, Deferred, Effect, Result, Schedule, Schema } from "effect"
@@ -165,25 +165,44 @@ export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: n
 /** Write lines printed at once: a device that runs for days does not fill its log with what a client writes. */
 const MAX_WRITE_LINES = 5
 
-/** The first few of `lines`, and how many more there are. */
-export const fewLines = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
-  lines.length <= MAX_WRITE_LINES
-    ? lines
-    : [...lines.slice(0, MAX_WRITE_LINES), `… and ${lines.length - MAX_WRITE_LINES} more writes in the same moment`]
+/** The first few of `lines`, and how many more there are, with `unlisted` that have no line. */
+export const fewLines = (lines: ReadonlyArray<string>, unlisted = 0): ReadonlyArray<string> => {
+  const more = Math.max(0, lines.length - MAX_WRITE_LINES) + unlisted
+  return more === 0 ? lines : [...lines.slice(0, MAX_WRITE_LINES), `… and ${more} more writes in the same moment`]
+}
+
+/** BACnetEngineeringUnits the simulated devices use, as a line shows them. */
+const UNIT_SIGNS = new Map([
+  [DEGREES_CELSIUS, " °C"],
+  [KILOWATTS, " kW"],
+  [KILOWATT_HOURS, " kWh"],
+  [98, " %"],
+  [71, " h"]
+])
+
+const writtenText = (value: BacnetValue, units: number | undefined) =>
+  value.type === "real"
+    ? `${Math.round(value.value * 100) / 100}${units === undefined ? "" : (UNIT_SIGNS.get(units) ?? "")}`
+    : value.type === "enumerated" || value.type === "unsigned" || value.type === "boolean"
+      ? String(value.value)
+      : value.type
+
+/** The objects a write may name. */
+type NamedObjects = ReadonlyArray<Pick<SimulatedObjectConfig, "objectType" | "instance" | "name" | "units">>
+
+const WRITABLE_ROOM_OBJECTS: NamedObjects = [{ ...ROOM_OBJECTS.setpoint, units: DEGREES_CELSIUS }]
 
 /** A line for each write the device took since the last call, which it then forgets (it runs for days). */
 export const takeWrites = (
   device: SimulatedDevice,
-  objects: ReadonlyArray<Pick<SimulatedObjectConfig, "objectType" | "instance" | "name">> = Object.values(ROOM_OBJECTS)
+  objects: NamedObjects = WRITABLE_ROOM_OBJECTS
 ): ReadonlyArray<string> =>
   device.writes.splice(0).map((write) => {
-    const name =
-      objects.find(
-        (object) =>
-          ObjectType[object.objectType] === write.object.objectType && object.instance === write.object.instance
-      )?.name ?? `object ${write.object.objectType}:${write.object.instance}`
-    const value = write.value.type === "real" ? `${Math.round(write.value.value * 100) / 100} °C` : write.value.type
-    return `write: ${name} set to ${value}${write.priority === undefined ? "" : ` (priority ${write.priority})`}`
+    const object = objects.find(
+      (each) => ObjectType[each.objectType] === write.object.objectType && each.instance === write.object.instance
+    )
+    const name = object?.name ?? `object ${write.object.objectType}:${write.object.instance}`
+    return `write: ${name} set to ${writtenText(write.value, object?.units)}${write.priority === undefined ? "" : ` (priority ${write.priority})`}`
   })
 
 /** The simulated device could not start: its port is taken, or the address is not this machine's. */
@@ -295,7 +314,12 @@ export interface RoomDevice {
   /** Put the room and the energy counter into the device. */
   readonly show: (state: RoomState, energyKWh: number) => void
   /** Whether a client wrote the setpoint since the last call, and a line for each write it took (or refused). */
-  readonly takeWrites: () => { readonly setpointWritten: boolean; readonly lines: ReadonlyArray<string> }
+  readonly takeWrites: () => {
+    readonly setpointWritten: boolean
+    readonly lines: ReadonlyArray<string>
+    /** Writes beside `lines` that have no line. */
+    readonly unlisted?: number
+  }
 }
 
 /**
@@ -314,7 +338,7 @@ export const runRoom = Effect.fn("runRoom")(function* (device: RoomDevice) {
     // A written setpoint holds a while; otherwise the schedule moves on.
     const writes = device.takeWrites()
     if (writes.setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
-    for (const line of fewLines(writes.lines)) yield* Console.log(line)
+    for (const line of fewLines(writes.lines, writes.unlisted)) yield* Console.log(line)
     if (now >= setpointUntil) {
       const setpoint = nextScheduledSetpoint(device.setpoint())
       device.setSetpoint(setpoint)

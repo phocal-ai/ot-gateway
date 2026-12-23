@@ -11,8 +11,9 @@
  *
  * `control` lets a test refuse connections, go silent, drop every node, or send a node a message of its own.
  */
+import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import { Deferred, type Duration, Effect, Exit, Option, Result, Scope } from "effect"
-import type * as Socket from "effect/socket/Socket"
+import * as Socket from "effect/socket/Socket"
 import {
   BvlcScErrorCode,
   BvlcScFunction,
@@ -55,12 +56,18 @@ export interface ScHubControl {
   record: boolean
   /** Connections at once; more are closed as they come. Not set, any number. */
   maxConnections?: number
-  /** How long a connected node may send nothing before its connection is closed. Not set, for ever. */
+  /**
+   * How long a connected node may send nothing before the hub asks it for a heartbeat (AB.6.3), and closes the
+   * connection when none comes. Not set, for ever.
+   */
   idleTimeout?: Duration.Input
 }
 
 /** How long a connection may stay without an accepted Connect-Request: longer than a node waits for its answer. */
 const CONNECT_REQUEST_TIMEOUT = "15 seconds"
+
+/** How long a silent node has to answer the hub's Heartbeat-Request. */
+const HEARTBEAT_ANSWER_TIMEOUT = "30 seconds"
 
 export const makeScHubControl = (): ScHubControl => {
   const control: ScHubControl = {
@@ -88,6 +95,19 @@ const send = (ws: WebSocketConnection, message: BvlcScMessage) => ws.send(encode
 
 const HUB_VMAC = Uint8Array.of(0x02, 0x00, 0x00, 0x00, 0x00, 0x01)
 const HUB_UUID = new Uint8Array(16).fill(0x5c)
+
+/** Closes a connection the hub has no room for. A handler that only returned would leave it open. */
+const turnAway = (socket: Socket.Socket) =>
+  Effect.gen(function* () {
+    const net = yield* Effect.serviceOption(NodeSocket.NetSocket)
+    if (Option.isSome(net)) {
+      net.value.destroy()
+      return
+    }
+    // Elsewhere (an in-memory network), the portable way: end the socket's writer.
+    const writer = yield* socket.writer
+    yield* writer.write(new Socket.CloseEvent())
+  }).pipe(Effect.scoped, Effect.ignore)
 
 /** Run a hub on `server` until the scope closes. */
 export const serveScHub = (
@@ -122,7 +142,7 @@ export const serveScHub = (
 
     const serveOne = (socket: Socket.Socket) =>
       Effect.suspend(() => {
-        if (control.maxConnections !== undefined && open >= control.maxConnections) return Effect.void
+        if (control.maxConnections !== undefined && open >= control.maxConnections) return turnAway(socket)
         open++
         return serveNode(socket).pipe(Effect.ensuring(Effect.sync(() => open--)))
       })
@@ -134,7 +154,10 @@ export const serveScHub = (
           protocols: [BvlcScSubprotocol.Hub],
           maxMessageBytes: 1 << 16,
           handshakeTimeout: "10 seconds"
-        }).pipe(Scope.provide(scope))
+        }).pipe(
+          Scope.provide(scope),
+          Effect.onError(() => Scope.close(scope, Exit.void))
+        )
         let mine: string | undefined
         const closed = Effect.suspend(() => {
           if (mine !== undefined && nodes.get(mine)?.ws === ws) nodes.delete(mine)
@@ -147,10 +170,19 @@ export const serveScHub = (
             Effect.flatMap((inTime) => (Option.isNone(inTime) ? closed : Effect.void)),
             Effect.forkIn(scope)
           )
-          const next =
+          // A node that only listens sends nothing for as long as its own heartbeat lets it (up to an hour), so a
+          // silent one is asked before it is let go.
+          const heard =
             control.idleTimeout === undefined
               ? Effect.asSome(ws.receive)
               : Effect.timeoutOption(ws.receive, control.idleTimeout)
+          const next = Effect.flatMap(heard, (received) =>
+            Option.isSome(received)
+              ? Effect.succeed(received)
+              : send(ws, { messageId: 0, body: { _tag: "HeartbeatRequest" } }).pipe(
+                  Effect.andThen(Effect.timeoutOption(ws.receive, HEARTBEAT_ANSWER_TIMEOUT))
+                )
+          )
           while (true) {
             const received = yield* next
             if (Option.isNone(received)) return

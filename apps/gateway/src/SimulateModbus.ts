@@ -154,6 +154,7 @@ const celsius = (value: number) => (Number.isFinite(value) ? `${Math.round(value
  */
 export const modbusRoom = (bank: RegisterBank, control: ReturnType<typeof makeSimulatorControl>): RoomDevice => {
   const refused: Array<string> = []
+  let unlisted = 0
   const accepted = new Map<WriteRequest, number>()
   control.checkWrite = (current, request) => {
     const judged = checkSetpointWrite(current, request)
@@ -161,6 +162,10 @@ export const modbusRoom = (bank: RegisterBank, control: ReturnType<typeof makeSi
     if (judged._tag === "Accepted") {
       accepted.set(request, judged.setpoint)
       return undefined
+    }
+    if (refused.length >= MAX_REFUSED) {
+      unlisted++
+      return ExceptionCode.IllegalDataValue
     }
     if (refused.length < MAX_REFUSED)
       refused.push(
@@ -182,7 +187,10 @@ export const modbusRoom = (bank: RegisterBank, control: ReturnType<typeof makeSi
           ? `write: ${requestText(write)}`
           : `write: ${MODBUS_ROOM.setpoint.name} set to ${celsius(setpoint)} (${requestText(write)})`
       })
-      return { setpointWritten, lines: [...refused.splice(0), ...lines] }
+      const more = unlisted
+      unlisted = 0
+      // What the room took first: refusals never crowd it out.
+      return { setpointWritten, lines: [...lines, ...refused.splice(0)], unlisted: more }
     }
   }
 }

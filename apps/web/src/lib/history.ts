@@ -126,11 +126,12 @@ export const valueTicks = (min: number, max: number, count = 4): ReadonlyArray<n
   const ticks: Array<number> = []
   // Up to the first tick at or above `max`, so the band never runs off the top.
   for (let index = 0; index <= 2 * count + 2; index++) {
-    const tick = Number((first + index * step).toPrecision(12))
+    const tick = Number((first + index * step).toPrecision(15))
+    if (tick === ticks.at(-1)) break
     ticks.push(tick)
     if (tick >= max) return ticks
   }
-  // Values so close for their size that 12 digits do not tell them apart: the two ends.
+  // Values so close for their size that 15 digits do not tell them apart: the two ends.
   return [min, max]
 }
 
