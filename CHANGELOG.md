@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **Status page on the network: a stricter sign-in check.** On a page bound to the network, a request from a machine that has not signed in gets only the page's own files, and any other request needs the sign-in. Nothing changes for a page on 127.0.0.1, the default.
+- **Status page on the network: a stricter sign-in check.** On a page bound to the network, a request from a machine that has not signed in gets only the page's own files, any other request needs the sign-in, and wrong edit tokens wait whatever they are sent to. Nothing changes for a page on 127.0.0.1, the default.
 
 ## v0.42.0 (2026-12-22)
 

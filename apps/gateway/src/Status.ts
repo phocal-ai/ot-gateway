@@ -885,8 +885,8 @@ const noEditorStatus: EditStatus = { enabled: false, auth: "none", path: "", ...
  * Every request that is not a GET or HEAD goes through the edit guard (EditGuard.ts): same origin, the
  * `X-OT-Gateway` header, a loopback bind or the token. Refused with 403 and the reason, as `EditingDisabled`, so
  * the page's typed client reads it like any other answer. CORS preflights (OPTIONS) are refused too: never granted.
- * A wrong edit token sent to the API from another machine counts in `throttle`: while it waits, such a write is
- * refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
+ * A wrong edit token from another machine counts in `throttle`, whatever path it is sent to: while it waits, such a
+ * write is refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
  * tunnel) is never made to wait, so a stranger on the LAN cannot lock the owner out of the config.
  */
 const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bindAddress: string) =>
@@ -901,7 +901,6 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bi
           editor.access.allowed &&
           Option.isSome(editor.token) &&
           bearerOf(request.headers["authorization"]) !== undefined &&
-          isApiPath(pathOf(request.url)) &&
           !isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress)
         const nowMs = yield* monotonicMillis
         const waitMs = judgesToken ? throttle.waitMs(nowMs) : 0
@@ -1019,7 +1018,8 @@ export const isApiPath = (path: string) => {
     return true
   }
   const normal = decoded.toLowerCase().replace(/[/\\]+/g, "/")
-  return normal === "/api" || normal.startsWith("/api/")
+  // The router also ends a path at `;` and `#`.
+  return /^\/api(?:[/;#]|$)/.test(normal)
 }
 
 const throttledAnswer = (waitMs: number) => {
@@ -1062,7 +1062,9 @@ const pageGate = (login: PageLogin) =>
         const request = yield* HttpServerRequest.HttpServerRequest
         const path = pathOf(request.url)
         // The session paths are let through only as they are written: any other spelling of them is the API's.
-        if (!isApiPath(path) || isSessionPath(path)) return yield* httpEffect
+        // A write asks for no file of the page, so it needs the sign-in on every path: its token is judged after it.
+        const asksForFile = isReadOnlyMethod(request.method) && !isApiPath(path)
+        if (asksForFile || isSessionPath(path)) return yield* httpEffect
         const refusal = readRefusal(page, readRequestOf(request, login.bindAddress), yield* Clock.currentTimeMillis)
         if (refusal === undefined) return yield* httpEffect
         const bearer = bearerOf(request.headers["authorization"])
