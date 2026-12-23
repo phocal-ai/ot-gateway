@@ -59,6 +59,10 @@ const holdsSecret = (key: string) => secretKey.test(key) && !namesSecret.test(ke
 /** One URL without its login, whatever characters the password holds: everything before the last @ goes. */
 export const redactUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/).*@/is, `$1${REDACTED}@`)
 
+/** What a person gave as a URL, for an error about it: without its login also when the scheme is missing or wrong. */
+export const redactGivenUrl = (given: string) =>
+  given.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:?\/+)?).*@/is, `$1${REDACTED}@`)
+
 /** `value` with every key that holds a secret redacted, at any depth. */
 export const redactJson = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(redactJson)
@@ -77,7 +81,8 @@ export const redactJson = (value: unknown): unknown => {
 export const redactText = (text: string, secrets: Iterable<string>) => {
   // Up to the last @ before a space or a double quote, so a password with an @, a / or an apostrophe in it goes whole,
   // and one with a quote escaped in JSON (\") too.
-  let clean = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s"]|\\")*@/gi, `$1${REDACTED}@`)
+  // A login has a length, so that a long text without spaces takes no time.
+  let clean = text.replace(/\b([a-z][a-z0-9+.-]{0,31}:\/\/)(?:[^\s"]|\\"){0,512}@/gi, `$1${REDACTED}@`)
   // Longest first, so a secret that contains another is replaced whole.
   const sorted = [...new Set(secrets)].filter((secret) => secret.length >= MIN_SECRET_LENGTH)
   for (const secret of sorted.toSorted((left, right) => right.length - left.length)) {
@@ -163,24 +168,51 @@ const hostSection = Effect.gen(function* () {
   } satisfies SupportSection
 })
 
+const indentOf = (line: string) => line.length - line.trimStart().length
+
+/**
+ * Which line after `line` no longer belongs to the value that starts with `rest` on it, in a text that is not JSON:
+ * after an open bracket the one that closes it, after an open quote the one after its end, else the first line that
+ * is not indented further, with one line taken whatever its indent when the value has not started yet.
+ */
+const valueEnd = (line: string, rest: string) => {
+  const indent = indentOf(line)
+  if (/[[{]$/.test(rest)) return (next: string) => indentOf(next) <= indent && /^\s*[\]}]/.test(next)
+  const quote = /^["'`]/.exec(rest)?.[0]
+  let quoted = quote !== undefined && rest.replaceAll(/\\./g, "").split(quote).length === 2
+  let started = rest !== "" && rest !== ":"
+  return (next: string) => {
+    if (quoted) {
+      quoted = !next.includes(quote ?? "")
+      return false
+    }
+    if (!started) {
+      started = true
+      return false
+    }
+    return indentOf(next) <= indent
+  }
+}
+
 /** The config file's text, as JSON with its secrets redacted when it is JSON, else as it is. */
 export const configText = (text: string) => {
   const parsed = Result.try((): unknown => JSON.parse(text))
   if (Result.isSuccess(parsed)) return JSON.stringify(redactJson(parsed.success), null, 2)
   // Not JSON, so where a value ends is not known: after a key that holds a secret, quoted or not, the rest of the line
-  // goes, and the next line too when nothing followed on this one.
-  let open = false
+  // goes, and what may still belong to the value on the next lines.
+  let ends: ((line: string) => boolean) | undefined
   return text
     .split("\n")
     .map((line) => {
-      if (open && line.trim() !== "") {
-        open = false
-        return REDACTED
+      if (ends !== undefined) {
+        if (line.trim() === "") return line
+        if (!ends(line)) return REDACTED
+        ends = undefined
       }
-      for (const key of line.matchAll(/([\w-]+)\s*["'`]?\s*[:=]/g)) {
+      for (const key of line.matchAll(/([\w-]+)\s*["'`]?\s*(?:[:=]|$)/g)) {
         if (!holdsSecret(key[1] ?? "")) continue
         const end = key.index + key[0].length
-        open = line.slice(end).trim() === ""
+        ends = valueEnd(line, line.slice(end).trim())
         return `${line.slice(0, end)} ${REDACTED}`
       }
       return line

@@ -4,7 +4,7 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { historyDisabled, historyDropped, historyFailures } from "@ot-gateway/core"
+import { historyDisabled, historyDropped, historyFailures, keepDatabasePrivate } from "@ot-gateway/core"
 import { Clock, Effect, FileSystem, Metric, Tracer } from "effect"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
@@ -91,6 +91,21 @@ describe("rollup and stepFor", () => {
 })
 
 describe("openHistory", () => {
+  it.effect("leaves the mode of a file that is no database, and makes no file of a name SQLite reads itself", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* tempPath
+      yield* fs.writeFileString(path, "notes of someone else", { mode: 0o644 })
+      yield* fs.chmod(path, 0o644)
+      yield* keepDatabasePrivate(path)
+      expect((yield* fs.stat(path)).mode & 0o777).toBe(0o644)
+      for (const name of [":memory:", "file:none.sqlite"]) {
+        yield* keepDatabasePrivate(name)
+        expect(yield* fs.exists(name)).toBe(false)
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("keeps its file for the gateway's user alone", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

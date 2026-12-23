@@ -20,6 +20,7 @@
  * handle, is moved aside under a timestamped name and a fresh one is opened.
  */
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node"
+import { keepDatabasePrivate } from "@ot-gateway/core"
 import { Clock, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
 import { SqlClient } from "effect/sql"
 import type { MigrationError } from "effect/sql/Migrator"
@@ -90,20 +91,6 @@ const configure = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql.withTransaction(Effect.void)
 })
 
-/**
- * The file at `path`, empty when it is new, for this user alone: SQLite gives its -wal and -shm files the same mode,
- * and whoever may open one may lock it, which keeps the gateway from starting. A file system without modes, or
- * a file of another user, stays as it is.
- */
-const keepPrivate = Effect.fnUntraced(function* (path: string) {
-  if (path === ":memory:") return
-  const fs = yield* FileSystem.FileSystem
-  yield* Effect.scoped(fs.open(path, { flag: "a", mode: 0o600 })).pipe(
-    Effect.andThen(fs.chmod(path, 0o600)),
-    Effect.ignore
-  )
-})
-
 /** Open, configure and migrate the database at `path`, once. */
 const openOnce = (
   path: string
@@ -111,7 +98,7 @@ const openOnce = (
   Effect.gen(function* () {
     const scope = yield* Scope.make()
     const opened = Effect.gen(function* () {
-      yield* keepPrivate(path)
+      yield* keepDatabasePrivate(path)
       const context = yield* Layer.buildWithScope(
         // Fresh: a reopen must get a new connection, not the memoized one.
         Layer.fresh(SqliteClient.layer({ filename: path, busyTimeout, disableWAL: true })),

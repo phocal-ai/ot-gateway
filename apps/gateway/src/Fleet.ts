@@ -29,7 +29,7 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { redactUrl } from "./Support.ts"
+import { redactGivenUrl } from "./Support.ts"
 import {
   BROKER_PASSWORD_ENV,
   BROKER_URL_ENV,
@@ -85,7 +85,7 @@ export const brokerSettings = (url: string, username: string | undefined) =>
       (error) =>
         new FleetError({
           code: "no-broker",
-          message: `--broker ${withoutControls(redactUrl(url))}: ${error.message}`,
+          message: `--broker ${withoutControls(redactGivenUrl(url))}: ${error.message}`,
           hint: `name the broker as mqtt://host:1883 or mqtts://host:8883, without credentials: --username, and the password in ${BROKER_PASSWORD_ENV}`
         })
     )
@@ -102,7 +102,7 @@ export const brokerPasswordHeld = (
   env: Readonly<Record<string, string | undefined>>,
   sources: (name: string) => string | undefined
 ): FleetError | undefined => {
-  const shown = withoutControls(redactUrl(broker))
+  const shown = withoutControls(redactGivenUrl(broker))
   // Asked first: with no password there is nothing to keep, and the second error after setting the URL is spared.
   if ((env[BROKER_PASSWORD_ENV] ?? "") === "") {
     return new FleetError({

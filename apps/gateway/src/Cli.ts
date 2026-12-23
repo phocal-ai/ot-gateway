@@ -260,6 +260,7 @@ import {
   failureFields,
   failureLine,
   localTimeZone,
+  jsonText,
   printJson,
   printResult,
   shellArgument,
@@ -573,7 +574,7 @@ const jsonFailure =
             const { url, ...known } = failureFields(error)
             const asked = typeof fields["url"] === "string" ? {} : url === undefined ? {} : { url }
             const failure = { ok: false, ...fields, ...asked, error: errorText(error), ...known }
-            return options.lines === true ? printResult(JSON.stringify(failure)) : printJson(failure)
+            return options.lines === true ? printResult(jsonText(failure)) : printJson(failure)
           })
         )
       : effect

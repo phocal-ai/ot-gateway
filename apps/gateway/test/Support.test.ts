@@ -6,6 +6,7 @@ import {
   configText,
   formatSupportSummary,
   REDACTED,
+  redactGivenUrl,
   redactJson,
   redactText,
   secretsOf,
@@ -33,6 +34,11 @@ describe("redaction", () => {
     expect(
       configText(`{\n  'pass': 'hun"ter, 22',\n  psk: hunter 22\n  "secret":\n    "hunter22"\n  "site": "s"\n}`)
     ).toBe(`{\n  'pass': ${REDACTED}\n  psk: ${REDACTED}\n  "secret": ${REDACTED}\n${REDACTED}\n  "site": "s"\n}`)
+    // A value on several lines, and a key whose colon is on the next one.
+    const spread = `{\n  "privateKey": [\n    "s1",\n  "s2"\n  ],\n  "password"\n  : "s3", }\n  "token": "s4\ns5",\n  "headers": {\n    "a": "s6"\n  },\nkey_secret: |\n  s7\n  s8\nsite: here`
+    const cleaned = configText(spread)
+    expect(cleaned).not.toMatch(/s\d/)
+    expect(cleaned).toContain("site: here")
     expect(
       redactJson({
         pass: "a",
@@ -62,6 +68,10 @@ describe("redaction", () => {
     expect(redactText("mqtts://user:pass@broker:8883 and hunter22 and hunter2245", ["hunter22", "hunter2245"])).toBe(
       `mqtts://${REDACTED}@broker:8883 and ${REDACTED} and ${REDACTED}`
     )
+    for (const given of ["mqtt://u:hunter22@h:1", "u:hunter22@h:1", " mqtt://u:hunter22@h", "mqtt//u:hunter22@h"]) {
+      expect(redactGivenUrl(given)).not.toContain("hunter22")
+    }
+    expect(redactGivenUrl("mqtt://broker:x")).toBe("mqtt://broker:x")
     // Too short to replace without mangling the text.
     expect(redactText("a 1 b", ["1"])).toBe("a 1 b")
     expect(redactText("mqtt://u:pa\\@host:1883", [])).toBe(`mqtt://${REDACTED}@host:1883`)

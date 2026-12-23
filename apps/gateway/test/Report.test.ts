@@ -502,7 +502,10 @@ describe("report send", () => {
         const shown = yield* send(false)
         expect(shown.text).toContain("site-1 name-1/name-2 (name-3) host-1 [redacted][8m\n")
         yield* fs.writeFileString(config, '{ "site": "acme-tower", ')
-        expect(yield* Effect.flip(send(true))).toMatchObject({ code: "report-draft-invalid" })
+        for (const yes of [false, true]) {
+          expect(yield* Effect.flip(send(yes))).toMatchObject({ code: "report-draft-invalid" })
+        }
+        expect(publicText("hun\u200bter2", { secrets: ["hunter2"] }).text).toBe("[redacted]")
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

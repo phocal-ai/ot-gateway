@@ -18,7 +18,7 @@ import { Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
 import { parseEnv } from "node:util"
 import { basename, dirname, join, relative, resolve } from "node:path"
-import { redactUrl } from "./Support.ts"
+import { redactGivenUrl } from "./Support.ts"
 import {
   broadcastToSave,
   type DiscoverOptions,
@@ -203,7 +203,7 @@ const answer = <A extends string>(
   if (given !== undefined) {
     return validate(given).pipe(
       Effect.as(given),
-      Effect.mapError((issue) => new InitError({ message: `--${flag} ${redactUrl(given)}: ${issue}` }))
+      Effect.mapError((issue) => new InitError({ message: `--${flag} ${redactGivenUrl(given)}: ${issue}` }))
     )
   }
   return yes ? Effect.succeed(fallback) : ask

@@ -16,6 +16,10 @@ const token =
   // oxlint-disable-next-line no-control-regex
   /[ \t\r\n]+|"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\],:]/y
 
+/** A string as far as it is one. */
+// oxlint-disable-next-line no-control-regex
+const stringStart = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*/y
+
 /**
  * Where `text` stops being JSON, as an index into it; its length when it ends too early, undefined when it is JSON.
  * `JSON.parse` says it only sometimes, and quotes the text around the place instead.
@@ -32,7 +36,11 @@ export const jsonErrorAt = (text: string): number | undefined => {
   while (at < text.length) {
     token.lastIndex = at
     const found = token.exec(text)?.[0]
-    if (found === undefined || found === "") return at
+    if (found === undefined || found === "") {
+      // In a string, where it goes wrong and not where it starts.
+      stringStart.lastIndex = at
+      return at + (stringStart.exec(text)?.[0].length ?? 0)
+    }
     const first = found.charAt(0)
     if (!" \t\r\n".includes(first)) {
       const within = open.at(-1)

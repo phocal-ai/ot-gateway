@@ -37,6 +37,8 @@ describe("where a text stops being JSON", () => {
       "invalid JSON: something is wrong at, or right before, line 2 column 15"
     )
     expect(jsonErrorMessage('{ "a": 1')).toBe("invalid JSON: it ends too early (line 1 column 9)")
+    expect(jsonErrorMessage('{"path": "C:\\Users"}')).toContain("line 1 column 13")
+    expect(jsonErrorMessage('{"a": "open\n}')).toContain("line 1 column 12")
     expect(jsonErrorMessage("root:x:0:0:root")).toBe(
       "invalid JSON: something is wrong at, or right before, line 1 column 1"
     )

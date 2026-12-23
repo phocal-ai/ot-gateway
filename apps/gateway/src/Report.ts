@@ -373,11 +373,11 @@ export const publicText = (text: string, options: PublicTextOptions = {}) => {
     counts[kind] = (counts[kind] ?? 0) + 1
   }
   const secrets = [...(options.secrets ?? [])]
-  // Not `<redacted>`: GitHub would render it as a tag, which is nothing.
-  let clean = redactText(text, secrets).replaceAll(REDACTED, "[redacted]")
-  if (clean !== text) count("secret")
   // What the user reads in a terminal is what is filed: no escape sequence, no invisible or reordering character.
-  clean = clean.replace(/\r\n?/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+  const plain = text.replace(/\r\n?/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+  // Not `<redacted>`: GitHub would render it as a tag, which is nothing.
+  let clean = redactText(plain, secrets).replaceAll(REDACTED, "[redacted]")
+  if (clean !== plain) count("secret")
 
   const home = options.machine?.home ?? ""
   if (home.length > 1) {
@@ -741,12 +741,13 @@ const readSite = Effect.fnUntraced(function* (
     secrets: secretsOf(env, envFile, config?.mqtt.passwordEnv ?? passwordEnvIn(parsed)),
     machine: machine ?? { hostname: hostname(), home: homedir() }
   }
-  return { config, options, unreadable: raw !== undefined && parsed === undefined }
+  return { config, options, named: parsed !== undefined, unreadable: raw !== undefined && parsed === undefined }
 })
 
-const noConfigWarning = (path: string): DraftWarning => ({
+/** `named`: the config is JSON, so the names in it were replaced where they could be told. */
+const noConfigWarning = (path: string, named: boolean): DraftWarning => ({
   about: "config",
-  message: `no valid config at ${path}: addresses were replaced, but site, device and point names could not be. Read the text for them`
+  message: `no valid config at ${path}: addresses were replaced, but site, device and point names ${named ? "only as far as it could be read" : "could not be"}. Read the text for them`
 })
 
 const addCounts = (left: Replaced, right: Replaced): Replaced => {
@@ -822,7 +823,7 @@ export const draftReport = Effect.fn("draftReport")(function* (options: DraftOpt
       next: `${options.cli} upgrade --check`
     })
   }
-  if (site.config === undefined) warnings.push(noConfigWarning(path))
+  if (site.config === undefined) warnings.push(noConfigWarning(path, site.named))
   // `bug` is the one code that says the fault is ours: nothing on the site to rule out first.
   const known = input.code === undefined || input.code === "bug" ? undefined : findCode(input.code)
   if (known !== undefined) {
@@ -1037,6 +1038,14 @@ export const sendReport = Effect.fn("sendReport")(function* (options: SendOption
     })
   }
   if (cleaned.text.length > MAX_REPORT_LENGTH) return yield* tooLong(cleaned.text.length)
+  if (site.unreadable) {
+    return yield* new ReportFailed({
+      code: "report-draft-invalid",
+      message: `${path} is not JSON, so its names and secrets cannot be looked for in the report; no text is ready to file`,
+      hint: "Fix the config first, or name another with --config",
+      next: `${options.cli} check ${shellArgument(path)}`
+    })
+  }
   if (cleaned.text !== raw) {
     // The file stays the text that is filed: a draft that cannot be written back is not sent.
     yield* fs.writeFileString(options.draft, cleaned.text).pipe(
@@ -1050,16 +1059,8 @@ export const sendReport = Effect.fn("sendReport")(function* (options: SendOption
       )
     )
   }
-  const warnings = site.config === undefined ? [noConfigWarning(path)] : []
+  const warnings = site.config === undefined ? [noConfigWarning(path, site.named)] : []
   const digest = textDigest(cleaned.text)
-  if (options.yes && site.unreadable) {
-    return yield* new ReportFailed({
-      code: "report-draft-invalid",
-      message: `${path} is not JSON, so its names and secrets cannot be looked for in the report; nothing is filed`,
-      hint: "Fix the config first, or name another with --config",
-      next: `${options.cli} check ${shellArgument(path)}`
-    })
-  }
   const target = options.to === undefined ? "a new issue" : `a comment on #${options.to}`
   const common = {
     target,

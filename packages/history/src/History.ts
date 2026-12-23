@@ -29,7 +29,8 @@ import {
   historyDropped,
   historyFailures,
   historyWritten,
-  monotonicMillis
+  monotonicMillis,
+  keepDatabasePrivate
 } from "@ot-gateway/core"
 import {
   Clock,
@@ -225,12 +226,7 @@ export const mergeChanges = (
 /** Open and migrate the file at `path` in `scope`; `corrupt` when moving it aside could help. */
 const openStore = (path: string, scope: Scope.Scope) =>
   Effect.gen(function* () {
-    // For this user alone, as the outbox (packages/buffer/src/Database.ts): whoever may open it may lock it.
-    const fs = yield* FileSystem.FileSystem
-    yield* Effect.scoped(fs.open(path, { flag: "a", mode: 0o600 })).pipe(
-      Effect.andThen(fs.chmod(path, 0o600)),
-      Effect.ignore
-    )
+    yield* keepDatabasePrivate(path)
     const context = yield* Layer.buildWithScope(
       Layer.fresh(SqliteClient.layer({ filename: path, busyTimeout: "200 millis", disableWAL: true })),
       scope
