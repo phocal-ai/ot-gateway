@@ -327,6 +327,25 @@ const expand = (
   return properties === undefined ? [reference] : [...properties.keys()].map((property) => ({ property }))
 }
 
+/** Bytes of the shortest ReadPropertyMultiple result: the property identifier (2), an opening and a closing tag. */
+const SHORTEST_RESULT = 4
+
+/** COV subscriptions a device holds at once, as a real one has room for so many: a refusal says there is none left. */
+export const MAX_COV_SUBSCRIPTIONS = 1024
+
+/** Drops the subscriptions that ended by `now`. */
+const dropExpired = (device: SimulatedDevice, now: number) => {
+  for (const [key, subscription] of device.subscriptions) {
+    if (subscription.expiresAt !== undefined && subscription.expiresAt <= now) device.subscriptions.delete(key)
+  }
+}
+
+/** Forgets in `known`, a server's addresses by subscriber, everyone who holds no subscription to `device` any more. */
+export const forgetSubscribers = (device: SimulatedDevice, known: Map<string, unknown>) => {
+  const holding = new Set([...device.subscriptions.values()].map((each) => each.subscriber))
+  for (const subscriber of known.keys()) if (!holding.has(subscriber)) known.delete(subscriber)
+}
+
 /**
  * The device's answer to `request`, or `undefined` when it stays silent
  * (an unconfirmed request it does not act on, or anything that is not a
@@ -363,12 +382,20 @@ export const answer = (
   if (device.readPropertyOnly && !readPropertyOnlyServices.has(service)) {
     return reject(RejectReason.UnrecognizedService)
   }
+  const longest = Math.min(request.maxApdu, device.maxApdu)
+  // Never segments: an answer that does not fit what either side accepts is aborted (clause 20.1.2.5).
+  const tooLong: Apdu = {
+    _tag: "Abort",
+    invokeId,
+    reason: AbortReason.SegmentationNotSupported,
+    fromServer: true
+  }
+  // A request longer than the device says it takes (Max_APDU_Length_Accepted) is not read: it would have to come in
+  // segments too.
+  if (request.body.length > device.maxApdu) return tooLong
   const ack = (body: Uint8Array): Apdu => {
     const response: Apdu = { _tag: "ComplexAck", invokeId, service, body }
-    // Never segments: an answer that does not fit what either side accepts is aborted (clause 20.1.2.5).
-    return encodeApdu(response).length > Math.min(request.maxApdu, device.maxApdu)
-      ? { _tag: "Abort", invokeId, reason: AbortReason.SegmentationNotSupported, fromServer: true }
-      : response
+    return encodeApdu(response).length > longest ? tooLong : response
   }
 
   switch (service) {
@@ -391,15 +418,19 @@ export const answer = (
     case ConfirmedService.ReadPropertyMultiple: {
       const decoded = decodeReadPropertyMultiple(request.body)
       if (Result.isFailure(decoded)) return reject(RejectReason.InvalidTag)
-      const results: Array<ReadAccessResult> = decoded.success.map((specification) => {
+      const results: Array<ReadAccessResult> = []
+      let count = 0
+      for (const specification of decoded.success) {
         const object = resolveWildcard(device, specification.object)
-        return {
-          object,
-          results: specification.properties
-            .flatMap((reference) => expand(device, object, reference))
-            .map((reference) => readOne(device, object, reference))
+        const read: Array<PropertyResult> = []
+        for (const reference of specification.properties) {
+          for (const each of expand(device, object, reference)) read.push(readOne(device, object, each))
+          // No result is shorter than its property and two tags around its value: past this, it cannot fit.
+          if ((count + read.length) * SHORTEST_RESULT > longest) return tooLong
         }
-      })
+        count += read.length
+        results.push({ object, results: read })
+      }
       return ack(encodeReadPropertyMultipleAck(results))
     }
     case ConfirmedService.SubscribeCov: {
@@ -424,6 +455,12 @@ export const answer = (
       } else if (subscription.confirmed === true) {
         return error(ErrorClass.services, ErrorCode["optional-functionality-not-supported"])
       } else {
+        if (!device.subscriptions.has(key) && device.subscriptions.size >= MAX_COV_SUBSCRIPTIONS) {
+          dropExpired(device, requester.now)
+          if (device.subscriptions.size >= MAX_COV_SUBSCRIPTIONS) {
+            return error(ErrorClass.resources, ErrorCode["no-space-to-add-list-element"])
+          }
+        }
         const lifetime = subscription.lifetime ?? 0
         device.subscriptions.set(key, {
           subscriber: requester.subscriber,

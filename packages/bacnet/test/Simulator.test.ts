@@ -21,7 +21,10 @@ import {
   encodeWriteProperty,
   ErrorClass,
   ErrorCode,
+  covNotifications,
+  forgetSubscribers,
   makeSimulatedDevice,
+  MAX_COV_SUBSCRIPTIONS,
   ObjectType,
   PropertyId,
   type ReadAccessResult,
@@ -338,5 +341,58 @@ describe("device conventions", () => {
     expect(valuesOf(answer(makeDevice(), readProperty(fan, PropertyId["relinquish-default"])))).toEqual(
       Result.succeed([{ type: "enumerated", value: 1 }])
     )
+  })
+})
+
+const subscribe = (processId: number, lifetime = 0) =>
+  confirmed(
+    ConfirmedService.SubscribeCov,
+    encodeSubscribeCov({ processId, object: supplyTemp, confirmed: false, lifetime })
+  )
+/** ReadPropertyMultiple of the device object, with `references` as its property references. */
+const multiple = (references: ReadonlyArray<number>) =>
+  confirmed(
+    ConfirmedService.ReadPropertyMultiple,
+    Uint8Array.of(0x0c, 0x02, 0x3f, 0xff, 0xff, 0x1e, ...references, 0x1f)
+  )
+/** `count` times the property `all`, as references on the wire. */
+const all = (count: number) => Array.from({ length: count }, () => [0x09, 0x08]).flat()
+
+describe("what a stranger on the network asks", () => {
+  it("is rejected when an identifier does not fit in 32 bits", () => {
+    const device = makeDevice()
+    const property = multiple([0x0d, 0x08, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
+    expect(answer(device, property)).toEqual({ _tag: "Reject", invokeId: 7, reason: RejectReason.InvalidTag })
+    // Process identifier 0x1_0000_0000 in five bytes, then the object.
+    const process = Uint8Array.of(0x0d, 0x05, 1, 0, 0, 0, 0, 0x1c, 0, 0, 0, 1, 0x29, 0x00, 0x39, 0x00)
+    expect(answer(device, confirmed(ConfirmedService.SubscribeCov, process))?._tag).toBe("Reject")
+    expect(device.subscriptions.size).toBe(0)
+  })
+
+  it("is not read when it is longer than the device takes, and not expanded past what an answer holds", () => {
+    const aborted = { _tag: "Abort", reason: AbortReason.SegmentationNotSupported }
+    expect(answer(makeDevice(), multiple(all(1000)))).toMatchObject(aborted)
+    expect(answer(makeDevice(), multiple(all(500)))).toMatchObject(aborted)
+  })
+
+  it("holds so many subscriptions, and frees the ones that ended", () => {
+    const device = makeDevice()
+    const from = (index: number, now = 0) =>
+      answer(device, subscribe(index, index === 0 ? 0 : 60), { subscriber: `10.0.0.${index % 200}`, now })
+    for (let index = 0; index < MAX_COV_SUBSCRIPTIONS; index++) from(index)
+    expect(errorOf(from(MAX_COV_SUBSCRIPTIONS))).toEqual(
+      Result.succeed({ errorClass: ErrorClass.resources, errorCode: ErrorCode["no-space-to-add-list-element"] })
+    )
+    // One it holds is renewed.
+    expect(from(1)?._tag).toBe("SimpleAck")
+    expect(from(MAX_COV_SUBSCRIPTIONS, 61_000)?._tag).toBe("SimpleAck")
+    expect(device.subscriptions.size).toBe(2)
+    const known = new Map([
+      ["10.0.0.0", 1],
+      ["10.0.0.1", 1]
+    ])
+    forgetSubscribers(device, known)
+    expect([...known.keys()]).toEqual(["10.0.0.0"])
+    expect(covNotifications(device, supplyTemp, 61_000).length).toBe(2)
   })
 })

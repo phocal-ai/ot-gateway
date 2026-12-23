@@ -14,7 +14,7 @@ import type { ObjectId } from "./Encoding.ts"
 import { decodeNpduFrame, encodeNpduFrame } from "./Frame.ts"
 import type { ScHubConnector } from "./ScHubConnector.ts"
 import { decodeSubscribeCov } from "./Services.ts"
-import { answer, covNotifications, type SimulatedDevice } from "./Simulator.ts"
+import { answer, covNotifications, forgetSubscribers, type SimulatedDevice } from "./Simulator.ts"
 
 /** Answer `device`'s requests on `connector` until the scope closes. */
 export const serveSimulatedScDevice = Effect.fn("serveSimulatedScDevice")(function* (
@@ -62,6 +62,7 @@ export const serveSimulatedScDevice = Effect.fn("serveSimulatedScDevice")(functi
       apdu._tag === "ConfirmedRequest"
     ) {
       subscribers.set(subscriber, origin)
+      forgetSubscribers(device, subscribers)
       const subscription = decodeSubscribeCov(apdu.body)
       if (Result.isSuccess(subscription)) yield* notify(subscription.success.object, subscriber)
     }
@@ -76,8 +77,16 @@ export const serveSimulatedScDevice = Effect.fn("serveSimulatedScDevice")(functi
     Effect.sync(() => device.onChange.add(listener)),
     () => Effect.sync(() => device.onChange.delete(listener))
   )
-  yield* Effect.forever(Effect.flatMap(Queue.take(changed), (object) => notify(object))).pipe(Effect.forkScoped)
+  // A defect in one message is a bug: logged, and the device goes on with the next.
+  const goOn = Effect.catchDefect((defect: unknown) =>
+    Effect.logError("simulated BACnet/SC device could not handle a message", defect).pipe(
+      Effect.annotateLogs({ device: device.instance })
+    )
+  )
+  yield* Effect.forever(Effect.flatMap(Queue.take(changed), (object) => notify(object).pipe(goOn))).pipe(
+    Effect.forkScoped
+  )
   yield* Effect.forever(
-    Effect.flatMap(Queue.take(connector.received), (message) => reply(message.origin, message.npdu))
+    Effect.flatMap(Queue.take(connector.received), (message) => reply(message.origin, message.npdu).pipe(goOn))
   ).pipe(Effect.forkScoped)
 })

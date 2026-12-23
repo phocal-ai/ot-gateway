@@ -2,15 +2,20 @@
  * The BACnet client on BACnet/SC: a simulated device and the gateway on one simulated hub, on the in-memory network
  * under virtual time. Discovery, reads, writes and COV work by VMAC as they do by IP address on BACnet/IP.
  */
-import { describe, expect, it } from "@effect/vitest"
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
+import { describe, expect, it, vi } from "@effect/vitest"
+import { createConnection } from "node:net"
 import { makeMemoryNetwork, type MemoryNetwork } from "@ot-gateway/core"
 import { Deferred, Effect, Exit, Fiber, Result } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BvlcScSubprotocol,
+  decodeBvlcSc,
+  encodeBvlcSc,
   formatVmac,
   makeBacnetScClient,
   makeScHubConnector,
+  makeScHubControl,
   makeSimulatedDevice,
   ObjectType,
   openWebSocket,
@@ -20,7 +25,8 @@ import {
   type ScHubConnector,
   serveScHub,
   serveSimulatedScDevice,
-  setPresentValue
+  setPresentValue,
+  type WebSocketConnection
 } from "../src/index.ts"
 
 const HUB = "10.0.0.2"
@@ -201,6 +207,112 @@ describe("BACnet client on BACnet/SC", () => {
         .pipe(Effect.flip)
       expect(failed._tag).toBe("BacnetSocketError")
       expect(failed.message).toContain("no BACnet/SC hub holds the gateway")
+    }).pipe(Effect.scoped)
+  )
+})
+
+const ended = (ws: WebSocketConnection) => ws.receive.pipe(Effect.exit, Effect.forkChild)
+const connect = (ws: WebSocketConnection, last: number) =>
+  ws.send(
+    encodeBvlcSc({
+      messageId: last,
+      body: {
+        _tag: "ConnectRequest",
+        vmac: Uint8Array.of(2, 0, 0, 0, 1, last),
+        uuid: new Uint8Array(16).fill(7),
+        maxBvlcLength: 1600,
+        maxNpduLength: 1497
+      }
+    })
+  )
+
+describe("a simulated hub that runs for days", () => {
+  it.effect("lets go of connections that never become a node or fall silent, and takes so many at once", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      const control = { ...makeScHubControl(), maxConnections: 2, idleTimeout: "15 minutes" as const }
+      yield* serveScHub(yield* memory.listen(HUB, 4443), control).pipe(Effect.forkScoped)
+      const open = (host: string) =>
+        Effect.flatMap(memory.host(host).tcp({ host: HUB, port: 4443, openTimeout: "5 seconds" }), (socket) =>
+          openWebSocket(socket, {
+            host: "hub.test",
+            path: "/",
+            protocols: [BvlcScSubprotocol.Hub],
+            maxMessageBytes: 1600,
+            handshakeTimeout: "10 seconds"
+          })
+        )
+      const silent = yield* open("10.0.0.21")
+      const known = yield* open("10.0.0.22")
+      expect(
+        // Closed at once: no clock moves, so no timeout of its own ends it.
+        (yield* Effect.exit(open("10.0.0.23")))._tag
+      ).toBe("Failure")
+      yield* connect(known, 1)
+      yield* known.receive
+      const gone = yield* ended(silent)
+      yield* TestClock.adjust("15 seconds")
+      expect((yield* Fiber.join(gone))._tag).toBe("Failure")
+      // Another VMAC on the same connection takes the place of the first.
+      yield* connect(known, 2)
+      yield* known.receive
+      expect(control.nodes()).toHaveLength(1)
+      // Asked for a heartbeat first; one that answers stays.
+      const heartbeat = () =>
+        Effect.gen(function* () {
+          const asked = yield* ended(known)
+          yield* TestClock.adjust("15 minutes")
+          const message = Exit.map(yield* Fiber.join(asked), decodeBvlcSc)
+          expect(message).toMatchObject(Exit.succeed(Result.succeed({ body: { _tag: "HeartbeatRequest" } })))
+        })
+      yield* heartbeat()
+      yield* known.send(encodeBvlcSc({ messageId: 0, body: { _tag: "HeartbeatAck" } }))
+      yield* TestClock.adjust("1 minute")
+      expect(control.nodes()).toHaveLength(1)
+      yield* TestClock.adjust("14 minutes")
+      yield* known.receive
+      const idle = yield* ended(known)
+      yield* TestClock.adjust("30 seconds")
+      expect((yield* Fiber.join(idle))._tag).toBe("Failure")
+      expect(control.nodes()).toEqual([])
+    })
+  )
+
+  it.live("closes a real connection it has no room for", () =>
+    Effect.gen(function* () {
+      const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 })
+      yield* serveScHub(server, { ...makeScHubControl(), maxConnections: 0 }).pipe(Effect.forkScoped)
+      const port = server.address._tag === "UnixPathAddress" ? 0 : server.address.port
+      const ending = yield* Effect.promise(
+        () =>
+          new Promise<string>((resolve) => {
+            const socket = createConnection({ host: "127.0.0.1", port })
+            socket.on("error", () => resolve("closed")).on("close", () => resolve("closed"))
+          })
+      )
+      expect(ending).toBe("closed")
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("a simulated device on a hub", () => {
+  it.effect("goes on with the next message after one it could not handle", () =>
+    Effect.gen(function* () {
+      const { device, client } = yield* site
+      const discovering = yield* client.discover({ within: "2 seconds" }).pipe(Effect.forkChild)
+      for (let i = 0; i < 20; i++) yield* TestClock.adjust("100 millis")
+      const [first] = yield* Fiber.join(discovering)
+      if (first === undefined) throw new Error("not found")
+      const get = vi.spyOn(device.objects, "get").mockImplementationOnce(() => {
+        throw new Error("a bug in the simulator")
+      })
+      const read = yield* client
+        .readProperty(first, { object: supplyTemp, property: presentValue })
+        .pipe(Effect.forkChild)
+      // The first try gets no answer, the retry does.
+      yield* TestClock.adjust("4 seconds")
+      expect(yield* Fiber.join(read)).toEqual([{ type: "real", value: 18.5 }])
+      expect(get.mock.calls.length).toBeGreaterThan(1)
     }).pipe(Effect.scoped)
   )
 })

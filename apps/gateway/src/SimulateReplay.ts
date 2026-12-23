@@ -10,14 +10,15 @@
  *                         values move as they did), with the request's invoke ID in it; a Reject or an Error comes
  *                         back as it came, and a request the recording has no answer to gets none, as a device that
  *                         did not answer
- *   Who-Is                with every I-Am of the recording
+ *   Who-Is                with the I-Ams of the recording whose device it asks for, a few hundred a second at most
  *
  * Answers that came in segments are left out (the gateway asks for unsegmented ones). A device is matched by what was
  * asked, not by its address, so point the config's devices at this port (the commands are printed at the start).
  */
-import { describeDatagramSocketError, type Network, Slug } from "@ot-gateway/core"
+import { decodeIAm, decodeWhoIs, whoIsMatches } from "@ot-gateway/bacnet"
+import { describeDatagramSocketError, monotonicMillis, type Network, Slug } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
-import { Console, Effect, FileSystem, Schema } from "effect"
+import { Console, Effect, FileSystem, Result, Schema } from "effect"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { join } from "node:path"
 import { parseLines } from "./DebugAnalyze.ts"
@@ -120,9 +121,25 @@ export const replayIndex = (frames: ReadonlyArray<Readonly<Record<string, unknow
   return { answers, iAms: [...iAms.values()], segmented, shared }
 }
 
+/** The device an I-Am names. */
+const instanceOf = (iAm: Uint8Array): number | undefined => {
+  const layout = frameLayout(iAm)
+  const apdu = layout?.apdu === undefined ? undefined : apduLayout(iAm, layout.apdu)
+  if (apdu?.service === undefined) return undefined
+  const decoded = decodeIAm(iAm.subarray(apdu.service + 1))
+  return Result.isSuccess(decoded) ? decoded.success.device.instance : undefined
+}
+
+/** Datagrams sent in answer to one request beyond the first (the I-Ams to a Who-Is), per second. */
+const MAX_EXTRA_ANSWERS_PER_SECOND = 500
+
 /** What the replay sends back to `request`, and moves on to the next recorded answer: `[]` when it has none. */
 export const makeReplayer = (index: ReplayIndex) => {
   const next = new Map<string, number>()
+  const devices = index.iAms.flatMap((iAm) => {
+    const instance = instanceOf(iAm)
+    return instance === undefined ? [] : [{ iAm, instance }]
+  })
   let unanswered = 0
   const answer = (request: Uint8Array): ReadonlyArray<Uint8Array> => {
     const layout = frameLayout(request)
@@ -130,7 +147,10 @@ export const makeReplayer = (index: ReplayIndex) => {
     const apdu = apduLayout(request, layout.apdu)
     if (apdu === undefined) return []
     if (apdu.kind === "UnconfirmedRequest" && apdu.service !== undefined && request[apdu.service] === WHO_IS) {
-      return index.iAms
+      const whoIs = decodeWhoIs(request.subarray(apdu.service + 1))
+      return Result.isFailure(whoIs)
+        ? []
+        : devices.flatMap(({ iAm, instance }) => (whoIsMatches(whoIs.success, instance) ? [iAm] : []))
     }
     const key = requestKey(request)
     if (key === undefined || apdu.invokeId === undefined) return []
@@ -260,11 +280,28 @@ export const serveReplay = Effect.fn("serveReplay")(function* (
   replayer: ReturnType<typeof makeReplayer>
 ) {
   let lastUnanswered = 0
+  let second = yield* monotonicMillis
+  let extra = 0
+  let cut = false
   return yield* Effect.forever(
     Effect.gen(function* () {
       const datagrams = yield* reader.pull
       for (const datagram of datagrams) {
-        for (const reply of replayer.answer(datagram.payload)) {
+        const now = yield* monotonicMillis
+        if (now - second >= 1000) {
+          second = now
+          extra = 0
+        }
+        for (const [index, reply] of replayer.answer(datagram.payload).entries()) {
+          if (index > 0 && ++extra > MAX_EXTRA_ANSWERS_PER_SECOND) {
+            if (!cut) {
+              yield* Console.log(
+                `a Who-Is asked for more devices than the ${MAX_EXTRA_ANSWERS_PER_SECOND} I-Ams a second sent here: the rest are left out (ask for a smaller range of instances)`
+              )
+            }
+            cut = true
+            break
+          }
           yield* writer.write({ payload: reply, address: datagram }).pipe(Effect.ignore)
         }
       }

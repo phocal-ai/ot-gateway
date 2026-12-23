@@ -7,11 +7,11 @@
  * that ended (after 30 days, a restart of the gateway, or with a new password) brings the sign-in back instead of a page that says
  * "unreachable".
  */
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react"
+import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { storeToken } from "@/lib/editor-api"
+import { forgetTokens, SESSION_KEY, storeToken } from "@/lib/editor-api"
 import { fetchSession, SESSION_CHECK_EVENT, type Session, type SignIn, signIn, signOut, waitText } from "@/lib/session"
 
 const Centered = ({ children }: { readonly children: ReactNode }) => (
@@ -88,6 +88,9 @@ const SignInForm = ({ onSignedIn }: { readonly onSignedIn: () => void }) => {
 
 export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
   const [session, setSession] = useState<Session>({ state: "checking" })
+  /** Counts the sessions other tabs began or ended: the page below starts afresh with each. */
+  const [tabsSession, setTabsSession] = useState(0)
+  const [problem, setProblem] = useState<string | undefined>(undefined)
   const check = useCallback(() => {
     void fetchSession().then((next) => {
       // A session that ended (30 days, a restart, a new password) takes this tab's edit token with it, as signing out
@@ -103,10 +106,18 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
       if (document.visibilityState === "visible") check()
     }
     document.addEventListener("visibilitychange", onVisible)
+    // Another tab signed in or out: what this one has open (a form with the edit token in it) goes, and it asks again.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SESSION_KEY) return
+      setTabsSession((count) => count + 1)
+      check()
+    }
+    window.addEventListener("storage", onStorage)
     // A poll that got no status: the session may have ended (30 days, a restart, a new password), so ask again.
     window.addEventListener(SESSION_CHECK_EVENT, check)
     return () => {
       document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("storage", onStorage)
       window.removeEventListener(SESSION_CHECK_EVENT, check)
     }
   }, [check])
@@ -115,8 +126,9 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
     return (
       <SignInForm
         onSignedIn={() => {
-          // A new session starts without an edit token kept from an earlier one in this tab.
-          storeToken(undefined)
+          // A new session starts without an edit token kept from an earlier one, in any tab.
+          forgetTokens()
+          setProblem(undefined)
           setSession({ state: "signed-in" })
         }}
       />
@@ -142,17 +154,28 @@ export const SessionGate = ({ children }: { readonly children: ReactNode }) => {
   }
   return (
     <>
-      {children}
+      <Fragment key={tabsSession}>{children}</Fragment>
       {session.state === "signed-in" ? (
-        <footer className="mx-auto flex max-w-6xl justify-end px-4 pb-6 sm:px-8">
+        <footer className="mx-auto flex max-w-6xl items-center justify-end gap-3 px-4 pb-6 sm:px-8">
+          {problem === undefined ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              {problem}
+            </p>
+          )}
           <Button
             variant="ghost"
             size="sm"
             className="text-muted-foreground"
             onClick={() => {
-              // The edit token of this tab goes with the session: the next person here signs in to read only.
+              // The edit token goes with the session: the next person here signs in to read only. The other tabs hear
+              // of it once the gateway ended the session, and go to the sign-in too.
               storeToken(undefined)
-              void signOut().then(() => setSession({ state: "login" }))
+              setProblem(undefined)
+              void signOut().then((why) => {
+                if (why !== undefined) return setProblem(why)
+                forgetTokens()
+                setSession({ state: "login" })
+              })
             }}
           >
             Sign out
