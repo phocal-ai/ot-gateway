@@ -110,14 +110,15 @@ export const makeCommandRouting = Effect.fnUntraced(function* (
   const onMessage = (message: InboundMessage) =>
     Effect.gen(function* () {
       // Bounded before it waits, as only the number of commands that wait is: a topic that names no point is dropped,
-      // and a payload that is no command stays none when cut, so its sender still gets the guard's answer.
+      // and a payload longer than any command is replaced by a word that is none, so its sender still gets the guard's
+      // answer. Not by its first characters: a slice would keep the whole text in memory.
       if (message.topic.length > prefix.length + MAX_LEVELS_LENGTH) return yield* inboxDrops(false)
       const tooLong =
         message.payload.length > MAX_COMMAND_LENGTH ||
         (message.correlationData !== undefined && message.correlationData.length > MAX_COMMAND_LENGTH)
       const command: InboundCommand = {
         topic: message.topic,
-        payload: tooLong ? `${message.payload.slice(0, 200)}…` : message.payload,
+        payload: tooLong ? "too-long" : message.payload,
         retain: message.retain,
         receivedAt: yield* monotonicMillis,
         ...(message.messageExpirySeconds === undefined ? {} : { expirySeconds: message.messageExpirySeconds }),

@@ -100,10 +100,10 @@ const text = (values: ReadonlyArray<BacnetValue>) => {
 }
 
 /**
- * How long reading one device may take: a large controller on a slow MS/TP line needs minutes, and one that lets most
- * requests time out would otherwise need hours.
+ * How long reading one device may take: `MAX_OBJECTS` behind a slow MS/TP router (four requests each, seven a second)
+ * take some 20 minutes, and a device that lets most requests time out would otherwise need hours.
  */
-const DESCRIBE_WITHIN = Duration.minutes(10)
+const DESCRIBE_WITHIN = Duration.minutes(30)
 
 /** Objects in a row that stay silent about their Description, after which the device is not asked for it any more. */
 const SILENT_DESCRIPTIONS = 8

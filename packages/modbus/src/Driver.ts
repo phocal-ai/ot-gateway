@@ -137,7 +137,7 @@ export const makeModbusDriverFromClient = (
     yield* Metric.update(Metric.withAttributes(driverRefusals, { exception: reason }), 1)
     if (refusedBlocks.get(block) === reason) return reason
     refusedBlocks.set(block, reason)
-    yield* logLimit(
+    yield* logLimit.changed(
       blockKey(block),
       Effect.logWarning("device refused a read; counting further refusals without logging them").pipe(
         Effect.annotateLogs({ reason, ...blockAnnotations(block) })
@@ -148,7 +148,7 @@ export const makeModbusDriverFromClient = (
 
   const recordAnswer = (block: ReadBlock) =>
     refusedBlocks.delete(block)
-      ? logLimit(
+      ? logLimit.changed(
           blockKey(block),
           Effect.logInfo("device answers a block it refused before").pipe(Effect.annotateLogs(blockAnnotations(block)))
         )
@@ -165,7 +165,7 @@ export const makeModbusDriverFromClient = (
     for (const { point, exact } of read.inexact) {
       if (inexactPoints.has(point.id)) continue
       inexactPoints.add(point.id)
-      yield* logLimit(
+      yield* logLimit.changed(
         point.id,
         Effect.logWarning(
           "64-bit value is beyond what a number holds exactly (2^53), not publishing it; is the byte order right?"
@@ -184,7 +184,7 @@ export const makeModbusDriverFromClient = (
     if (inexactPoints.size === 0) return
     for (const reading of read.readings) {
       if (reading.unusable !== undefined || !inexactPoints.delete(reading.pointId)) continue
-      yield* logLimit(
+      yield* logLimit.changed(
         reading.pointId,
         Effect.logInfo("point reads a value a number holds exactly again").pipe(
           Effect.annotateLogs({ point: reading.pointId })
@@ -215,6 +215,7 @@ export const makeModbusDriverFromClient = (
         yield* reportInexact(block, read)
         readings.push(...read.readings)
       }
+      yield* logLimit.settle
       yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": wanted.length, "ot_gateway.refused": refusals.length })
       // Only every block refused is the device refusing: a few blocks due at this tick are counted and logged above.
       if (wanted.length === blocks.length && wanted.length > 0 && refusals.length === wanted.length) {

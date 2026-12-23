@@ -425,16 +425,14 @@ describe("command guard", () => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("logs a run of failed writes on a point once, then their count", () =>
+  it.effect("logs every write that was sent and failed, since the device may have taken it", () =>
     Effect.gen(function* () {
       const { meter, send, logs } = yield* setup()
-      meter.state.fail = new DriverError({ device: "meter", reason: "protocol", message: "illegal_data_address" })
-      for (let index = 0; index < 50; index++) yield* send("meter/setpoint", { value: 20 })
-      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed"])
-      yield* TestClock.adjust("1 minute")
+      meter.state.fail = new DriverError({ device: "meter", reason: "timeout", message: "no reply" })
       yield* send("meter/setpoint", { value: 20 })
-      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed", "Warn: commands failed"])
-      expect(logs[1]?.annotations).toMatchObject({ point: "setpoint", reason: "protocol", failed: 50 })
+      yield* send("meter/setpoint", { value: 25 })
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed", "Warn: command failed"])
+      expect(logs.map(({ annotations }) => annotations["payload"])).toEqual(['{"value":20}', '{"value":25}'])
     }).pipe(Effect.scoped)
   )
 

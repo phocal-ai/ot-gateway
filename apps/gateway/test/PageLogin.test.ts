@@ -175,7 +175,7 @@ describe("the sign-in's throttle", () => {
     expect(throttle.attempt("wrong", secrets, 3100)).toEqual({ _tag: "wrong", lockMs: 0 })
   })
 
-  it("keeps counting guesses at the edit token when the page password comes between, until time has passed", () => {
+  it("starts the count over after the edit token, and with time, not after the page password", () => {
     const throttle = makeLoginThrottle()
     const secrets = [password, token]
     for (let attempt = 0; attempt < FREE_ATTEMPTS; attempt++) throttle.attempt("wrong", secrets, 0)

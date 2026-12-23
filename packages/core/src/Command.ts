@@ -350,10 +350,13 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
             log,
             details
           )
-        : logThrottled(`${ids.device}/${ids.point}/${outcome.reason}`, log, details, {
-            message: "commands failed",
-            count: "failed"
-          })
+        : // A write that was sent may have reached the device whatever its answer, so each one stays on record.
+          outcome.reason === "device-unavailable"
+          ? logThrottled(`${ids.device}/${ids.point}/${outcome.reason}`, log, details, {
+              message: "commands failed",
+              count: "failed"
+            })
+          : log
     }
     if (!wellFormed) return
     const ts = yield* Clock.currentTimeMillis

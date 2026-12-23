@@ -12,7 +12,13 @@ import {
   makeBacnetNetwork,
   makeBacnetScNetwork
 } from "@ot-gateway/bacnet"
-import { BufferedPublisher, type BufferedPublisherOptions, openDatabase, type OutboxDatabase } from "@ot-gateway/buffer"
+import {
+  BufferedPublisher,
+  type BufferedPublisherOptions,
+  openDatabase,
+  type OutboxDatabase,
+  putBack
+} from "@ot-gateway/buffer"
 import {
   commandFilter,
   DebugMode,
@@ -58,6 +64,7 @@ import {
   Deferred,
   Effect,
   Exit,
+  FileSystem,
   Layer,
   Metric,
   Option,
@@ -744,13 +751,38 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     brokerError: undefined
   }
   const scope = yield* Scope.fork(shared.scope)
+  // A config that does not start leaves the outbox as it found it: registered first, so it runs once the file is closed.
+  let movedAside: string | undefined
+  let applied = false
+  const fs = yield* FileSystem.FileSystem
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.suspend(() =>
+      applied || movedAside === undefined || config.buffer === undefined
+        ? Effect.void
+        : putBack(config.buffer.path, movedAside).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.catchTag("PlatformError", (error) =>
+              Effect.logError("could not put the buffer file back").pipe(
+                Effect.annotateLogs({ file: movedAside, error: error.message })
+              )
+            )
+          )
+    )
+  )
   const maxRows = config.buffer?.maxRows ?? 0
   const ownBuffer = {
     ...options.buffer,
     openDatabase:
       options.buffer?.openDatabase ??
       ((path: string) =>
-        openDatabase(path, { maxBytes: bufferBytes(maxRows), publicBroker: isPublicTestBroker(config.mqtt.url) }))
+        openDatabase(path, {
+          maxBytes: bufferBytes(maxRows),
+          publicBroker: isPublicTestBroker(config.mqtt.url),
+          onMovedAside: (aside) => {
+            movedAside = aside
+          }
+        }))
   }
   // A config from the page opens its outbox before it dials the broker: one whose file cannot open never connects,
   // so it leaves no will message (a retained "offline") behind under a site that never ran.
@@ -817,6 +849,7 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
       return yield* new StartFailed({ message: failure })
     }
   }
+  applied = true
   return { config, scope, status, routing: commands.routing } satisfies Running
 })
 

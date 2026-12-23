@@ -86,7 +86,7 @@ Bound to the network (`status.bindAddress: "0.0.0.0"`, to open it from a phone),
 
 - Without a page password (`ot-gateway secret set page-password`) or an edit token, it answers other machines nothing but how to set one.
 - The password gets the browser a session cookie for 30 days (HttpOnly, SameSite=Strict, and Secure over HTTPS). The cookie is signed with the password and a random key the gateway draws when it starts and keeps only in memory, so nobody can make a cookie by guessing the password, and a copied one cannot be cracked offline. A restart or a new password signs everyone out.
-- After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s. Wrong edit tokens wait the same way, per signed-in browser.
+- After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s. Wrong edit tokens wait the same way, per signed-in browser, and per address after ten times as many.
 - Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own. With that header, what it forwards to a page on `127.0.0.1` signs in with the page password too, and changes something only with an edit token.
 
 Changing the config from the page goes through the edit guard:

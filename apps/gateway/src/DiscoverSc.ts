@@ -6,15 +6,23 @@
  */
 import { randomUUID } from "node:crypto"
 import {
+  BacnetTimeout,
   type DeviceAddress,
   describeDevice,
   hubRoundWait,
   makeBacnetScNetwork,
   type ScNodeAddress
 } from "@ot-gateway/bacnet"
-import type { BacnetScDevice, GatewayConfig, Network } from "@ot-gateway/core"
+import { type BacnetScDevice, type GatewayConfig, monotonicMillis, type Network } from "@ot-gateway/core"
 import { Effect, Result } from "effect"
-import { DiscoverError, draftScDevices, LISTEN_SECONDS, printable, type ScDraftInput } from "./Discover.ts"
+import {
+  DiscoverError,
+  draftScDevices,
+  LISTEN_SECONDS,
+  printable,
+  READ_WITHIN_MS,
+  type ScDraftInput
+} from "./Discover.ts"
 import { hubHint, hubOutcome } from "./DoctorSc.ts"
 
 /** Devices described at most; the others that answered are named in `more`, not described or drafted. */
@@ -120,10 +128,17 @@ export const discoverScFound = (
       return false
     })
     const more = clear.slice(MAX_DEVICES).map((device) => device.instance)
+    // As plain discover: many slow devices do not hold the command, each has a limit of its own (`describeDevice`).
+    const startedAt = yield* monotonicMillis
     const described = yield* Effect.forEach(
       clear.slice(0, MAX_DEVICES),
       (device) =>
-        describeDevice(client, device, device.instance).pipe(
+        Effect.gen(function* () {
+          const inTime = (yield* monotonicMillis) - startedAt < READ_WITHIN_MS
+          return yield* inTime
+            ? describeDevice(client, device, device.instance)
+            : new BacnetTimeout({ message: "no time" })
+        }).pipe(
           Effect.map((each) => Result.succeed({ device, described: each })),
           // A device that answers Who-Is and then nothing is left out of the draft, and named, not the whole discovery.
           Effect.catchTags({
@@ -141,7 +156,7 @@ export const discoverScFound = (
         leftOut.push({
           deviceInstance: result.failure.instance,
           vmac: result.failure.address.vmac,
-          reason: `answered Who-Is from ${vmacText(result.failure)} but could not be read: no name or object list came back`
+          reason: `answered Who-Is from ${vmacText(result.failure)} but could not be read in time: no complete name and object list came back`
         })
       }
     }

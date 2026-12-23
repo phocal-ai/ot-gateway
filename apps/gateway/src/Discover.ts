@@ -745,7 +745,7 @@ const movedLine = (device: MovedDevice) =>
     : `. Check first that ${device.to} is that device against ${TRUSTED_SOURCE}`)
 
 /** How long one discovery goes on starting to read devices; each one has a limit of its own (`describeDevice`). */
-const READ_WITHIN_MS = 30 * 60_000
+export const READ_WITHIN_MS = 30 * 60_000
 
 /** What reading one device that answered gave. */
 interface ReadDevice {

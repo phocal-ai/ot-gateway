@@ -64,20 +64,21 @@ describe("command routing", () => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("cuts a payload no command needs so that it stays none, and drops a topic that names no point", () =>
-    Effect.gen(function* () {
-      const { handled, send, open } = yield* setup
-      yield* send("pump/enable/$set", `{"value":true}${" ".repeat(1_000_000)}`)
-      yield* send("pump/enable/$set", '{"value":true}', new Uint8Array(60_000))
-      yield* send(`pump/${"x".repeat(5_000)}/$set`)
-      yield* open
-      yield* settle
-      expect(handled).toHaveLength(2)
-      for (const command of handled) {
-        expect(command.payload.length).toBeLessThan(300)
-        expect(command.payload.endsWith("…")).toBe(true)
-        expect(command.correlationData).toBeUndefined()
-      }
-    }).pipe(Effect.scoped)
+  it.effect(
+    "replaces a payload longer than any command by one that is none, and drops a topic that names no point",
+    () =>
+      Effect.gen(function* () {
+        const { handled, send, open } = yield* setup
+        yield* send("pump/enable/$set", `{"value":true}${" ".repeat(1_000_000)}`)
+        yield* send("pump/enable/$set", '{"value":true}', new Uint8Array(60_000))
+        yield* send(`pump/${"x".repeat(5_000)}/$set`)
+        yield* open
+        yield* settle
+        expect(handled).toHaveLength(2)
+        for (const command of handled) {
+          expect(command.payload).toBe("too-long")
+          expect(command.correlationData).toBeUndefined()
+        }
+      }).pipe(Effect.scoped)
   )
 })

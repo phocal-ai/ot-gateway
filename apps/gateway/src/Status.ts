@@ -927,7 +927,7 @@ const noEditorStatus: EditStatus = { enabled: false, auth: "none", path: "", ...
  * Every request that is not a GET or HEAD goes through the edit guard (EditGuard.ts): same origin, the
  * `X-OT-Gateway` header, a loopback bind or the token. Refused with 403 and the reason, as `EditingDisabled`, so
  * the page's typed client reads it like any other answer. CORS preflights (OPTIONS) are refused too: never granted.
- * A wrong edit token from another machine counts in `throttle` against its session, whatever path it is sent to: while
+ * A wrong edit token from another machine counts in `throttle` against its session and its address, whatever path it is sent to: while
  * that waits, such a write is refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
  * tunnel) is never made to wait, so a stranger on the LAN cannot lock the owner out of the config.
  */
@@ -952,7 +952,10 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, pa
           session !== undefined &&
           page._tag === "login" &&
           isValidSession(session, page.secrets, page.sessionKey, yield* Clock.currentTimeMillis)
-        const sender = signedIn ? `session ${session}` : `address ${Option.getOrElse(request.remoteAddress, () => "")}`
+        const sender = {
+          address: Option.getOrElse(request.remoteAddress, () => ""),
+          ...(signedIn ? { session } : {})
+        }
         const waitMs = judgesToken ? throttle.waitMs(sender, nowMs) : 0
         if (waitMs > 0) {
           const seconds = Math.ceil(waitMs / 1000)

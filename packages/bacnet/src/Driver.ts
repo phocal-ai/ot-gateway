@@ -839,10 +839,9 @@ const makeCovSubscriptions = (deps: {
           return { processId, scope }
         })
         let listening = yield* listenWithNewId
-        /** The address `listening`'s identifier was last sent to; whoever answers there knows it. */
+        /** The address `listening`'s identifier was last sent to. */
         let toldAt: DeviceAddress | undefined
-        // A device found at another address gets an identifier of its own: what stood at the last one, the device or
-        // something that answered for it, knows the old one, and its notifications count no more.
+        // One identifier per address: a device found at another address is subscribed with a new one.
         const processIdFor = Effect.fnUntraced(function* (location: DeviceAddress) {
           if (toldAt !== undefined && !sameAddress(toldAt, location)) {
             const previous = listening
@@ -1836,11 +1835,11 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
           case "Value":
             if (before === undefined) return Effect.void
             failing.delete(id)
-            return logLimit(id, Effect.log("point readable again").pipe(Effect.annotateLogs({ point: id })))
+            return logLimit.changed(id, Effect.log("point readable again").pipe(Effect.annotateLogs({ point: id })))
           case "Failed":
             if (before === outcome.reason) return Effect.void
             failing.set(id, outcome.reason)
-            return logLimit(
+            return logLimit.changed(
               id,
               Effect.logWarning("cannot read point").pipe(
                 Effect.annotateLogs({
@@ -1956,6 +1955,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       // tla:cov end
       const { outcomes, requests, shrunk, timedOut, busy } = yield* readPoints(target, polled)
       yield* report(outcomes)
+      yield* logLimit.settle
       // Names first asked for here are read now, so a point's first value already goes out with its state's name.
       for (const outcome of outcomes) {
         if (outcome._tag === "Value") textFor(outcome.point, outcome.value, cycle.now)

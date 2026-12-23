@@ -2,19 +2,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { parseConfig } from "@ot-gateway/core"
-import { Effect, FileSystem, Logger, Path } from "effect"
-import { gatewayScUuid, SC_UUID_FILE } from "../src/ScUuid.ts"
+import { Effect, FileSystem, Logger } from "effect"
+import { gatewayScUuid, SC_UUID_SUFFIX } from "../src/ScUuid.ts"
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-const configFor = (folder: string | undefined, own?: string) =>
+const configFor = (folder: string | undefined, own?: string, file = "buffer.sqlite") =>
   parseConfig(
     JSON.stringify({
       id: "main",
       site: "home",
       building: "pi",
       mqtt: { url: "mqtt://10.0.0.2:1883" },
-      ...(folder === undefined ? {} : { buffer: { path: `${folder}/buffer.sqlite` } }),
+      ...(folder === undefined ? {} : { buffer: { path: `${folder}/${file}` } }),
       bacnet: {
         sc: {
           primaryHubUri: "wss://10.0.0.9:47443",
@@ -32,15 +32,16 @@ describe("gatewayScUuid", () => {
   it.effect("draws one once, keeps it for this user alone, and gives two gateways of one name different ones", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
       const folder = yield* fs.makeTempDirectoryScoped()
       const config = yield* configFor(folder)
       const drawn = yield* gatewayScUuid(config)
       expect(drawn).toMatch(uuid)
       expect(yield* gatewayScUuid(config)).toBe(drawn)
-      const file = path.join(folder, SC_UUID_FILE)
+      const file = `${folder}/buffer.sqlite${SC_UUID_SUFFIX}`
       expect((yield* fs.stat(file)).mode & 0o077).toBe(0)
       expect(yield* gatewayScUuid(yield* configFor(yield* fs.makeTempDirectoryScoped()))).not.toBe(drawn)
+      // Another gateway with its outbox in the same folder.
+      expect(yield* gatewayScUuid(yield* configFor(folder, undefined, "annex.sqlite"))).not.toBe(drawn)
       // A file that holds none (cut short by a power cut) gets a new one.
       yield* fs.writeFileString(file, "0f1e")
       const again = yield* gatewayScUuid(config)

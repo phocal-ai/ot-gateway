@@ -104,10 +104,12 @@ export interface OpenDatabaseOptions {
    * moved aside: they may be values of a real site, which must not go there.
    */
   readonly publicBroker?: boolean
+  /** Told the new name of a file that was moved aside for that, so that a config that does not start can put it back. */
+  readonly onMovedAside?: (aside: string) => void
 }
 
-/** `PRAGMA user_version` of a file whose rows were stored for a public test broker. */
-const FOR_PUBLIC_BROKER = 1
+/** `PRAGMA user_version`: whose rows the file holds. 0 is a file from before the gateway noted it. */
+const rowsFor = { ownBroker: 2, publicBroker: 1 } as const
 
 const limitSize = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, maxBytes: number) {
   const [page] = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`
@@ -115,16 +117,19 @@ const limitSize = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, maxByte
   yield* sql.unsafe(`PRAGMA max_page_count = ${Math.max(1, Math.floor(maxBytes / (page?.page_size ?? 4096)))}`)
 })
 
-/** Whether the file holds rows that were not stored for a public broker; marks it for the broker it is opened for. */
+/**
+ * Whether the file holds rows that were not stored for a public broker, or may not have been: a file from before the
+ * gateway noted it counts as such. Otherwise notes the broker it is opened for.
+ */
 const holdsPrivateRows = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, publicBroker: boolean) {
+  const mark = publicBroker ? rowsFor.publicBroker : rowsFor.ownBroker
   const [version] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
-  const wasPublic = version?.user_version === FOR_PUBLIC_BROKER
-  if (wasPublic === publicBroker) return false
+  if (version?.user_version === mark) return false
   if (publicBroker) {
     const [rows] = yield* sql<{ readonly n: number }>`SELECT COUNT(*) AS n FROM outbox`
     if ((rows?.n ?? 0) > 0) return true
   }
-  yield* sql.unsafe(`PRAGMA user_version = ${publicBroker ? FOR_PUBLIC_BROKER : 0}`)
+  yield* sql.unsafe(`PRAGMA user_version = ${mark}`)
   return false
 })
 
@@ -219,6 +224,16 @@ const moveAside = Effect.fnUntraced(function* (path: string, why: "corrupt" | "o
   return aside
 })
 
+/** Undo a move aside: the file `aside` takes its place at `path` again, over the new one started there. */
+export const putBack = Effect.fnUntraced(function* (path: string, aside: string) {
+  const fs = yield* FileSystem.FileSystem
+  // The new file's own WAL first: beside the old database it would be read as that one's.
+  for (const suffix of ["-wal", "-shm", ""]) yield* fs.remove(path + suffix, { force: true })
+  for (const suffix of ["-wal", "-shm", ""]) {
+    if (yield* fs.exists(aside + suffix)) yield* fs.rename(aside + suffix, path + suffix)
+  }
+})
+
 /**
  * Open the outbox at `path`, creating its directory. An unusable file is
  * moved aside and replaced by a fresh one, as is one whose rows must not go to
@@ -247,6 +262,7 @@ export const openDatabase = (
         )
       )
       yield* Effect.logError(line).pipe(Effect.annotateLogs({ path, movedTo: aside, error }))
+      if (why === "other-broker") options.onMovedAside?.(aside)
       return yield* openOnce(path, options).pipe(
         Effect.catchTags({
           BufferUnusable: (again) => Effect.fail(new BufferOpenFailed({ path, message: again.message })),
@@ -273,8 +289,8 @@ export const openDatabase = (
         BufferNotForBroker: () =>
           startAnew(
             "other-broker",
-            "buffer file holds values stored for another broker; they are not sent to a public test broker, so it was moved aside",
-            "its rows were stored for another broker"
+            "buffer file holds values that may have been stored for another broker; they are not sent to a public test broker, so it was moved aside",
+            "its rows may have been stored for another broker"
           )
       })
     )
