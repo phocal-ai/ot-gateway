@@ -65,6 +65,9 @@ export const COUNTER_EPISODE_MS = 15 * 60_000
 /** Counter events all points together list in 15 minutes. */
 export const COUNTER_EVENTS_PER_GATEWAY = 30
 
+/** Counter events the points of one device list in 15 minutes: the rest of the budget is the other devices'. */
+export const COUNTER_EVENTS_PER_DEVICE = 15
+
 const MINUTE_MS = 60_000
 const HOUR_MS = 3_600_000
 
@@ -138,6 +141,8 @@ export const makeCounterTracker = (clock: Clock.Clock, record: (event: ValueEven
   let byDevice = new Map<string, Map<string, CounterPoint>>()
   let count = 0
   const listed = makeWindowCount()
+  /** Kept over a new config, as `listed` is; only devices of a config are in it. */
+  const listedByDevice = new Map<string, ReturnType<typeof makeWindowCount>>()
   let context: Context.Context<never> | undefined
   const wentBackMetric = Metric.withAttributes(counterImplausible, { kind: "went-back" })
   const jumpedMetric = Metric.withAttributes(counterImplausible, { kind: "jumped" })
@@ -149,7 +154,11 @@ export const makeCounterTracker = (clock: Clock.Clock, record: (event: ValueEven
     const ongoing = state.implausibleAt !== undefined && now - state.implausibleAt < COUNTER_EPISODE_MS
     state.implausibleAt = now
     if (ongoing || listed.total(now) >= COUNTER_EVENTS_PER_GATEWAY) return
+    const ofDevice = listedByDevice.get(state.device) ?? makeWindowCount()
+    listedByDevice.set(state.device, ofDevice)
+    if (ofDevice.total(now) >= COUNTER_EVENTS_PER_DEVICE) return
     listed.add(now)
+    ofDevice.add(now)
     record(event)
   }
 

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Option, Redacted } from "effect"
 import {
+  FORGET_MS,
   FREE_ATTEMPTS,
   isLocalRequest,
   issueSession,
@@ -172,5 +173,19 @@ describe("the sign-in's throttle", () => {
     expect(throttle.attempt("wrong", secrets, 3099)).toEqual({ _tag: "throttled", waitMs: 1 })
     expect(throttle.attempt("an-edit-token-long-enough", secrets, 3100)).toEqual({ _tag: "right", secret: token })
     expect(throttle.attempt("wrong", secrets, 3100)).toEqual({ _tag: "wrong", lockMs: 0 })
+  })
+
+  it("keeps counting guesses at the edit token when the page password comes between, until time has passed", () => {
+    const throttle = makeLoginThrottle()
+    const secrets = [password, token]
+    for (let attempt = 0; attempt < FREE_ATTEMPTS; attempt++) throttle.attempt("wrong", secrets, 0)
+    expect(throttle.attempt("a-page-password", secrets, 1000)).toEqual({ _tag: "right", secret: password })
+    expect(throttle.attempt("wrong", secrets, 1000)).toEqual({ _tag: "wrong", lockMs: 2000 })
+    expect(throttle.attempt("wrong", secrets, 1000 + 10 * FORGET_MS)).toEqual({ _tag: "wrong", lockMs: 0 })
+    // With no edit token there is nothing else to guess.
+    const alone = makeLoginThrottle()
+    for (let attempt = 0; attempt < FREE_ATTEMPTS; attempt++) alone.attempt("wrong", [password], 0)
+    alone.attempt("a-page-password", [password], 1000)
+    expect(alone.attempt("wrong", [password], 1000)).toEqual({ _tag: "wrong", lockMs: 0 })
   })
 })

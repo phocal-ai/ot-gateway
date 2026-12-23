@@ -280,6 +280,11 @@ export type Frame =
   /** A PUBLISH above the limit, dropped to its last byte (`discardLargePublishes`), and what a PUBACK for it names. */
   | { readonly _tag: "Discarded"; readonly size: number; readonly packetId?: number }
 
+/** A chunk below this many bytes is merged with its neighbours while a packet is incomplete. */
+const SMALL_CHUNK = 4096
+/** The size of a block of merged chunks. */
+const MERGED_CHUNK = 16_384
+
 /**
  * Reassembles control packets from the chunks a socket delivers. Chunks are
  * kept as they arrive and each packet is copied out once, so reading a large
@@ -314,6 +319,8 @@ export const makeFrameReader = (
   // Bytes of chunks[0] already consumed, and bytes held in total.
   let head = 0
   let buffered = 0
+  /** The block small chunks are merged into, and its part in use; the last of `chunks` while it is still open. */
+  let block: { readonly bytes: Uint8Array; view: Uint8Array } | undefined
   /** The PUBLISH being dropped: its size, the bytes still to drop, and whether its packet identifier is to be read. */
   let discarded: { readonly size: number; left: number; acknowledge: boolean; packetId?: number } | undefined
 
@@ -397,8 +404,22 @@ export const makeFrameReader = (
   return {
     push: (chunk) => {
       if (chunk.length === 0) return
-      chunks.push(chunk)
       buffered += chunk.length
+      if (chunks.length === 0 || chunk.length >= SMALL_CHUNK) {
+        chunks.push(chunk)
+        return
+      }
+      // A small chunk behind others is copied into a shared block, so a packet that comes in many small pieces holds
+      // few chunks. Bytes already handed out sit before the ones added here and are never written again.
+      if (block === undefined || chunks.at(-1) !== block.view || block.view.length + chunk.length > MERGED_CHUNK) {
+        const bytes = new Uint8Array(MERGED_CHUNK)
+        block = { bytes, view: bytes.subarray(0, 0) }
+        chunks.push(block.view)
+      }
+      const used = block.view.length
+      block.bytes.set(chunk, used)
+      block.view = block.bytes.subarray(0, used + chunk.length)
+      chunks[chunks.length - 1] = block.view
     },
     discarding: () => discarded !== undefined,
     next: () => {

@@ -288,19 +288,26 @@ export interface LoginThrottle {
   readonly attempt: (given: string, secrets: ReadonlyArray<Redacted.Redacted>, nowMs: number) => Attempt
 }
 
+/** How long until one wrong try fewer counts, where a right one does not clear them. */
+export const FORGET_MS = 5 * 60_000
+
 export const makeLoginThrottle = (): LoginThrottle => {
   let failures = 0
+  let failedAt = 0
   let lockedUntil = 0
   return {
     attempt: (given, secrets, nowMs) => {
       if (lockedUntil > nowMs) return { _tag: "throttled", waitMs: lockedUntil - nowMs }
       const secret = matchingSecret(given, secrets)
       if (secret !== undefined) {
-        failures = 0
+        // The last one is the strongest (`pageAccess`): who has it guesses at nothing. The page password leaves the
+        // edit token to guess, so it lets in without clearing what counts against that.
+        if (secret === secrets.at(-1)) failures = 0
         lockedUntil = 0
         return { _tag: "right", secret }
       }
-      failures += 1
+      failures = Math.max(0, failures - Math.floor((nowMs - failedAt) / FORGET_MS)) + 1
+      failedAt = nowMs
       const lockMs = lockMsAfter(failures)
       lockedUntil = nowMs + lockMs
       return { _tag: "wrong", lockMs }
@@ -309,25 +316,34 @@ export const makeLoginThrottle = (): LoginThrottle => {
 }
 
 /**
- * Wrong edit tokens in a row, for everyone at once (an address is free to choose on a LAN), waited out as the
- * sign-in does (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are monotonic milliseconds.
+ * Wrong edit tokens in a row, for each `sender`: a session of the page, or an address for one that sent none. Who may
+ * read the page cannot keep the others from saving with the right token; and the token has at least
+ * `MIN_EDIT_TOKEN_LENGTH` characters, so tries from many senders get nowhere either. Waited out as the sign-in does
+ * (`lockMsAfter`): five free, then 1 s doubling to a minute. Times are monotonic milliseconds.
  */
 export interface EditThrottle {
-  /** How long a write must still wait before its token is looked at; 0 when it may be. */
-  readonly waitMs: (nowMs: number) => number
+  /** How long a write of `sender` must still wait before its token is looked at; 0 when it may be. */
+  readonly waitMs: (sender: string, nowMs: number) => number
   /** The write's token was judged: wrong counts, right starts the count over. The wait it starts, in ms. */
-  readonly judged: (right: boolean, nowMs: number) => number
+  readonly judged: (sender: string, right: boolean, nowMs: number) => number
 }
 
+/** The senders the throttle remembers; past it the one that failed longest ago is forgotten. */
+const MAX_SENDERS = 256
+
 export const makeEditThrottle = (): EditThrottle => {
-  let failures = 0
-  let lockedUntil = 0
+  /** In the order of their last wrong token. */
+  const senders = new Map<string, { readonly failures: number; readonly lockedUntil: number }>()
   return {
-    waitMs: (nowMs) => Math.max(0, lockedUntil - nowMs),
-    judged: (right, nowMs) => {
-      failures = right ? 0 : failures + 1
-      const lockMs = right ? 0 : lockMsAfter(failures)
-      lockedUntil = nowMs + lockMs
+    waitMs: (sender, nowMs) => Math.max(0, (senders.get(sender)?.lockedUntil ?? 0) - nowMs),
+    judged: (sender, right, nowMs) => {
+      const failures = (senders.get(sender)?.failures ?? 0) + 1
+      senders.delete(sender)
+      if (right) return 0
+      const oldest = senders.size >= MAX_SENDERS ? senders.keys().next() : undefined
+      if (oldest !== undefined && oldest.done !== true) senders.delete(oldest.value)
+      const lockMs = lockMsAfter(failures)
+      senders.set(sender, { failures, lockedUntil: nowMs + lockMs })
       return lockMs
     }
   }

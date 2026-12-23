@@ -28,7 +28,7 @@ All times are Unix ms on the gateway's wall clock; `now` in an answer is the gat
 
 `GET /api/messages`
 
-`{messages: [{topic, payload, truncated, retained, at, count, delivered, notSent, lost}], droppedTopics}`, sorted by topic.
+`{messages: [{topic, payload, truncated, retained, at, count, delivered, notSent, lost}], droppedTopics, page}`, sorted by topic: the first 500 topics unless the request asks for another page (`offset`, `limit` up to 500) or for the topics that match (`query`, `kind`). `page` says where this one starts and how many topics there are in all.
 
 ## Messages in a window
 

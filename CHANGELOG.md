@@ -28,6 +28,16 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 - **Redaction covers more.** `support`, `report` and the errors of `init`, `gateways` and `up` leave out a URL's login whatever characters the password has, private keys, passphrases and header values, and in a config that is not JSON everything after a secret's key. An error about a config that is not JSON names the line and column and no longer quotes the text there.
 - **The outbox and the history belong to the gateway's user alone.** Both files are now readable by that user only, an existing one from the next start. The systemd unit keeps its state folder the same way; install the new unit to get that.
 - **The history keeps writing** when a point's values are so large that their sum is past the largest number.
+- **The BACnet/SC device UUID is drawn at random.** Without `bacnet.sc.uuid`, the gateway made it from the site's names; now it draws one at its next start and keeps it in `ot-gateway-sc-uuid` next to the outbox or the history. A hub that lists the gateway by its UUID shows a new one once. To keep the old one, set it as `bacnet.sc.uuid` before the update.
+- **BACnet/SC values are read again at once when a hub takes the gateway anew**, and the changes of value subscribed again. Before, a point stayed at its last value until the subscription ran out.
+- **A BACnet device found at another address gets new subscriptions**, so nothing that stood at the old address can send values for it. Answers to the gateway's own requests no longer count when a BBMD forwards them.
+- **`discover` believes a new address less easily.** It moves a configured device to another address only when the device answers a read there, leaves out an address on none of this machine's networks that nobody confirmed, says when a device answers on the hub with another VMAC than the config has, and gives a device that never finishes 30 minutes in all.
+- **Values stored for your broker never go to a public test broker.** When the config moves to one, the outbox with rows from before is moved aside (`….other-broker-<time>`) and the log says where.
+- **The outbox has a size as well as a row count.** Its file takes at most 512 bytes per row of `buffer.maxRows`, 16 MiB at least.
+- **One busy sender leaves room for the others.** One device's outages take at most a fifth of the events the gateway keeps, one machine cannot hold every connection of the status page, wrong edit tokens make only the browser that sent them wait, and a client that sends many commands that fail gets them logged in a summary. A point or register block that keeps changing between readable and failing writes four log lines an hour and then a count.
+- **`/api/messages` answers with a page.** Without parameters it is now the first 500 topics (`page` says how many there are); `ot-gateway messages` and the status page still show all of them. A browser request another website makes to the API is refused.
+- **History questions take at most half of the gateway's time.** They are answered one after another, a range of more than two hours comes from the minute values, and more than 32 waiting at once are told to try again.
+- **A device that sends data nobody asked for is disconnected.** After 64 KiB of it a Modbus connection is closed and dialled again at the next read.
 
 ## v0.42.0 (2026-12-22)
 

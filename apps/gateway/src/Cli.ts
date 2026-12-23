@@ -1295,7 +1295,9 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   })
   // A configured device that answered at another address: set it before reading, or the read fails there.
   const readdress = found.moved.filter((device) => !device.writable)
-  const moves = readdress.map((device) => ui.note(`${device.id} moved to ${device.to}: ${device.command}`))
+  const moves = readdress.map((device) =>
+    ui.note(`${device.id} answered at ${device.to}: once you know that is it, ${device.command}`)
+  )
   if (picked.length === 0) {
     yield* Console.log([ui.note(`nothing to save; ${path} is as it was`), ...moves].join("\n"))
     return
@@ -1403,7 +1405,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (picked.length === 0 && unchanged.length === 0) {
     const moves = found.moved.map(
       (device) =>
-        `${device.id} answered at ${device.to}: ${device.writable ? "its points take commands, so a person checks that address and moves it" : device.command}`
+        `${device.id} answered at ${device.to}: ${device.writable ? "its points take commands, so a person checks that address and moves it" : `once a person has checked that address, ${device.command}`}`
     )
     return yield* new DiscoverError({
       message: `no device with new points to read answered; ${path} is as it was${moves.length === 0 ? "" : `; moved: ${moves.join("; ")}`}`
@@ -1417,9 +1419,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (writes) yield* writeMerged(path, fileText, merged)
   const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
   const points = picked.reduce((total, device) => total + device.points.length, 0)
-  // A configured device that answered at another address: set it before reading, or the read fails there.
-  const readdress = found.moved.filter((device) => !device.writable).map((device) => device.command)
-  const next = [...readdress, `${cli} read${argument}`, startCommand(cli, argument, process.platform)]
+  const next = [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
   const chosen = new Set(picked.map((device) => device.id))
   const report = {
     ok: true,

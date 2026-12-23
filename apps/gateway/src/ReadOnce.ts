@@ -9,6 +9,7 @@
  * hears a device it asks at its address only. Each device has a deadline, and a point the device did not answer
  * for is read alone once to say why.
  */
+import { randomUUID } from "node:crypto"
 import { type Hint, type PointTest, type ReadFailure, unitLabel, whatToCheck } from "@ot-gateway/api"
 import {
   awaitHub,
@@ -288,7 +289,7 @@ const openBacnetSc = (
   }
   const { uuid: _uuid, vmac: _vmac, ...own } = sc
   return makeBacnetScNetwork(own, {
-    identity: { site: config.site, building: config.building, gateway: `${config.id}/read` },
+    uuid: randomUUID(),
     requestTimeoutMs: config.bacnet.requestTimeoutMs,
     retries: config.bacnet.retries,
     metrics: false,

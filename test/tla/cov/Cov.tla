@@ -8,14 +8,18 @@
 
  - the maintain fiber subscribes, renews and retries each object that is due (SubscribeCOV, unconfirmed), in rounds.
    A round reads where the device is found, whether it is reachable, and which objects are due once, at its start,
-   and asks them there, several at a time, even when a cycle finds the device elsewhere or loses it meanwhile. An
+   and asks them there, several at a time, even when a cycle finds the device elsewhere or loses it meanwhile. A round
+   at another address than the last one's draws a new process identifier first and forgets every subscription, since
+   whoever answered at the last address knows the old one. An
    attempt is sent, then answered: accepted, refused, or silent (no answer, a busy abort, or an answer lost on the
    way back, in which case the device holds the subscription all the same);
  - the polling cycle starts (the pipeline takes polledSince, toPoll leaves out the objects that count as live),
    finds the device (at its address, by Who-Is after it was lost, or behind another route when a fixed address is
    checked again), reads, and hands its values to the pipeline, which drops a polled value when a pushed one for the
    same point was handled after polledSince. A cycle that times out marks the device lost: the next cycle reads
-   every object, no round starts meanwhile, and the cycle that reaches it again calls resync. Any other failure (a
+   every object, no round starts meanwhile, and the cycle that reaches it again calls resync, as does the first cycle
+   after a BACnet/SC hub took the gateway anew (what was sent meanwhile is gone, and the gateway's address may be
+   another, which the device's subscriptions do not name). Any other failure (a
    socket error, a busy device, every point refused) fails the cycle and changes nothing else;
  - the notification stream takes notifications, stamped as they arrive (receivedAt): one from the address the device
    is found at, for this device, counts (heardAt); any other is ignored. One that counts waits (in the driver's
@@ -65,13 +69,13 @@
  - "no-probe"              a cycle where every point is pushed reads nothing                   PolledOrPushed
  - "live-without-heard"    live does not ask when the object was last heard from               BlindBounded
  - "resync-keeps-heard"    resync forgets the subscriptions' schedule but keeps heardAt        BlindBounded
+ - "session-keeps-heard"   a new hub session forgets the schedule but keeps heardAt          BlindBounded
  - "refused-keeps-sub"     a refusal leaves subscribedAt set                                   RefusedIsPolled
- - "accept-keeps-heard"    a subscription accepted at a new address keeps heardAt              MovedNotLive
+ - "move-keeps-subs"       a new process identifier for a new address forgets nothing          MovedNotLive, BacksOff
  - "no-pushed-check"       the pipeline publishes a polled value whatever was pushed meanwhile NewestWins
  - "no-push-drop"          a push older than a published poll is published all the same       NewestWins
  - "stamp-on-handle"       pushes are ordered by when they are handled, not when they arrived  PolledKept
  - "stop-before-interrupt" stop runs while an attempt is still out, and its answer lands after StopClears
- - "silent-keeps-sub"      an attempt at a new address that got no answer keeps subscribedAt   BacksOff
 *)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -98,8 +102,8 @@ Min(a, b) == IF a <= b THEN a ELSE b
 Max(a, b) == IF a >= b THEN a ELSE b
 MaxWait == Max(Renew, Max(RetryMax, RefusedRetry))
 SilentCap == 2
-NoAttempt == [kind |-> "none", at |-> None, moved |-> FALSE]
-Attempts == [kind : {"accepted", "refused", "silent"}, at : Addrs, moved : BOOLEAN] \cup {NoAttempt}
+NoAttempt == [kind |-> "none", at |-> None]
+Attempts == [kind : {"accepted", "refused", "silent"}, at : Addrs] \cup {NoAttempt}
 Notifications == [obj : Objects, val : 0..MaxVal, from : Addrs]
 Queued == [obj : Objects, val : 0..MaxVal, after : BOOLEAN, older : BOOLEAN]
 
@@ -110,9 +114,10 @@ VARIABLES
     wait,       \* ticks until the object is due (nextAttemptAt)
     silent,     \* attempts in a row without an answer (capped: the wait stops doubling at RetryMax)
     refused,    \* the device refuses the object
-    pending,    \* the attempt out for the object: what will be answered, where it went, whether it moved
+    pending,    \* the attempt out for the object: what will be answered, where it went
     stopped,    \* stop ran
     roundAt,    \* the address the maintain round in progress subscribes at (taken once, at its start), or None
+    toldAt,     \* the address the process identifier in use was last sent to (toldAt), or None
     roundLeft,  \* the objects due at the round's start that it has not asked yet
     \* The polling cycle and the pipeline.
     location,   \* where the device is found, or None
@@ -143,7 +148,7 @@ VARIABLES
     earlyRetry  \* an object was asked before its wait ended, the device not having moved
 
 gw == <<subAt, heard, wait, silent, refused, pending, stopped>>
-rnd == <<roundAt, roundLeft>>
+rnd == <<roundAt, roundLeft, toldAt>>
 poll == <<location, lost, phase, polled, probe, readVal, pushedDuring, queued>>
 dev == <<devUp, devAddr, devTable, devVal, inFlight>>
 ghost == <<pubPush, pubPoll, afterHandled, droppedNewer, regressed, blindAge, blindSeen, heardSinceSub, movedSinceAttempt, earlyRetry>>
@@ -173,6 +178,7 @@ TypeOK ==
     /\ stopped \in BOOLEAN
     /\ roundAt \in Addrs \cup {None}
     /\ roundLeft \subseteq Objects
+    /\ toldAt \in Addrs \cup {None}
     /\ location \in Addrs \cup {None}
     /\ lost \in BOOLEAN
     /\ phase \in {"idle", "started", "read"}
@@ -207,6 +213,7 @@ Init ==
     /\ stopped = FALSE
     /\ roundAt = None
     /\ roundLeft = {}
+    /\ toldAt = None
     /\ location = None
     /\ lost = FALSE
     /\ phase = "idle"
@@ -244,10 +251,19 @@ RoundStart ==
     /\ roundAt = None
     /\ location # None
     /\ ~lost
-    /\ \E o \in Objects : Due(o)
+    /\ LET anew == toldAt # None /\ toldAt # location
+       IN /\ anew \/ \E o \in Objects : Due(o)
+          /\ roundLeft' = IF anew /\ Bug # "move-keeps-subs" THEN Objects ELSE {o \in Objects : Due(o)}
+          \* A new process identifier (processIdFor): nothing subscribed under the old one counts, everything is due.
+          /\ IF anew /\ Bug # "move-keeps-subs"
+             THEN /\ subAt' = [o \in Objects |-> None]
+                  /\ heard' = [o \in Objects |-> NoHear]
+                  /\ wait' = [o \in Objects |-> 0]
+                  /\ silent' = [o \in Objects |-> 0]
+             ELSE UNCHANGED <<subAt, heard, wait, silent>>
     /\ roundAt' = location
-    /\ roundLeft' = {o \in Objects : Due(o)}
-    /\ UNCHANGED <<gw, poll, dev, ghost>>
+    /\ toldAt' = location
+    /\ UNCHANGED <<refused, pending, stopped, poll, dev, ghost>>
 
 \* A round ends when no attempt of it is out: every due object asked, or early, after several got no answer.
 RoundEnd ==
@@ -255,7 +271,7 @@ RoundEnd ==
     /\ \A o \in Objects : pending[o] = NoAttempt
     /\ roundAt' = None
     /\ roundLeft' = {}
-    /\ UNCHANGED <<gw, poll, dev, ghost>>
+    /\ UNCHANGED <<gw, toldAt, poll, dev, ghost>>
 
 \* Send SubscribeCOV for an object of the round, at the round's address. What the device does happens now; the
 \* gateway learns the outcome in AttemptAnswer.
@@ -265,14 +281,13 @@ AttemptSend(o) ==
     /\ o \in roundLeft
     /\ pending[o] = NoAttempt
     /\ roundLeft' = roundLeft \ {o}
-    /\ LET moved == subAt[o] # None /\ subAt[o] # roundAt
-           reaches == devUp /\ devAddr = roundAt
+    /\ LET reaches == devUp /\ devAddr = roundAt
        IN \E kind \in (IF reaches THEN {"accepted", "refused", "silent"} ELSE {"silent"}) :
           \* An accepted subscription is in the table; one whose answer was lost may be.
           \E took \in (IF reaches /\ kind = "accepted" THEN {TRUE}
                        ELSE IF reaches /\ kind = "silent" THEN BOOLEAN ELSE {FALSE}) :
              LET table2 == IF took THEN [devTable EXCEPT ![o] = Lifetime] ELSE devTable
-             IN /\ pending' = [pending EXCEPT ![o] = [kind |-> kind, at |-> roundAt, moved |-> moved]]
+             IN /\ pending' = [pending EXCEPT ![o] = [kind |-> kind, at |-> roundAt]]
                 /\ devTable' = table2
                 \* The device notifies the current value of a subscription it accepts.
                 /\ inFlight' = IF took THEN inFlight \cup {[obj |-> o, val |-> devVal[o], from |-> devAddr]}
@@ -281,7 +296,7 @@ AttemptSend(o) ==
                 /\ earlyRetry' = (earlyRetry \/ (wait[o] > 0 /\ ~movedSinceAttempt[o]))
                 /\ movedSinceAttempt' = IF roundAt = location THEN [movedSinceAttempt EXCEPT ![o] = FALSE]
                                         ELSE movedSinceAttempt
-    /\ UNCHANGED <<subAt, heard, wait, silent, refused, stopped, roundAt, poll, devUp, devAddr, devVal,
+    /\ UNCHANGED <<subAt, heard, wait, silent, refused, stopped, roundAt, toldAt, poll, devUp, devAddr, devVal,
                    pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub>>
 
 \* The gateway takes the outcome and schedules the next attempt by it.
@@ -291,7 +306,7 @@ AttemptAnswer(o) ==
        CASE p.kind = "accepted" ->
                 /\ silent' = [silent EXCEPT ![o] = 0]
                 \* Heard from nothing yet at a new address, or since subscribing afresh.
-                /\ heard' = IF subAt[o] = None \/ (p.moved /\ Bug # "accept-keeps-heard")
+                /\ heard' = IF subAt[o] = None
                             THEN [heard EXCEPT ![o] = NoHear] ELSE heard
                 /\ heardSinceSub' = IF subAt[o] # p.at THEN [heardSinceSub EXCEPT ![o] = FALSE] ELSE heardSinceSub
                 /\ subAt' = [subAt EXCEPT ![o] = p.at]
@@ -306,10 +321,9 @@ AttemptAnswer(o) ==
          [] p.kind = "silent" ->
                 LET s == Min(silent[o] + 1, SilentCap) IN
                 /\ silent' = [silent EXCEPT ![o] = s]
-                \* One made at an address the device has left is gone; the subscription may still be live otherwise.
-                /\ subAt' = IF p.moved /\ Bug # "silent-keeps-sub" THEN [subAt EXCEPT ![o] = None] ELSE subAt
+                \* The subscription may still be live.
                 /\ wait' = [wait EXCEPT ![o] = Min(RetryMax, RetryBase * 2 ^ (s - 1))]
-                /\ UNCHANGED <<heard, refused, heardSinceSub>>
+                /\ UNCHANGED <<subAt, heard, refused, heardSinceSub>>
     /\ pending' = [pending EXCEPT ![o] = NoAttempt]
     /\ UNCHANGED <<stopped, rnd, poll, dev, pubPush, pubPoll, afterHandled, droppedNewer, regressed, blindAge, blindSeen, movedSinceAttempt, earlyRetry>>
 
@@ -369,6 +383,22 @@ CycleStart ==
     /\ queued' = {[q EXCEPT !.after = FALSE] : q \in queued}
     /\ UNCHANGED <<rnd, gw, location, lost, readVal, dev, pubPush, pubPoll, droppedNewer, regressed, blindAge, blindSeen,
                    heardSinceSub, movedSinceAttempt, earlyRetry>>
+
+\* The first cycle after a BACnet/SC hub took the gateway anew resyncs before it decides what to read (readDue). The
+\* device's subscriptions name an address the gateway no longer has, and what was on the way did not arrive.
+NewSession ==
+    /\ phase = "idle"
+    /\ \E o \in Objects : devTable[o] > 0
+    /\ heard' = IF Bug = "session-keeps-heard" THEN heard ELSE [o \in Objects |-> NoHear]
+    /\ wait' = [o \in Objects |-> 0]
+    /\ silent' = [o \in Objects |-> 0]
+    /\ devTable' = [o \in Objects |-> 0]
+    /\ inFlight' = {}
+    /\ blindAge' = [o \in Objects |-> IF Holds(devUp, devTable, o) THEN 0 ELSE blindAge[o]]
+    \* The gateway saw it happen: from now on no object may be skipped until it is heard from again.
+    /\ blindSeen' = [o \in Objects |-> TRUE]
+    /\ UNCHANGED <<rnd, subAt, refused, pending, stopped, poll, devUp, devAddr, devVal, pubPush, pubPoll, afterHandled,
+                   droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 \* Where the cycle sends its reads: where the device is found, or where it is now when Who-Is finds it (after it
 \* was lost, or before it was ever found) or the check of a fixed address finds it behind another route.
@@ -448,7 +478,7 @@ Stop ==
              /\ BlindStep(devUp, table2)
     \* The stream ends: what waits is not handled.
     /\ queued' = {}
-    /\ UNCHANGED <<refused, location, lost, phase, polled, probe, readVal, pushedDuring, devUp, devAddr, devVal, inFlight,
+    /\ UNCHANGED <<toldAt, refused, location, lost, phase, polled, probe, readVal, pushedDuring, devUp, devAddr, devVal, inFlight,
                    pubPush, pubPoll, afterHandled, droppedNewer, regressed, heardSinceSub, movedSinceAttempt, earlyRetry>>
 
 ---------------------------------------------------------------------------------------------------------------
@@ -518,7 +548,7 @@ Next ==
     \/ \E o \in Objects : AttemptSend(o) \/ AttemptAnswer(o) \/ DevChange(o)
     \/ \E n \in inFlight : Deliver(n) \/ Lose(n)
     \/ \E q \in queued : Handle(q)
-    \/ CycleStart \/ CycleRead \/ CycleEnd
+    \/ CycleStart \/ NewSession \/ CycleRead \/ CycleEnd
     \/ Stop
     \/ DevDown \/ DevUp \/ DevRestart \/ DevMove
 

@@ -141,7 +141,12 @@ interface Connection {
   answered: number
   /** Units whose last request on this connection was answered (a response or an exception). */
   readonly answering: Set<number>
+  /** Bytes since the last answer that belong to no request: they came with none waiting, or in another's frame. */
+  unasked: number
 }
+
+/** How much a device may send that nobody asked for before its connection is dropped. */
+const MAX_UNASKED_BYTES = 65_536
 
 const countRequest = (outcome: "ok" | "timeout" | "exception" | "invalid_response" | "connection") =>
   Metric.update(Metric.withAttributes(driverRequests, { outcome }), 1)
@@ -182,8 +187,9 @@ const takeFrames = (conn: Connection) =>
           const pending = conn.pending
           if (pending !== undefined && frameTransactionId(split.frame) === pending.transactionId) {
             conn.pending = undefined
+            conn.unasked = 0
             yield* Deferred.succeed(pending.response, split.frame)
-          }
+          } else if (pending !== undefined) conn.unasked += split.frame.length
         }
       }
     }
@@ -196,8 +202,17 @@ const readLoop = (conn: Connection, reader: Socket.Reader) =>
       const chunks = yield* reader.pull
       const before = conn.buffer.length
       conn.buffer = appendChunks(conn.buffer, chunks)
-      if (conn.pending !== undefined) conn.pending.received += conn.buffer.length - before
+      const received = conn.buffer.length - before
+      if (conn.pending === undefined) conn.unasked += received
+      else conn.pending.received += received
       yield* takeFrames(conn)
+      if (conn.unasked <= MAX_UNASKED_BYTES) continue
+      // The rest is left unread, so the device's sending stalls; the next request drops this connection and dials.
+      conn.buffer = emptyBuffer
+      return yield* markClosed(
+        conn,
+        new ModbusConnectionError({ message: "the device keeps sending data nobody asked for" })
+      )
     }
   }).pipe(
     Effect.catchTag("SocketError", (error) =>
@@ -257,7 +272,8 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       pending: undefined,
       closed: undefined,
       answered: 0,
-      answering: new Set()
+      answering: new Set(),
+      unasked: 0
     }
     yield* Effect.forkIn(readLoop(conn, reader), scope)
     connection = conn

@@ -28,6 +28,7 @@ import {
   type GatewayConfig,
   type HealthRegistry,
   healthTopic,
+  isPublicTestBroker,
   topicPrefixOf,
   type HistorySink,
   makeHealthRegistry,
@@ -86,6 +87,7 @@ import { type CounterTracker, makeCounterTracker } from "./Counters.ts"
 import { gatewayEventsLayer, GatewayEvents, type GatewayEventsShape } from "./Events.ts"
 import { keepRunning } from "./KeepRunning.ts"
 import { readDeployRecord } from "./DeployRecord.ts"
+import { gatewayScUuid } from "./ScUuid.ts"
 import { runFilePath, trackRun } from "./PreviousRun.ts"
 import { GatewayLogs, gatewayLogsLayer, knownSecrets } from "./LogRing.ts"
 import { type HeldSecret, PageSecrets, withPageSecrets } from "./PageSecrets.ts"
@@ -225,10 +227,11 @@ const openBacnetSc = Effect.fn("openBacnetSc")(function* (
   if (sc === undefined) return
   const gatewayScope = yield* Effect.scope
   const scDevices = config.devices.filter((device) => device.protocol === "bacnet-sc")
+  const uuid = yield* gatewayScUuid(config)
   const attempt = Effect.gen(function* () {
     const scope = yield* Scope.fork(gatewayScope)
     return yield* makeBacnetScNetwork(sc, {
-      identity: { site: config.site, building: config.building, gateway: config.id },
+      uuid,
       requestTimeoutMs: config.bacnet.requestTimeoutMs,
       retries: config.bacnet.retries,
       ...(network === undefined ? {} : { network })
@@ -615,15 +618,21 @@ interface Running {
 }
 
 /**
+ * How large the outbox file may get: 512 bytes for each row it may hold, about twice what a value takes, and never less
+ * than 16 MiB. A device with long texts would otherwise fill the disk long before `buffer.maxRows` is reached.
+ */
+const bufferBytes = (maxRows: number) => Math.max(16_777_216, maxRows * 512)
+
+/**
  * Open the outbox at `path` now, and hand it to the buffer when the buffer asks for its first database; later asks
  * (a reopen after the file went bad) open afresh. Closed with `scope` if the buffer never took it.
  */
 const openBufferFirst = Effect.fnUntraced(function* (
   path: string,
-  bufferOptions: BufferedPublisherOptions | undefined,
+  bufferOptions: BufferedPublisherOptions & { readonly openDatabase: typeof openDatabase },
   scope: Scope.Scope
 ) {
-  const open = bufferOptions?.openDatabase ?? openDatabase
+  const open = bufferOptions.openDatabase
   let waiting: OutboxDatabase | undefined = yield* open(path)
   yield* Scope.addFinalizer(
     scope,
@@ -735,20 +744,28 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     brokerError: undefined
   }
   const scope = yield* Scope.fork(shared.scope)
+  const maxRows = config.buffer?.maxRows ?? 0
+  const ownBuffer = {
+    ...options.buffer,
+    openDatabase:
+      options.buffer?.openDatabase ??
+      ((path: string) =>
+        openDatabase(path, { maxBytes: bufferBytes(maxRows), publicBroker: isPublicTestBroker(config.mqtt.url) }))
+  }
   // A config from the page opens its outbox before it dials the broker: one whose file cannot open never connects,
   // so it leaves no will message (a retained "offline") behind under a site that never ran.
   const buffer =
     watch.requireBuffer && config.buffer !== undefined
-      ? yield* openBufferFirst(config.buffer.path, options.buffer, scope).pipe(
+      ? yield* openBufferFirst(config.buffer.path, ownBuffer, scope).pipe(
           Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
         )
-      : options.buffer
+      : ownBuffer
   const northboundServices = yield* Layer.buildWithScope(
     Layer.fresh(
       northbound(
         config,
         health,
-        buffer === undefined ? options : { ...options, buffer },
+        { ...options, buffer },
         commands.routing,
         status,
         staleMeta,

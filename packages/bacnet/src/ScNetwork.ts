@@ -125,13 +125,17 @@ export interface ScIdentity {
   readonly gateway: string
 }
 
+/** The 16 octets of a UUID written as text. */
+const uuidOctets = (uuid: string): Uint8Array =>
+  Uint8Array.from(uuid.replaceAll("-", "").match(/../g) ?? [], (h) => parseInt(h, 16))
+
 /**
  * The device UUID (AB.1.5.3): the configured one, or one made from the gateway's identity, the same on every start.
  * Made ones are RFC 9562 version 8 (custom): the first 16 octets of SHA-256 over the identity, with the version and
  * variant bits set.
  */
 export const scUuidFor = (uuid: string | undefined, identity: ScIdentity): Uint8Array => {
-  if (uuid !== undefined) return Uint8Array.from(uuid.replaceAll("-", "").match(/../g) ?? [], (h) => parseInt(h, 16))
+  if (uuid !== undefined) return uuidOctets(uuid)
   const bytes = createHash("sha256")
     .update(`ot-gateway/bacnet-sc/${identity.site}/${identity.building}/${identity.gateway}`)
     .digest()
@@ -149,7 +153,8 @@ export const formatUuid = (uuid: Uint8Array): string => {
 }
 
 export interface BacnetScNetworkOptions {
-  readonly identity: ScIdentity
+  /** The node's device UUID when `sc.uuid` names none. A node of its own beside the gateway draws a new one each time. */
+  readonly uuid: string
   readonly requestTimeoutMs: number
   readonly retries: number
   /**
@@ -201,7 +206,7 @@ export const makeBacnetScNetwork = Effect.fn("makeBacnetScNetwork")(function* (
   const connector = yield* makeScHubConnector({
     dial,
     hasFailover: failover !== undefined,
-    uuid: scUuidFor(sc.uuid, options.identity),
+    uuid: uuidOctets(sc.uuid ?? options.uuid),
     ...(sc.vmac === undefined ? {} : { vmac: vmacOf(sc.vmac) }),
     maxBvlcLength: MAX_BVLC_LENGTH,
     maxNpduLength: MAX_NPDU_LENGTH,

@@ -115,6 +115,54 @@ describe("openHistory", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("reads more than two hours from the rollups, however fine the buckets asked for", () =>
+    Effect.gen(function* () {
+      const history = yield* openHistory({ path: yield* tempPath, retentionDays: 7 })
+      history.sink.record("ventilation-1", "temp", 1, 1000)
+      const over = (hours: number) =>
+        history.series({ device: "ventilation-1", point: "temp", from: 0, to: hours * 3_600_000, buckets: 2_000 })
+      expect((yield* over(2)).resolution).toBe("read")
+      expect(yield* over(3)).toMatchObject({ resolution: "minute", stepMs: 60_000 })
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("answers a burst of questions in turn, leaves the gateway as long as each took, and refuses the rest", () =>
+    Effect.gen(function* () {
+      const history = yield* openHistory(
+        { path: yield* tempPath, retentionDays: 7 },
+        // Every question takes the file 50 ms.
+        {
+          wrapStore: (store) => ({
+            ...store,
+            buckets: (table, query) => Effect.delay(store.buckets(table, query), "50 millis")
+          })
+        }
+      )
+      let answered = 0
+      let refused = 0
+      const ask = history.series({ device: "ventilation-1", point: "temp", from: 0, to: 60_000 }).pipe(
+        Effect.match({
+          onSuccess: () => {
+            answered++
+          },
+          onFailure: (error) => {
+            expect(error.message).toContain("busy")
+            refused++
+          }
+        })
+      )
+      for (let i = 0; i < 100; i++) yield* Effect.forkScoped(ask)
+      yield* TestClock.adjust("1 second")
+      expect(refused).toBe(68)
+      expect(answered).toBe(10)
+      yield* TestClock.adjust("4 seconds")
+      expect(answered).toBe(32)
+      yield* Effect.forkScoped(ask)
+      yield* TestClock.adjust("1 second")
+      expect(answered).toBe(33)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("writes reads in batches and returns them in buckets", () =>
     Effect.gen(function* () {
       const history = yield* openHistory({ path: yield* tempPath, retentionDays: 7 }, { flushEveryMs: 5_000 })

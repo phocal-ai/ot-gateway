@@ -192,7 +192,7 @@ describe("a bacnet-sc device through a simulated hub", () => {
       const settings = config.bacnet.sc
       if (device?.protocol !== "bacnet-sc" || settings === undefined) return expect.unreachable("a bacnet-sc device")
       const { client, connector } = yield* makeBacnetScNetwork(settings, {
-        identity: { site: "home", building: "pi", gateway: "main" },
+        uuid: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
         requestTimeoutMs: 3000,
         retries: 1,
         network: memory.host("10.0.0.1")

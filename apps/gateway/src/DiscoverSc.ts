@@ -4,6 +4,7 @@
  * each device's name and object list, and drafts `bacnet-sc` devices, found by Who-Is through the hub. `--save`
  * merges them into the config as `discover --save` does for BACnet/IP.
  */
+import { randomUUID } from "node:crypto"
 import {
   type DeviceAddress,
   describeDevice,
@@ -67,7 +68,7 @@ export const discoverScFound = (
     }
     const { uuid: _uuid, vmac: _vmac, ...own } = sc
     const { client, connector } = yield* makeBacnetScNetwork(own, {
-      identity: { site: config.site, building: config.building, gateway: `${config.id}/discover` },
+      uuid: randomUUID(),
       requestTimeoutMs: config.bacnet.requestTimeoutMs,
       retries: config.bacnet.retries,
       metrics: false,
@@ -102,7 +103,22 @@ export const discoverScFound = (
       vmac: device.address.vmac,
       reason: `answered from ${[device, ...device.conflicts].map(vmacText).join(" and ")}: more than one node says it is this device, so none is drafted; ask the site's integrator which is, and give that one's VMAC as vmac`
     }))
-    const clear = answered.filter((device) => device.conflicts.length === 0)
+    const clear = answered.filter((device) => {
+      if (device.conflicts.length > 0) return false
+      // A configured device with a fixed VMAC is read there only, as the gateway does.
+      const known = configured.get(device.instance)
+      if (
+        known?.vmac === undefined ||
+        (known.vmac.toLowerCase() === device.address.vmac.toLowerCase() && device.network === undefined)
+      )
+        return true
+      leftOut.push({
+        deviceInstance: device.instance,
+        vmac: device.address.vmac,
+        reason: `answered from ${vmacText(device)}, and the config has ${known.id} at VMAC ${known.vmac}: not read. When its controller was replaced, ask the site's integrator for the new VMAC and set it as vmac`
+      })
+      return false
+    })
     const more = clear.slice(MAX_DEVICES).map((device) => device.instance)
     const described = yield* Effect.forEach(
       clear.slice(0, MAX_DEVICES),

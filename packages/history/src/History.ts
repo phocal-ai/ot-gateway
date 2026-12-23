@@ -66,6 +66,10 @@ export const MAX_PENDING = 20_000
 const DEFAULT_BUCKETS = 300
 const MAX_BUCKETS = 2_000
 const HOUR_MS = 3_600_000
+/** The longest range read from every read for buckets finer than a minute; a longer one comes from the rollups. */
+const RAW_RANGE_MS = 2 * HOUR_MS
+/** Questions waiting for the file at once; one more is told to try again. */
+const MAX_WAITING_READERS = 32
 /** How often waiting reads are written by default. */
 const DEFAULT_FLUSH_EVERY_MS = 30_000
 /** How often the writer checks whether a write is due. */
@@ -484,6 +488,27 @@ export const openHistory = (
         })
         .toSorted((left, right) => left.ts - right.ts)
 
+    // SQLite answers on the gateway's only thread, so questions take turns, and each waits as long as the one before
+    // it took: however many are asked, the devices and the broker keep at least half of the time.
+    const readers = yield* Semaphore.make(1)
+    let waitingReaders = 0
+    let nextReadAt = 0
+    const takeTurn = <A, E, R>(question: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        const wait = nextReadAt - (yield* monotonicMillis)
+        if (wait > 0) yield* Effect.sleep(Duration.millis(wait))
+        const timed = Effect.gen(function* () {
+          const start = yield* monotonicMillis
+          return yield* Effect.ensuring(
+            question,
+            Effect.map(monotonicMillis, (end) => {
+              nextReadAt = end + (end - start)
+            })
+          )
+        })
+        return yield* timed.pipe(Semaphore.withPermit(permit))
+      }).pipe(Semaphore.withPermit(readers))
+
     return {
       sink: {
         record: (device, point, value, ts) => {
@@ -498,23 +523,27 @@ export const openHistory = (
           // Buckets of a minute or more on a range longer than an hour come from the rollups, whatever the range's
           // age: a 24 h chart (360 s buckets) must not let a browser's clock a few milliseconds off the gateway's
           // pick the table, nor aggregate up to a day of reads per point for buckets the rollups draw the same.
-          // Finer buckets, and any range of an hour or less, come from every read while the range starts within
-          // the last day (reads are kept that long), else from the rollups at a minute step. So `history --since
-          // 10m` in ten buckets has every read up to now in its newest bucket, not only up to the last flushed minute. The status page's ranges
-          // (15 min, 1 h, 24 h) are far from that boundary. Rollups are merged in the same transaction as the reads,
+          // Finer buckets come from every read for at most two hours, so that nobody has the gateway aggregate a day
+          // of reads by asking for them, and any range of an hour or less does too, while the range starts within
+          // the last day (reads are kept that long); else from the rollups at a minute step. So
+          // `history --since 10m` in ten buckets has every read up to now in its newest bucket, not only up to the last
+          // flushed minute. The status page's ranges (15 min, 1 h, 24 h) are far from that boundary. Rollups are merged in the same transaction as the reads,
           // so they hold everything flushed; the reads still waiting for the next write are merged in below, so the
           // newest bucket holds every read up to now, whichever table answers.
           const buckets = query.buckets ?? DEFAULT_BUCKETS
           const fineMs = stepFor(query.from, query.to, buckets, 1_000)
           const now = yield* Clock.currentTimeMillis
           const recent = query.from >= now - RAW_MS
-          const raw = recent && (fineMs < MINUTE_MS || query.to - query.from <= HOUR_MS)
+          const range = query.to - query.from
+          const raw = recent && (range <= HOUR_MS || (fineMs < MINUTE_MS && range <= RAW_RANGE_MS))
           const stepMs = raw ? fineMs : stepFor(query.from, query.to, buckets, MINUTE_MS)
           // Buckets start on whole multiples of their width (minute buckets on whole minutes), so the same read is
           // in the same bucket whenever it is asked, and two answers a few seconds apart count alike. The first
           // bucket can start up to a step before `query.from`.
           const from = Math.floor(query.from / stepMs) * stepMs
           // A corrupt file only fails this request; the flusher or the pruner replaces it, never a reader.
+          if (waitingReaders >= MAX_WAITING_READERS) return yield* unavailable("history is busy, try again")
+          waitingReaders++
           const rows = yield* Effect.gen(function* () {
             const target = current
             if (target === undefined) return yield* unavailable(`the gateway keeps no history: ${off ?? "it is off"}`)
@@ -546,9 +575,14 @@ export const openHistory = (
               })
             )
           }).pipe(
-            Semaphore.withPermit(permit),
+            takeTurn,
             // The wait for a long write counts too: the status page gets an answer, not a hung request.
-            Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => unavailable("history is busy, try again") })
+            Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => unavailable("history is busy, try again") }),
+            Effect.ensuring(
+              Effect.sync(() => {
+                waitingReaders--
+              })
+            )
           )
           return {
             device: query.device,
