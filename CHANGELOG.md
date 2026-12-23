@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **Two gateways run side by side on one machine.** Every folder's `compose.yaml` had the Docker name `ot-gateway`, so starting a second gateway replaced the first and took over its outbox and history. `init` and `up` now write a name from the site and the building. An installed gateway keeps its name, its outbox and its history when it upgrades. `up`, `restart`, `upgrade` and `down` stop with `compose-name-taken` when another folder's gateway has the name, and with `compose-renamed` when the folder's own gateway still runs under an older one. The `ot-gateway` command for machines without Node.js takes the release of the current folder's gateway; [install it again](docs/operations.md#docker-compose-recommended) on a machine with two. [Two gateways on one machine](docs/operations.md#two-gateways-on-one-machine) has the ports each needs.
+
 ## v0.43.0 (2026-12-23)
 
 A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:

@@ -37,7 +37,7 @@ The log the gateway writes to stdout, as far as Docker or journald kept it:
 
 ```bash
 docker compose logs -f gateway   # in the gateway's folder, under Docker Compose
-docker logs -f ot-gateway        # the container, with or without Compose
+docker logs -f ot-gateway        # the container by its name (docker ps lists them), with or without Compose
 journalctl -u ot-gateway -f      # under systemd
 ```
 

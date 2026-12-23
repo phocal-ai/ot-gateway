@@ -37,7 +37,9 @@ docker compose run --rm gateway --check /etc/ot-gateway/ot-gateway.json
 docker compose up -d
 ```
 
-The outbox and the history live in the `ot-gateway_data` volume, mounted at `/var/lib/ot-gateway`. The image sets `OT_GATEWAY_DATA_DIR` to that folder, so a relative `buffer.path` or `history.path` such as `./ot-gateway-buffer.sqlite` (what `ot-gateway init` writes) lands in it rather than in the config's folder, and so does an absolute one under `/var/lib/ot-gateway`. Either way they outlive the container. Outside the container, relative paths resolve against the config file's folder ([configuration.md](configuration.md)).
+The outbox and the history live in a Docker volume, mounted at `/var/lib/ot-gateway`. The image sets `OT_GATEWAY_DATA_DIR` to that folder, so a relative `buffer.path` or `history.path` such as `./ot-gateway-buffer.sqlite` (what `ot-gateway init` writes) lands in it rather than in the config's folder, and so does an absolute one under `/var/lib/ot-gateway`. Either way they outlive the container. Outside the container, relative paths resolve against the config file's folder ([configuration.md](configuration.md)).
+
+`name:` in `compose.yaml` is the gateway's name in Docker: its container has it, and its volume with `_data` behind it. `init` and `up` write `ot-gateway-<site>-<building>` (and the gateway's `id`, when it has one), and the file from the repository has `ot-gateway`, as every folder made by v0.43.0 or earlier does. Keep the name once the gateway has run: under another one it starts with an empty outbox and history.
 
 Compose is for a Linux machine. Docker Desktop on macOS and Windows runs containers in a VM, so host networking does not put the gateway on the building network, and BACnet broadcasts never reach it. There `init` writes no `compose.yaml` and says why, and the gateway runs on the machine itself: `ot-gateway run` in a terminal, or on macOS `ot-gateway start`, which starts it in the background and returns once every point has a value (exit 1 with `code`, `hint` and `next` when they do not come, as `up` does). It writes the process id next to the config (`.ot-gateway.pid`, or `.<name>.pid` for a config named otherwise); `ot-gateway restart` stops and starts it, after a change to the config or `ot-gateway.env`; `ot-gateway stop` stops that process (after checking with `ps` that the pid still names this gateway, since a reboot reuses pids; when `ps` cannot say, it leaves the process alone with `code: "pid-unconfirmed"`) and `ot-gateway status` shows it. It is not a service: it does not come back after a crash or a reboot, and its log is the gateway's memory (`ot-gateway logs`). To keep a gateway running unattended, put it on a Linux box with Compose.
 
@@ -162,7 +164,7 @@ or fetch the release's `compose.yaml` again (it has all of it, and keeps the tag
 docker compose up -d
 ```
 
-The outbox and the history stay in the `ot-gateway_data` volume. `ot-gateway.env` is in the mounted `config/` now too, where the gateway reads it.
+The outbox and the history stay in their volume. `ot-gateway.env` is in the mounted `config/` now too, where the gateway reads it.
 
 ### From a `compose.yaml` with `env_file` (v0.42.0 and earlier)
 
@@ -176,6 +178,24 @@ environment:
 ```
 
 then run `ot-gateway up`. The file must be readable by user 1000 (`up` says so when it is not). The gateway takes no proxy, certificate or loader variable from it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `NODE_OPTIONS`): put those under `environment` in `compose.yaml`, which is yours. A value Compose used to fill in (`${NAME}`) is now taken as it is written, and one with a `#` needs single quotes (`'abc#123'`), as `ot-gateway secret set` writes it.
+
+### Folders made by v0.43.0 or earlier: one name for all
+
+Until v0.43.0, every folder's `compose.yaml` had the name `ot-gateway`, so starting a second gateway on a machine replaced the first. Nothing changes for a gateway that runs: `upgrade` and `up` leave its name as it is, and with it its outbox and history. To start from the release's `compose.yaml`, move the old one aside in the same folder: `up` takes the name over from it. For a second one, upgrade the first (`ot-gateway upgrade`), then make the new folder with `ot-gateway init`: a new folder starts on the release of the gateway that runs, and only a release after v0.43.0 gives it a name of its own. Or rename the second folder as below.
+
+## Two gateways on one machine
+
+Each gateway has a folder, and `init` gives each its own name in Docker. They share the machine's network, so each needs its own ports too:
+
+```bash
+ot-gateway init site-1-b --site site-1 --building b --status-port 8081   # 8080 is the first one's
+cd site-1-b && ot-gateway config set bacnet.port 47809                   # only when both read BACnet/IP
+ot-gateway up
+```
+
+Only one program can have the BACnet/IP port, 47808. Devices that answer a broadcast on 47808 do not reach the gateway on the other port, so give its devices an `address`. Two gateways in one building also need their own `id`, `mqtt.clientId` and device ids ([Recommended setup](recommended-setup.md#one-gateway-per-building)).
+
+`up`, `restart`, `upgrade` and `down` stop with `code: "compose-name-taken"`, before they change anything, when the gateway of another folder has the name in this folder's `compose.yaml`: a copied folder, or two made by v0.43.0 or earlier. The hint has the command that gives this folder a name of its own. A folder that was moved gets the same answer, because its container still belongs to the old path: remove that container with `docker rm -f` and its name, then `up` starts it again with its outbox and history. `docker compose up -d` and `docker compose run` by hand do not check this.
 
 ## A gateway on two networks, operated over a VPN
 
