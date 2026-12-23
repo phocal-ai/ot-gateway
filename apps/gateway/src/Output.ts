@@ -40,6 +40,12 @@ export const runsUnderAgent = (env: Readonly<Record<string, string | undefined>>
 /** Whether help and failures carry `agentHint`: `main.ts` sets it when `runsUnderAgent`; off in tests and for MCP. */
 export const AgentHints = Context.Reference<boolean>("@ot-gateway/gateway/AgentHints", { defaultValue: () => false })
 
+/**
+ * Whether the command runs for an agent through `ot-gateway mcp`, where no person typed it: it then does not decide
+ * which broker gets the password (ConfigEdit.ts, Init.ts).
+ */
+export const ThroughMcp = Context.Reference<boolean>("@ot-gateway/gateway/ThroughMcp", { defaultValue: () => false })
+
 /** The hint an agent gets below a failure or a command's help, when the command has `--json`. */
 export const agentHint =
   "for agents: --json (or OT_GATEWAY_JSON=1) gives results and failures as JSON with code, hint and next; ot-gateway mcp offers the commands as tools"

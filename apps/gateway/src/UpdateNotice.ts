@@ -19,6 +19,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { compareReleases, parseRelease } from "./GatewayRelease.ts"
+import { writeAtomically } from "./TempFile.ts"
 import { readVersion } from "./Version.ts"
 
 export const REGISTRY_URL = "https://registry.npmjs.org/ot-gateway/latest"
@@ -125,6 +126,9 @@ export interface UpdateCheckOptions {
   readonly command?: string
 }
 
+/** A published release's whole version: `0.42.0`, `v0.42.0`, `0.43.0-rc.1`. */
+const RELEASE_VERSION = /^v?\d{1,6}\.\d{1,6}\.\d{1,6}(-[0-9A-Za-z.-]{1,40})?$/
+
 /**
  * Runs `command`, asking for the newest version next to it when the saved answer is a day old, then prints the
  * notice on stderr when there is a newer one. The command's own result and failure pass through untouched.
@@ -145,15 +149,23 @@ export const withUpdateNotice =
         onNone: () => true,
         onSome: (check) => options.now - check.checkedAt >= CHECK_INTERVAL_MS || check.checkedAt > options.now
       })
-      const previous = Option.map(saved, (check) => check.latest)
+      const previous = saved.pipe(
+        Option.map((check) => check.latest),
+        Option.filter((version) => RELEASE_VERSION.test(version))
+      )
       // A failed question is saved too, with what the last one found: a machine without internet asks once a day,
       // not on every command. Nothing in here, a defect neither, reaches the command's result.
       const ask = Effect.gen(function* () {
-        const latest = yield* (options.latest ?? latestOnNpm).pipe(Effect.option)
+        const latest = yield* (options.latest ?? latestOnNpm).pipe(
+          Effect.map((version) => version.trim()),
+          // Only a release's version, whole: it is printed, and named in the command to run.
+          Effect.filterOrFail((version) => RELEASE_VERSION.test(version)),
+          Effect.option
+        )
         const known = Option.orElse(latest, () => previous)
         const check: SavedCheck = { checkedAt: options.now, latest: Option.getOrElse(known, () => "") }
         yield* fs.makeDirectory(options.folder, { recursive: true })
-        yield* fs.writeFileString(file, `${JSON.stringify(check)}\n`)
+        yield* writeAtomically(file, `${JSON.stringify(check)}\n`)
         return latest
       }).pipe(Effect.catchCause(() => Effect.succeed(Option.none<string>())))
       const refresh = due ? yield* Effect.forkDetach(ask) : undefined

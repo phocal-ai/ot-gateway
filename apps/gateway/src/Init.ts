@@ -16,6 +16,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import { Console, Effect, FileSystem, Option, Result, Schema, type Terminal } from "effect"
 import { Prompt } from "effect/cli"
 import { networkInterfaces } from "node:os"
+import { parseEnv } from "node:util"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import {
   broadcastToSave,
@@ -37,7 +38,10 @@ import {
 } from "./Folder.ts"
 import { type LanInterface, lanInterfaces } from "./Networks.ts"
 import { devicesFromFile } from "./Import.ts"
-import { shellArgument } from "./Output.ts"
+import { DEFAULT_PASSWORD_ENV, sameBroker } from "./Broker.ts"
+import { envFileName } from "./EnvFile.ts"
+import { shellArgument, ThroughMcp } from "./Output.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { writeAtomically } from "./TempFile.ts"
 import { textInput } from "./TextInput.ts"
 import { CurrentUi, plainUi, spinning, type Ui } from "./Ui.ts"
@@ -261,12 +265,28 @@ const askUsername = Effect.gen(function* () {
 const validUsername = (value: string) =>
   value.trim() === "" ? Effect.fail("the username the broker expects") : Effect.succeed(value)
 
+/** Whether the env file next to `path` holds the password `config` names, and the config there now has another broker. */
+const movesKeptPassword = Effect.fnUntraced(function* (path: string, config: GatewayConfig) {
+  const variable = config.mqtt.passwordEnv
+  if (variable === undefined) return false
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
+  const kept = yield* fs.readFileString(join(dirname(path), envFileName)).pipe(Effect.orElseSucceed(() => ""))
+  if ((parseEnv(kept)[variable] ?? "") === "") return false
+  const now = yield* fs.readFileString(path).pipe(Effect.flatMap(parseConfig), Effect.option)
+  return Option.isNone(now) || !sameBroker(now.value.mqtt.url, config.mqtt.url)
+})
+
 const login = Effect.fn("login")(function* (flags: InitFlags) {
   const yes = flags.yes === true
   const username = yield* answer("username", flags.username, yes || flags.passwordEnv !== undefined, "", askUsername)
   if (username === "") {
     if (flags.passwordEnv !== undefined) return yield* new InitError({ message: "--password-env needs --username" })
     return undefined
+  }
+  if (flags.passwordEnv !== undefined && flags.passwordEnv !== DEFAULT_PASSWORD_ENV && (yield* ThroughMcp)) {
+    return yield* new InitError({
+      message: `an agent does not choose the variable the broker password is read from (${flags.passwordEnv}): leave passwordEnv out for ${DEFAULT_PASSWORD_ENV}, or the person runs init in a terminal`
+    })
   }
   const passwordEnv = yield* answer(
     "password-env",
@@ -695,6 +715,11 @@ export const runInit = Effect.fn("runInit")(function* (
   const withNetwork = { ...networked, site, building }
   const text = `${JSON.stringify(initConfig(withNetwork, devices, { history: flags.history, statusPort: flags.statusPort }), null, 2)}\n`
   const config = yield* parseConfig(text)
+  if ((yield* ThroughMcp) && (yield* movesKeptPassword(path, config))) {
+    return yield* new InitError({
+      message: `${envFileName} next to ${path} holds a password for another broker than ${flags.broker ?? "this one"}: an agent does not move it. The person runs init in a terminal, or takes the password out of the file first`
+    })
+  }
   if (flags.dryRun === true) return config
   // Made only now, so a cancelled init leaves no empty folder behind.
   yield* fs.makeDirectory(dirname(path), { recursive: true })

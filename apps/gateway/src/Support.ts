@@ -38,6 +38,7 @@ import {
   statusJson
 } from "./StatusReport.ts"
 import { readVersion } from "./Version.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { plural } from "./Words.ts"
 
 export const REDACTED = "<redacted>"
@@ -191,11 +192,11 @@ export const supportBundle = Effect.fn("supportBundle")(function* (options: Supp
   const host = yield* hostSection
 
   // The config: the file as it is, then whether it is valid. loadConfig reads the env file next to it too.
-  const raw = yield* fs.readFileString(path).pipe(Effect.option)
+  const raw = yield* ownFilesOnly(fs).readFileString(path).pipe(Effect.option)
   const loaded = Option.isNone(raw) ? undefined : yield* Effect.result(loadConfig(path))
   const config = loaded !== undefined && Result.isSuccess(loaded) ? loaded.success : undefined
   const env = options.env ?? process.env
-  const envFile = yield* fs
+  const envFile = yield* ownFilesOnly(fs)
     .readFileString(join(dirname(resolve(path)), envFileName))
     .pipe(Effect.option, Effect.map(Option.getOrUndefined))
   const secrets = secretsOf(env, envFile, config?.mqtt.passwordEnv)

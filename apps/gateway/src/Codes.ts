@@ -494,10 +494,10 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "broker-password-held",
     area: "broker",
-    reportedBy: fleetCommands,
+    reportedBy: [...brokerCommands, ...fleetCommands.filter((command) => !brokerCommands.includes(command)), "run"],
     meaning:
-      "A gateways command with --broker and --username did not send OT_GATEWAY_BROKER_PASSWORD: it goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set.",
-    fix: "If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
+      "The password was not sent. With --broker and --username, OT_GATEWAY_BROKER_PASSWORD goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set. With a config, the variable mqtt.passwordEnv names came from the shell or from another gateway's folder, not from the ot-gateway.env next to that config.",
+    fix: "For a config, run ot-gateway secret set broker-password in the gateway's folder; MQTT_PASSWORD in the shell works too. If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
     next: "ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer"
   },
   {
@@ -719,8 +719,16 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "deploy",
     reportedBy: ["up", "restart", "upgrade"],
     meaning:
-      "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it.",
-    fix: "Move the config, its env file and any file mqtt.tls or status.tls names into config/ (mkdir -p config && mv ot-gateway.json* config/, and mv ot-gateway.env config/ when there is one), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
+      "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it. Or ot-gateway.json is a folder, or the gateway's folder lies inside another gateway's config/.",
+    fix: "Move the config, its env file and any file mqtt.tls or status.tls names into config/ (mkdir -p config && mv ot-gateway.json* config/, and mv ot-gateway.env config/ when there is one), then in compose.yaml mount ./config instead of the folder and set OT_GATEWAY_ENV_FILE to /etc/ot-gateway/ot-gateway.env under environment, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
+  },
+  {
+    code: "env-file-unusable",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade"],
+    meaning:
+      "config/ot-gateway.env is a link or not a regular file, or the gateway's user in the container (1000) may not read it.",
+    fix: "Put the file itself there, not a link; for a file the gateway may not read, let group 1000 read it (sudo chgrp 1000 config/ot-gateway.env && sudo chmod 640 config/ot-gateway.env). If you did not make the link, find out who did first."
   },
   {
     code: "no-compose",

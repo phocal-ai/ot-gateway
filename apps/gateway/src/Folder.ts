@@ -77,7 +77,7 @@ export interface FolderFiles {
  */
 export const envFileText = (passwordEnv: string | undefined, timeZone?: string) =>
   [
-    "# Secrets and settings for this gateway, kept out of ot-gateway.json. Docker Compose and ot-gateway read",
+    "# Secrets and settings for this gateway, kept out of ot-gateway.json. The gateway and ot-gateway read",
     "# this file; keep it yours alone (chmod 600) and out of git.",
     ...(passwordEnv === undefined ? [] : ["", "# The MQTT broker password.", `${passwordEnv}=`]),
     // A container knows no time zone of its host (mounting /etc/localtime does not reach Node), so the gateway's own

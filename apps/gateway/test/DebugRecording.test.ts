@@ -18,6 +18,7 @@ import {
   recordingLimit,
   recordingName
 } from "../src/DebugRecording.ts"
+import { MANIFEST_KEYS } from "../src/DebugExport.ts"
 
 const gatewayEnd = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.10", 47_808)
 const device = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.20", 47_808)
@@ -183,6 +184,9 @@ describe("makeDebugRecording", () => {
       expect(lines("metrics.ndjson").length).toBeGreaterThan(0)
       expect(readFileSync(join(folder, "bacnet.pcap")).length).toBe(24 + 16 + 28 + readProperty.length)
       const manifest: unknown = JSON.parse(readFileSync(join(folder, "manifest.json"), "utf8"))
+      // A key the recorder adds is one debug export knows, or its copy goes without.
+      const known: ReadonlyArray<string> = MANIFEST_KEYS
+      expect(Object.keys(manifest ?? {}).filter((key) => !known.includes(key))).toEqual([])
       expect(manifest).toMatchObject({
         version: "test",
         endedAt: expect.any(String),

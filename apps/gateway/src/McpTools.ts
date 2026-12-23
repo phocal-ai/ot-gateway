@@ -141,10 +141,13 @@ const debugInput = {
   debugHours: Schema.optionalKey(count("With debug: how many hours debug mode lasts (default 8)", 1, 72))
 }
 
-/** Changes what runs on this machine (Docker), and asks the gateway afterwards. */
+/**
+ * Changes what runs on this machine, and asks the gateway afterwards. Destructive: it runs the folder named, in place
+ * of the gateway that runs there, and with debug the gateway takes no commands.
+ */
 const deploys: ToolAnnotations = {
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
   idempotentHint: true,
   openWorldHint: true
 }

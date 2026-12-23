@@ -52,6 +52,7 @@ import { shellArgument } from "./Output.ts"
 import { printable } from "./TextInput.ts"
 import { REDACTED, redactText, secretsOf } from "./Support.ts"
 import { readVersion } from "./Version.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { plural } from "./Words.ts"
 
 /** Where reports go. */
@@ -675,7 +676,7 @@ const readSite = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem
   const loaded = yield* Effect.result(loadConfig(path))
   const config = Result.isSuccess(loaded) ? loaded.success : undefined
-  const envFile = yield* fs
+  const envFile = yield* ownFilesOnly(fs)
     .readFileString(join(dirname(resolve(path)), envFileName))
     .pipe(Effect.option, Effect.map(Option.getOrUndefined))
   const options: PublicTextOptions = {

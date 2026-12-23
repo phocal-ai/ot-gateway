@@ -36,6 +36,7 @@ import {
 } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { createHash, randomUUID } from "node:crypto"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { temporaryBeside } from "./TempFile.ts"
 
 /** The file's text and its ETag. */
@@ -216,7 +217,8 @@ export class ConfigStore extends Context.Service<ConfigStore, ConfigStoreShape>(
 }
 
 export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPath: string) {
-  const fs = yield* FileSystem.FileSystem
+  // What is read here is written back into the folder (as the .bak, or by undo): only the folder's own files.
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   const paths = yield* Path.Path
   const path = paths.resolve(configPath)
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the store's permit, Save's ETag check, WriteBak, WriteFile, Restore)

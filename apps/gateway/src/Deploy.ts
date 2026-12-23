@@ -48,6 +48,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { DEFAULT_DEBUG_HOURS } from "./DebugRun.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecord.ts"
+import { envFileName } from "./EnvFile.ts"
 import {
   composeFolderOf,
   composeTemplatePath,
@@ -62,6 +63,7 @@ import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.
 import { dockerDesktopNote } from "./Init.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { withoutControls } from "./Discover.ts"
+import { isLink } from "./SafeFile.ts"
 import { temporaryBeside, writeAtomically } from "./TempFile.ts"
 import { shellArgument } from "./Output.ts"
 import { fetchGatewayStatus, hintsFor, type GatewayAnswerUnreadable, type GatewayUnreachable } from "./StatusReport.ts"
@@ -73,6 +75,7 @@ import { count, named, plural } from "./Words.ts"
 export const DeployCode = Schema.Literals([
   "docker-desktop",
   "compose-config-name",
+  "env-file-unusable",
   "no-compose",
   "docker-missing",
   "docker-permission",
@@ -145,15 +148,65 @@ const dockerMissing = (detail: string) =>
 const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
   Stream.mkString(Stream.decodeText(stream))
 
+/** What docker and its Compose plugin need of the shell: where they are, whose settings, which daemon and proxy. */
+const DOCKER_ENV =
+  /^(PATH|HOME|USER|LOGNAME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|SYSTEMROOT|PATHEXT|TMPDIR|TEMP|TMP|LANG|LC_.*|TZ|XDG_.*|SSH_AUTH_SOCK|DBUS_SESSION_BUS_ADDRESS|GNUPGHOME|SSL_CERT_FILE|SSL_CERT_DIR|DOCKER_.*|COMPOSE_.*|BUILDKIT_.*|BUILDX_.*|OT_GATEWAY_TAG|OT_GATEWAY_IMAGE|(?:https?|all|no)_proxy)$/i
+
+/**
+ * The environment `docker` is started with: `DOCKER_ENV` and the variables compose.yaml itself names (`fromCompose`).
+ * Compose fills `${NAME}` in the files it reads from its environment, the gateway's env file among them in a
+ * compose.yaml with `env_file`, so what else the shell holds stays out of it.
+ */
+export const dockerEnv = (
+  env: Readonly<Record<string, string | undefined>>,
+  fromCompose: ReadonlySet<string> = new Set()
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env).flatMap(([name, value]) =>
+      value !== undefined && (DOCKER_ENV.test(name) || fromCompose.has(name)) ? [[name, value]] : []
+    )
+  )
+
+/** The variables a compose file takes from the environment: `$NAME`, `${NAME…}`, and a list entry that is a name alone. */
+export const composeFileVariables = (text: string): ReadonlySet<string> => {
+  const lines = text
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n")
+  return new Set([
+    ...[...lines.matchAll(/(?<!\$)(?:\$\$)*\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].map((match) => match[1] ?? ""),
+    ...[...lines.matchAll(/^\s*-\s*["']?([A-Z_][A-Z0-9_]*)["']?\s*$/gm)].map((match) => match[1] ?? ""),
+    ...[...lines.matchAll(/^\s*([A-Z_][A-Z0-9_]*):\s*$/gm)].map((match) => match[1] ?? "")
+  ])
+}
+
+/** The variables the compose.yaml of a `docker compose -f <file> …` names. */
+const composeVariables = (fs: FileSystem.FileSystem, args: ReadonlyArray<string>) => {
+  const file = args[0] === "compose" && args[1] === "-f" ? args[2] : undefined
+  return file === undefined
+    ? Effect.succeed<ReadonlySet<string>>(new Set())
+    : fs.readFileString(file).pipe(
+        Effect.map(composeFileVariables),
+        Effect.orElseSucceed((): ReadonlySet<string> => new Set())
+      )
+}
+
 /** The `docker` on this machine's PATH. */
 export const dockerLayer = Layer.effect(
   Docker,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const fs = yield* FileSystem.FileSystem
     const run = (args: ReadonlyArray<string>, options: { readonly timeout: Duration.Input }) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const handle = yield* spawner.spawn(ChildProcess.make("docker", args, { stdin: "ignore" }))
+          const handle = yield* spawner.spawn(
+            ChildProcess.make("docker", args, {
+              stdin: "ignore",
+              extendEnv: false,
+              env: dockerEnv(process.env, yield* composeVariables(fs, args))
+            })
+          )
           const [stdout, stderr, exitCode] = yield* Effect.all(
             [collect(handle.stdout), collect(handle.stderr), handle.exitCode],
             { concurrency: "unbounded" }
@@ -269,18 +322,57 @@ export interface DeployPaths {
   readonly compose: string
 }
 
+/** The config folder of a gateway under Compose that holds `folder` (or is it): a `config` with a compose.yaml above. */
+const gatewayFolderAround = Effect.fnUntraced(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem
+  for (let at = folder; dirname(at) !== at; at = dirname(at)) {
+    if (basename(at) === configFolderName && (yield* fs.exists(join(dirname(at), "compose.yaml")))) return at
+  }
+  return undefined
+})
+
 /**
  * The config and compose.yaml for `target`: a config file, or a folder holding `config/ot-gateway.json` (or, made
  * before `config/`, `ot-gateway.json` at the top, which `up` then refuses with the move to make).
  */
 export const deployPaths = Effect.fn("deployPaths")(function* (target: string) {
   const fs = yield* FileSystem.FileSystem
-  const info = yield* fs.stat(target).pipe(Effect.option)
-  const isFolder = Option.isSome(info) && info.value.type === "Directory"
+  const isDirectory = (path: string) =>
+    fs.stat(path).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false)
+    )
+  const isFolder = (yield* isDirectory(target)) && basename(resolve(target)) !== folderConfigName
+  // The config folder itself, named instead of the folder above it, which holds its compose.yaml.
+  const isConfigFolder =
+    isFolder &&
+    basename(resolve(target)) === configFolderName &&
+    (yield* fs.exists(join(dirname(resolve(target)), "compose.yaml")))
   const older =
     isFolder && !(yield* fs.exists(folderConfigPath(target))) && (yield* fs.exists(join(target, folderConfigName)))
-  const config = isFolder ? (older ? join(target, folderConfigName) : folderConfigPath(target)) : target
+  const config = !isFolder
+    ? target
+    : older || isConfigFolder
+      ? join(target, folderConfigName)
+      : folderConfigPath(target)
+  if (yield* isDirectory(config)) {
+    return yield* new DeployFailed({
+      code: "compose-config-name",
+      message: `${config} is a folder, not the gateway's config file`,
+      hint: `Look at what is in it before you move it away, then put the config back as a file: ${folderConfigName}.bak beside it is the one before the last save`,
+      next: `ls -la ${shellArgument(dirname(resolve(config)))}`
+    })
+  }
   const folder = composeFolderOf(resolve(config))
+  const within = yield* gatewayFolderAround(folder)
+  if (within !== undefined) {
+    return yield* new DeployFailed({
+      code: "compose-config-name",
+      message: `${folder} is inside ${within}, the config folder of another gateway, which that gateway may write: nothing is run from there`,
+      hint: "Keep each gateway's folder outside the other's config/",
+      next: `ls -la ${shellArgument(within)}`
+    })
+  }
   return {
     config,
     folder,
@@ -662,6 +754,54 @@ const refuseDockerDesktop = (options: DeployOptions, config: string) =>
       )
     : Effect.void
 
+/** The user the image runs the gateway as (Dockerfile), which reads the env file itself. */
+const CONTAINER_USER = 1000
+
+/** Whether the gateway's user in the container (and its group of the same number) may read a file, by its mode. */
+export const readableInContainer = (file: {
+  readonly uid: number | undefined
+  readonly gid: number | undefined
+  readonly mode: number
+}) => {
+  if (file.uid === undefined) return true
+  const bit = file.uid === CONTAINER_USER ? 0o400 : file.gid === CONTAINER_USER ? 0o040 : 0o004
+  return (file.mode & bit) !== 0
+}
+
+/**
+ * The env file beside the config, before Compose starts what reads it: a file of its own, and one the gateway's user can read when compose.yaml leaves the
+ * reading to the gateway.
+ */
+const checkedEnvFile = Effect.fn("checkedEnvFile")(function* (paths: DeployPaths) {
+  const fs = yield* FileSystem.FileSystem
+  const file = join(paths.configFolder, envFileName)
+  const info = yield* fs.stat(file).pipe(Effect.option)
+  const link = yield* isLink(file)
+  if (link || (Option.isSome(info) && info.value.type !== "File")) {
+    return yield* new DeployFailed({
+      code: "env-file-unusable",
+      message: `${file} is ${link ? "a link" : "not a regular file"}, which Docker Compose would read as you: nothing was started`,
+      hint: `If you made it, put the file itself there; if you did not, look at who did before you start the gateway again`,
+      next: `ls -la ${shellArgument(paths.configFolder)}`
+    })
+  }
+  if (Option.isNone(info)) return
+  const compose = yield* fs.readFileString(paths.compose).pipe(Effect.orElseSucceed(() => ""))
+  if (/^\s*env_file:/m.test(compose)) return
+  const owner = {
+    uid: Option.getOrUndefined(info.value.uid),
+    gid: Option.getOrUndefined(info.value.gid),
+    mode: info.value.mode
+  }
+  if (readableInContainer(owner)) return
+  return yield* new DeployFailed({
+    code: "env-file-unusable",
+    message: `the gateway runs as user ${CONTAINER_USER} and may not read ${file}, which belongs to user ${owner.uid}: its broker password would be missing`,
+    hint: `Let group ${CONTAINER_USER} read it, so you keep it too; for a page that saves the config, give that group ${paths.configFolder} as well`,
+    next: `sudo chgrp ${CONTAINER_USER} ${shellArgument(file)} && sudo chmod 640 ${shellArgument(file)}`
+  })
+})
+
 /**
  * The config, checked: compose.yaml runs `./config/ot-gateway.json`, so the config must be there. A config that is not
  * there or not valid is said first, before Docker Desktop is refused: the next command that refusal names (`start`,
@@ -680,13 +820,14 @@ const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, 
         ? `${paths.config} is not in ${configFolderName}/, which compose.yaml from this release runs ./${configFolderName}/${folderConfigName} from`
         : `compose.yaml runs ./${configFolderName}/${folderConfigName}; this config is ${paths.config}`,
       hint: older
-        ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config, its env file and any file mqtt.tls or status.tls names there, then in compose.yaml mount ./${configFolderName} instead of . and read ./${configFolderName}/ot-gateway.env (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`
+        ? `Compose now mounts ${configFolderName}/ alone, so the gateway cannot change compose.yaml: move the config, its env file and any file mqtt.tls or status.tls names there, then in compose.yaml mount ./${configFolderName} instead of . and set OT_GATEWAY_ENV_FILE under environment (its tag stays; docs/operations.md), and check that no compose.override.yaml or .env lies beside it`
         : `Put it in a folder named ${configFolderName}, as ${folderConfigName}, with compose.yaml in the folder above`,
       next: older
         ? `cd ${shellArgument(top)} && ${moveIntoConfigFolder}`
         : `mkdir -p ${shellArgument(join(top, configFolderName))} && mv ${shellArgument(paths.config)} ${shellArgument(join(top, configFolderName, folderConfigName))}`
     })
   }
+  yield* checkedEnvFile(paths)
   const points = config.devices.reduce((sum, device) => sum + device.points.length, 0)
   yield* Console.log(
     `✓ ${paths.config} is valid: ${gatewayName(config)}, ${plural(config.devices.length, "device")}, ${plural(points, "point")}`
@@ -741,6 +882,46 @@ const composeDebug = Effect.fn("composeDebug")(function* (target: string, paths:
       : `✓ debug mode for ${plural(options.debugHours, "hour")} after each start in ${paths.compose}: every BACnet request traced and recorded to ${join(dirname(paths.config), "debug")}, commands refused; a reboot or a restart starts it again, and ${options.cli} up${target === defaultConfigPath ? "" : ` ${shellArgument(target)}`} without --debug ends it`
   )
   return changed
+})
+
+/**
+ * Whether `restart` restarts the gateway that `start` runs in the background, rather than the container. With a
+ * compose.yaml Docker says it: a container of the folder, running or stopped, is what `up` made, and then a record
+ * of a background gateway beside it is not acted on.
+ */
+export const restartsInBackground = Effect.fn("restartsInBackground")(function* (
+  target: string,
+  options: DeployOptions & { readonly recorded: boolean }
+) {
+  const fs = yield* FileSystem.FileSystem
+  const docker = yield* Docker
+  const paths = yield* deployPaths(target)
+  if (!(yield* fs.exists(paths.compose))) return options.recorded || options.platform === "darwin"
+  if (!options.recorded) return false
+  const containers = yield* docker.run(composeArgs(paths, "ps", "-aq"), { timeout: "20 seconds" }).pipe(
+    Effect.flatMap((result) =>
+      result.exitCode === 0
+        ? Effect.succeed(result.stdout.trim() !== "")
+        : Effect.fail(dockerFailure(result, "compose-failed", "docker compose ps failed", "docker ps"))
+    ),
+    // No Docker running, no container running; a Docker that does not answer this user says nothing.
+    Effect.catchTag("DeployFailed", (error) =>
+      Effect.succeed(
+        ["docker-missing", "docker-not-running", "compose-missing"].includes(error.code) ? false : undefined
+      )
+    )
+  )
+  if (containers === false) return true
+  const at = shellArgument(paths.config)
+  return yield* new DeployFailed({
+    code: "already-running",
+    message:
+      containers === true
+        ? `${paths.folder} has a container, and a record of a gateway started with ${options.cli} start: restart does not choose between them`
+        : `Docker does not say whether ${paths.folder} has a container, and there is a record of a gateway started with ${options.cli} start: nothing was restarted`,
+    hint: `Stop the background one (${options.cli} stop ${at}), then ${options.cli} up ${at} for the container or ${options.cli} start ${at} for the background. If start was never run here, look at the .pid file next to the config first`,
+    next: `${options.cli} stop ${at}`
+  })
 })
 
 const logsCommand = (paths: DeployPaths, options: DeployOptions) =>

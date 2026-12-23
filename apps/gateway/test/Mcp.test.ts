@@ -307,6 +307,9 @@ describe("mcp tools", () => {
       "report_send",
       "init",
       "clear_retained",
+      // They run the folder named in place of the gateway there; with debug it takes no commands.
+      "up",
+      "start",
       "stop",
       "restart",
       "down",

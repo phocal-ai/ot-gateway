@@ -61,7 +61,7 @@ setDefaultAutoSelectFamilyAttemptTimeout(2000)
 loadEnvFile()
 loadEnvFile(join(configFolderName, envFileName))
 const extraEnvFile = process.env["OT_GATEWAY_ENV_FILE"]
-if (extraEnvFile !== undefined && extraEnvFile !== "") loadEnvFile(extraEnvFile)
+if (extraEnvFile !== undefined && extraEnvFile !== "") loadEnvFile(extraEnvFile, process.env, { followLinks: true })
 
 // A bare `ot-gateway` in a terminal, with no config here yet, is a first run: it starts init. OT_GATEWAY_JSON=1 adds
 // --json to every command that takes it.

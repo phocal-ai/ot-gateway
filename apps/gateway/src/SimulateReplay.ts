@@ -15,13 +15,15 @@
  * Answers that came in segments are left out (the gateway asks for unsegmented ones). A device is matched by what was
  * asked, not by its address, so point the config's devices at this port (the commands are printed at the start).
  */
-import { describeDatagramSocketError, type Network } from "@ot-gateway/core"
+import { describeDatagramSocketError, type Network, Slug } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { Console, Effect, FileSystem, Schema } from "effect"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { join } from "node:path"
 import { parseLines } from "./DebugAnalyze.ts"
 import { apduLayout, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
+import { shellArgument } from "./Output.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 
 export class ReplayError extends Schema.TaggedError<ReplayError>()("ReplayError", { message: Schema.String }) {}
 
@@ -152,7 +154,7 @@ export const makeReplayer = (index: ReplayIndex) => {
 
 /** The recording's index, read from its frames.ndjson. */
 export const loadReplay = Effect.fn("loadReplay")(function* (folder: string) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   const text = yield* fs.readFileString(join(folder, "frames.ndjson")).pipe(
     Effect.catchTag("PlatformError", () =>
       Effect.fail(
@@ -165,6 +167,8 @@ export const loadReplay = Effect.fn("loadReplay")(function* (folder: string) {
   return replayIndex(parseLines(text))
 })
 
+const isId = Schema.is(Slug)
+
 /** The BACnet devices of the recording's config, for the commands that point them at the replay. */
 const bacnetDevices = (manifest: Readonly<Record<string, unknown>>) => {
   const config = manifest["config"]
@@ -176,7 +180,9 @@ const bacnetDevices = (manifest: Readonly<Record<string, unknown>>) => {
     "protocol" in device &&
     device.protocol === "bacnet-ip" &&
     "id" in device &&
-    typeof device.id === "string"
+    typeof device.id === "string" &&
+    // An id as a config takes it (a slug): anything else in the file is not put in a command to run.
+    isId(device.id)
       ? [device.id]
       : []
   )
@@ -193,7 +199,7 @@ export const replayBacnet = Effect.fn("replayBacnet")(function* (
   options: ReplayOptions,
   network?: Pick<Network, "udp">
 ) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   const index = yield* loadReplay(options.folder)
   const manifestText = yield* fs
     .readFileString(join(options.folder, "manifest.json"))
@@ -232,7 +238,9 @@ export const replayBacnet = Effect.fn("replayBacnet")(function* (
           ]
         : []),
       "Point the config's BACnet devices here, then run the gateway (another port for its own BACnet socket):",
-      ...bacnetDevices(manifest).map((id) => `  ot-gateway config set devices.${id}.address ${target}`),
+      ...bacnetDevices(manifest).map(
+        (id) => `  ot-gateway config set ${shellArgument(`devices.${id}.address`)} ${shellArgument(target)}`
+      ),
       ...(typeof manifest["shared"] === "object"
         ? ["  (a shared copy: these are its placeholder ids; export-map.json in the recording names the site's own)"]
         : []),

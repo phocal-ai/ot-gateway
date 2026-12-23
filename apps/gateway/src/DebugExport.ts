@@ -31,7 +31,9 @@ import { basename, join } from "node:path"
 import { apduLayout, BLANK, blankCharacterStrings, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
 import { DebugFailed, parseLines, readManifest } from "./DebugAnalyze.ts"
 import { localIsoTime } from "./Output.ts"
+import { appendOwnFile, ownFilesOnly } from "./SafeFile.ts"
 import { redactText } from "./Support.ts"
+import { writeAtomically } from "./TempFile.ts"
 
 const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d]|\.\d)/g
 
@@ -451,7 +453,7 @@ const NDJSON = ["frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson",
  */
 export const exportRecording = Effect.fn("exportRecording")(function* (folder: string, output?: string) {
   const fs = yield* FileSystem.FileSystem
-  const manifest = yield* readManifest(folder)
+  const manifest = pickKeys(yield* readManifest(folder), MANIFEST_KEYS)
   const shareAs = (output ?? `${folder.replace(/[/\\]+$/, "")}-shared`).replace(/[/\\]+$/, "")
   const notReady = `${shareAs}.not-ready`
   for (const taken of [shareAs, notReady]) {
@@ -469,6 +471,32 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   )
 })
 
+/** What a recording's manifest holds (DebugRecording.ts): a key of any other name is not copied. */
+export const MANIFEST_KEYS = [
+  "tool",
+  "version",
+  "startedAt",
+  "endedAt",
+  "debugHours",
+  "maxBytes",
+  "host",
+  "networks",
+  "configPath",
+  "config",
+  "appliedNames",
+  "environment",
+  "files",
+  "notes",
+  "totals",
+  "full",
+  "datagramsFull",
+  "endedWithDebugMode",
+  "stopped"
+] as const
+
+const pickKeys = (value: Readonly<Record<string, unknown>>, keys: ReadonlyArray<string>): Record<string, unknown> =>
+  Object.fromEntries(keys.flatMap((key) => (Object.hasOwn(value, key) ? [[key, value[key]]] : [])))
+
 const writeCopy = Effect.fn("writeCopy")(function* (
   folder: string,
   manifest: Record<string, unknown>,
@@ -476,7 +504,7 @@ const writeCopy = Effect.fn("writeCopy")(function* (
   shareAs: string,
   notReady: string
 ) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
 
   const { names, short } = siteNamesOf(manifest["config"], laterNames(manifest["appliedNames"]))
   const host = manifest["host"]
@@ -564,7 +592,7 @@ const writeCopy = Effect.fn("writeCopy")(function* (
     short: Object.fromEntries([...short].map(([original, placeholder]) => [placeholder, original])),
     addresses: Object.fromEntries([...addresses.used()].map(([original, placeholder]) => [placeholder, original]))
   }
-  yield* fs.writeFileString(map, `${JSON.stringify(key, null, 2)}\n`)
+  yield* writeAtomically(map, `${JSON.stringify(key, null, 2)}\n`)
 
   const leftovers = [
     ...(yield* findLeftovers(shared, files, [...names.keys(), ...addresses.used().keys()])),
@@ -683,10 +711,9 @@ export const pickRecording = Effect.fn("pickRecording")(function* (parent: strin
  * router", "the AHU display shows 21.5"), so the analysis lines it up with what the gateway saw.
  */
 export const addNote = Effect.fn("addNote")(function* (parent: string, text: string, folder?: string) {
-  const fs = yield* FileSystem.FileSystem
   const target = yield* pickRecording(parent, folder)
   yield* readManifest(target)
   const note = { t: localIsoTime(Date.now()), text }
-  yield* fs.writeFileString(join(target, "notes.ndjson"), `${JSON.stringify(note)}\n`, { flag: "a" })
+  yield* appendOwnFile(join(target, "notes.ndjson"), `${JSON.stringify(note)}\n`)
   return { folder: target, ...note }
 })
