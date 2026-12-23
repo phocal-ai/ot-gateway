@@ -110,6 +110,9 @@ describe("recordingLimit", () => {
   })
 })
 
+const configNamed = (site: string) =>
+  parseConfig(JSON.stringify({ site, building: "b", mqtt: { url: "mqtt://broker" }, devices: [] }))
+
 describe("makeDebugRecording", () => {
   it.effect("writes the manifest, the datagrams, the log, the spans and the metrics, and the totals at the end", () =>
     Effect.gen(function* () {
@@ -215,6 +218,7 @@ describe("makeDebugRecording", () => {
             Effect.gen(function* () {
               const tap = yield* DatagramTap
               for (let index = 0; index < 10; index++) tap?.(out)
+              for (let index = 0; index < 5; index++) yield* Effect.logInfo("a line of the log")
               return "ran"
             })
           )
@@ -227,6 +231,49 @@ describe("makeDebugRecording", () => {
         full: expect.stringContaining("stopped at 200 bytes"),
         totals: { datagrams: 10, leftOut: expect.any(Number) }
       })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps recording the log when the datagrams have used up their share, and keeps every config applied", () =>
+    Effect.gen(function* () {
+      const parent = mkdtempSync(join(tmpdir(), "debug-recording-"))
+      const config = yield* configNamed("first-site")
+      const later = yield* configNamed("later-site")
+      let folder = ""
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const recording = yield* makeDebugRecording({
+            parent,
+            config,
+            configPath: undefined,
+            version: "test",
+            hours: 1,
+            env: {},
+            maxBytes: 20_000
+          })
+          if (recording === undefined) return yield* Effect.die(new Error("no recording"))
+          folder = recording.folder
+          yield* recording.record(
+            Effect.gen(function* () {
+              const tap = yield* DatagramTap
+              for (let index = 0; index < 1000; index++) tap?.(out)
+              recording.applied(config)
+              recording.applied(later)
+              recording.applied(later)
+              yield* Effect.logInfo("after the flood")
+            })
+          )
+        })
+      )
+      const fs = yield* FileSystem.FileSystem
+      expect(yield* fs.readFileString(join(folder, "log.ndjson"))).toContain("after the flood")
+      const manifest: unknown = JSON.parse(yield* fs.readFileString(join(folder, "manifest.json")))
+      expect(manifest).toMatchObject({
+        config: { site: "first-site" },
+        configs: [{ site: "later-site" }],
+        datagramsFull: expect.stringContaining("16000 bytes")
+      })
+      expect(manifest).not.toHaveProperty("full")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

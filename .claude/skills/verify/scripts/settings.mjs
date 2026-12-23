@@ -213,7 +213,7 @@ const drive = {
     const backup = () => (existsSync(`${configPath}.bak`) ? readFileSync(`${configPath}.bak`, "utf8") : undefined)
     const bakBefore = backup()
     await page.goto(new URL("/settings/?bacnet=1", url).href)
-    const dialog = page.getByRole("dialog", { name: "BACnet/IP settings" })
+    const dialog = page.getByRole("dialog", { name: "BACnet settings" })
     await dialog.waitFor({ timeout: 15_000 })
     await dialog.getByRole("textbox", { name: /^Port/ }).fill(takenPort)
     const save = dialog.getByRole("button", { name: "Save and apply" })

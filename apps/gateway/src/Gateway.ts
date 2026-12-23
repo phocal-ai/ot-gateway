@@ -70,7 +70,7 @@ import {
 } from "effect"
 import { describeConfigChange, withPasswordChange } from "./ConfigChange.ts"
 import { type ConfigFileSource, makeConfigEditor } from "./ConfigEditor.ts"
-import { EDIT_TOKEN_VARIABLE, editToken, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
+import { EDIT_TOKEN_VARIABLE, editToken, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 import {
   isUsablePassword,
   MIN_PAGE_PASSWORD_LENGTH,
@@ -113,6 +113,8 @@ export interface GatewayOptions {
   readonly onAccepted?: (topic: string, payload: string, options: PublishOptions | undefined) => void
   /** Watch the process and the machine through these (`liveHostSources`); without them, nothing is sampled. */
   readonly host?: HostSources
+  /** Told about every config the status page applies, before it runs (a recording keeps its names). */
+  readonly onApply?: (config: GatewayConfig) => void
   /** The gateway's version, for telemetry. */
   readonly version?: string
   /**
@@ -960,6 +962,7 @@ export const runGateway = Effect.fn("Gateway")(
               apply: (next, secret) =>
                 Effect.gen(function* () {
                   const done = yield* Deferred.make<ConfigChange, ConfigApplyFailed>()
+                  yield* Effect.sync(() => options.onApply?.(next))
                   yield* Queue.offer(requests, { config: next, done, secret })
                   return yield* Deferred.await(done)
                 })
@@ -983,7 +986,7 @@ export const runGateway = Effect.fn("Gateway")(
               yield* Effect.orElseSucceed(pagePassword, () => Option.none<Redacted.Redacted>()),
               yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
             )
-      if (page._tag === "closed") {
+      if (page._tag === "closed" && !isLoopbackAddress(config.status.bindAddress)) {
         yield* Effect.logWarning("the status page is closed to other machines until it has a password").pipe(
           Effect.annotateLogs({ bindAddress: config.status.bindAddress, fix: page.message })
         )

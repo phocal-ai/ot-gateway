@@ -896,12 +896,13 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bi
         const request = yield* HttpServerRequest.HttpServerRequest
         // Signing in and out change nothing on the gateway: their own handlers check where they come from.
         if (isReadOnlyMethod(request.method) || isSessionPath(pathOf(request.url))) return yield* httpEffect
+        const local = isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress)
         const judgesToken =
           editor !== undefined &&
           editor.access.allowed &&
           Option.isSome(editor.token) &&
           bearerOf(request.headers["authorization"]) !== undefined &&
-          !isLocalRequest(Option.getOrUndefined(request.remoteAddress), request.headers, bindAddress)
+          !local
         const nowMs = yield* monotonicMillis
         const waitMs = judgesToken ? throttle.waitMs(nowMs) : 0
         if (waitMs > 0) {
@@ -923,7 +924,8 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, bi
                   authorization: request.headers["authorization"]
                 },
                 editor.access,
-                editor.token
+                editor.token,
+                local
               )
         // Only the token's own verdict counts: a request from another site or without the header never got that far.
         if (judgesToken && (refusal === undefined || refusal === TOKEN_REFUSAL)) {
@@ -1049,7 +1051,8 @@ const attemptLogin = Effect.fnUntraced(function* (
 })
 
 /**
- * On a page bound to the network, the API answers another machine only once it has signed in (PageLogin.ts): 401
+ * The API answers a request that is not this machine's own (another machine's, or one a reverse proxy on the gateway
+ * forwarded to a loopback page) only once it has signed in (PageLogin.ts): 401
  * `LoginRequired`, or 403 `PageClosed` when the gateway has no password to sign in with. The web app's own files
  * hold no data of the gateway and are served as they are, so the page can show its sign-in.
  */

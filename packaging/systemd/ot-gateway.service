@@ -15,6 +15,8 @@ User=ot-gateway
 Group=ot-gateway
 WorkingDirectory=/opt/ot-gateway
 EnvironmentFile=-/etc/ot-gateway/gateway.env
+# What `ot-gateway secret set` writes, next to the config: read last, so a new secret wins over an earlier one above.
+EnvironmentFile=-/etc/ot-gateway/ot-gateway.env
 Environment=NODE_ENV=production
 ExecStart=/usr/bin/env node --max-semi-space-size=4 apps/gateway/src/main.ts /etc/ot-gateway/gateway.json
 # SIGINT is the gateway's clean shutdown: offline health message, cancelled COV subscriptions, outbox closed.

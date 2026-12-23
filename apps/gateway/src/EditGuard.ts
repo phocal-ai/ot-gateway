@@ -56,6 +56,11 @@ export const editAccess = (bindAddress: string, token: Option.Option<Redacted.Re
   }
 }
 
+/** The refusal of a write through a reverse proxy to a page that has no token to ask it for. */
+export const PROXIED_WRITE_REFUSAL =
+  `Refused: this change came through a proxy, and editing through one needs ${EDIT_TOKEN_VARIABLE}. On the gateway, ` +
+  `run ot-gateway secret set edit-token --generate and restart it; the page asks for it once.`
+
 /** The headers a write is judged by, as Node gives them (lower-case names). */
 export interface WriteHeaders {
   readonly host?: string | undefined
@@ -89,7 +94,9 @@ export const TOKEN_REFUSAL = `Refused: editing on this gateway needs the token s
 export const writeRefusal = (
   headers: WriteHeaders,
   access: EditAccess,
-  token: Option.Option<Redacted.Redacted>
+  token: Option.Option<Redacted.Redacted>,
+  /** Whether it is this machine's own request (`isLocalRequest`): the only one a page without a token takes. */
+  local: boolean
 ): string | undefined => {
   if (!access.allowed) return `${access.reason} ${access.fix}`
   if (headers.origin === undefined)
@@ -98,6 +105,7 @@ export const writeRefusal = (
     return "Refused: this request comes from another site (its Origin does not match the gateway's address)."
   if (headers[EDIT_HEADER] !== EDIT_HEADER_VALUE)
     return `Refused: a change must carry the header ${EDIT_HEADER}: ${EDIT_HEADER_VALUE}, as the status page sends it.`
+  if (Option.isNone(token) && !local) return PROXIED_WRITE_REFUSAL
   if (Option.isSome(token)) {
     const authorization = headers.authorization ?? ""
     const given = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined

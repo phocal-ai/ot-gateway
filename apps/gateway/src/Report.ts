@@ -175,12 +175,12 @@ const publicHosts = new Set([
   "host"
 ])
 
-const hostOfUrl = (url: string) => /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?([^/:\s]+)/i.exec(url)?.[1]
+const hostOfUrl = (url: string) => /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]\s]+\]|[^/:\s]+)/i.exec(url)?.[1]
 
 /**
  * The config's names, each with the placeholder that stands for it: the site, the building, the gateway's id unless
- * it is the default, every device and point id, point names that are not their id, host names of devices, the broker
- * and the status page, and the broker's login and client id. Numbered in the config's order, so the same device is
+ * it is the default, every device and point id, point names that are not their id, equipment, descriptions, routed
+ * devices' MACs, host names of devices, the broker and the status page, and the broker's login and client id. Numbered in the config's order, so the same device is
  * the same placeholder everywhere in a report.
  */
 export const identifiersOf = (config: GatewayConfig): ReadonlyArray<Identifier> => {
@@ -216,6 +216,22 @@ export const identifiersOf = (config: GatewayConfig): ReadonlyArray<Identifier> 
       if (point.name !== point.id) pointNames.push([point.name, point.id])
     }
   })
+  // What else a person named: equipment, a point's description, the MAC of a device behind a router.
+  const words: Array<string> = []
+  for (const device of config.devices) {
+    for (const piece of device.equipment ?? []) {
+      words.push(piece.id)
+      if (piece.name !== undefined) words.push(piece.name)
+    }
+    for (const point of device.points) if (point.description !== undefined) words.push(point.description)
+    if ("mac" in device && device.mac !== undefined) words.push(device.mac)
+  }
+  const named = new Set(found.map((each) => each.value).concat(pointIds))
+  ;[...new Set(words)]
+    .filter((word) => !named.has(word))
+    .forEach((word, index) => {
+      found.push({ kind: "name", value: word, placeholder: `name-${index + 1}`, phrase: true })
+    })
   pointIds.forEach((id, index) => {
     found.push({ kind: "point", value: id, placeholder: `point-${index + 1}` })
   })
@@ -223,8 +239,9 @@ export const identifiersOf = (config: GatewayConfig): ReadonlyArray<Identifier> 
     found.push({ kind: "point", value: name, placeholder: `point-${pointIds.indexOf(id) + 1}`, phrase: true })
   }
   hosts.push(...(config.status?.hostNames ?? []))
-  const named = [...new Set(hosts)].filter((host) => !isAddress(host) && !publicHosts.has(host.toLowerCase()))
-  named.forEach((host, index) => {
+  if (config.mqtt.tls?.serverName !== undefined) hosts.push(config.mqtt.tls.serverName)
+  const hostNames = [...new Set(hosts)].filter((host) => !isAddress(host) && !publicHosts.has(host.toLowerCase()))
+  hostNames.forEach((host, index) => {
     found.push({ kind: "host", value: host, placeholder: `host-${index + 1}`, phrase: true })
   })
   if (config.mqtt.username !== undefined) {

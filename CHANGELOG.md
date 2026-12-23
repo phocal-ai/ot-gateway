@@ -11,6 +11,13 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 - **A device cannot flood the outbox and the history.** A point that pushes changes of value faster than once a second has its first ten sent as they come, then the newest once a second (`ot_gateway_values_merged_total` counts the rest). Polled values are as before.
 - **One unusable message no longer costs the broker connection.** A message above 1 MiB from an MQTT 3.1.1 broker, or one whose properties or topic do not decode, is dropped, acknowledged and counted (`ot_gateway_mqtt_messages_discarded_total`), and the connection stays up.
 - **A command that expires while it waits for a shared Modbus connection is refused.** It was checked before the wait only; now again right before it is sent, as `expired`.
+- **A new page password or edit token holds from the next restart.** The gateway now reads both from `ot-gateway.env` at start, as it did the broker password, even when its container or service still has the earlier value in its environment. Emptying the line unsets it. The systemd unit reads the `ot-gateway.env` next to its config too, where `secret set` writes.
+- **A page on 127.0.0.1 behind a reverse proxy needs a sign-in.** What a proxy on the gateway forwards with `X-Forwarded-For` signs in with the page password, as on a page bound to the network, and needs an edit token to change anything. Without a password such a page is closed to the proxy's visitors: set one with `ot-gateway secret set page-password`. The gateway's own machine and an SSH tunnel need nothing, as before.
+- **The page's broker test waits for a running save**, so the kept password is only ever used with the broker it was set for.
+- **`debug export` replaces more.** The shared copy also loses the gateway's id, topic prefix, broker login, equipment, host names, BACnet/SC addresses, the names of configs applied while it recorded, and all of a datagram it cannot read. Names too short to look for in a sentence are listed. `report draft` replaces equipment, descriptions and the broker certificate's name too.
+- **A busy network no longer ends a debug recording's log.** The datagrams get 80 % of the size limit; the log, spans and metrics go on.
+- **One device's chattering alarms leave room for the others'.** A device lists at most 40 alarm events in 15 minutes of the gateway's 60.
+- **`points match` asks when two devices fit.** A name the mapping gives in full on one device and shortened on another is listed as ambiguous, and a shortened name matches only on the device the mapping's name starts with.
 - **The history keeps writing** when a point's values are so large that their sum is past the largest number.
 
 ## v0.42.0 (2026-12-22)

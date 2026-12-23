@@ -87,13 +87,13 @@ Bound to the network (`status.bindAddress: "0.0.0.0"`, to open it from a phone),
 - Without a page password (`ot-gateway secret set page-password`) or an edit token, it answers other machines nothing but how to set one.
 - The password gets the browser a session cookie for 30 days (HttpOnly, SameSite=Strict, and Secure over HTTPS). The cookie is signed with the password and a random key the gateway draws when it starts and keeps only in memory, so nobody can make a cookie by guessing the password, and a copied one cannot be cracked offline. A restart or a new password signs everyone out.
 - After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s.
-- Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own.
+- Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own. With that header, what it forwards to a page on `127.0.0.1` signs in with the page password too, and changes something only with an edit token.
 
 Changing the config from the page goes through the edit guard:
 
 - Every request that changes something must carry an `Origin` header that matches the address it went to, and the `X-OT-Gateway` header. A page on another site can send neither.
 - On loopback, with no token set, that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. Once a token is set, every write needs it, on loopback too. `ot-gateway secret set edit-token --generate` writes one; a token shorter than 16 characters keeps editing off and does not sign in. The page asks for it once and keeps it until the browser tab closes. After five wrong tokens in a row from other machines, their next writes with a token wait, 1 s doubling to 60 s; a write from the gateway's own machine never waits.
-- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again.
+- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again, and a broker test waits until a running save is done.
 
 Every answer carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so another website cannot show the page in a hidden frame and trick a click on a save or a command, and `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
@@ -103,6 +103,7 @@ Give a page on the network a certificate with `status.tls` ([configuration](conf
 
 ## Secrets
 
+- The gateway reads the broker password, the page password and the edit token from `ot-gateway.env` when it starts, over an older value in its environment (a container keeps the environment it was made with). Emptying the line of the page password or the edit token unsets it at the next start.
 - The broker password and the edit token live in `ot-gateway.env` next to the config, never in `ot-gateway.json`. The config holds only the name of the variable.
 - `ot-gateway secret set broker-password` asks for the value without showing it, or reads it from stdin. The value is never a command-line argument, never printed and never in a `--json` result. The file stays readable by you alone.
 - The status page never receives the password. It shows only whether the variable is set.

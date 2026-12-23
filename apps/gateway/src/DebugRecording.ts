@@ -319,6 +319,14 @@ export interface RecordingOptions {
 export const homeRelative = (folder: string, home = homedir()) =>
   home !== "" && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder
 
+/**
+ * The share of the size limit the datagrams (bacnet.pcap and frames.ndjson) may take: a busy or hostile network can
+ * end their recording, never the log's, the spans' and the metrics'.
+ */
+const DATAGRAM_SHARE = 0.8
+/** Configs applied while recording that the manifest keeps, for the names `debug export` replaces. */
+const MAX_CONFIGS = 100
+
 /** At most this much waits in memory for the disk: past it, records are left out rather than piling up on the heap. */
 const MAX_PENDING_BYTES = 16 * 1024 * 1024
 /** How long each step of closing the recording may take, so a stalled disk cannot hold up a stop. */
@@ -413,15 +421,29 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   const endsAt = performance.now() + options.hours * 3_600_000
   const pending = new Map<string, Array<Uint8Array>>()
   let pendingBytes = 0
+  const maxDatagramBytes = Math.floor(maxBytes * DATAGRAM_SHARE)
+  let datagramBytes = 0
   const totals = { bytes: 0, datagrams: 0, logLines: 0, spans: 0, metricSnapshots: 0, leftOut: 0 }
   const state: {
     stopped: string | undefined
     full: boolean
+    /** The datagrams' own share is used up. */
+    datagramsFull: boolean
+    /** A config was applied since the manifest was written. */
+    manifestDue: boolean
     ended: boolean
     behind: boolean
     /** Said once in the log: `full`, `ended`, `behind`. */
     said: Set<string>
-  } = { stopped: undefined, full: false, ended: false, behind: false, said: new Set() }
+  } = {
+    stopped: undefined,
+    full: false,
+    datagramsFull: false,
+    manifestDue: false,
+    ended: false,
+    behind: false,
+    said: new Set()
+  }
 
   // The secrets the gateway knows: the ones of this config now, and the log ring's as it learns more (a broker
   // password set on the status page). Every line is scrubbed of them, and of a URL's login, before it is queued.
@@ -429,6 +451,23 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   let ringSecrets: ReadonlySet<string> | undefined
   const scrub = (text: string) =>
     redactText(text, ringSecrets === undefined ? ownSecrets : [...ownSecrets, ...ringSecrets])
+
+  // The configs applied since the start, redacted: `debug export` replaces their names too.
+  const configs: Array<unknown> = []
+  const seenConfigs = new Set([JSON.stringify(redactJson(options.config))])
+  let configsLeftOut = 0
+  const applied = (config: GatewayConfig) => {
+    const redacted = redactJson(config)
+    const text = JSON.stringify(redacted)
+    if (seenConfigs.has(text)) return
+    state.manifestDue = true
+    if (configs.length >= MAX_CONFIGS) {
+      configsLeftOut++
+      return
+    }
+    seenConfigs.add(text)
+    configs.push(redacted)
+  }
 
   const queue = (file: string, bytes: Uint8Array) => {
     if (state.stopped !== undefined || state.full || state.ended) return false
@@ -466,6 +505,8 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     networks: networks(),
     configPath: options.configPath ?? null,
     config: redactJson(options.config),
+    ...(configs.length === 0 ? {} : { configs }),
+    ...(configsLeftOut === 0 ? {} : { configsLeftOut }),
     environment: Object.keys(options.env)
       .filter((name) => /^(OT_GATEWAY_|OTEL_)/.test(name) && (options.env[name] ?? "") !== "")
       .toSorted(),
@@ -476,6 +517,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     ],
     totals: { ...totals },
     ...(state.full ? { full: `stopped at ${maxBytes} bytes; ${totals.leftOut} records left out` } : {}),
+    ...(state.datagramsFull ? { datagramsFull: `datagrams stopped at ${maxDatagramBytes} bytes` } : {}),
     ...(state.ended ? { endedWithDebugMode: true } : {}),
     ...(state.stopped === undefined ? {} : { stopped: state.stopped })
   })
@@ -503,6 +545,11 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
           "full",
           "debug recording full: it stopped growing at its size limit (500 MB, half the free space, or 2 GB for all the recordings in debug/ together: move older ones away)"
         )
+      if (state.datagramsFull)
+        yield* sayOnce(
+          "datagrams",
+          "debug recording leaves out further BACnet datagrams: they used up their share of its size limit; the log, spans and metrics go on"
+        )
       if (state.behind) yield* sayOnce("behind", "debug recording falls behind the disk: records are left out")
       if (state.ended) yield* sayOnce("ended", "debug recording ended with debug mode")
       if (state.stopped !== undefined) return
@@ -517,6 +564,10 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
           at += chunk.length
         }
         yield* fs.writeFile(path(file), bytes, { flag: "a" })
+      }
+      if (state.manifestDue) {
+        state.manifestDue = false
+        yield* writeManifest(undefined)
       }
     }).pipe(
       Effect.catchTag("PlatformError", (error) =>
@@ -551,9 +602,21 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     try {
       const wallMs = Date.now()
       totals.datagrams++
+      if (state.datagramsFull) {
+        totals.leftOut++
+        return
+      }
       const packet = pcapRecord(record, wallMs)
+      const line = encoder.encode(scrub(jsonLine(frameLine(record, wallMs))))
+      const size = (packet?.length ?? 0) + line.length
+      if (datagramBytes + size > maxDatagramBytes) {
+        state.datagramsFull = true
+        totals.leftOut++
+        return
+      }
+      datagramBytes += size
       if (packet !== undefined) queue("bacnet.pcap", packet)
-      queueLine("frames.ndjson", frameLine(record, wallMs))
+      queue("frames.ndjson", line)
     } catch {
       totals.leftOut++
     }
@@ -606,7 +669,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
       )
     )
 
-  return { folder, record, totals: () => ({ ...totals }) } as const
+  return { folder, record, applied, totals: () => ({ ...totals }) } as const
 })
 
 /** One step of closing the recording: done within `CLOSE_DEADLINE`, or left, never failing the stop. */

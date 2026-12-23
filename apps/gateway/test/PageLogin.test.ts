@@ -27,8 +27,12 @@ const key = new Uint8Array(32).fill(7)
 
 describe("pageAccess", () => {
   it("is open on loopback, asks for a secret on the network, and is closed there without one", () => {
-    expect(pageAccess("127.0.0.1", none, none)).toEqual({ _tag: "open" })
-    expect(pageAccess("127.0.0.1", Option.some(password), none)).toEqual({ _tag: "open" })
+    // A loopback page too: its own machine reads without signing in, what a proxy forwards does not.
+    const proxied = pageAccess("127.0.0.1", none, none)
+    expect(proxied).toMatchObject({ _tag: "closed", message: expect.stringContaining("through a proxy") })
+    expect(readRefusal(proxied, { local: true }, 0)).toBeUndefined()
+    expect(readRefusal(proxied, { local: false }, 0)).toMatchObject({ _tag: "PageClosed" })
+    expect(pageAccess("127.0.0.1", Option.some(password), none)).toMatchObject({ _tag: "login", secrets: [password] })
     expect(pageAccess("0.0.0.0", Option.some(password), none, key)).toEqual({
       _tag: "login",
       secrets: [password],

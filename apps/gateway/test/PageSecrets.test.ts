@@ -4,7 +4,9 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { Config, ConfigProvider, Effect, FileSystem, Option } from "effect"
+import { Config, ConfigProvider, Effect, FileSystem, Option, Redacted } from "effect"
+import { editToken } from "../src/EditGuard.ts"
+import { pagePassword } from "../src/PageLogin.ts"
 import { makePageSecrets } from "../src/PageSecrets.ts"
 
 const VARIABLE = "MQTT_PASSWORD"
@@ -58,6 +60,24 @@ describe("PageSecrets", () => {
       expect(yield* read(none.secrets.provider)).toBe("old")
       const blank = yield* folderWith(`${VARIABLE}=\nTZ=Europe/Vienna\n`, { [VARIABLE]: "old" })
       expect(yield* read(blank.secrets.provider)).toBe("old")
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("reads the page's own secrets from the file over the environment, and an emptied line as not set", () =>
+    Effect.gen(function* () {
+      const { secrets } = yield* folderWith(`OT_GATEWAY_PAGE_PASSWORD=new-password\nOT_GATEWAY_EDIT_TOKEN=\n`, {
+        OT_GATEWAY_PAGE_PASSWORD: "old-password",
+        OT_GATEWAY_EDIT_TOKEN: "an-old-token-long-enough"
+      })
+      const provided = Effect.provideService(ConfigProvider.ConfigProvider, secrets.provider)
+      expect(Option.map(yield* provided(pagePassword), Redacted.value)).toEqual(Option.some("new-password"))
+      expect(yield* provided(editToken)).toEqual(Option.none())
+      // A file without the lines leaves what the environment (systemd, `environment:` in compose) sets.
+      const other = yield* folderWith("TZ=UTC\n", { OT_GATEWAY_PAGE_PASSWORD: "old-password" })
+      const kept = yield* pagePassword.pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, other.secrets.provider)
+      )
+      expect(Option.isSome(kept)).toBe(true)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

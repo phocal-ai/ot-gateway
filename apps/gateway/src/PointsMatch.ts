@@ -167,7 +167,7 @@ export interface PointsMatch {
   readonly matched: number
   /** Object names of the mapping that discovery did not find, in the mapping's order, with the found name most like it. */
   readonly missing: ReadonlyArray<{ readonly object: string; readonly didYouMean?: string }>
-  /** Object names of the mapping found on more than one device: left out, the device is the person's to say. */
+  /** Object names of the mapping that more than one found object fits: left out, which one is the person's to say. */
   readonly ambiguous: ReadonlyArray<string>
   /** Objects discovery found that the mapping does not name, by name: left out. */
   readonly unmapped: ReadonlyArray<string>
@@ -202,23 +202,38 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     const key = objectKey(record[pointAt] ?? "")
     byObject.set(key, [...(byObject.get(key) ?? []), record])
   }
-  const slugs = [...byObject.keys()].map((key) => [key, slugify(key)] as const)
+  const deviceAt = at("device")
+  const instanceAt = at("device_instance")
+  const all = records.slice(1).map((record) => {
+    const device = slugify(record[deviceAt] ?? "")
+    const instance = record[instanceAt] ?? ""
+    return {
+      record,
+      slug: slugify(record[pointAt] ?? ""),
+      device,
+      // Two devices of one name: discover writes the second with its instance behind the name.
+      deviceNames: [device, device.endsWith(`-${instance}`) ? device.slice(0, -instance.length - 1) : ""]
+    }
+  })
   /**
-   * The found key an object name of the mapping stands for. Discover writes a name without its device's name in
+   * The found rows an object name of the mapping may stand for. Discover writes a name without its device's name in
    * front (`Heizzentrale Vorlauf T` as `Vorlauf T`), or the point's id where the name does not make one: the same
-   * name, else the same slug, else the longest found slug the name's slug ends in, after a word of its own.
+   * name, else the same slug; and on another device, the slug with that row's own device in front. More than one row
+   * is the person's to decide: any device may name an object as the site's mapping does.
    */
-  const lookup = (object: string): string | undefined => {
-    const key = objectKey(object)
-    if (byObject.has(key)) return key
+  const lookup = (object: string): ReadonlyArray<ReadonlyArray<string>> => {
     const slug = slugify(object)
-    if (slug === "") return undefined
-    const same = slugs.filter(([, each]) => each === slug)
-    if (same.length > 0) return same.length === 1 ? same[0]?.[0] : key
-    const ends = slugs.filter(([, each]) => each !== "" && slug.endsWith(`-${each}`))
-    const longest = Math.max(0, ...ends.map(([, each]) => each.length))
-    const best = ends.filter(([, each]) => each.length === longest)
-    return best.length === 1 ? best[0]?.[0] : undefined
+    const same = byObject.get(objectKey(object)) ?? []
+    const direct =
+      same.length > 0 || slug === "" ? same : all.filter((each) => each.slug === slug).map((each) => each.record)
+    const devices = new Set(direct.map((record) => slugify(record[deviceAt] ?? "")))
+    const prefixed = all.filter(
+      (each) =>
+        each.slug !== "" &&
+        !devices.has(each.device) &&
+        each.deviceNames.some((name) => name !== "" && slug === `${name}-${each.slug}`)
+    )
+    return [...direct, ...prefixed.map((each) => each.record)]
   }
   // The mapping's equipment, when it names any, as the list's equip column (EquipmentSuggest.ts: the person's call).
   const withEquip = read.rows.some((row) => row.equip !== undefined) && !header.includes("equip")
@@ -231,24 +246,23 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
   ]
   const notFound: Array<{ readonly object: string; readonly description: string | undefined }> = []
   const ambiguous: Array<string> = []
-  const ambiguousKeys = new Set<string>()
-  const used = new Set<string>()
+  const used = new Set<ReadonlyArray<string>>()
+  const undecided = new Set<ReadonlyArray<string>>()
   const rows: Array<ReadonlyArray<string>> = []
   for (const row of read.rows) {
-    const key = lookup(row.object) ?? objectKey(row.object)
-    if (used.has(key)) continue
-    const candidates = byObject.get(key) ?? []
-    if (candidates.length === 0) {
+    const candidates = lookup(row.object)
+    const [record] = candidates
+    if (record === undefined) {
       notFound.push({ object: row.object, description: row.description })
       continue
     }
     if (candidates.length > 1) {
       ambiguous.push(row.object)
-      ambiguousKeys.add(key)
+      for (const each of candidates) undecided.add(each)
       continue
     }
-    used.add(key)
-    const record = candidates[0] ?? []
+    if (used.has(record)) continue
+    used.add(record)
     const value = (column: string) => {
       const index = header.indexOf(column)
       return index === -1 ? "" : (record[index] ?? "")
@@ -271,12 +285,12 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
       )
     )
   }
-  const unmapped = [...byObject.keys()].filter((key) => !used.has(key) && !ambiguousKeys.has(key))
+  const unmapped = records.slice(1).filter((record) => !used.has(record) && !undecided.has(record))
   // A name not found is most likely one of the objects the mapping does not name, renamed: the one with the same
   // description, else the one closest in spelling (two letters changed, or a sixth of a longer name), each found object
   // offered for one missing name only: the closest.
   const descriptionAt = header.indexOf("description")
-  const unmappedRecords = unmapped.flatMap((key) => (byObject.get(key) ?? []).map((record) => [key, record] as const))
+  const unmappedRecords = unmapped.map((record) => [objectKey(record[pointAt] ?? ""), record] as const)
   const guesses = notFound.map(({ object, description }) => {
     const said = plain(description)
     const sameText =
@@ -310,7 +324,7 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     matched: rows.length,
     missing,
     ambiguous,
-    unmapped: unmapped.flatMap((key) => (byObject.get(key) ?? []).map((record) => record[pointAt] ?? "")),
+    unmapped: unmapped.map((record) => record[pointAt] ?? ""),
     columns: read.columns
   }
 }
