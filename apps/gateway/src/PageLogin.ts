@@ -52,11 +52,11 @@ export const pagePassword = pagePasswordAsSet.pipe(Config.map(Option.filter(isUs
 
 /** How the page answers a machine that is not this one. */
 export type PageAccess =
-  /** A loopback page, or the demo (simulated values, no config): no sign-in. */
+  /** The demo (simulated values, no config): no sign-in. */
   | { readonly _tag: "open" }
   /**
-   * Bound to the network with a secret: sign in with one of them. Sessions are signed with `sessionKey` too, random
-   * for each start of the gateway.
+   * With a secret: a request that is not this machine's own signs in with one of them. Sessions are signed with
+   * `sessionKey` too, random for each start of the gateway.
    */
   | {
       readonly _tag: "login"
@@ -65,13 +65,19 @@ export type PageAccess =
       /** Sessions signed out before they expired: refused from then on, though their signature holds. */
       readonly signedOut?: SignedOut
     }
-  /** Bound to the network without a secret: nothing is served to it. */
+  /** Without a secret: nothing is served to a request that is not this machine's own. */
   | { readonly _tag: "closed"; readonly message: string }
 
 export const closedMessage = (bindAddress: string) =>
   `The status page listens on ${bindAddress} and has no password, so it is closed to other machines. ` +
   `On the gateway, run ot-gateway secret set page-password and restart it (or set ${PAGE_PASSWORD_VARIABLE} in ` +
   `ot-gateway.env, ${MIN_PAGE_PASSWORD_LENGTH} characters or more); the page then asks for it once.`
+
+/** The same for a page on this machine only: what is not its own request came through a proxy. */
+export const PROXIED_CLOSED_MESSAGE =
+  "This request came through a proxy, and the status page has no password, so it is closed to everything but the " +
+  "gateway's own machine. On the gateway, run ot-gateway secret set page-password and restart it; the page then asks " +
+  "for it once."
 
 /** A key for signing sessions: 32 random bytes, drawn once for each start of the gateway. */
 export const makeSessionKey = (): Uint8Array => randomBytes(32)
@@ -109,18 +115,21 @@ export const makeSignedOut = (): SignedOut => {
   }
 }
 
+/**
+ * How the page answers a request that is not this machine's own (`isLocalRequest`). It holds on a loopback page too:
+ * a reverse proxy on the gateway reaches it for clients anywhere, and says so with a forwarding header.
+ */
 export const pageAccess = (
   bindAddress: string,
   password: Option.Option<Redacted.Redacted>,
   editToken: Option.Option<Redacted.Redacted>,
   sessionKey: Uint8Array = makeSessionKey()
 ): PageAccess => {
-  if (isLoopbackAddress(bindAddress)) return { _tag: "open" }
   // An edit token too short to edit with (`MIN_EDIT_TOKEN_LENGTH`) does not sign in either.
   const token = Option.filter(editToken, (each) => Redacted.value(each).length >= MIN_EDIT_TOKEN_LENGTH)
   const secrets = [...Option.toArray(password), ...Option.toArray(token)]
   return secrets.length === 0
-    ? { _tag: "closed", message: closedMessage(bindAddress) }
+    ? { _tag: "closed", message: isLoopbackAddress(bindAddress) ? PROXIED_CLOSED_MESSAGE : closedMessage(bindAddress) }
     : { _tag: "login", secrets, sessionKey, signedOut: makeSignedOut() }
 }
 

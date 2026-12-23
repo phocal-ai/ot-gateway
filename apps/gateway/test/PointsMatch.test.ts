@@ -151,6 +151,32 @@ describe("matchMapping", () => {
     ])
   })
 
+  it("leaves out a name another device has as the mapping writes it, when the row's own device has it shortened", () => {
+    const both = toCsv([
+      ["device", "point", "device_instance", "object_type", "object_instance"],
+      ["heizzentrale", "Vorlauf T", "2001", "analog-input", "1"],
+      ["x", "Heizzentrale Vorlauf T", "9999", "analog-input", "1"]
+    ])
+    const mapping = "Objektname;AKS\nHeizzentrale Vorlauf T;=A-B11\n"
+    expect(matchMapping(both, mapping)).toMatchObject({ ok: true, matched: 0, ambiguous: ["Heizzentrale Vorlauf T"] })
+  })
+
+  it("matches a shortened name only on the device the mapping's name starts with", () => {
+    const other = toCsv([
+      ["device", "point", "device_instance", "object_type", "object_instance"],
+      ["lueftung", "Vorlauf T", "2002", "analog-input", "1"]
+    ])
+    const mapping = "Objektname;AKS\nHeizzentrale Vorlauf T;=A-B11\n"
+    expect(matchMapping(other, mapping)).toMatchObject({
+      ok: true,
+      matched: 0,
+      missing: [{ object: "Heizzentrale Vorlauf T", didYouMean: "Vorlauf T" }]
+    })
+    // Two devices of one name: discover writes the second with its instance behind the name.
+    const second = matchMapping(other.replace("lueftung", "heizzentrale-2002"), mapping)
+    expect(second).toMatchObject({ ok: true, matched: 1 })
+  })
+
   it("leaves out an object name that two devices have: which one is the person's to say", () => {
     const twice = `${found}hzg02,HZG01_WP01_VL_T,unit:DEG_C,10,2002,192.168.0.51,analog-input,1\n`
     const match = matchMapping(twice, "Objektname;AKS\nHZG01_WP01_VL_T;=X\n")

@@ -85,6 +85,26 @@ describe("publicText", () => {
     expect(text).not.toContain(prefixed.site)
   })
 
+  it("replaces equipment, descriptions and the broker certificate's name", () => {
+    const [meter] = site.devices
+    const named = Schema.decodeUnknownSync(GatewayConfig)({
+      ...site,
+      mqtt: { ...site.mqtt, tls: { serverName: "broker.acme.internal" } },
+      devices: [
+        {
+          ...meter,
+          equipment: [{ id: "huber-boiler", name: "Boiler of Huber" }],
+          points: [{ ...meter?.points[0], equip: "huber-boiler", description: "Cellar of Huber" }]
+        }
+      ]
+    })
+    const { text } = publicText(
+      "the boiler of huber (huber-boiler), cellar of Huber, does not answer; broker.acme.internal is not in the certificate",
+      { identifiers: identifiersOf(named) }
+    )
+    expect(text).not.toMatch(/huber|acme/i)
+  })
+
   it("leaves a two-letter id and the default gateway id, which would match too much", () => {
     expect(publicText("t1 on main", options).text).toBe("t1 on main")
     expect(identifiersOf(Schema.decodeUnknownSync(GatewayConfig)({ ...site, id: "main" }))).not.toContainEqual(

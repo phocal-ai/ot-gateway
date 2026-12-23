@@ -151,6 +151,8 @@ export interface ConfigEditor {
   /** Whether the bind address lets the page edit, and with what proof; the edit guard enforces it on every write. */
   readonly access: EditAccess
   readonly token: Option.Option<Redacted.Redacted>
+  /** Runs `effect` with no save applying, or not at all (none) while one does. */
+  readonly betweenSaves: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E, R>
   readonly status: Effect.Effect<EditStatus>
   readonly file: Effect.Effect<ConfigFile, ConfigUnreadable>
   /** The config from before the last save and what going back to it changes; the page's Undo saves its text. */
@@ -378,8 +380,13 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   })
   // tla:config-save end
 
+  // While a save applies, the kept password may already be the new broker's while the running config still names the
+  // old one: whoever reads both reads them between saves only.
+  const betweenSaves = <A, E, R>(effect: Effect.Effect<A, E, R>) => Semaphore.withPermitsIfAvailable(saving, 1)(effect)
+
   return {
     access,
+    betweenSaves,
     token,
     status,
     file: store.read,

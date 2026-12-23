@@ -174,7 +174,7 @@ An alarm point whose device stopped answering is not known to be off. When the d
 
 Such a change is not counted as a raise or in the metrics, and the outage's time is left out of the alarm's on and off times.
 
-An alarm that chatters lists at most 6 changes in 15 minutes. Then one `alarm-flapping` event says so, its changes are counted instead of listed, and `alarm-settled` comes once it has kept still for 5 minutes, with how many changes were counted. Both carry `pattern`, how it switched over its last 16 changes (`{onMs, offMs, raised, overMs}`: on and off on average, raised how often over how long), which the text gives as `on 30 s, off 30 s, 6 times in 6 min`; `status` shows it for a point while it flaps.
+An alarm that chatters lists at most 6 changes in 15 minutes, and the alarms of one device at most 40 events together, so another device's first alarm still shows. Then one `alarm-flapping` event says so, its changes are counted instead of listed, and `alarm-settled` comes once it has kept still for 5 minutes, with how many changes were counted. Both carry `pattern`, how it switched over its last 16 changes (`{onMs, offMs, raised, overMs}`: on and off on average, raised how often over how long), which the text gives as `on 30 s, off 30 s, 6 times in 6 min`; `status` shows it for a point while it flaps.
 
 All alarm points together list at most 60 events in 15 minutes, so a building full of chattering contacts cannot push the device failures out of the 500 events kept. Every alarm change is counted in `ot_gateway_alarm_changes` (by `transition`, `raised` or `cleared`), and `ot_gateway_alarms_active` is how many are active.
 

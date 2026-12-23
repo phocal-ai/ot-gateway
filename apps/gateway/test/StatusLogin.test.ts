@@ -82,12 +82,12 @@ const ask = (
   )
 
 /** The page on a free port with `page` as its access, until the test's scope closes; answers once it listens. */
-const served = (page: PageAccess, editor?: ConfigEditor) =>
+const served = (page: PageAccess, editor?: ConfigEditor, bindAddress = "0.0.0.0") =>
   Effect.gen(function* () {
     const port = yield* freePort
     const state = makeStatusState(yield* config, makeHealthRegistry([]), 500)
     const server = yield* serveStatus(
-      { bindAddress: "0.0.0.0", port, webRoot: "/nonexistent" },
+      { bindAddress, port, webRoot: "/nonexistent" },
       state,
       undefined,
       editor,
@@ -303,7 +303,8 @@ const tokenEditor: ConfigEditor = {
   file: Effect.die("not in this test"),
   previous: Effect.die("not in this test"),
   check: () => Effect.die("not in this test"),
-  save: () => Effect.die("not in this test")
+  save: () => Effect.die("not in this test"),
+  betweenSaves: Effect.asSome
 }
 
 /** One check from the page, as a write: the edit guard judges it before the handler. */
@@ -322,6 +323,38 @@ const write = (
     },
     body: JSON.stringify({ text: "{}" })
   })
+
+const local = (port: number) => ({
+  host: `127.0.0.1:${port}`,
+  origin: `http://127.0.0.1:${port}`,
+  "x-ot-gateway": "1"
+})
+
+describe("a page on this machine only", () => {
+  const tokenless: ConfigEditor = {
+    ...tokenEditor,
+    access: { allowed: true, auth: "none" },
+    token: Option.none(),
+    check: () => Effect.succeed({ valid: true, issues: [] })
+  }
+
+  it.live("asks what a proxy forwards to sign in, and takes its writes only with a token", () =>
+    Effect.gen(function* () {
+      const page = pageAccess("127.0.0.1", Option.some(Redacted.make("a-page-password")), Option.none())
+      const port = yield* served(page, tokenless, "127.0.0.1")
+      const headers = local(port)
+      expect((yield* ask(port, { path: "/api/status", headers, remote: false })).status).toBe(200)
+      expect((yield* ask(port, { path: "/api/status", headers })).status).toBe(401)
+      const { cookie = "" } = yield* login(port, "a-page-password", headers)
+      const signedIn = { ...headers, cookie: cookie.split(";")[0] ?? "" }
+      expect((yield* ask(port, { path: "/api/status", headers: signedIn })).status).toBe(200)
+      const check = { method: "POST" as const, path: "/api/config/check", body: JSON.stringify({ text: "{}" }) }
+      const refused = yield* ask(port, { ...check, headers: signedIn })
+      expect(refused).toMatchObject({ status: 403, body: expect.stringContaining("OT_GATEWAY_EDIT_TOKEN") })
+      expect((yield* ask(port, { ...check, headers, remote: false })).status).toBe(200)
+    }).pipe(Effect.scoped)
+  )
+})
 
 describe("the edit token on a page bound to the network", () => {
   // A machine that is not signed in never gets this far: its bearer is a sign-in guess, counted by the sign-in.

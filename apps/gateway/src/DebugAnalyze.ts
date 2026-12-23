@@ -423,7 +423,10 @@ export const analyze = (files: {
       kind: "records-left-out",
       subject: "",
       title: "the recording left records out",
-      detail: text(files.manifest["full"]) || `${text(manifestTotals["leftOut"])} records left out`,
+      detail:
+        text(files.manifest["full"]) ||
+        text(files.manifest["datagramsFull"]) ||
+        `${text(manifestTotals["leftOut"])} records left out`,
       evidence: "manifest.json: full, totals.leftOut"
     })
   }

@@ -611,9 +611,21 @@ const runConfigured = Effect.fnUntraced(function* (
   const running = Effect.scoped(
     Effect.gen(function* () {
       const host = yield* liveHostSources
+      const recording =
+        debug === undefined
+          ? undefined
+          : yield* makeDebugRecording({
+              parent: recordings,
+              config,
+              configPath: path,
+              version,
+              hours: debug.hours,
+              env: process.env
+            })
       const gateway = withFailedCyclesKept(
         runGateway(config, {
           host,
+          ...(recording === undefined ? {} : { onApply: recording.applied }),
           version,
           ...(configFile === undefined ? {} : { configFile }),
           ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
@@ -621,15 +633,6 @@ const runConfigured = Effect.fnUntraced(function* (
           ...(human ? { watch: runView(ui, config, pageUrl) } : {})
         })
       )
-      if (debug === undefined) return yield* gateway
-      const recording = yield* makeDebugRecording({
-        parent: recordings,
-        config,
-        configPath: path,
-        version,
-        hours: debug.hours,
-        env: process.env
-      })
       return yield* recording === undefined ? gateway : recording.record(gateway)
     })
   ).pipe(Effect.provide(telemetryLayer(config, version)))

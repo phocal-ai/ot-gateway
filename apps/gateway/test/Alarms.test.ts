@@ -15,6 +15,7 @@ import { Clock, Effect, Metric } from "effect"
 import { TestClock } from "effect/testing"
 import { makeStatusState } from "../src/Status.ts"
 import {
+  ALARM_EVENTS_PER_DEVICE,
   ALARM_EVENTS_PER_GATEWAY,
   ALARM_EVENTS_PER_POINT,
   type AlarmTracker,
@@ -25,13 +26,13 @@ import {
 import { activeAlarms } from "../src/StatusReport.ts"
 import type { AlarmEventInput } from "../src/Events.ts"
 
-const configWith = (points: ReadonlyArray<Record<string, unknown>>) =>
+const configWith = (points: ReadonlyArray<Record<string, unknown>>, ...others: ReadonlyArray<string>) =>
   parseConfig(
     JSON.stringify({
       site: "s",
       building: "b",
       mqtt: { url: "mqtt://broker" },
-      devices: [{ protocol: "simulator", id: "pump", points }]
+      devices: ["pump", ...others].map((id) => ({ protocol: "simulator", id, points }))
     })
   )
 
@@ -49,8 +50,8 @@ const tracker = (config: GatewayConfig) =>
   })
 
 /** A read of `point` now, on the test clock's wall time. */
-const read = (alarms: AlarmTracker, point: string, value: number | boolean) =>
-  Effect.map(Clock.currentTimeMillis, (now) => alarms.sink.record("pump", point, value, now))
+const read = (alarms: AlarmTracker, point: string, value: number | boolean, device = "pump") =>
+  Effect.map(Clock.currentTimeMillis, (now) => alarms.sink.record(device, point, value, now))
 
 describe("alarm points", () => {
   it("are active on true or not 0 for alarmWhen on, on false or 0 for off", () => {
@@ -240,17 +241,31 @@ describe("alarm points", () => {
     })
   )
 
-  it.effect("list at most a gateway's budget of alarm events in 15 min, however many points change", () =>
+  it.effect("one device that chatters on many points leaves room for another's first alarm", () =>
     Effect.gen(function* () {
       const many = Array.from({ length: 100 }, (_, index) => ({ ...trip, id: `trip-${index}`, name: `Trip ${index}` }))
-      const { alarms, recorded } = yield* tracker(yield* configWith(many))
+      const { alarms, recorded } = yield* tracker(yield* configWith(many, "boiler"))
       for (const point of many) yield* read(alarms, point.id, 0)
       for (const point of many) yield* read(alarms, point.id, 1)
+      expect(recorded).toHaveLength(ALARM_EVENTS_PER_DEVICE)
+      yield* read(alarms, "trip-0", 0, "boiler")
+      yield* read(alarms, "trip-0", 1, "boiler")
+      expect(recorded.at(-1)).toMatchObject({ type: "alarm-raised", device: "boiler", point: "trip-0" })
+    })
+  )
+
+  it.effect("list at most a gateway's budget of alarm events in 15 min, however many points change", () =>
+    Effect.gen(function* () {
+      const many = Array.from({ length: 50 }, (_, index) => ({ ...trip, id: `trip-${index}`, name: `Trip ${index}` }))
+      const { alarms, recorded } = yield* tracker(yield* configWith(many, "fan"))
+      const all = ["pump", "fan"].flatMap((device) => many.map((point) => [device, point.id] as const))
+      for (const [device, point] of all) yield* read(alarms, point, 0, device)
+      for (const [device, point] of all) yield* read(alarms, point, 1, device)
       expect(recorded).toHaveLength(ALARM_EVENTS_PER_GATEWAY)
       // The ones over the budget settle like a flapping point, once there is room again.
       expect(alarms.snapshot().filter((alarm) => alarm.flapping)).toHaveLength(100 - ALARM_EVENTS_PER_GATEWAY)
       yield* TestClock.adjust("16 minutes")
-      for (const point of many) yield* read(alarms, point.id, 1)
+      for (const [device, point] of all) yield* read(alarms, point, 1, device)
       expect(recorded.at(-1)).toMatchObject({ type: "alarm-settled", active: true, unlisted: 1 })
     })
   )
