@@ -620,8 +620,8 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         })
       )
     })
-    // The device's own turn never waits for another device, so it is never slower than one at a time. After each of
-    // its values the others look again for a free shared turn.
+    // The device's own turn never waits for another device's turn, so shared turns that are all taken hold no device up.
+    // After each of its values the others look again for a free shared turn.
     const ownSent = yield* Latch.make(false)
     const onOwnTurn = Effect.gen(function* () {
       while (yield* publishNext) yield* ownSent.release
