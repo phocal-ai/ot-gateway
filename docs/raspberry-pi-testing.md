@@ -94,7 +94,7 @@ On the status page:
 
 - every device `ok`, values moving;
 - the header shows the version you installed, and no notice about the machine sits above the cards (`/api/status` has the temperature and `throttled.now` is empty);
-- `docker logs ot-gateway` has no warnings.
+- `docker compose logs gateway`, in the gateway's folder, has no warnings.
 
 ### 2. Accelerated soak on the Pi, 1 hour
 
@@ -139,7 +139,7 @@ Read `docker logs soak` and `/var/tmp/soak-12h/summary.txt` at the end, then `do
 Pull the plug (or switch the smart plug) while the gateway is writing its outbox: stop the broker first so values are being buffered, wait a minute, cut power, wait ten seconds, restore it. Repeat 20 times, some during boot. After each:
 
 - the gateway is back within 60 seconds of boot, every device `ok` within two poll intervals;
-- `docker logs ot-gateway` shows no crash loop. A `corrupt` outbox moved aside is acceptable but should be rare; a gateway that does not start is not;
+- `docker compose logs gateway` shows no crash loop. A `corrupt` outbox moved aside is acceptable but should be rare; a gateway that does not start is not;
 - once the broker is back, the outbox drains.
 
 ### 6. Network and clock

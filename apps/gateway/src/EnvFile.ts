@@ -34,6 +34,8 @@ export const isRefusedFromFile = (name: string) =>
   // What decides whom the CLI trusts and through which proxy it talks: never the gateway's own file's to say.
   /^(https?|all|no)_proxy$/i.test(name) ||
   [
+    // Which folders the wrapper found to be this one (Deploy.ts, sameFolder).
+    "OT_GATEWAY_SAME_FOLDER",
     "PATH",
     "HOME",
     "USER",

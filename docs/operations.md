@@ -181,7 +181,7 @@ then run `ot-gateway up`. The file must be readable by user 1000 (`up` says so w
 
 ### Folders made by v0.43.0 or earlier: one name for all
 
-Until v0.43.0, every folder's `compose.yaml` had the name `ot-gateway`, so starting a second gateway on a machine replaced the first. Nothing changes for a gateway that runs: `upgrade` and `up` leave its name as it is, and with it its outbox and history. For a second one, make its folder with a newer `ot-gateway init`, or rename the older folder as below.
+Until v0.43.0, every folder's `compose.yaml` had the name `ot-gateway`, so starting a second gateway on a machine replaced the first. Nothing changes for a gateway that runs: `upgrade` and `up` leave its name as it is, and with it its outbox and history. To start from the release's `compose.yaml`, move the old one aside in the same folder: `up` takes the name over from it. For a second one, make its folder with a newer `ot-gateway init`, or rename the older folder as below.
 
 ## Two gateways on one machine
 
@@ -195,7 +195,7 @@ ot-gateway up
 
 Only one program can have the BACnet/IP port, 47808. Devices that answer a broadcast on 47808 do not reach the gateway on the other port, so give its devices an `address`. Two gateways in one building also need their own `id`, `mqtt.clientId` and device ids ([Recommended setup](recommended-setup.md#one-gateway-per-building)).
 
-`up`, `restart`, `upgrade` and `down` stop with `code: "compose-name-taken"`, before they change anything, when the gateway of another folder has the name in this folder's `compose.yaml`: a copied folder, or two made by v0.43.0 or earlier. The hint has the command that gives this folder a name of its own. A folder that was moved gets the same answer, because its container still belongs to the old path: remove that container with `docker rm -f` and its name, then `up` starts it again with its outbox and history. `docker compose up -d` by hand does not check this.
+`up`, `restart`, `upgrade` and `down` stop with `code: "compose-name-taken"`, before they change anything, when the gateway of another folder has the name in this folder's `compose.yaml`: a copied folder, or two made by v0.43.0 or earlier. The hint has the command that gives this folder a name of its own. A folder that was moved gets the same answer, because its container still belongs to the old path: remove that container with `docker rm -f` and its name, then `up` starts it again with its outbox and history. `docker compose up -d` and `docker compose run` by hand do not check this.
 
 ## A gateway on two networks, operated over a VPN
 

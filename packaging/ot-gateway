@@ -6,7 +6,8 @@
 #
 # The image tag follows the gateway: OT_GATEWAY_TAG when set, else the tag of the running container that the
 # compose.yaml of the current folder names (`ot-gateway` in a folder without one), else the default in the
-# compose.yaml of the current folder or of ~/ot-gateway (OT_GATEWAY_HOME), else the release this file came with.
+# compose.yaml of the current folder or of ~/ot-gateway (OT_GATEWAY_HOME), else the one release that every
+# gateway running under Compose here has, else the release this file came with.
 # So the command and the gateway are the same version, and upgrade together.
 #
 # A terminal gets -t (colors, prompts); a pipe or an agent does not, so `ot-gateway points template > points.csv`
@@ -46,6 +47,12 @@ if [ -z "$tag" ]; then
 fi
 [ -n "$tag" ] || tag=$(tag_of ./compose.yaml) || true
 [ -n "$tag" ] || tag=$(tag_of "${OT_GATEWAY_HOME:-$HOME/ot-gateway}/compose.yaml") || true
+# Elsewhere on the machine: the release its gateways run, when they all run the same one.
+if [ -z "$tag" ]; then
+  running=$(docker ps --filter label=com.docker.compose.service=gateway --format '{{.Image}}' 2>/dev/null | grep -F "$image:" | sort -u) || running=
+  case $running in *"
+"*) ;; "$image":*) tag=${running#"$image":} ;; esac
+fi
 [ -n "$tag" ] || tag=$release
 
 # Docker that cannot be reached is not a missing image: say what to do instead of pulling 460 MB that is there.
@@ -154,6 +161,14 @@ case ${1:-} in up | down | restart | upgrade)
     echo "ot-gateway: $1 needs Docker's socket, and $socket is not there: is Docker running? sudo systemctl enable --now docker" >&2
     exit 1
   fi
+  # The other paths that lead to this folder (links), among those that containers were started from: the command
+  # sees this folder alone, and must know its own gateway from another folder's.
+  here=$(pwd -P)
+  OT_GATEWAY_SAME_FOLDER=$(docker ps -a --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u |
+    while IFS= read -r dir; do
+      case $dir in /*) [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$here" ] || printf '%s\n' "$dir" ;; esac
+    done) || OT_GATEWAY_SAME_FOLDER=
+  export OT_GATEWAY_SAME_FOLDER
   deploy=1
   ;;
 esac
@@ -204,7 +219,7 @@ fi
 # folder under /work, as the CLI does without Docker, not against the image's data volume, which --rm would discard.
 if [ -n "$deploy" ]; then
   set -- -v "$docker_bin:/usr/local/bin/docker:ro" -v "$compose_bin:/usr/local/lib/docker/cli-plugins/docker-compose:ro" \
-    -v "$socket:/var/run/docker.sock" --group-add "$(stat -L -c %g "$socket")" -e HOME=/tmp -e OT_GATEWAY_TAG \
+    -v "$socket:/var/run/docker.sock" --group-add "$(stat -L -c %g "$socket")" -e HOME=/tmp -e OT_GATEWAY_TAG -e OT_GATEWAY_SAME_FOLDER \
     -v "$PWD:$PWD" -w "$PWD" "$@"
 else
   set -- -v "$PWD:/work" -w /work "$@"
