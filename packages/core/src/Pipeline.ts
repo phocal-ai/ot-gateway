@@ -578,9 +578,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * Every window of the interval closes, whether or not the broker takes its message, so no window stays open
    * across an outage and later reports it as one interval. Then the messages go out up to `PUBLISH_CONCURRENCY` at
    * a time, as far as `WindowTurns` has turns free: a device's windows all close together, and one at a time over a
-   * slow uplink a large device would not be done before the deadline. After the first broker failure no new publish starts (a broker that is down would make
-   * each wait for the publish timeout), and the failure is reported once, after all of them. A sample point whose
-   * latest value was not sent keeps it fresh, so the next boundary offers it.
+   * slow uplink a large device would not be done before the deadline. After the first broker failure no new publish
+   * starts (a broker that is down would make each wait for the publish timeout), and the failure is reported once,
+   * after all of them. A sample point whose latest value was not sent keeps it fresh, so the next boundary offers it.
    */
   /** Closes the `intervalMs` windows labelled to `endMs`, at `atMono`, the monotonic instant of their closing tick. */
   const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number, atMono: number) {
@@ -607,21 +607,37 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       outgoing.push({ pointId: point.id, message: closed.message })
     }
     let failed: PublishError | undefined
-    const ownTurn = yield* Semaphore.make(1)
-    const publishClosed = Effect.fnUntraced(function* ({ message, onHandled, pointId }: (typeof outgoing)[number]) {
-      if (failed !== undefined) return
-      const sent = yield* Effect.result(send(pointId, message))
-      if (Result.isFailure(sent)) failed ??= sent.failure
-      else onHandled?.()
+    let next = 0
+    const unsent = () => failed === undefined && next < outgoing.length
+    const publishNext = Effect.suspend(() => {
+      const closed = unsent() ? outgoing[next++] : undefined
+      if (closed === undefined) return Effect.succeed(false)
+      return Effect.result(send(closed.pointId, closed.message)).pipe(
+        Effect.map((sent) => {
+          if (Result.isFailure(sent)) failed ??= sent.failure
+          else closed.onHandled?.()
+          return true
+        })
+      )
     })
-    yield* Effect.forEach(
-      outgoing,
-      Effect.fnUntraced(function* (closed) {
-        const shared = yield* windowTurns.withPermitsIfAvailable(1)(publishClosed(closed))
-        if (Option.isNone(shared)) yield* ownTurn.withPermit(publishClosed(closed))
-      }),
-      { concurrency: PUBLISH_CONCURRENCY, discard: true }
-    )
+    // The device's own turn never waits for another device, so it is never slower than one at a time. After each of
+    // its values the others look again for a free shared turn.
+    const ownSent = yield* Latch.make(false)
+    const onOwnTurn = Effect.gen(function* () {
+      while (yield* publishNext) yield* ownSent.release
+      // Open from here on: one that only now starts to wait must not wait for a value that will not come.
+      yield* ownSent.open
+    })
+    const onSharedTurn = Effect.gen(function* () {
+      while (unsent()) {
+        const more = yield* windowTurns.withPermitsIfAvailable(1)(publishNext)
+        if (Option.isNone(more)) yield* ownSent.await
+      }
+    })
+    yield* Effect.all([onOwnTurn, ...Array.from({ length: PUBLISH_CONCURRENCY - 1 }, () => onSharedTurn)], {
+      concurrency: "unbounded",
+      discard: true
+    })
     if (failed !== undefined) return yield* failed
   })
 
