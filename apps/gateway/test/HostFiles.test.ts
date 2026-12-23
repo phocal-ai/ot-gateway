@@ -22,6 +22,7 @@ import { composeFolderOf } from "../src/Folder.ts"
 import { gapsOf } from "../src/HistoryReport.ts"
 import { runInit } from "../src/Init.ts"
 import { ownLeftover } from "../src/Leftover.ts"
+import { csvLine, withoutFormulaGuard } from "../src/Csv.ts"
 import { databasePathHeld, loadConfig } from "../src/LoadConfig.ts"
 import { makePageSecrets } from "../src/PageSecrets.ts"
 import { devicesFromPointsList } from "../src/PointsList.ts"
@@ -70,6 +71,11 @@ describe("an env file", () => {
     writeFileSync(file, [...names.map((name) => `${name}=x`), "SITE_PASSWORD=p"].join("\n"))
     loadEnvFile(file, env)
     expect(env).toEqual({ SITE_PASSWORD: "p" })
+    // The shell's own, also when the file says the same.
+    const shell: Record<string, string | undefined> = { USER: "x" }
+    loadEnvFile(file, shell)
+    dropOtherFolders(folder(), composeFolderOf, shell)
+    expect(shell).toEqual({ USER: "x" })
   })
 
   it("of one gateway is not another's", () => {
@@ -148,10 +154,10 @@ describe("a config file", () => {
     Effect.gen(function* () {
       const running = yield* withCa("/etc/ssl/site-ca.pem")
       const issues = (candidate: typeof running) => certificateIssues(candidate, candidate, running)
-      for (const fine of ["/etc/ssl/site-ca.pem", "certs/ca.pem", "./ca.pem"]) {
+      for (const fine of ["/etc/ssl/site-ca.pem", "certs/ca.pem", "./ca.pem", "certs/gerät (1).pem"]) {
         expect(issues(yield* withCa(fine))).toEqual([])
       }
-      for (const elsewhere of ["/etc/shadow", "../ca.pem", "certs/../../ca.pem", ".ssh/id"]) {
+      for (const elsewhere of ["/etc/shadow", "../ca.pem", "certs/../../ca.pem", ".ssh/id", "C:\\ca.pem"]) {
         expect(issues(yield* withCa(elsewhere))).toMatchObject([{ path: ["mqtt", "tls", "caFile"] }])
       }
     })
@@ -261,6 +267,23 @@ describe("init --force", () => {
     )
   )
 
+  it.live("puts the password back when the config is not replaced", () =>
+    run(
+      Effect.gen(function* () {
+        const root = folder()
+        const [path, env] = [join(root, "ot-gateway.json"), join(root, "ot-gateway.env")]
+        const before = configText({}, login)
+        writeFileSync(path, before)
+        writeFileSync(env, "MQTT_PASSWORD=p\nOTHER=o\n")
+        // No place for the .bak: the save fails before it touches the config.
+        mkdirSync(join(`${path}.bak`, "kept"), { recursive: true })
+        yield* Effect.flip(runInit(path, { ...flags, broker: "mqtt://elsewhere:1883" }))
+        expect(readFileSync(env, "utf8")).toBe("MQTT_PASSWORD=p\nOTHER=o\n")
+        expect(readFileSync(path, "utf8")).toBe(before)
+      })
+    )
+  )
+
   it.live("replaces no file that is not a gateway config", () =>
     run(
       Effect.gen(function* () {
@@ -326,6 +349,10 @@ describe("a retained message an agent clears", () => {
         writeFileSync(path, configText({ id: "main", site: "old", devices }, { url: "mqtt://elsewhere:1883" }))
         yield* ownLeftover(yield* loadConfig(old), old, "v1/old/b/meter/power/$meta")
         yield* ownLeftover(yield* loadConfig(old), old, "v1/old/b/$gateway/main/health")
+        // The same for the file diff --against named.
+        const against = join(path, "..", "old.json")
+        writeFileSync(against, readFileSync(old))
+        yield* ownLeftover(yield* loadConfig(against), against, "v1/old/b/meter/power/$meta")
         expect(yield* refused("home/lamp/config")).toContain("no $meta or health topic")
       })
     )
@@ -333,6 +360,18 @@ describe("a retained message an agent clears", () => {
 })
 
 describe("what comes from elsewhere", () => {
+  it("reads back from a CSV as it was written, whatever it starts with", () => {
+    const parts = ["\n", "\t", " ", "'", "=", "-", "1", ";", ",", '"', "a"]
+    const pairs = parts.flatMap((a) => parts.map((b) => a + b))
+    const fields = pairs.flatMap((a) => pairs.map((b) => `${a}${b}x`))
+    const read = fields.map((field) => {
+      // One field, quoted or not: what a reader has once the quotes are off.
+      const line = csvLine([field])
+      return withoutFormulaGuard(line.startsWith('"') ? line.slice(1, -1).replaceAll('""', '"') : line)
+    })
+    expect(read).toEqual(fields)
+  })
+
   it("has no gaps to walk when its times are too large to count in", () => {
     expect(gapsOf(series(2 ** 60, 2 ** 60 + 4096))).toEqual([])
     expect(gapsOf(series(0, 3))).toEqual([{ from: 0, to: 3 }])

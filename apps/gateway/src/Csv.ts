@@ -22,8 +22,11 @@ const isGuarded = (field: string) => {
 }
 
 /** A field as written, without the `'` `csvField` put before a formula (or before a field that looked guarded). */
-export const withoutFormulaGuard = (field: string) =>
-  (isGuarded(field) ? field.slice(1) : field).replace(INNER_GUARDED, "$1$2")
+export const withoutFormulaGuard = (field: string) => {
+  // The guards inside first: one after a leading line break hides the formula the guard at the start is for.
+  const text = field.replace(INNER_GUARDED, "$1$2")
+  return isGuarded(text) ? text.slice(1) : text
+}
 
 /** One row as a line, without its line break: `separator` between the fields (a comma unless given). */
 export const csvLine = (fields: ReadonlyArray<string | number>, separator = ",") => fields.map(csvField).join(separator)

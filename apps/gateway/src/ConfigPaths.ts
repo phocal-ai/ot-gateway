@@ -43,8 +43,11 @@ const certificateFiles = (config: CertificateBlocks) =>
     })
   )
 
-/** A certificate file the page may name: a relative path in the config's folder, no `..`, nothing hidden. */
-const FOLDER_FILE = /^(\.\/)?([A-Za-z0-9_-][A-Za-z0-9._ -]*\/)*[A-Za-z0-9_-][A-Za-z0-9._ -]*$/
+/**
+ * A certificate file the page may name: a relative path in the config's folder, no `..`, nothing hidden, and none of
+ * the signs a path of Windows has (`\\`, `:`).
+ */
+const FOLDER_FILE = /^(\.\/)?([^./\\:\p{Cc}][^/\\:\p{Cc}]*\/)*[^./\\:\p{Cc}][^/\\:\p{Cc}]*$/u
 
 /**
  * Why the page may not save or test the certificate files `candidate` names, by path: a file the gateway runs with
@@ -65,7 +68,7 @@ export const certificateIssues = (
       : [
           {
             path,
-            message: `${JSON.stringify(file)} is not in the config's folder: put the file there and give its name, or edit ot-gateway.json by hand for another place`
+            message: `${JSON.stringify(file)} is not a path in the config's folder: put the file there and give its path from that folder (certs/ca.pem), or edit ot-gateway.json by hand for another place`
           }
         ]
   )

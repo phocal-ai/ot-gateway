@@ -11,12 +11,12 @@
  */
 import { type GatewayConfig, type MqttSettings, parseConfig } from "@ot-gateway/core"
 import { Config, Effect, Option, Schema } from "effect"
-import { lstatSync, realpathSync } from "node:fs"
+import { realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { configIssues } from "./ConfigStore.ts"
 import { dropOtherFolders, envFileName, loadEnvFile } from "./EnvFile.ts"
 import { composeFolderOf } from "./Folder.ts"
-import { MAX_CONFIG_BYTES, readRegularFile } from "./SafeFile.ts"
+import { isLinkSync, MAX_CONFIG_BYTES, readRegularFile } from "./SafeFile.ts"
 import { LISTED, named, plural } from "./Words.ts"
 
 /**
@@ -85,9 +85,7 @@ export const databasePathHeld = (
     if (path === undefined || path === ":memory:") continue
     const parent = path.startsWith("file:") ? undefined : realFolder(dirname(resolve(path)))
     const within = parent !== undefined && roots.some((root) => parent === root || parent.startsWith(`${root}${sep}`))
-    const linked = databaseSuffixes.find(
-      (suffix) => lstatSync(`${path}${suffix}`, { throwIfNoEntry: false })?.isSymbolicLink() === true
-    )
+    const linked = within ? databaseSuffixes.find((suffix) => isLinkSync(`${path}${suffix}`)) : undefined
     if (within && linked === undefined) continue
     return new ConfigFileError({
       path: configPath,

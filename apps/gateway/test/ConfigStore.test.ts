@@ -189,7 +189,7 @@ describe("ConfigStore", () => {
       const { path, store } = yield* folderWithConfig(withDevice("before"))
       chmodSync(path, 0o666)
       yield* store.save(withDevice("after"), (yield* store.read).etag)
-      expect(statSync(path).mode & 0o777).toBe(0o644)
+      expect(statSync(path).mode & 0o777).toBe(0o664)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

@@ -927,13 +927,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   const next =
     options.dryRun && picked.length > 0
       ? // The units this run listed, each at its address: the next scan saves these or says one is gone.
-        [
-          scanCommand(
-            report,
-            `${configFlag} --save ${selection.trim() === "all" ? "all" : shellArgument(picked.map(pinnedDraft).join(","))}`,
-            cli
-          )
-        ]
+        [scanCommand(report, `${configFlag} --save ${shellArgument(picked.map(pinnedDraft).join(","))}`, cli)]
       : [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
   const result = {
     ok: true,

@@ -4,6 +4,8 @@
  */
 import { type GatewayConfig, healthTopic, parseConfig, topicPrefixOf } from "@ot-gateway/core"
 import { Effect, FileSystem, Option, Schema } from "effect"
+import { basename, dirname, join, resolve } from "node:path"
+import { folderConfigName } from "./Folder.ts"
 import { BrokerCommandError, sameBroker } from "./Broker.ts"
 import { collectMessages } from "./Fleet.ts"
 import { pointCatalog } from "./PointCatalog.ts"
@@ -26,8 +28,13 @@ const refused = (topic: string, why: string) =>
 export const ownLeftover = Effect.fn("ownLeftover")(function* (config: GatewayConfig, path: string, topic: string) {
   const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   const read = (file: string) => fs.readFileString(file).pipe(Effect.flatMap(parseConfig), Effect.option)
-  // After a move to another broker, diff's commands name the config from before, whose broker still has it all.
-  const now = path.endsWith(".bak") ? yield* read(path.slice(0, -".bak".length)) : Option.some(config)
+  // After a move to another broker, diff's commands name the config from before (the .bak, or the file --against
+  // named), whose broker still has it all: the folder's own config says what the gateway publishes now.
+  const folderConfig = join(dirname(path), path.endsWith(".bak") ? basename(path, ".bak") : folderConfigName)
+  const now =
+    resolve(folderConfig) === resolve(path)
+      ? Option.some(config)
+      : Option.orElse(yield* read(folderConfig), () => (path.endsWith(".bak") ? Option.none() : Option.some(config)))
   const own = [config, ...Option.toArray(now), ...Option.toArray(yield* read(`${path}.bak`))]
   // What the gateway publishes to this broker now is no leftover.
   const current = Option.filter(now, (each) => sameBroker(each.mqtt.url, config.mqtt.url))

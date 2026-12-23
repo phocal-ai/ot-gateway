@@ -134,14 +134,16 @@ export const readRegularFile = (path: string, limit: number) =>
   attempt("readFileString", path, () => readRegularFileSync(path, limit))
 
 /** Whether `path` itself is a link, wherever it leads. */
-export const isLink = (path: string) =>
-  Effect.sync(() => {
-    try {
-      return lstatSync(resolve(path)).isSymbolicLink()
-    } catch {
-      return false
-    }
-  })
+export const isLinkSync = (path: string) => {
+  try {
+    return lstatSync(resolve(path)).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/** `isLinkSync`, as an Effect. */
+export const isLink = (path: string) => Effect.sync(() => isLinkSync(path))
 
 const errnoTags: Readonly<Record<string, PlatformError.SystemErrorTag>> = {
   EEXIST: "AlreadyExists",

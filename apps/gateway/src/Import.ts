@@ -348,7 +348,7 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
       Effect.fail(
         error.message.endsWith("is already in the config")
           ? new PointsListError({
-              message: `${error.message}. For a list that changed since its import: ${cli} import ${listArgument}${configPath === undefined ? "" : ` ${shellArgument(configPath)}`} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device> takes it out`,
+              message: `${error.message}. For a list that changed since its import: ${cli} import ${listArgument}${configPath === undefined ? "" : ` ${shellArgument(configPath)}`} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device>${configPath === undefined ? "" : ` --config ${shellArgument(configPath)}`} takes it out`,
               ...(error.issues === undefined ? {} : { issues: error.issues })
             })
           : error

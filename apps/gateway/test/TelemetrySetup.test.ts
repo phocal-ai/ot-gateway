@@ -281,6 +281,12 @@ describe("testTelemetry", () => {
           expect([...withheldHeaders(metrics, fromFile("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"))]).toEqual([
             "OTEL_EXPORTER_OTLP_HEADERS"
           ])
+          // The signal's own headers and the shared ones it would fall back to, both the shell's.
+          const own = { ...metrics, OTEL_EXPORTER_OTLP_METRICS_HEADERS: "Authorization=x" }
+          expect([...withheldHeaders(own, fromFile("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"))]).toEqual([
+            "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+            "OTEL_EXPORTER_OTLP_HEADERS"
+          ])
         })
       )
   )

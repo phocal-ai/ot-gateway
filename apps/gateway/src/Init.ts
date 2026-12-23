@@ -45,7 +45,8 @@ import { shellArgument, ThroughMcp } from "./Output.ts"
 import { ownFilesOnly } from "./SafeFile.ts"
 import { brokerMove } from "./ConfigEditor.ts"
 import { makeConfigStore } from "./ConfigStore.ts"
-import { writeEnvVariable } from "./Secret.ts"
+import { readEnvFile, withEnvFileLock, writeEnvFile, writeEnvVariable } from "./Secret.ts"
+import { invocation } from "./Invocation.ts"
 import { writeAtomically } from "./TempFile.ts"
 import { textInput } from "./TextInput.ts"
 import { CurrentUi, plainUi, spinning, type Ui } from "./Ui.ts"
@@ -286,11 +287,8 @@ const keptPassword = Effect.fnUntraced(function* (path: string, config: GatewayC
 
 const failed = (error: { readonly message: string }) => new InitError({ message: error.message })
 
-/**
- * Replaces the config at `path` with `text` as every other edit does: under the config's lock, with the one before as
- * `.bak`. A file that is no gateway config is left alone, whatever its name.
- */
-const replaceConfig = Effect.fnUntraced(function* (path: string, text: string) {
+/** Fails when the file at `path` is no gateway config: `init` leaves such a file alone, whatever its name. */
+const replaceable = Effect.fnUntraced(function* (path: string) {
   const store = yield* makeConfigStore(path)
   const now = yield* store.read.pipe(Effect.mapError(failed))
   if (Result.isFailure(yield* store.check(now.text))) {
@@ -298,8 +296,26 @@ const replaceConfig = Effect.fnUntraced(function* (path: string, text: string) {
       message: `${path} is not a gateway config this release reads, so init does not replace it: move it away first (mv ${shellArgument(path)} ${shellArgument(`${path}.old`)})`
     })
   }
+  return { store, now }
+})
+
+/**
+ * Replaces the config at `path` with `text` as every other edit does: under the config's lock, with the one before as
+ * `.bak`.
+ */
+const replaceConfig = Effect.fnUntraced(function* (path: string, text: string) {
+  const { store, now } = yield* replaceable(path)
   if (now.text !== text) yield* store.save(text, now.etag).pipe(Effect.mapError(failed))
 })
+
+/** Puts `before` back into the env file `file`, unless someone changed it since it read `emptied`. */
+const putBack = (file: string, before: string, emptied: string | undefined) =>
+  withEnvFileLock(
+    file,
+    Effect.gen(function* () {
+      if ((yield* readEnvFile(file)) === emptied) yield* writeEnvFile(file, before)
+    })
+  )
 
 const login = Effect.fn("login")(function* (flags: InitFlags) {
   const yes = flags.yes === true
@@ -704,6 +720,8 @@ export const runInit = Effect.fn("runInit")(function* (
     const replace = yield* Prompt.Confirm({ message: `${path} exists. Replace it?`, initial: false })
     if (!replace) return undefined
   }
+  // Before the questions and a discovery, whose answers would be lost.
+  if (yield* fs.exists(path)) yield* replaceable(path)
   // A wrong --site or --building fails now, before a discovery that would come to nothing.
   yield* slug("site", flags.site, true, "", "my-site")
   yield* slug("building", flags.building, true, "", "main")
@@ -750,18 +768,35 @@ export const runInit = Effect.fn("runInit")(function* (
   // Made only now, so a cancelled init leaves no empty folder behind.
   yield* fs.makeDirectory(dirname(path), { recursive: true })
   const variable = config.mqtt.passwordEnv
-  if (kept === "moved" && variable !== undefined) {
-    // Before the config names the new broker: the gateway never starts with that one and this password.
-    const file = join(dirname(path), envFileName)
-    yield* writeEnvVariable(file, variable, "").pipe(
-      Effect.mapError((error) => new InitError({ message: `${path} is as it was: ${error.message}` }))
-    )
-    yield* Console.error(
-      `  ${variable} in ${file} was for the broker before and is empty now: set the new one with ot-gateway secret set broker-password`
-    )
-  }
   // Renamed over the name, so a link planted there (config/ is the container's too) is replaced, not followed.
-  yield* (yield* fs.exists(path)) ? replaceConfig(path, text) : writeAtomically(path, text)
+  const write = Effect.gen(function* () {
+    yield* (yield* fs.exists(path)) ? replaceConfig(path, text) : writeAtomically(path, text)
+  })
+  if (kept !== "moved" || variable === undefined) {
+    yield* write
+    return config
+  }
+  // Emptied before the config names the new broker: the gateway never starts with that one and this password.
+  const file = join(dirname(path), envFileName)
+  const asItWas = Effect.mapError(
+    (error: { readonly message: string }) => new InitError({ message: `${path} is as it was: ${error.message}` })
+  )
+  const before = yield* readEnvFile(file).pipe(asItWas)
+  yield* writeEnvVariable(file, variable, "").pipe(asItWas)
+  const emptied = yield* readEnvFile(file).pipe(asItWas)
+  yield* write.pipe(
+    Effect.onError(() =>
+      putBack(file, before ?? "", emptied).pipe(
+        Effect.catch((error) =>
+          Console.error(`  ${variable} in ${file} is empty now and could not be put back: ${error.message}`)
+        )
+      )
+    )
+  )
+  const command = `${yield* invocation} secret set broker-password --config ${shellArgument(path)}`
+  yield* Console.error(
+    `  ${variable} in ${file} was for the broker before and is empty now: set the new one with ${command}`
+  )
   return config
 })
 

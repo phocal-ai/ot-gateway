@@ -18,10 +18,14 @@ export const withheldHeaders = (
   const withheld = new Set<string>()
   for (const signal of signals) {
     const endpoint = setIn(env, `OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`, "OTEL_EXPORTER_OTLP_ENDPOINT")
-    const headers = setIn(env, `OTEL_EXPORTER_OTLP_${signal}_HEADERS`, "OTEL_EXPORTER_OTLP_HEADERS")
-    if (endpoint === undefined || headers === undefined) continue
-    const named = sources(endpoint)
-    if (named !== undefined && sources(headers) !== named) withheld.add(headers)
+    const named = endpoint === undefined ? undefined : sources(endpoint)
+    if (named === undefined) continue
+    // Without the signal's own headers the shared ones are sent, so each is looked at until one may go.
+    for (const headers of [`OTEL_EXPORTER_OTLP_${signal}_HEADERS`, "OTEL_EXPORTER_OTLP_HEADERS"]) {
+      if ((env[headers] ?? "") === "") continue
+      if (sources(headers) === named) break
+      withheld.add(headers)
+    }
   }
   return withheld
 }

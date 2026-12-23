@@ -140,7 +140,7 @@ export const loadEnvFile = (
   )
   // Already set to what the file says, as a process the CLI started has it from its parent: it is the file's value.
   for (const [name, value] of Object.entries(says)) {
-    if (value !== undefined && value !== "" && own[name] === value && !set.has(name)) {
+    if (value !== undefined && value !== "" && own[name] === value && !set.has(name) && !isRefusedFromFile(name)) {
       set.set(name, { file: resolve(file), value })
     }
   }

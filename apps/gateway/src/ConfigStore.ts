@@ -406,7 +406,7 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
    * the others, whatever the file has now.
    */
   const modeOf = fs.stat(path).pipe(
-    Effect.map((info) => info.mode & 0o644),
+    Effect.map((info) => info.mode & 0o664),
     Effect.orElseSucceed(() => 0o644)
   )
 

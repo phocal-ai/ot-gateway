@@ -203,16 +203,16 @@ export const isGatewayOf = (line: string, config: string) => / run /.test(` ${li
 
 /**
  * What the record's pid is now: `gone`, still the gateway of its config (`gateway`), another program (`other`: a
- * reboot reuses pids), a container's (`container`: the pid file is in a folder the container may write, and `start`
+ * reboot reuses pids), a gateway in a container (`container`: the pid file is in a folder the container may write, and `start`
  * makes none there), or alive but not known (`unknown`: `ps` did not answer). Only `gateway` is ever signalled.
  */
 const pidState = Effect.fn("pidState")(function* (record: PidRecord) {
   const processes = yield* Processes
   if (!(yield* processes.alive(record.pid))) return "gone" as const
-  if (yield* processes.inContainer(record.pid)) return "container" as const
   const line = yield* processes.commandLine(record.pid)
   if (Option.isNone(line)) return "unknown" as const
-  return isGatewayOf(line.value, record.config) ? ("gateway" as const) : ("other" as const)
+  if (!isGatewayOf(line.value, record.config)) return "other" as const
+  return (yield* processes.inContainer(record.pid)) ? ("container" as const) : ("gateway" as const)
 })
 
 /** How long stop waits for the gateway to close its connections (the broker's offline message) before SIGKILL. */
