@@ -141,10 +141,13 @@ const debugInput = {
   debugHours: Schema.optionalKey(count("With debug: how many hours debug mode lasts (default 8)", 1, 72))
 }
 
-/** Changes what runs on this machine (Docker), and asks the gateway afterwards. */
+/**
+ * Changes what runs on this machine, and asks the gateway afterwards. Destructive: it runs the folder named, in place
+ * of the gateway that runs there, and with debug the gateway takes no commands.
+ */
 const deploys: ToolAnnotations = {
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
   idempotentHint: true,
   openWorldHint: true
 }
@@ -395,7 +398,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "discover_save",
     title: "Save discovered devices",
     description:
-      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default), Modbus TCP (protocol modbus) or BACnet/SC through the hub of the config's bacnet.sc (protocol bacnet-sc, found by Who-Is through the hub; leftOut names the devices it left out and why). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated. For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units all did not save: the ones that need a profile (known false), and the later units of an address whose unit ids all answered alike (alike true: maybe one device that ignores the unit id; when they are meters of their own, save them by id). A unit named by id without a profile is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), ungrouped (points left out of a device that groups its points into equipment: each needs an equip, the user's choice), unchanged, points, devices and next",
+      "Discover again and save the devices the user chose into the config (which init writes first), BACnet (protocol bacnet, the default), Modbus TCP (protocol modbus) or BACnet/SC through the hub of the config's bacnet.sc (protocol bacnet-sc, found by Who-Is through the hub; leftOut names the devices it left out and why). save: all, or ids as discover's found (BACnet, instances too) or discover modbus's devices list them, comma-separated (for Modbus take each device's save, its id with its address: another device that gives the same name is then not saved in its place). For Modbus, a device's points come from a profile, its model's register map: all saves every unit with one, recognized by what the device says it is (a library model, the demo room of simulate modbus among them) or given with profile (a library id, or a site's own map as a .json path, for a controller whose registers an integrator chose); leftOut lists the units all did not save: the ones that need a profile (known false), and the later units of an address whose unit ids all answered alike (alike true: maybe one device that ignores the unit id; when they are meters of their own, save them by id). A unit named by id without a profile is saved with a placeholder point. Modbus scans range, by default each network of this machine. None is writable. A name that matches no device fails and saves nothing. dryRun defaults to true: only say what would be saved. Returns added, extended (points added to a device the config has), ungrouped (points left out of a device that groups its points into equipment: each needs an equip, the user's choice), unchanged, points, devices and next",
     input: {
       save: text("all, or device ids (or BACnet instances) separated by commas: boiler,ahu-1 or 1001,1002"),
       protocol: Schema.optionalKey(
@@ -561,7 +564,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "points_allow_commands",
     title: "Let a point take commands",
     description:
-      "Make one point writable in the config: it then takes commands on its $set topic, a number only within min and max. Use it only when the user asked for this point by name, and with the limits the user gave: never guess limits, ask. Nothing is sent to the device; the running gateway takes it with restart. dryRun defaults to true: only check and return what would change (point, source, setTopic, limits, changed, next)",
+      "Make one point writable in the config: it then takes commands on its $set topic, a number only within min and max. Use it only when the user asked for this point by name, and with the limits the user gave: never guess limits, ask. Show the user the device and confirm fields of the dry run and have them say it is the device they mean before dryRun: false. Nothing is sent to the device; the running gateway takes it with restart. dryRun defaults to true: only check and return what would change (point, source, device, confirm, setTopic, limits, changed, next)",
     input: {
       point: text("One point as device/point, as in the config: heat-pump-1/setpoint"),
       min: Schema.optionalKey(
@@ -744,7 +747,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "report_send",
     title: "File a bug report",
     description:
-      "File a draft of report_draft as a public issue on GitHub. Only with confirmed true does anything leave the machine, and only after the user has read the draft's text and said yes to filing it: with the GitHub CLI (gh) signed in it is filed under the user's account, otherwise the result is a link (url) for the user to open, with the text filled in. Without confirmed it returns what it would file and where. to: the number of an issue that reports the same bug (report_draft's existing), to add a comment there instead",
+      "File a draft of report_draft as a public issue on GitHub. Only with confirmed true does anything leave the machine, and only after the user has read the draft's text and said yes to filing it: with the GitHub CLI (gh) signed in it is filed under the user's account, otherwise the result is a link (url) for the user to open, with the text filled in. Without confirmed it returns what it would file and where, with the digest that stands for that text: call it so first, show the user the text, then file with confirmed and digest. to: the number of an issue that reports the same bug (report_draft's existing), to add a comment there instead",
     input: {
       draft: text("The draft's path, as report_draft returned it (path)"),
       config: flagText("Path of the gateway's JSON config (default ./config/ot-gateway.json)"),
@@ -754,6 +757,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
           description: "The user has read the text and agreed to file it publicly (default false: file nothing)"
         })
       ),
+      digest: flagText("The digest this tool returned with the text the user read; another text is not filed"),
       link: Schema.optionalKey(
         Schema.Boolean.annotate({
           description: "Return the link to the filled-in issue form instead of filing with gh"
@@ -761,13 +765,14 @@ export const mcpTools: ReadonlyArray<McpTool> = [
       )
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    argv: ({ draft, config, to, confirmed, link }) => [
+    argv: ({ draft, config, to, confirmed, digest, link }) => [
       "report",
       "send",
       draft,
       flag("config", config),
       flag("to", to),
       flag("yes", confirmed),
+      flag("digest", digest),
       flag("link", link)
     ]
   }),
@@ -834,7 +839,7 @@ export const mcpTools: ReadonlyArray<McpTool> = [
     name: "clear_retained",
     title: "Clear a retained message",
     description:
-      "Clear the retained message the broker keeps on one topic (an empty retained message there), as the gateway's user: what diff asks for after a device or point left or was renamed (its stale lists the topics). It sends nothing else: publishing a message of your own is not a tool, and a command to a device goes through write",
+      "Clear the retained message the broker keeps on one topic (an empty retained message there), as the gateway's user: what diff asks for after a device or point left or was renamed (its stale lists the topics). Only a $meta or health message this gateway itself left (by the config, or the one before it in .bak) and no longer publishes. It sends nothing else: publishing a message of your own is not a tool, and a command to a device goes through write",
     input: { topic: text("The topic, without wildcards, as diff's stale lists it"), config: configArgument },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     argv: ({ topic, config }) => ["publish", topic, flag("config", config), "--retain"]

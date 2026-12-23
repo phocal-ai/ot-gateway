@@ -104,7 +104,8 @@ import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
-import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { existsSync } from "node:fs"
+import { dockerLayer, down, isDockerTag, nextLine, restartsInBackground, up, upgrade } from "./Deploy.ts"
 import { DEPLOY_FILE } from "./DeployRecord.ts"
 import { makeConfigStore, type Recovered } from "./ConfigStore.ts"
 import {
@@ -138,7 +139,13 @@ import {
   scanModbus,
   scanToPointsList
 } from "./ModbusDiscover.ts"
-import { defaultModbusRange, draftOverview, modbusDrafts, selectModbusDrafts } from "./ModbusDiscoverSave.ts"
+import {
+  defaultModbusRange,
+  draftOverview,
+  modbusDrafts,
+  pinnedDraft,
+  selectModbusDrafts
+} from "./ModbusDiscoverSave.ts"
 import { clearCommands, diffConfigs, diffReport, diffTitle, formatDiff, sideOfConfig } from "./Diff.ts"
 import {
   describeNotCarried,
@@ -232,11 +239,20 @@ import {
   formatPublished,
   publishOnce,
   publishReadings,
-  roundTripFailure
+  roundTripFailure,
+  configPasswordHeld
 } from "./Broker.ts"
 import { runGateway } from "./Gateway.ts"
 import { liveHostSources } from "./Host.ts"
-import { ConfigFileError, configFileSource, loadConfig, loadFolderEnv, mistakeKinds } from "./LoadConfig.ts"
+import { ownLeftover } from "./Leftover.ts"
+import {
+  ConfigFileError,
+  configFileSource,
+  databasePathHeld,
+  loadConfig,
+  loadFolderEnv,
+  mistakeKinds
+} from "./LoadConfig.ts"
 import { closestMatch } from "./Suggest.ts"
 import {
   describeProfile,
@@ -258,6 +274,7 @@ import {
   failureFields,
   failureLine,
   localTimeZone,
+  jsonText,
   printJson,
   printResult,
   shellArgument,
@@ -266,7 +283,9 @@ import {
   AgentHints,
   agentHint,
   isJsonFlag,
-  jsonFromEnvironment
+  jsonFromEnvironment,
+  ThroughMcp,
+  writeOut
 } from "./Output.ts"
 import { installedScript, runsFromPackageCache, updateCommand } from "./UpdateNotice.ts"
 import { readVersion } from "./Version.ts"
@@ -569,7 +588,7 @@ const jsonFailure =
             const { url, ...known } = failureFields(error)
             const asked = typeof fields["url"] === "string" ? {} : url === undefined ? {} : { url }
             const failure = { ok: false, ...fields, ...asked, error: errorText(error), ...known }
-            return options.lines === true ? printResult(JSON.stringify(failure)) : printJson(failure)
+            return options.lines === true ? printResult(jsonText(failure)) : printJson(failure)
           })
         )
       : effect
@@ -602,6 +621,13 @@ const runConfigured = Effect.fnUntraced(function* (
   // The previous config is back in the file: run that, not the one read before.
   const config = Option.isSome(recovered) && path !== undefined ? yield* loadConfig(path) : loaded
   // tla:config-save end
+  // On the machine that also runs it under Compose, the container may write this config: the shell's variables are
+  // not all its to name. Elsewhere (systemd, the container) what started the gateway set them for it.
+  const underCompose = path !== undefined && existsSync(join(composeFolderOf(path), "compose.yaml"))
+  const held = underCompose ? configPasswordHeld(config.mqtt) : undefined
+  if (held !== undefined) return yield* held
+  const databases = underCompose ? databasePathHeld(config, path) : undefined
+  if (databases !== undefined) return yield* databases
   const ui = terminalUi()
   const pageUrl = config.status === undefined ? undefined : statusUrlOf(config.status)
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
@@ -611,9 +637,21 @@ const runConfigured = Effect.fnUntraced(function* (
   const running = Effect.scoped(
     Effect.gen(function* () {
       const host = yield* liveHostSources
+      const recording =
+        debug === undefined
+          ? undefined
+          : yield* makeDebugRecording({
+              parent: recordings,
+              config,
+              configPath: path,
+              version,
+              hours: debug.hours,
+              env: process.env
+            })
       const gateway = withFailedCyclesKept(
         runGateway(config, {
           host,
+          ...(recording === undefined ? {} : { onApply: recording.applied }),
           version,
           ...(configFile === undefined ? {} : { configFile }),
           ...(Option.isSome(recovered) ? { recovered: recovered.value.message } : {}),
@@ -621,15 +659,6 @@ const runConfigured = Effect.fnUntraced(function* (
           ...(human ? { watch: runView(ui, config, pageUrl) } : {})
         })
       )
-      if (debug === undefined) return yield* gateway
-      const recording = yield* makeDebugRecording({
-        parent: recordings,
-        config,
-        configPath: path,
-        version,
-        hours: debug.hours,
-        env: process.env
-      })
       return yield* recording === undefined ? gateway : recording.record(gateway)
     })
   ).pipe(Effect.provide(telemetryLayer(config, version)))
@@ -874,7 +903,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
       ...(repeats.length === 0
         ? []
         : [
-            `${listed(repeats)} answered as the first unit of ${repeats.length === 1 ? "its" : "their"} address does, as one device that ignores the unit id answers on any, so all left ${repeats.length === 1 ? "it" : "them"} out: when ${repeats.length === 1 ? "it is a device" : "they are devices"} of ${repeats.length === 1 ? "its" : "their"} own (meters behind a gateway can read alike), save by id with ${scanCommand(report, `${configFlag} --save ${repeats.map((draft) => draft.device.id).join(",")}`, cli)}`
+            `${listed(repeats)} answered as the first unit of ${repeats.length === 1 ? "its" : "their"} address does, as one device that ignores the unit id answers on any, so all left ${repeats.length === 1 ? "it" : "them"} out: when ${repeats.length === 1 ? "it is a device" : "they are devices"} of ${repeats.length === 1 ? "its" : "their"} own (meters behind a gateway can read alike), save by id with ${scanCommand(report, `${configFlag} --save ${repeats.map(pinnedDraft).join(",")}`, cli)}`
           ])
     ].join("; ") || undefined
   if (picked.length === 0 && unchanged.length === 0) {
@@ -897,7 +926,8 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   const savedAs = new Map(picked.map((draft, index) => [draft, merged.added[index] ?? draft.device.id]))
   const next =
     options.dryRun && picked.length > 0
-      ? [scanCommand(report, `${configFlag} --save ${shellArgument(selection)}`, cli)]
+      ? // The units this run listed, each at its address: the next scan saves these or says one is gone.
+        [scanCommand(report, `${configFlag} --save ${shellArgument(picked.map(pinnedDraft).join(","))}`, cli)]
       : [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
   const result = {
     ok: true,
@@ -1112,7 +1142,7 @@ const discoverModbusCommand = Command.make(
     ),
     save: Flag.String("save").pipe(
       Flag.withDescription(
-        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit with a profile, recognized or given with --profile) or the ids the scan lists, comma-separated (a unit without a profile named by id is saved with its placeholder point)"
+        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit with a profile, recognized or given with --profile) or the ids the scan lists, comma-separated, each as <id>@<endpoint>/<unit id> to take it only at that address (a unit without a profile named by id is saved with its placeholder point)"
       ),
       Flag.optional,
       Flag.map(Option.getOrUndefined)
@@ -1282,7 +1312,9 @@ const discoverAndSave = Effect.fn("discoverAndSave")(function* (
   })
   // A configured device that answered at another address: set it before reading, or the read fails there.
   const readdress = found.moved.filter((device) => !device.writable)
-  const moves = readdress.map((device) => ui.note(`${device.id} moved to ${device.to}: ${device.command}`))
+  const moves = readdress.map((device) =>
+    ui.note(`${device.id} answered at ${device.to}: once you know that is it, ${device.command}`)
+  )
   if (picked.length === 0) {
     yield* Console.log([ui.note(`nothing to save; ${path} is as it was`), ...moves].join("\n"))
     return
@@ -1390,7 +1422,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (picked.length === 0 && unchanged.length === 0) {
     const moves = found.moved.map(
       (device) =>
-        `${device.id} answered at ${device.to}: ${device.writable ? "its points take commands, so a person checks that address and moves it" : device.command}`
+        `${device.id} answered at ${device.to}: ${device.writable ? "its points take commands, so a person checks that address and moves it" : `once a person has checked that address, ${device.command}`}`
     )
     return yield* new DiscoverError({
       message: `no device with new points to read answered; ${path} is as it was${moves.length === 0 ? "" : `; moved: ${moves.join("; ")}`}`
@@ -1404,9 +1436,7 @@ const discoverSaveSelected = Effect.fn("discoverSaveSelected")(function* (
   if (writes) yield* writeMerged(path, fileText, merged)
   const argument = path === DEFAULT_CONFIG ? "" : ` ${shellArgument(path)}`
   const points = picked.reduce((total, device) => total + device.points.length, 0)
-  // A configured device that answered at another address: set it before reading, or the read fails there.
-  const readdress = found.moved.filter((device) => !device.writable).map((device) => device.command)
-  const next = [...readdress, `${cli} read${argument}`, startCommand(cli, argument, process.platform)]
+  const next = [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
   const chosen = new Set(picked.map((device) => device.id))
   const report = {
     ok: true,
@@ -2122,9 +2152,7 @@ const templateCommand = Command.make(
   },
   ({ protocol, json }) => {
     const csv = pointsListTemplate(Option.getOrUndefined(protocol))
-    return json
-      ? printJson({ ok: true, protocol: Option.getOrElse(protocol, () => "all"), csv })
-      : Effect.sync(() => process.stdout.write(csv))
+    return json ? printJson({ ok: true, protocol: Option.getOrElse(protocol, () => "all"), csv }) : writeOut(csv)
   }
 ).pipe(
   Command.withDescription(
@@ -2173,7 +2201,7 @@ const fromEdeCommand = Command.make(
           `${describeSuggestion(suggestion)}${equipment ? "; written as the equip column" : "; --equipment writes them as the equip column"}`
         )
       }
-      yield* Effect.sync(() => process.stdout.write(translation.list))
+      yield* writeOut(translation.list)
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
@@ -2215,7 +2243,7 @@ const pointsMatchCommand = Command.make(
         })
       }
       for (const line of describeMatch(match, mapping)) yield* Console.error(line)
-      yield* Effect.sync(() => process.stdout.write(match.list))
+      yield* writeOut(match.list)
     }).pipe(jsonFailure(json))
 ).pipe(
   Command.withDescription(
@@ -2288,7 +2316,7 @@ const deliverExport = Effect.fnUntraced(function* (
       ...(options.format === "csv" && written === undefined ? { csv: text } : {})
     })
   }
-  if (written === undefined) yield* Effect.sync(() => process.stdout.write(text))
+  if (written === undefined) yield* writeOut(text)
   const summary = `✓ ${options.summary}${written === undefined ? "" : ` in ${written.path}`}`
   yield* written === undefined ? Console.error(summary) : printResult(summary)
 })
@@ -2350,7 +2378,7 @@ const exportCommand = Command.make(
           next
         })
       }
-      if (written === undefined) yield* Effect.sync(() => process.stdout.write(text))
+      if (written === undefined) yield* writeOut(text)
       const summary = [
         `✓ ${plural(list.rows.length, "point")} of ${plural(list.devices, "device")} from ${config}${written === undefined ? "" : ` in ${written.path}`}`,
         ...describeNotCarried(list.notCarried),
@@ -3380,6 +3408,10 @@ const publishCommand = Command.make(
   ({ topic, payload, config, retain, qos, json }) =>
     refuseConfigAsPayload(payload).pipe(
       Effect.andThen(loadConfig(config)),
+      // An agent clears what this gateway left behind, and nothing else on the broker.
+      Effect.tap((decoded) =>
+        Effect.flatMap(ThroughMcp, (throughMcp) => (throughMcp ? ownLeftover(decoded, config, topic) : Effect.void))
+      ),
       Effect.flatMap((decoded) => publishOnce(decoded, topic, payload, { retain, qos })),
       Effect.flatMap((result) => (json ? printJson(result) : Console.log(formatPublished(result)))),
       jsonFailure(json, { topic })
@@ -4251,8 +4283,11 @@ const simulateBacnetCommand = Command.make(
       Flag.withDefault(47_808)
     ),
     listen: Flag.String("listen").pipe(
-      Flag.withDescription("The IPv4 address to listen on: 0.0.0.0, every interface, receives broadcasts"),
-      Flag.withDefault("0.0.0.0")
+      Flag.withDescription(
+        "The IPv4 address to listen on (default 0.0.0.0, every interface, which receives broadcasts; with --replay 127.0.0.1, this machine only)"
+      ),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     ),
     readPropertyOnly: Flag.Boolean("read-property-only").pipe(
       Flag.withDescription(
@@ -4301,8 +4336,10 @@ const simulateBacnetCommand = Command.make(
       Flag.map(Option.getOrUndefined)
     )
   },
-  ({ instance, port, listen, readPropertyOnly, plant, mapping, network, mac, bbmd, replay }) =>
+  ({ instance, port, listen: listenFlag, readPropertyOnly, plant, mapping, network, mac, bbmd, replay }) =>
     Effect.gen(function* () {
+      // A recording is replayed for a gateway on this machine; the simulated room is there to be found by others.
+      const listen = listenFlag ?? (replay === undefined ? "0.0.0.0" : "127.0.0.1")
       if (mapping !== undefined) {
         if (plant !== "heat-pump") {
           return yield* new SimulateError({ message: "--mapping goes with --plant heat-pump: the room has no mapping" })
@@ -4459,7 +4496,7 @@ const simulateModbusCommand = Command.make(
         }
         const csv = modbusRoomPointsList(target.host, target.port, unitId)
         // Written by the command, not by a shell redirect, which on Windows PowerShell is UTF-16 that import cannot read.
-        if (output === undefined) return yield* Effect.sync(() => process.stdout.write(csv))
+        if (output === undefined) return yield* writeOut(csv)
         const written = yield* writeExport(output, csv, { force, visibleFolder: yield* visibleFolder })
         yield* printResult(`✓ the demo room's points list in ${written.path}`)
         return yield* printResult(`next: ${yield* invocation} import ${shellArgument(written.path)} --dry-run`)
@@ -4827,9 +4864,14 @@ const reportSendCommand = Command.make(
     ),
     yes: Flag.Boolean("yes").pipe(
       Flag.withDescription(
-        "File it: the user has read the text and agreed. Without it, send only shows what it would file and where"
+        "File it, with --digest: the user has read the text and agreed. Without them, send only shows what it would file and where"
       ),
       Flag.withDefault(false)
+    ),
+    digest: Flag.String("digest").pipe(
+      Flag.withDescription("What send printed with the text the user read: only that text is filed"),
+      Flag.optional,
+      Flag.map(Option.getOrUndefined)
     ),
     link: Flag.Boolean("link").pipe(
       Flag.withDescription("Print a link that opens the issue form filled in, instead of filing with the GitHub CLI"),
@@ -4837,22 +4879,28 @@ const reportSendCommand = Command.make(
     ),
     json: jsonFlag
   },
-  ({ draft, config, to, yes, link, json }) =>
+  ({ draft, config, to, yes, digest, link, json }) =>
     Effect.gen(function* () {
-      const result = yield* sendReport({ draft, config, to, yes, link, cli: yield* invocation })
+      const result = yield* sendReport({ draft, config, to, yes, digest, link, cli: yield* invocation })
       yield* json ? printJson({ ok: true, ...result }) : printResult(formatSend(result))
     }).pipe(Effect.provide(gitHubLayer), jsonFailure(json, { path: draft }))
 ).pipe(
   Command.withDescription(
-    "File a draft of report draft as a public issue on GitHub, after the user has read it: with the GitHub CLI (gh) signed in and --yes it is filed under the user's account, otherwise a link opens the issue form filled in. The draft is checked for names and addresses once more first"
+    "File a draft of report draft as a public issue on GitHub, after the user has read it: with the GitHub CLI (gh) signed in, --yes and the --digest of the text it is filed under the user's account, otherwise a link opens the issue form filled in. The draft is checked for names and addresses once more first"
   ),
   Command.withExamples([
     {
       command: "ot-gateway report send ot-gateway-report-20261127-101500.md",
       description: "What it would file, and how"
     },
-    { command: "ot-gateway report send ot-gateway-report-20261127-101500.md --yes", description: "File it" },
-    { command: "ot-gateway report send draft.md --to 212 --yes", description: "Add it to the issue that reports it" }
+    {
+      command: "ot-gateway report send ot-gateway-report-20261127-101500.md --yes --digest 3f9a0c51d27be846",
+      description: "File the text it showed"
+    },
+    {
+      command: "ot-gateway report send draft.md --to 212",
+      description: "The same as a comment on the issue that reports it"
+    }
   ])
 )
 
@@ -4928,10 +4976,12 @@ const mcpCommand = Command.make("mcp", {}, (): Effect.Effect<void, never, NodeSe
       run: (argv): Effect.Effect<unknown, unknown, NodeServices> =>
         Effect.andThen(
           Effect.sync(() => {
-            loadEnvFile()
-            loadEnvFile(join(configFolderName, envFileName))
+            // A file here wins over one of another folder that a call before this one read.
+            const over = { overOthersBut: process.env["OT_GATEWAY_ENV_FILE"] }
+            loadEnvFile(join(configFolderName, envFileName), process.env, over)
+            loadEnvFile(envFileName, process.env, over)
           }),
-          runCli(argv)
+          runCli(argv).pipe(Effect.provideService(ThroughMcp, true))
         ),
       log
     })
@@ -4987,13 +5037,6 @@ const deployDone = (
   return lines.length === 0 ? Effect.void : Console.log(lines.join("\n"))
 }
 
-/** Whether the folder of `target` has a compose.yaml. */
-const hasCompose = Effect.fnUntraced(function* (target: string) {
-  const fs = yield* FileSystem.FileSystem
-  const paths = yield* deployPaths(target)
-  return yield* fs.exists(paths.compose).pipe(Effect.orElseSucceed(() => false))
-})
-
 /** `--debug-hours` as a hint repeats it: the hours given when they are allowed, the most there are when too many. */
 const debugHoursHint = (hours: number | undefined) =>
   hours === undefined || !(hours > 0)
@@ -5042,12 +5085,12 @@ const upOrRestart = (recreate: boolean) =>
         }
         // The gateway that start runs in the background (the way on macOS) restarts as a process: stop, then start.
         // --force keeps asking for the container, as it does for up.
-        // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
-        // (up --force), and a second gateway next to it would fight it for its topics; restart then refuses as up.
+        // On macOS without one running only where the folder has no compose.yaml: with one, its gateway may run as a
+        // container (up --force), and a second gateway next to it would fight it for its topics.
         const background =
           recreate &&
           !force &&
-          ((yield* backgroundRuns(config)) || (context.platform === "darwin" && !(yield* hasCompose(config))))
+          (yield* restartsInBackground(config, { ...context, ...wait, recorded: yield* backgroundRuns(config) }))
         const report = background
           ? yield* restartBackground(config, { ...context, ...wait })
           : yield* up(config, { ...context, recreate, force, ...wait })

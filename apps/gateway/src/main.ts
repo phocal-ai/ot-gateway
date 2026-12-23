@@ -38,7 +38,8 @@ import {
   ResultConsole,
   runsUnderAgent,
   stderrConsole,
-  stdoutClosed
+  stdoutClosed,
+  terminalConsole
 } from "./Output.ts"
 import { gatewayTeardown } from "./Shutdown.ts"
 import { configFolder, installedScript, updateCommand, updateNoticeWanted, withUpdateNotice } from "./UpdateNotice.ts"
@@ -61,7 +62,7 @@ setDefaultAutoSelectFamilyAttemptTimeout(2000)
 loadEnvFile()
 loadEnvFile(join(configFolderName, envFileName))
 const extraEnvFile = process.env["OT_GATEWAY_ENV_FILE"]
-if (extraEnvFile !== undefined && extraEnvFile !== "") loadEnvFile(extraEnvFile)
+if (extraEnvFile !== undefined && extraEnvFile !== "") loadEnvFile(extraEnvFile, process.env, { followLinks: true })
 
 // A bare `ot-gateway` in a terminal, with no config here yet, is a first run: it starts init. OT_GATEWAY_JSON=1 adds
 // --json to every command that takes it.
@@ -98,6 +99,8 @@ runCli(argv).pipe(
           Effect.provideService(ResultConsole, globalThis.console)
         )
     : identity,
+  // Whatever a command prints, no text of a device, a broker or a file reaches the terminal as an escape sequence.
+  Effect.updateService(Console.Console, terminalConsole),
   Effect.provideService(AgentHints, agentHints),
   // Logs, a long-running command's final failure among them, go to stderr: stdout is for results, so `check --json | jq` gets JSON only.
   Effect.provideService(Logger.LogToStderr, true),

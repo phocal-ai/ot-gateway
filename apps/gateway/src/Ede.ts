@@ -170,6 +170,8 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
   const skipped: Record<string, number> = {}
   const pointNames = new Map<number, Set<string>>()
   const points: Array<{ readonly object: EdeObject; readonly point: string }> = []
+  /** Each device's point names, in the file's order. */
+  const namesOf = new Map<number, Array<string>>()
   for (const object of objects) {
     if (object.type === "device") continue
     if (!pointTypes.has(object.type)) {
@@ -178,13 +180,14 @@ export const edeToPointsList = Effect.fn("edeToPointsList")(function* (
     }
     const taken = pointNames.get(object.device) ?? new Set<string>()
     pointNames.set(object.device, taken)
-    points.push({ object, point: uniqueName(taken, object.name, `${object.type} ${object.instance}`) })
+    const point = uniqueName(taken, object.name, `${object.type} ${object.instance}`)
+    points.push({ object, point })
+    const names = namesOf.get(object.device)
+    if (names === undefined) namesOf.set(object.device, [point])
+    else names.push(point)
   }
   const suggestions = [...pointNames.keys()].flatMap((device) => {
-    const suggestion = suggestEquipment(
-      deviceName(device),
-      points.filter((each) => each.object.device === device).map((each) => each.point)
-    )
+    const suggestion = suggestEquipment(deviceName(device), namesOf.get(device) ?? [])
     return suggestion === undefined ? [] : [{ instance: device, suggestion }]
   })
   const suggested = new Map(suggestions.map(({ instance, suggestion }) => [instance, suggestion]))

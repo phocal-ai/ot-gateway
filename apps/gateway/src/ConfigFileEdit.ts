@@ -13,6 +13,7 @@ import { configIssues, describeIssues, etagOf, makeConfigStore } from "./ConfigS
 import { defaultConfigPath } from "./Import.ts"
 import { ConfigFileIssue, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { closestMatch } from "./Suggest.ts"
 
 /** Why the config was not changed; nothing was written. */
@@ -110,6 +111,10 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
   const cli = options.command ?? "ot-gateway"
   // The config's own failures first, as every command reports them (no-config, invalid-config with its issues).
   yield* loadConfig(path)
+  // The config is written back into its folder, with the old one beside it, so it is a file of that folder.
+  yield* ownFilesOnly(fs)
+    .readFileString(path)
+    .pipe(Effect.mapError((error) => new ConfigEditFailed({ message: error.message, code: "config-not-saved" })))
   // Then one read: the text that is judged, changed and whose ETag the save checks, so a change in between is refused.
   const changedMeanwhile = new ConfigEditFailed({
     message: `${path} changed while this ran (saved from the status page, or edited): nothing was written`,

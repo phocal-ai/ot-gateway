@@ -11,6 +11,7 @@ import {
   type Device,
   type Driver,
   DriverError,
+  WriteExpired,
   makeCommandGuard,
   makeDriverRegistry,
   makeMemoryPublisher,
@@ -125,20 +126,22 @@ const withBrokerUrl = (url: string) =>
 /** A driver that records writes, and fails or hangs when told to. */
 const recordingDriver = (device: Device) => {
   const writes: Array<readonly [string, WriteValue]> = []
-  const state = { fail: undefined as DriverError | undefined, hang: false }
+  const state = { fail: undefined as DriverError | WriteExpired | undefined, hang: false }
+  const notAfter: Array<number | undefined> = []
   const driver: Driver = {
     deviceId: device.id,
     points: device.points,
     readAll: Effect.succeed([]),
-    write: (pointId, value) =>
+    write: (pointId, value, until) =>
       Effect.suspend(() => {
+        notAfter.push(until)
         if (state.hang) return Effect.never
         if (state.fail !== undefined) return Effect.fail(state.fail)
         writes.push([pointId, value])
         return Effect.void
       })
   }
-  return { driver, writes, state }
+  return { driver, writes, state, notAfter }
 }
 
 const setup = Effect.fnUntraced(function* () {
@@ -307,6 +310,12 @@ describe("command guard", () => {
         "written "
       ])
       expect(meter.writes).toEqual([["setpoint", 210]])
+      // The driver is told how long the command is good for, and what it refuses for that reads the same.
+      yield* send("meter/setpoint", { value: 21 }, { receivedAt: now, expirySeconds: 3 })
+      expect(meter.notAfter).toEqual([now + 1_000, now + 3_000])
+      meter.state.fail = new WriteExpired({ message: "too late" })
+      yield* send("meter/setpoint", { value: 22 })
+      expect(results().at(-1)).toMatchObject({ status: "rejected", reason: "expired" })
     }).pipe(Effect.scoped)
   )
 
@@ -414,6 +423,31 @@ describe("command guard", () => {
         "Info: command written"
       ])
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("logs every write that was sent and failed, since the device may have taken it", () =>
+    Effect.gen(function* () {
+      const { meter, send, logs } = yield* setup()
+      meter.state.fail = new DriverError({ device: "meter", reason: "timeout", message: "no reply" })
+      yield* send("meter/setpoint", { value: 20 })
+      yield* send("meter/setpoint", { value: 25 })
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed", "Warn: command failed"])
+      expect(logs.map(({ annotations }) => annotations["payload"])).toEqual(['{"value":20}', '{"value":25}'])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a write on record that the gateway's stop cut off", () =>
+    Effect.gen(function* () {
+      const { meter, send, logs, outcomes } = yield* setup()
+      meter.state.hang = true
+      const hanging = yield* send("meter/setpoint", { value: 20 }).pipe(Effect.forkChild)
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.interrupt(hanging)
+      expect(logs.map(({ line }) => line)).toEqual(["Warn: command failed"])
+      expect(logs[0]?.annotations).toMatchObject({ device: "meter", point: "setpoint", reason: "interrupted" })
+      expect(outcomes).toEqual([{ device: "meter", point: "setpoint" }])
+      expect(yield* count({ test: "interrupted", outcome: "failed", reason: "interrupted" })).toBe(1)
+    }).pipe(Effect.scoped, withMetricAttributes({ test: "interrupted" }))
   )
 
   it.effect("counts every command by outcome and reason", () =>

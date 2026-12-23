@@ -11,6 +11,8 @@
  * nothing and are for the simulator alone. `simulate sc --certs <folder>` writes the demo CA and a gateway
  * certificate into a folder, for `bacnet.sc` on the gateway's machine.
  */
+import { isLink } from "./SafeFile.ts"
+import { writeAtomically } from "./TempFile.ts"
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import {
   BvlcScSubprotocol,
@@ -29,7 +31,7 @@ import { isIP } from "node:net"
 import { networkInterfaces } from "node:os"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { lanInterfaces } from "./Networks.ts"
-import type { BannerPlace } from "./SimulateModbus.ts"
+import { type BannerPlace, MAX_CONNECTIONS } from "./SimulateModbus.ts"
 import {
   DEMO_CA,
   DEMO_GATEWAY_CERT,
@@ -132,6 +134,7 @@ export const writeDemoCertificates = Effect.fn("writeDemoCertificates")(function
   yield* fs
     .makeDirectory(folder, { recursive: true })
     .pipe(Effect.mapError((error) => failed(`--certs: could not make ${folder}: ${error.message}`)))
+  if (yield* isLink(folder)) return yield* failed(`--certs: ${folder} is a link: name the folder itself`)
   const targets = demoGatewayFiles.map(([name, text]) => [path.join(folder, name), text] as const)
   for (const [file, text] of targets) {
     const existing = yield* fs.readFileString(file).pipe(Effect.option)
@@ -144,9 +147,9 @@ export const writeDemoCertificates = Effect.fn("writeDemoCertificates")(function
   for (const [file, text] of targets) {
     // Readable by all, unlike a site's key: the demo's protects nothing, and under Compose the gateway runs as another
     // user (uid 1000) than the one who wrote it, which a key only its owner can read would stop.
-    yield* fs
-      .writeFileString(file, text, { mode: 0o644 })
-      .pipe(Effect.mapError((error) => failed(`--certs: could not write ${file}: ${error.message}`)))
+    yield* writeAtomically(file, text, 0o644).pipe(
+      Effect.mapError((error) => failed(`--certs: could not write ${file}: ${error.message}`))
+    )
   }
   return targets.map(([file]) => file)
 })
@@ -202,6 +205,9 @@ export type ListenTls = (
   options: Parameters<typeof NodeSocketServer.makeTls>[0]
 ) => Effect.Effect<SocketServer.SocketServer["Service"], SocketServer.SocketServerError, Scope.Scope>
 
+/** How long a node may send nothing before the hub asks whether it is still there (AB.6.3). */
+const IDLE_TIMEOUT = "15 minutes"
+
 /** Run the simulated hub and the room on it until interrupted; `onListening` hears the port the hub took. */
 export const simulateSc = Effect.fn("simulateSc")(function* (
   options: SimulateScOptions,
@@ -227,7 +233,14 @@ export const simulateSc = Effect.fn("simulateSc")(function* (
   const port = server.address._tag === "UnixPathAddress" ? options.port : server.address.port
   // Once Node's server listens, its `run` never fails (an error ends that connection only): a failure is a defect.
   // The hub runs for days: it keeps no record of connects and heartbeats, as a test's hub does.
-  yield* Effect.orDie(serveScHub(server, { ...makeScHubControl(), record: false })).pipe(Effect.forkScoped)
+  yield* Effect.orDie(
+    serveScHub(server, {
+      ...makeScHubControl(),
+      record: false,
+      maxConnections: MAX_CONNECTIONS,
+      idleTimeout: IDLE_TIMEOUT
+    })
+  ).pipe(Effect.forkScoped)
 
   // The room dials its own hub, on loopback when the hub listens everywhere.
   const dialed = options.listen === "0.0.0.0" ? "127.0.0.1" : options.listen === "::" ? "::1" : options.listen

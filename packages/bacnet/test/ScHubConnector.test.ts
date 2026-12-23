@@ -160,6 +160,7 @@ describe("BACnet/SC hub connector", () => {
       const node = yield* connector(memory, "10.0.0.10")
       yield* TestClock.adjust("1 second")
       const down = yield* node.status
+      expect(yield* node.session).toBe(0)
       expect(down).toMatchObject({ _tag: "Disconnected" })
       expect(down._tag === "Disconnected" ? down.lastFailure : "").toContain("ECONNREFUSED")
       yield* node.send(BROADCAST_VMAC, Uint8Array.of(1, 0)).pipe(

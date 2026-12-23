@@ -253,9 +253,9 @@ Modbus TCP to MQTT shipped end to end first, because it is the simplest protocol
 | v0.36 Pi field test  | `up --debug`: debug mode under Docker Compose, recordings capped at 2 GB together                | Shipped |
 | v1.0 Production      | A measured first run on every release, status page UX, a first real building                     | Next    |
 
-### Where we are (2026-12-21)
+### Where we are (2026-12-23)
 
-v0.42.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and `simulate sc` lets anyone try it without a building; points and the equipment they belong to carry Brick and Haystack semantics that `check` validates, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
+v0.43.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/IP, and `simulate sc` lets anyone try it without a building; points and the equipment they belong to carry Brick and Haystack semantics that `check` validates, and the first field tests in buildings have been recorded with `run --debug` and turned into fixes. A Raspberry Pi has run the gateway for 12 hours in real time against simulated devices with injected broker and device faults, with no errors, flat memory and no data loss. The docs are live at ot-gateway.com/docs, the CLI is on npm and in the image, and an agent sets up a wiped Pi with `/setup` in about 7 minutes (see "Experience: people and agents"). Since v0.19 any agent can, with the same guide through the MCP server. What is missing is a real site running a release unattended, and a first run measured by someone who did not build the gateway.
 
 ### The path to v1.0, in order
 

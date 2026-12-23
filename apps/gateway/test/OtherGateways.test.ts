@@ -44,6 +44,11 @@ describe("overlapOf", () => {
     expect(overlapOf(config, startedAt, { ...health("roof", {}), payload: "not json" })).toBeUndefined()
   })
 
+  it("reads no health longer than any gateway's", () => {
+    const long = { ...online(["meter"]), note: "x".repeat(300_000) }
+    expect(overlapOf(config, startedAt, health("roof", long))).toBeUndefined()
+  })
+
   it("names a copy with this gateway's id by its live health, never by this run's or a retained one", () => {
     expect(overlapOf(config, startedAt, health("main", online(["meter"]), false))).toEqual({
       gateway: "main",

@@ -28,7 +28,14 @@
  *   the response arrived is sent once more on a new connection. Devices that
  *   close the connection after every response depend on this.
  */
-import { describeSocketError, driverConnects, driverRequests, monotonicMillis, timeRequest } from "@ot-gateway/core"
+import {
+  describeSocketError,
+  driverConnects,
+  driverRequests,
+  monotonicMillis,
+  timeRequest,
+  WriteExpired
+} from "@ot-gateway/core"
 import { Deferred, Duration, Effect, Exit, Metric, Schema, Scope, Semaphore } from "effect"
 import type * as Socket from "effect/socket/Socket"
 import {
@@ -97,9 +104,10 @@ export interface ModbusClient {
   /**
    * Write a coil (FC 05) or holding registers (FC 06, FC 16). Sent at most
    * once: never repeated on a fresh connection, since a device that took it
-   * and then dropped the connection would apply it twice.
+   * and then dropped the connection would apply it twice. Not sent at all (`WriteExpired`) when its turn on the
+   * link comes after `notAfter` (monotonic milliseconds).
    */
-  readonly write: (request: WriteRequest) => Effect.Effect<void, ModbusClientError>
+  readonly write: (request: WriteRequest, notAfter?: number) => Effect.Effect<void, ModbusClientError | WriteExpired>
   /**
    * What the device says it is (FC 43 / MEI 0x0E, Read Device Identification, spec §6.21): its basic objects,
    * vendor name, product code and revision. Read-only; many devices answer illegal function.
@@ -133,7 +141,12 @@ interface Connection {
   answered: number
   /** Units whose last request on this connection was answered (a response or an exception). */
   readonly answering: Set<number>
+  /** Bytes since the last answer that belong to no request: they came with none waiting, or in another's frame. */
+  unasked: number
 }
+
+/** How much a device may send that nobody asked for before its connection is dropped. */
+const MAX_UNASKED_BYTES = 65_536
 
 const countRequest = (outcome: "ok" | "timeout" | "exception" | "invalid_response" | "connection") =>
   Metric.update(Metric.withAttributes(driverRequests, { outcome }), 1)
@@ -174,8 +187,9 @@ const takeFrames = (conn: Connection) =>
           const pending = conn.pending
           if (pending !== undefined && frameTransactionId(split.frame) === pending.transactionId) {
             conn.pending = undefined
+            conn.unasked = 0
             yield* Deferred.succeed(pending.response, split.frame)
-          }
+          } else if (pending !== undefined) conn.unasked += split.frame.length
         }
       }
     }
@@ -188,8 +202,17 @@ const readLoop = (conn: Connection, reader: Socket.Reader) =>
       const chunks = yield* reader.pull
       const before = conn.buffer.length
       conn.buffer = appendChunks(conn.buffer, chunks)
-      if (conn.pending !== undefined) conn.pending.received += conn.buffer.length - before
+      const received = conn.buffer.length - before
+      if (conn.pending === undefined) conn.unasked += received
+      else conn.pending.received += received
       yield* takeFrames(conn)
+      if (conn.unasked <= MAX_UNASKED_BYTES) continue
+      // The rest is left unread, so the device's sending stalls; the next request drops this connection and dials.
+      conn.buffer = emptyBuffer
+      return yield* markClosed(
+        conn,
+        new ModbusConnectionError({ message: "the device keeps sending data nobody asked for" })
+      )
     }
   }).pipe(
     Effect.catchTag("SocketError", (error) =>
@@ -249,7 +272,8 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       pending: undefined,
       closed: undefined,
       answered: 0,
-      answering: new Set()
+      answering: new Set(),
+      unasked: 0
     }
     yield* Effect.forkIn(readLoop(conn, reader), scope)
     connection = conn
@@ -334,31 +358,59 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       return Effect.all([stillAnswering ? Effect.void : disconnect, countRequest("timeout")], { discard: true })
     })
 
-  const request = <A>(
+  /** Connected, and still in time: dialing may have taken the rest of what a write queued behind other units had. */
+  const readyBefore = (notAfter: number) =>
+    connect.pipe(
+      Effect.catchTag("ModbusConnectionError", (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error)))),
+      Effect.andThen(monotonicMillis),
+      Effect.flatMap((now) =>
+        now > notAfter
+          ? Effect.fail(
+              new WriteExpired({ message: `its turn on the connection came ${Math.ceil(now - notAfter)} ms too late` })
+            )
+          : Effect.void
+      )
+    )
+
+  const requestWhen = <A, E>(
     unitId: number,
     quantity: number,
     encode: (transactionId: number) => Uint8Array,
     decode: (frame: Uint8Array) => Effect.Effect<A, ModbusFrameError | ModbusException>,
-    resend = true
-  ): Effect.Effect<A, ModbusClientError> =>
+    resend: boolean,
+    /** Run once the link is this request's, right before it is sent; when it fails, nothing is sent. */
+    ready: Effect.Effect<void, E>
+  ): Effect.Effect<A, ModbusClientError | E> =>
     Effect.gen(function* () {
       if (requestGapMillis <= 0) return
       const wait = lastEnded + requestGapMillis - (yield* monotonicMillis)
       if (wait > 0) yield* Effect.sleep(Duration.millis(wait))
     }).pipe(
-      // Time from sending (connecting, if need be) to the answer: not the gap or the wait for the lock.
-      Effect.andThen(timeRequest(send(unitId, quantity, encode, resend))),
-      Effect.flatMap(decode),
-      Effect.tap(() => countRequest("ok")),
-      Effect.catchTags({
-        ModbusException: (error) => countRequest("exception").pipe(Effect.andThen(Effect.fail(error))),
-        ModbusTimeout: (error) => timedOut(unitId).pipe(Effect.andThen(Effect.fail(error))),
-        ModbusConnectionError: (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error))),
-        ModbusFrameError: (error) => reset("invalid_response").pipe(Effect.andThen(Effect.fail(error)))
-      }),
+      Effect.andThen(ready),
+      Effect.andThen(
+        // Time from sending (connecting, if need be) to the answer: not the gap or the wait for the lock.
+        timeRequest(send(unitId, quantity, encode, resend)).pipe(
+          Effect.flatMap(decode),
+          Effect.tap(() => countRequest("ok")),
+          Effect.catchTags({
+            ModbusException: (error) => countRequest("exception").pipe(Effect.andThen(Effect.fail(error))),
+            ModbusTimeout: (error) => timedOut(unitId).pipe(Effect.andThen(Effect.fail(error))),
+            ModbusConnectionError: (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error))),
+            ModbusFrameError: (error) => reset("invalid_response").pipe(Effect.andThen(Effect.fail(error)))
+          })
+        )
+      ),
       Effect.ensuring(Effect.flatMap(monotonicMillis, (now) => Effect.sync(() => (lastEnded = now)))),
       Semaphore.withPermit(lock)
     )
+
+  /** A read: sent whenever its turn comes, and once more when a reused connection turns out to be closed. */
+  const request = <A>(
+    unitId: number,
+    quantity: number,
+    encode: (transactionId: number) => Uint8Array,
+    decode: (frame: Uint8Array) => Effect.Effect<A, ModbusFrameError | ModbusException>
+  ) => requestWhen(unitId, quantity, encode, decode, true, Effect.void)
 
   const unit = (unitId: number): ModbusClient => ({
     readRegisters: (functionCode, address, quantity) =>
@@ -376,13 +428,14 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
         (id) => encodeReadRequest({ transactionId: id, unitId, functionCode, address, quantity }),
         (frame) => Effect.map(decodeBitResponse(frame, { unitId, functionCode, quantity }), (response) => response.bits)
       ),
-    write: (writeRequest) =>
-      request(
+    write: (writeRequest, notAfter) =>
+      requestWhen(
         unitId,
         writeRequest.functionCode === FunctionCode.WriteMultipleRegisters ? writeRequest.values.length : 1,
         (id) => encodeWriteRequest(id, unitId, writeRequest),
         (frame) => decodeWriteResponse(frame, unitId, writeRequest),
-        false
+        false,
+        notAfter === undefined ? Effect.void : readyBefore(notAfter)
       ),
     readDeviceIdentification: () =>
       request(

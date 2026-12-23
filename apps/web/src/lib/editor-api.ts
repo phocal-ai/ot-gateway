@@ -25,9 +25,28 @@ import { StatusUnavailable } from "./status"
 /** Where the page keeps the edit token for this tab: sessionStorage, gone when the tab closes. */
 const TOKEN_KEY = "ot-gateway-edit-token"
 
+/**
+ * Beside it, the browser's session it was typed in. `localStorage` holds the current one for every tab: a sign-in or a
+ * sign-out in any tab starts another, and a token of an earlier one is not used any more.
+ */
+const TOKEN_SESSION_KEY = "ot-gateway-edit-token-session"
+export const SESSION_KEY = "ot-gateway-session"
+
+const currentSession = () => {
+  try {
+    return window.localStorage.getItem(SESSION_KEY) ?? ""
+  } catch {
+    return ""
+  }
+}
+
 export const readToken = (): string | undefined => {
   try {
-    return window.sessionStorage.getItem(TOKEN_KEY) ?? undefined
+    const token = window.sessionStorage.getItem(TOKEN_KEY) ?? undefined
+    if (token === undefined) return undefined
+    if ((window.sessionStorage.getItem(TOKEN_SESSION_KEY) ?? "") === currentSession()) return token
+    storeToken(undefined)
+    return undefined
   } catch {
     return undefined
   }
@@ -35,10 +54,25 @@ export const readToken = (): string | undefined => {
 
 export const storeToken = (token: string | undefined) => {
   try {
-    if (token === undefined || token === "") window.sessionStorage.removeItem(TOKEN_KEY)
-    else window.sessionStorage.setItem(TOKEN_KEY, token)
+    if (token === undefined || token === "") {
+      window.sessionStorage.removeItem(TOKEN_KEY)
+      window.sessionStorage.removeItem(TOKEN_SESSION_KEY)
+    } else {
+      window.sessionStorage.setItem(TOKEN_KEY, token)
+      window.sessionStorage.setItem(TOKEN_SESSION_KEY, currentSession())
+    }
   } catch {
     // Storage blocked: the token is asked for again on the next save.
+  }
+}
+
+/** A session began or ended in this browser: no tab goes on with an edit token from before. */
+export const forgetTokens = () => {
+  storeToken(undefined)
+  try {
+    window.localStorage.setItem(SESSION_KEY, `${Date.now()}-${Math.random()}`)
+  } catch {
+    // Storage blocked: no other tab keeps a token either.
   }
 }
 

@@ -23,6 +23,7 @@ import {
 import { type BacnetDevice, makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber, FileSystem, Result } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
+import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { TestClock, TestConsole } from "effect/testing"
 import { stepUntil } from "./support/VirtualTime.ts"
 import type { LanInterface } from "../src/Networks.ts"
@@ -284,6 +285,22 @@ const fanDraft = { ...fan, publish: { mode: "change" } }
  * 10.0.0.1 with `devices` in the config, and return its stdout draft and
  * stderr.
  */
+/** Answers every datagram with an I-Am for `instance` (ASHRAE 135 16.10.2): max APDU 1476, no segmentation, vendor 0. */
+const answerWithIAm = (socket: DatagramSocket.DatagramSocket, instance: number) =>
+  Effect.gen(function* () {
+    const reader = yield* socket.reader
+    const writer = yield* socket.writer
+    const id = `02${instance.toString(16).padStart(6, "0")}`
+    const payload = Uint8Array.from(Buffer.from(`810a001401001000c4${id}2205c491032100`, "hex"))
+    yield* Effect.forkScoped(
+      Effect.forever(
+        Effect.flatMap(reader.pull, (datagrams) =>
+          Effect.forEach(datagrams, ({ address }) => writer.write({ payload, address }), { discard: true })
+        )
+      )
+    )
+  })
+
 const run = Effect.fnUntraced(
   function* (
     hosts: ReadonlyArray<{
@@ -291,6 +308,8 @@ const run = Effect.fnUntraced(
       readonly instance: number
       readonly port?: number
       readonly name?: string
+      /** It answers Who-Is, and nothing else. */
+      readonly onlyIAm?: boolean
     }>,
     devices: ReadonlyArray<unknown> = [],
     options: DiscoverOptions = {},
@@ -306,9 +325,9 @@ const run = Effect.fnUntraced(
         (socket) => socket.reader
       )
     }
-    yield* Effect.forEach(hosts, ({ ip, instance, port, name }) =>
+    yield* Effect.forEach(hosts, ({ ip, instance, port, name, onlyIAm }) =>
       Effect.flatMap(network.host(ip).udp({ address: ip, port: port ?? 47_808 }), (socket) =>
-        serveSimulatedDevice(socket, ahu(instance, name))
+        onlyIAm === true ? answerWithIAm(socket, instance) : serveSimulatedDevice(socket, ahu(instance, name))
       )
     )
     const config = yield* parseConfig(
@@ -433,8 +452,8 @@ describe("discover", () => {
       expect(moved).toEqual([
         { id: "ahu", deviceInstance: 2001, from: "10.0.2.1", to: "10.0.2.7", writable: false, command }
       ])
+      // A person checks the address first, so the command is in `moved` and the message, not the next step.
       expect(next).toEqual([
-        command,
         "otg discover site/ot-gateway.json --save all",
         "otg discover site/ot-gateway.json --save ahu"
       ])
@@ -452,6 +471,22 @@ describe("discover", () => {
       })
       expect(errors.some((line) => line.includes("in the config as ahu at 10.0.2.1, answered at 10.0.2.7"))).toBe(true)
       expect(errors.some((line) => line.includes("left out"))).toBe(false)
+    })
+  )
+
+  it.effect("does not say a device moved to an address that answers no read", () =>
+    Effect.gen(function* () {
+      const configured = {
+        protocol: "bacnet-ip",
+        id: "ahu",
+        deviceInstance: 2001,
+        address: "10.0.2.1",
+        points: [supplyTemp]
+      }
+      const { moved, next, errors } = yield* run([{ ip: "10.0.2.7", instance: 2001, onlyIAm: true }], [configured])
+      expect(moved).toEqual([])
+      expect(next).toEqual([])
+      expect(errors.some((line) => line.includes("answers neither at 10.0.2.1"))).toBe(true)
     })
   )
 

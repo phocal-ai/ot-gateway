@@ -36,7 +36,7 @@ import { Console, Deferred, Duration, Effect, Exit, Schema } from "effect"
 import { BrokerCommandError, brokerClient, firstDialOf } from "./Broker.ts"
 import { configIssues } from "./ConfigStore.ts"
 import { withoutControls } from "./Discover.ts"
-import { localIsoTime, localTime, printResult } from "./Output.ts"
+import { jsonText, localIsoTime, localTime, printResult } from "./Output.ts"
 import { metaGateway } from "./StaleMeta.ts"
 import { ago } from "./StatusReport.ts"
 import { count, firstOf, named, plural } from "./Words.ts"
@@ -108,22 +108,23 @@ export const messageRecord = (
   stale?: string,
   contract?: ContractViolation
 ) => {
-  let payload: unknown = message.payload
+  const record = (payload: unknown) =>
+    jsonText({
+      at: at.toISOString(),
+      // The same moment on this machine's clock, as the other answers carry it (JsonTimes.ts).
+      atLocal: localIsoTime(at),
+      topic: message.topic,
+      retained: message.retain,
+      ...(stale === undefined ? {} : { stale }),
+      ...(contract === undefined ? {} : { contract }),
+      payload
+    })
   try {
-    payload = JSON.parse(message.payload)
+    return record(JSON.parse(message.payload))
   } catch {
-    // Not JSON (a plain MQTT client's message): kept as the string it is.
+    // Not JSON (a plain MQTT client's message), or nested deeper than it can be written again: kept as the string it is.
+    return record(message.payload)
   }
-  return JSON.stringify({
-    at: at.toISOString(),
-    // The same moment on this machine's clock, as the other answers carry it (JsonTimes.ts).
-    atLocal: localIsoTime(at),
-    topic: message.topic,
-    retained: message.retain,
-    ...(stale === undefined ? {} : { stale }),
-    ...(contract === undefined ? {} : { contract }),
-    payload
-  })
 }
 
 /** A message off the contract: which message its topic says it is, and every mistake, with where it is. */
@@ -484,11 +485,11 @@ export const watch = Effect.fn("watch")(function* (config: GatewayConfig, option
   const elapsed = Math.round(((yield* monotonicMillis) - started) / 1000)
   const summary = arrivals.expects ? watchSummary(arrivals.devices(), elapsed, messages) : undefined
   if (summary !== undefined) {
-    yield* json ? printResult(JSON.stringify(summary)) : Console.log(formatSummary(summary))
+    yield* json ? printResult(jsonText(summary)) : Console.log(formatSummary(summary))
   }
   if (check) {
     const checkedSummary: ContractSummary = { event: "contract", version: contractVersion, checked, off: offContract }
-    yield* json ? printResult(JSON.stringify(checkedSummary)) : Console.log(formatContractSummary(checkedSummary))
+    yield* json ? printResult(jsonText(checkedSummary)) : Console.log(formatContractSummary(checkedSummary))
   }
   const offLine = `${count(offContract)} of ${plural(checked, "message")} under ${topicPrefixOf(config)} were off the MQTT contract ${contractVersion}`
   // Points that send only on change may stay quiet, but not every one of them: then nothing shows the gateway works.
@@ -557,4 +558,4 @@ export const formatBrokerRecord = (record: BrokerRecord, at: Date) =>
 
 /** The same as a JSON line for `--json`, next to the messages': `at`, then the event. */
 export const brokerRecordLine = (record: BrokerRecord, at: Date) =>
-  JSON.stringify({ at: at.toISOString(), atLocal: localIsoTime(at), ...record })
+  jsonText({ at: at.toISOString(), atLocal: localIsoTime(at), ...record })

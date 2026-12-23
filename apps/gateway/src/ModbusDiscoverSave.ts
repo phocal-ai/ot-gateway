@@ -110,10 +110,14 @@ export interface ModbusSelection {
   readonly leftOut: ReadonlyArray<ModbusDraft>
 }
 
+/** A draft's name in `--save` tied to where it answered: `meter@10.0.0.21:502/1`. */
+export const pinnedDraft = (draft: ModbusDraft) => `${draft.device.id}@${endpointText(draft.unit)}/${draft.unit.unitId}`
+
 /**
  * The drafts `selection` names: `all` (every unit whose points are known, and of an address whose unit ids all
  * answered alike the first only), or device ids separated by commas, as the scan lists them. A name that matches
- * no draft fails, so nothing is saved by a typo.
+ * no draft fails, so nothing is saved by a typo. An id is the unit's name, which another device may give in the next
+ * scan: `<id>@<endpoint>/<unit id>` (`pinnedDraft`) takes the unit only where it was listed.
  */
 export const selectModbusDrafts = (
   drafts: ReadonlyArray<ModbusDraft>,
@@ -136,7 +140,9 @@ export const selectModbusDrafts = (
   const unchanged: Array<string> = []
   const unknown: Array<string> = []
   for (const each of wanted) {
-    const draft = drafts.find((one) => one.device.id === each || one.configured === each)
+    const draft = each.includes("@")
+      ? drafts.find((one) => pinnedDraft(one) === each)
+      : drafts.find((one) => one.device.id === each || one.configured === each)
     if (draft === undefined) unknown.push(each)
     else if (draft.configured !== undefined) {
       if (!unchanged.includes(draft.configured)) unchanged.push(draft.configured)

@@ -316,12 +316,13 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   /**
    * Find one device by instance: Who-Is for exactly that instance, resent
    * like a request. With a `target`, only an I-Am from that address counts,
-   * so a device elsewhere with the same instance is not taken for it.
+   * so a device elsewhere with the same instance is not taken for it. Without one, the first answer is waited on
+   * for others a moment longer (`CONFLICT_WINDOW`), and what else answered for the instance is in `conflicts`.
    */
   readonly locate: (
     instance: number,
     options?: Omit<DiscoverOptions, "range" | "within">
-  ) => Effect.Effect<DiscoveredDevice<A>, BacnetTimeout | BacnetSocketError>
+  ) => Effect.Effect<FoundDevice<A>, BacnetTimeout | BacnetSocketError>
   /** Subscribe to an object's changes, or cancel that with neither `confirmed` nor `lifetime`. */
   readonly subscribeCov: (
     target: DeviceAddress,
@@ -340,6 +341,11 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   readonly newProcessId: Effect.Effect<number>
   /** Where the foreign device registration stands, once its first attempt has ended. */
   readonly foreignDevice: Effect.Effect<ForeignDeviceState>
+  /**
+   * How often a BACnet/SC hub has taken the gateway (0 on BACnet/IP). When it goes up, the connection before it ended
+   * and the gateway may have another VMAC, so what devices were to send it unasked did not come.
+   */
+  readonly hubSession: Effect.Effect<number>
   /** Hand every COV notification for `processId` to `listener`, until the scope closes. */
   readonly onCovNotification: (
     processId: number,
@@ -348,6 +354,14 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
 }
 
 const keyOf = formatLinkAddress
+
+/** Whether `apdu` ends a confirmed request. */
+const isAnswer = (apdu: Frame["apdu"]) =>
+  apdu._tag === "SimpleAck" ||
+  apdu._tag === "ComplexAck" ||
+  apdu._tag === "Error" ||
+  apdu._tag === "Reject" ||
+  apdu._tag === "Abort"
 
 /** Of the 256 invoke IDs, how many COV subscriptions may hold at once, across every device. */
 const COV_REQUESTS = 64
@@ -561,6 +575,9 @@ const sameNetwork = (left: NetworkAddress | undefined, right: NetworkAddress | u
     : left.network === right.network &&
       left.address.length === right.address.length &&
       left.address.every((byte, index) => byte === right.address[index])
+
+/** How long `locate` waits for a second host that claims the instance, after the first answered its broadcast. */
+const CONFLICT_WINDOW = Duration.millis(500)
 
 /** Whether `device` answered from `target`: the same IP address and port, and the same network behind a router. */
 const sameDevice = (device: DeviceAddress, target: DeviceAddress) =>
@@ -920,6 +937,13 @@ const makeClient = <L extends LinkAddress>(
             : Effect.logDebug("ignored a Forwarded-NPDU that did not come from the BBMD")
           return log.pipe(
             Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), bbmdAddress: bbmd ?? "not set" })
+          )
+        }
+        // A BBMD forwards broadcasts (Annex J.4.5). An answer to a request is sent to the gateway itself, so one that
+        // comes forwarded for another address is not from the device that was asked.
+        if (sender !== keyOf(frame.forwardedFrom) && isAnswer(frame.apdu)) {
+          return Effect.logDebug("ignored an answer in a Forwarded-NPDU").pipe(
+            Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), answer: frame.apdu._tag })
           )
         }
       }
@@ -1810,6 +1834,7 @@ const makeClient = <L extends LinkAddress>(
       foreignDevice: Effect.as(foreign === undefined ? Effect.void : Deferred.await(firstRegistration), undefined).pipe(
         Effect.map(() => foreignState)
       ),
+      hubSession: link._tag === "ip" ? Effect.succeed(0) : link.connector.session,
       onCovNotification: (processId, listener) =>
         Effect.acquireRelease(
           Effect.sync(() => covListeners.set(processId, listener)),
@@ -1819,7 +1844,8 @@ const makeClient = <L extends LinkAddress>(
         observedLocate(
           instance,
           Effect.suspend(() => {
-            const found = Deferred.makeUnsafe<DiscoveredDevice<L>>()
+            const found = Deferred.makeUnsafe<void>()
+            const answers = makeDiscoveryCollector<L>({ maxDevices: 1 })
             const whoIs: WhoIs = { range: { low: instance, high: instance } }
             const attempt = (
               locateOptions.target === undefined
@@ -1833,13 +1859,23 @@ const makeClient = <L extends LinkAddress>(
                   Effect.fail(
                     new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
                   )
+              }),
+              // Every host that has the instance answers a broadcast: the first one in is no more it than the next.
+              Effect.andThen(locateOptions.target === undefined ? Effect.sleep(CONFLICT_WINDOW) : Effect.void),
+              Effect.flatMap(() => {
+                const [device] = answers.devices()
+                return device === undefined
+                  ? Effect.die(new Error("an answered Who-Is without a device"))
+                  : Effect.succeed(device)
               })
             )
             return listening(
               (device) => {
                 const target = locateOptions.target
                 const fromTarget = target === undefined || sameDevice(device, target)
-                if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+                if (device.instance !== instance || !fromTarget) return
+                answers.add(device)
+                Deferred.doneUnsafe(found, Effect.void)
               },
               attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
             )

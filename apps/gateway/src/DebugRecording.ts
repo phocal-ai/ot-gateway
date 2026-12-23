@@ -16,6 +16,8 @@
  *
  * The folder holds the site's data as it is (addresses, names, values): it stays on this machine.
  */
+import { isLink } from "./SafeFile.ts"
+import { writeAtomically } from "./TempFile.ts"
 import {
   BvlcFunction,
   ConfirmedService,
@@ -26,12 +28,26 @@ import {
   UnconfirmedService
 } from "@ot-gateway/bacnet"
 import { DatagramTap, type DatagramRecord, type GatewayConfig } from "@ot-gateway/core"
-import { Context, Effect, Exit, FileSystem, Logger, Metric, Option, Redacted, Result, Schedule, Tracer } from "effect"
+import {
+  Context,
+  Effect,
+  Exit,
+  FileSystem,
+  Logger,
+  Metric,
+  Option,
+  PlatformError,
+  Redacted,
+  Result,
+  Schedule,
+  Tracer
+} from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { arch, homedir, hostname, networkInterfaces, platform, release } from "node:os"
 import { readdirSync, statfsSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { localIsoTime } from "./Output.ts"
+import { kindsOf, type NameOfKind } from "./DebugExport.ts"
 import { GatewayLogs, knownSecrets } from "./LogRing.ts"
 import { redactJson, redactText } from "./Support.ts"
 
@@ -319,6 +335,14 @@ export interface RecordingOptions {
 export const homeRelative = (folder: string, home = homedir()) =>
   home !== "" && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder
 
+/**
+ * The share of the size limit the datagrams (bacnet.pcap and frames.ndjson) may take: a busy or hostile network can
+ * end their recording, never the log's, the spans' and the metrics'.
+ */
+const DATAGRAM_SHARE = 0.8
+
+const nameKey = ({ kind, name }: NameOfKind) => `${kind} ${name}`
+
 /** At most this much waits in memory for the disk: past it, records are left out rather than piling up on the heap. */
 const MAX_PENDING_BYTES = 16 * 1024 * 1024
 /** How long each step of closing the recording may take, so a stalled disk cannot hold up a stop. */
@@ -376,6 +400,9 @@ const earlierBytes = (parent: string, own: string) => {
 export const recordingLimit = (wanted: number, free: number | undefined, earlier = 0, total = DEFAULT_TOTAL_BYTES) =>
   Math.max(0, Math.min(wanted, total - earlier, free === undefined ? wanted : Math.floor(free / 2)))
 
+/** What a recording holds beside its manifest. */
+const RECORDED_FILES = ["bacnet.pcap", "frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson"]
+
 /** A secret value as text, whether it is `Redacted` or not. */
 const secretText = (secret: Redacted.Redacted | string) =>
   Redacted.isRedacted(secret) ? Redacted.value(secret) : secret
@@ -389,7 +416,19 @@ const secretText = (secret: Redacted.Redacted | string) =>
 export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (options: RecordingOptions) {
   const fs = yield* FileSystem.FileSystem
   const startedAt = Date.now()
-  const made = yield* makeRecordingFolder(fs, options.parent, recordingName(startedAt)).pipe(Effect.result)
+  const made = yield* makeRecordingFolder(fs, options.parent, recordingName(startedAt)).pipe(
+    // Each file is made once, now, and written through its handle: the folder is one another process may write, and a
+    // name in it may stand for another file by the time of the next write.
+    Effect.flatMap((folder) =>
+      Effect.map(
+        Effect.forEach(RECORDED_FILES, (file) =>
+          Effect.map(fs.open(join(folder, file), { flag: "wx" }), (handle) => [file, handle] as const)
+        ),
+        (handles) => ({ folder, handles: new Map<string, FileSystem.File>(handles) })
+      )
+    ),
+    Effect.result
+  )
   if (Result.isFailure(made)) {
     yield* Effect.logWarning(
       "debug recording off: could not make its folder; debug mode runs without it (run the gateway from a folder it may write to)"
@@ -402,7 +441,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     )
     return undefined
   }
-  const folder = made.success
+  const { folder, handles } = made.success
   const maxBytes = recordingLimit(
     options.maxBytes ?? DEFAULT_MAX_BYTES,
     freeBytes(folder),
@@ -413,15 +452,29 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   const endsAt = performance.now() + options.hours * 3_600_000
   const pending = new Map<string, Array<Uint8Array>>()
   let pendingBytes = 0
+  const maxDatagramBytes = Math.floor(maxBytes * DATAGRAM_SHARE)
+  let datagramBytes = 0
   const totals = { bytes: 0, datagrams: 0, logLines: 0, spans: 0, metricSnapshots: 0, leftOut: 0 }
   const state: {
     stopped: string | undefined
     full: boolean
+    /** The datagrams' own share is used up. */
+    datagramsFull: boolean
+    /** Names came with a config applied since the manifest was written. */
+    manifestDue: boolean
     ended: boolean
     behind: boolean
     /** Said once in the log: `full`, `ended`, `behind`. */
     said: Set<string>
-  } = { stopped: undefined, full: false, ended: false, behind: false, said: new Set() }
+  } = {
+    stopped: undefined,
+    full: false,
+    datagramsFull: false,
+    manifestDue: false,
+    ended: false,
+    behind: false,
+    said: new Set()
+  }
 
   // The secrets the gateway knows: the ones of this config now, and the log ring's as it learns more (a broker
   // password set on the status page). Every line is scrubbed of them, and of a URL's login, before it is queued.
@@ -429,6 +482,22 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   let ringSecrets: ReadonlySet<string> | undefined
   const scrub = (text: string) =>
     redactText(text, ringSecrets === undefined ? ownSecrets : [...ownSecrets, ...ringSecrets])
+
+  // The names in the configs applied since the start: `debug export` replaces them too. Never a config's own problem.
+  const knownNames = new Set(kindsOf(redactJson(options.config)).map(nameKey))
+  const appliedNames: Array<NameOfKind> = []
+  const applied = (config: GatewayConfig) => {
+    try {
+      for (const each of kindsOf(redactJson(config))) {
+        if (knownNames.has(nameKey(each))) continue
+        knownNames.add(nameKey(each))
+        appliedNames.push(each)
+        state.manifestDue = true
+      }
+    } catch {
+      totals.leftOut++
+    }
+  }
 
   const queue = (file: string, bytes: Uint8Array) => {
     if (state.stopped !== undefined || state.full || state.ended) return false
@@ -466,21 +535,25 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     networks: networks(),
     configPath: options.configPath ?? null,
     config: redactJson(options.config),
+    ...(appliedNames.length === 0 ? {} : { appliedNames }),
     environment: Object.keys(options.env)
       .filter((name) => /^(OT_GATEWAY_|OTEL_)/.test(name) && (options.env[name] ?? "") !== "")
       .toSorted(),
-    files: ["bacnet.pcap", "frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson"],
+    files: RECORDED_FILES,
     notes: [
       "The gateway's own address in bacnet.pcap is the address its BACnet socket is bound to (0.0.0.0 for every address), not the interface's.",
       "A datagram whose send failed is not in bacnet.pcap or frames.ndjson; its request span says so."
     ],
     totals: { ...totals },
     ...(state.full ? { full: `stopped at ${maxBytes} bytes; ${totals.leftOut} records left out` } : {}),
+    ...(state.datagramsFull ? { datagramsFull: `datagrams stopped at ${maxDatagramBytes} bytes` } : {}),
     ...(state.ended ? { endedWithDebugMode: true } : {}),
     ...(state.stopped === undefined ? {} : { stopped: state.stopped })
   })
   const writeManifest = (ended: number | undefined) =>
-    fs.writeFileString(path("manifest.json"), scrub(`${JSON.stringify(manifest(ended), null, 2)}\n`))
+    writeAtomically(path("manifest.json"), scrub(`${JSON.stringify(manifest(ended), null, 2)}\n`)).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs)
+    )
 
   yield* writeManifest(undefined)
   queue("bacnet.pcap", pcapHeader())
@@ -503,6 +576,11 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
           "full",
           "debug recording full: it stopped growing at its size limit (500 MB, half the free space, or 2 GB for all the recordings in debug/ together: move older ones away)"
         )
+      if (state.datagramsFull)
+        yield* sayOnce(
+          "datagrams",
+          "debug recording leaves out further BACnet datagrams: they used up their share of its size limit; the log, spans and metrics go on"
+        )
       if (state.behind) yield* sayOnce("behind", "debug recording falls behind the disk: records are left out")
       if (state.ended) yield* sayOnce("ended", "debug recording ended with debug mode")
       if (state.stopped !== undefined) return
@@ -516,7 +594,13 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
           bytes.set(chunk, at)
           at += chunk.length
         }
-        yield* fs.writeFile(path(file), bytes, { flag: "a" })
+        // A folder moved or deleted meanwhile ends the recording: its files would grow where nobody finds them.
+        yield* fs.stat(path(file))
+        yield* handles.get(file)?.writeAll(bytes) ?? Effect.void
+      }
+      if (state.manifestDue) {
+        state.manifestDue = false
+        yield* writeManifest(undefined)
       }
     }).pipe(
       Effect.catchTag("PlatformError", (error) =>
@@ -551,9 +635,21 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     try {
       const wallMs = Date.now()
       totals.datagrams++
+      if (state.datagramsFull) {
+        totals.leftOut++
+        return
+      }
       const packet = pcapRecord(record, wallMs)
+      const line = encoder.encode(scrub(jsonLine(frameLine(record, wallMs))))
+      const size = (packet?.length ?? 0) + line.length
+      if (datagramBytes + size > maxDatagramBytes) {
+        state.datagramsFull = true
+        totals.leftOut++
+        return
+      }
+      datagramBytes += size
       if (packet !== undefined) queue("bacnet.pcap", packet)
-      queueLine("frames.ndjson", frameLine(record, wallMs))
+      queue("frames.ndjson", line)
     } catch {
       totals.leftOut++
     }
@@ -606,7 +702,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
       )
     )
 
-  return { folder, record, totals: () => ({ ...totals }) } as const
+  return { folder, record, applied, totals: () => ({ ...totals }) } as const
 })
 
 /** One step of closing the recording: done within `CLOSE_DEADLINE`, or left, never failing the stop. */
@@ -619,6 +715,15 @@ const step = <E>(effect: Effect.Effect<void, E>) =>
  */
 const makeRecordingFolder = (fs: FileSystem.FileSystem, parent: string, name: string) =>
   Effect.gen(function* () {
+    if (yield* isLink(parent)) {
+      return yield* PlatformError.systemError({
+        _tag: "BadResource",
+        module: "FileSystem",
+        method: "makeDirectory",
+        pathOrDescriptor: parent,
+        description: "it is a link: make the folder itself"
+      })
+    }
     yield* fs.makeDirectory(parent, { recursive: true })
     for (let attempt = 1; ; attempt++) {
       const folder = join(parent, attempt === 1 ? name : `${name}-${attempt}`)

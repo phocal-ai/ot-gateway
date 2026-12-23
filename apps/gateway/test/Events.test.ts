@@ -105,6 +105,23 @@ describe("GatewayEvents", () => {
     }).pipe(Effect.provide(gatewayEventsLayer()))
   )
 
+  it.effect("keeps the other events while one device comes and goes, and that device's newest", () =>
+    Effect.gen(function* () {
+      const events = yield* GatewayEvents
+      const health = makeHealthRegistry(["flaky"])
+      health.onChange(events.deviceChanged)
+      events.started("v1.2.3", 1)
+      for (let index = 0; index < 200; index++) {
+        health.recordFailure("flaky", { reason: "timeout", message: "no reply", at: index })
+        health.recordSuccess("flaky", index)
+      }
+      const log = yield* events.log()
+      expect(log.events[0]).toMatchObject({ id: 1, type: "gateway-started" })
+      expect(log.events.filter((event) => event.type !== "gateway-started")).toHaveLength(10)
+      expect(log.dropped).toBe((log.events.at(-1)?.id ?? 0) - log.events.length)
+    }).pipe(Effect.provide(gatewayEventsLayer(50)))
+  )
+
   it.effect("keeps the newest events up to its capacity, counts what it let go, and filters by time and id", () =>
     Effect.gen(function* () {
       const events = yield* GatewayEvents

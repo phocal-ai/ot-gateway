@@ -60,10 +60,13 @@
  - How a stale lock is told and broken: the model breaks only the lock of a process that ended. The code counts a
    lock as stale when it names an earlier boot of the machine, was written in the future (the clock went back) or is
    older than 10 s; it sets a stale lock aside under a name of its own and puts it back if it was not the one it
-   judged; a release removes only a lock that holds its own token; and the start waits longer than a lock takes to go
+   judged, once per wait at most, and gives up after the wait on a lock it cannot read or break; a release removes
+   only a lock that holds its own token; and the start waits longer than a lock takes to go
    stale (Start waits for the lock here). A save that holds the lock for longer than 10 s is not expected.
  - A CLI edit made on top of a page's config that then does not start carries its fault: the model's CLI text always
    starts. The restore keeps that edit and says to check the file before a restart.
+ - A password typed with the save: `ot-gateway.env` keeps the one before until the new config runs, is emptied before
+   `.pending` goes and gets the new one after, so no start in between has one broker's password for the other.
  - The schema check, editability and the page's own refusals: a refused candidate writes nothing.
  - The request's 25 s timeout: the save runs on in the gateway's scope and the request only returns early, so the
    model's page save is that fiber and the timeout is not a step.

@@ -172,7 +172,7 @@ The device's machine and the laptop need no network of their own: a cable straig
 To have the device answer whenever the Pi is on, run it in the background and let Docker start it again after a reboot:
 
 ```bash
-docker run -d --restart unless-stopped --network host --name ot-gateway-simulate ghcr.io/phocal-ai/ot-gateway simulate bacnet
+docker run -d --restart unless-stopped --log-opt max-size=10m --network host --name ot-gateway-simulate ghcr.io/phocal-ai/ot-gateway simulate bacnet
 ```
 
 Do not run a DHCP server on the Pi for this. It is not needed, and it would hand out addresses on any network the Pi is plugged into later, a building's included. The Pi's Wi-Fi works as a second way in at the same time: the device listens on every interface, so the laptop finds it on whichever network they share.

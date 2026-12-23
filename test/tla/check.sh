@@ -60,13 +60,14 @@ cov Cov cov-deep - deep
 cov Cov cov-mutation-no-probe PolledOrPushed
 cov Cov cov-mutation-live-without-heard BlindBounded
 cov Cov cov-mutation-resync-keeps-heard BlindBounded
+cov Cov cov-mutation-session-keeps-heard BlindBounded
 cov Cov cov-mutation-refused-keeps-sub RefusedIsPolled
-cov Cov cov-mutation-accept-keeps-heard MovedNotLive
+cov Cov cov-mutation-move-keeps-heard MovedNotLive
 cov Cov cov-mutation-no-pushed-check NewestWins
 cov Cov cov-mutation-no-push-drop NewestWins
 cov Cov cov-mutation-stamp-on-handle PolledKept
 cov Cov cov-mutation-stop-before-interrupt StopClears
-cov Cov cov-mutation-silent-keeps-sub BacksOff
+cov Cov cov-mutation-move-keeps-sub BacksOff
 config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
 sc-hub ScHub sc-hub -
 sc-hub ScHub sc-hub-mutation-no-heartbeat ClaimIsHeld

@@ -12,8 +12,8 @@ import {
   encodeWhoIs,
   UnconfirmedService
 } from "@ot-gateway/bacnet"
-import type { DatagramRecord } from "@ot-gateway/core"
-import { Effect, Result } from "effect"
+import { type DatagramRecord, GatewayConfig } from "@ot-gateway/core"
+import { Effect, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -23,15 +23,18 @@ import {
   addNote,
   exportRecording,
   formatExport,
+  kindsOf,
   makeAddressMap,
   makeNameReplacer,
   namesOf,
   pickRecording,
   shareHomePaths,
-  sharePayload
+  sharePayload,
+  siteNamesOf
 } from "../src/DebugExport.ts"
 import { apduLayout, frameLayout, toHex } from "../src/DebugFrames.ts"
 import { frameLine, pcapHeader, pcapRecord } from "../src/DebugRecording.ts"
+import { identifiersOf } from "../src/Report.ts"
 import { makeReplayer, replayIndex, requestKey } from "../src/SimulateReplay.ts"
 
 const gateway = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.10", 47_808)
@@ -207,6 +210,81 @@ describe("the shared copy", () => {
       "v1/site-1/b/device-1/point-1: name-2 from device-1"
     )
     expect(replace("ot_gateway.device ahu-30 not-ahu-3")).toBe("ot_gateway.device ahu-30 not-ahu-3")
+  })
+
+  it("blanks what it cannot read as BACnet, whole, and says so", () => {
+    const secret = new TextEncoder().encode("Boiler room 3")
+    const blanked = (head: ReadonlyArray<number>) => {
+      const shared = sharePayload(Uint8Array.from([...head, ...secret]), makeAddressMap())
+      expect(new TextDecoder().decode(shared.payload)).not.toContain("oiler")
+      expect(shared.unread).toBe(true)
+      expect(shared.payload).toHaveLength(head.length + secret.length)
+      expect(Array.from(shared.payload.subarray(0, 2))).toEqual(head.length === 0 ? [0x2a, 0x2a] : head.slice(0, 2))
+    }
+    blanked([])
+    // A secured message (function 0x0c), a vendor's network layer message, a reserved PDU type, a long SimpleAck.
+    blanked([0x81, 0x0c, 0, 17])
+    blanked([0x81, 0x0a, 0, 20, 0x01, 0x80, 0x90])
+    blanked([0x81, 0x0a, 0, 20, 0x01, 0x00, 0xf0])
+    blanked([0x81, 0x0a, 0, 22, 0x01, 0x00, 0x20, 7, 15])
+    const whole = Uint8Array.from([0x81, 0x0a, 0, 9, 0x01, 0x00, 0x20, 7, 15])
+    expect(sharePayload(whole, makeAddressMap())).toEqual({ payload: whole, strings: 0, unread: false })
+  })
+
+  it("collects every name a public report replaces, and those of the configs applied later", () => {
+    const config = {
+      site: "acme-tower",
+      building: "north-wing",
+      id: "roof-pi",
+      topicPrefix: "acme-corp/{site}-{building}/ot",
+      mqtt: {
+        url: "mqtts://[fd00:12::7]:8883",
+        username: "acme-login",
+        clientId: "acme-client",
+        tls: { serverName: "mqtt.acme.example" }
+      },
+      status: { hostNames: ["page.acme.lan"] },
+      devices: [
+        {
+          protocol: "modbus-tcp",
+          id: "meter",
+          host: "plc7.acme.lan",
+          equipment: [{ id: "tenant-huber", name: "Tenant Huber" }],
+          points: [
+            {
+              id: "energy",
+              name: "Shop energy",
+              description: "Meter of shop 12",
+              equip: "tenant-huber",
+              table: "input",
+              address: 1,
+              dataType: "int16"
+            }
+          ]
+        }
+      ]
+    }
+    const names = siteNamesOf(config, kindsOf({ site: "later-site", devices: [] })).names
+    for (const { value } of identifiersOf(Schema.decodeUnknownSync(GatewayConfig)(config))) {
+      expect([...names.keys()]).toContain(value)
+    }
+    for (const value of ["fd00:12::7", "acme-tower-north-wing", "later-site"]) expect(names.has(value)).toBe(true)
+  })
+
+  it("replaces names too short for a sentence in topics and as whole values only", () => {
+    const { names, short } = siteNamesOf({
+      site: "hq",
+      building: "north",
+      devices: [{ id: "7", points: [{ id: "t1" }] }]
+    })
+    expect([...short.keys()]).toEqual(["hq", "7", "t1"])
+    const replace = makeNameReplacer(names, short)
+    expect(replace("published v1/hq/north/7/t1")).toBe("published v1/site-1/building-1/device-1/point-1")
+    expect(replace("7 of 7 points read on 192.168.0.0/7")).toBe("7 of 7 points read on 192.168.0.0/7")
+    expect(replace("read 7/t1; retry 7/7, 2/7")).toBe("read device-1/point-1; retry 7/7, 2/7")
+    expect(replace("/etc/7/x")).toBe("/etc/7/x")
+    expect(replace("7", "device")).toBe("device-1")
+    expect(replace("7", "deviceInstance")).toBe("7")
   })
 
   it.effect("writes a copy with no name, address or BACnet text of the site, and the key beside the recording", () =>
@@ -564,6 +642,12 @@ describe("replay", () => {
     const replayer = makeReplayer(index)
     const whoIs = encodeFrame({ _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs({}) })
     expect(replayer.answer(whoIs).map((reply) => toHex(reply.subarray(4)))).toEqual([toHex(iAm.subarray(4))])
+    const elsewhere = encodeFrame({
+      _tag: "UnconfirmedRequest",
+      service: UnconfirmedService.WhoIs,
+      body: encodeWhoIs({ range: { low: 4_000_000, high: 4_000_001 } })
+    })
+    expect(replayer.answer(elsewhere)).toEqual([])
     const other = encodeFrame({
       _tag: "ConfirmedRequest",
       invokeId: 1,

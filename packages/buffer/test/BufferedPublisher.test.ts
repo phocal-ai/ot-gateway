@@ -16,7 +16,7 @@ import {
 } from "@ot-gateway/core"
 import { Context, Deferred, Effect, Exit, FileSystem, Layer, Metric, Scope, Tracer } from "effect"
 import { SqlClient } from "effect/sql"
-import { BufferedPublisher, type BufferedPublisherOptions } from "../src/index.ts"
+import { BufferedPublisher, type BufferedPublisherOptions, openDatabase } from "../src/index.ts"
 
 /** A broker stand-in: up or down, optionally refusing one topic. */
 const makeBroker = () => {
@@ -79,6 +79,20 @@ describe("BufferedPublisher", () => {
       expect(broker.state.delivered).toEqual(["1"])
       expect(yield* counter(bufferWritten, { test: "through" })).toBe(0)
     }).pipe(withMetricAttributes({ test: "through" }))
+  )
+
+  it.live("keeps the database for the gateway's user alone, one from an earlier version too", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* tempDatabase
+      yield* fs.makeDirectory(path.slice(0, path.lastIndexOf("/")))
+      yield* fs.writeFileString(path, "", { mode: 0o644 })
+      const broker = makeBroker()
+      broker.state.up = false
+      const publisher = yield* openBuffer(path, broker, yield* Effect.scope)
+      yield* publisher.publish("t", "1")
+      for (const file of [path, `${path}-wal`]) expect((yield* fs.stat(file)).mode & 0o077).toBe(0)
+    }).pipe(Effect.provide(NodeServices.layer))
   )
 
   it.live("stores values while the broker is down and delivers them in order once it is back", () =>
@@ -293,4 +307,53 @@ describe("BufferedPublisher", () => {
       expect(names.filter((name) => name.startsWith("sql"))).toEqual([])
     }).pipe(Effect.withTracer(tracer), withMetricAttributes({ test: "tracing" }))
   })
+})
+
+/** Open the file at `path`, add a row, and return how many it holds. */
+const append = (path: string, payload: string, options?: Parameters<typeof openDatabase>[1]) =>
+  Effect.gen(function* () {
+    const database = yield* openDatabase(path, options)
+    yield* database.outbox.append("t", payload, 1, 0)
+    const rows = yield* database.outbox.count()
+    yield* database.close
+    return rows
+  })
+
+describe("openDatabase", () => {
+  it.live("never hands rows stored for another broker to a public one: their file is moved aside", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* tempDatabase
+      const names = Effect.map(fs.readDirectory(path.slice(0, path.lastIndexOf("/"))), (all) =>
+        all.filter((name) => name.includes(".other-broker-") && !/-(?:wal|shm)$/.test(name))
+      )
+      expect(yield* append(path, "1")).toBe(1)
+      expect(yield* append(path, "2")).toBe(2)
+      expect(yield* append(path, "3", { publicBroker: true })).toBe(1)
+      expect(yield* names).toHaveLength(1)
+      // What was stored for the public broker is kept for it, over a restart.
+      expect(yield* append(path, "4", { publicBroker: true })).toBe(2)
+      expect(yield* names).toHaveLength(1)
+      // Once the config is back on its own broker, its rows are again not for a public one.
+      expect(yield* append(path, "5")).toBe(3)
+      expect(yield* append(path, "6", { publicBroker: true })).toBe(1)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.live("takes no more rows once the file has its size, and takes them again after some are gone", () =>
+    Effect.gen(function* () {
+      const database = yield* openDatabase(yield* tempDatabase, { maxBytes: 200_000 })
+      const fill = Effect.gen(function* () {
+        let stored = 0
+        while (Exit.isSuccess(yield* Effect.exit(database.outbox.append("t", "x".repeat(10_000), 1, 0)))) stored++
+        return stored
+      })
+      const stored = yield* fill
+      expect(stored).toBeGreaterThan(5)
+      expect(stored).toBeLessThan(20)
+      yield* database.outbox.dropOldest(3, 0)
+      expect(yield* fill).toBeGreaterThan(0)
+      yield* database.close
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
 })

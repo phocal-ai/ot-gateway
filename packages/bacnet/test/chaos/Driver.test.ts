@@ -5,9 +5,9 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { makeMemoryPublisher, runDevice } from "@ot-gateway/core"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Result } from "effect"
 import { TestClock } from "effect/testing"
-import { makeBacnetDriverFromClient } from "../../src/index.ts"
+import { makeBacnetDriverFromClient, parseDeviceAddress } from "../../src/index.ts"
 import { captureLogs, deviceConfig, points, scriptedClient } from "./scripted.ts"
 
 const fixed = { address: "10.0.0.5" }
@@ -192,6 +192,47 @@ describe("chaos: driver", () => {
       state.rp = 0
       expect(yield* driver.readAll).toHaveLength(100)
       expect([state.rpm, state.rp]).toEqual([0, 100])
+    })
+  )
+
+  it.effect("reads no device two hosts claim to be, and stays with the one it read when a second turns up", () =>
+    Effect.gen(function* () {
+      const { state, client } = scriptedClient()
+      const other = { address: Result.getOrThrow(parseDeviceAddress("10.0.0.66")) }
+      const driver = yield* makeBacnetDriverFromClient(deviceConfig(points(1)), client)
+      state.conflicts = [other]
+      const refused = yield* Effect.flip(driver.readAll)
+      expect(refused).toMatchObject({ reason: "configuration" })
+      expect(refused.message).toContain("2 hosts answer as device 2001: 10.0.0.5:47808, 10.0.0.66:47808")
+      // Said again without asking the network again, until the backoff ends.
+      expect((yield* Effect.flip(driver.readAll)).message).toBe(refused.message)
+      expect([state.rpm + state.rp, state.locate]).toEqual([0, 1])
+
+      state.conflicts = []
+      yield* TestClock.adjust("5 minutes")
+      expect(yield* driver.readAll).toHaveLength(1)
+
+      // The device goes quiet, and the other host is the first to answer: the known one is still among them.
+      state.mode = "timeout"
+      for (let cycle = 0; cycle < 3; cycle++) yield* Effect.flip(driver.readAll)
+      state.mode = "ok"
+      const known = state.at
+      state.at = other.address
+      state.conflicts = [{ address: known }]
+      expect(yield* driver.readAll).toHaveLength(1)
+      expect(state.readAt).toBe("10.0.0.5:47808")
+
+      // It moved, and two hosts claim to be it: said as what it is, not as a device that is off.
+      state.mode = "timeout"
+      for (let cycle = 0; cycle < 3; cycle++) {
+        expect(yield* Effect.flip(driver.readAll)).toMatchObject({ reason: "timeout" })
+      }
+      state.answersWhoIsWhileSilent = true
+      state.conflicts = [{ address: Result.getOrThrow(parseDeviceAddress("10.0.0.9")) }]
+      yield* TestClock.adjust("5 minutes")
+      const moved = yield* Effect.flip(driver.readAll)
+      expect(moved).toMatchObject({ reason: "configuration" })
+      expect(moved.message).toContain("10.0.0.66:47808, 10.0.0.9:47808")
     })
   )
 

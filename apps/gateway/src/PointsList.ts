@@ -19,6 +19,7 @@ import { slugify } from "./Slug.ts"
 import type { Profile, ProfilePoint } from "./Profile.ts"
 import { DRAFT_PUBLISH_INTERVAL_MS } from "./PublishDefaults.ts"
 import { closestMatch } from "./Suggest.ts"
+import { plural } from "./Words.ts"
 
 /**
  * One mistake in a points list, where it is: the 1-based `line` and the `column` (as the schema names it) with the
@@ -236,6 +237,7 @@ export const readJsonList = (text: string): Result.Result<ReadonlyArray<Delimite
   }
   const lines = elementLines(text)
   const header: Array<string> = []
+  const seen = new Set<string>()
   const errors: Array<PointsListError> = []
   const objects = rows.flatMap((row: unknown, index): Array<{ line: number; row: Record<string, unknown> }> => {
     const line = lines[index] ?? 1
@@ -245,7 +247,11 @@ export const readJsonList = (text: string): Result.Result<ReadonlyArray<Delimite
     }
     // Keys as columns, so `Unit` on one row and `unit` on another are one column, as in a CSV header.
     for (const [key, value] of Object.entries(row)) {
-      if (!header.includes(columnName(key))) header.push(columnName(key))
+      if (!seen.has(columnName(key))) {
+        seen.add(columnName(key))
+        header.push(columnName(key))
+      }
+      if (seen.size > MAX_COLUMNS) return []
       if (jsonField(value) === undefined) {
         errors.push(
           lineError(line, `${key} is an object or a list; write text or a number`, { column: columnName(key) })
@@ -254,6 +260,7 @@ export const readJsonList = (text: string): Result.Result<ReadonlyArray<Delimite
     }
     return [{ line, row }]
   })
+  if (seen.size > MAX_COLUMNS) return Result.fail(tooManyColumns)
   if (errors.length > 0) return Result.fail(combinedError(errors))
   return Result.succeed([
     { line: 1, fields: header },
@@ -262,6 +269,26 @@ export const readJsonList = (text: string): Result.Result<ReadonlyArray<Delimite
       return { line, fields: header.map((column) => jsonField(byColumn.get(column)) ?? "") }
     })
   ])
+}
+
+/** The most columns a list may have: the reader knows a few dozen, and a site's own notes add some. */
+const MAX_COLUMNS = 500
+
+const tooManyColumns = new PointsListError({
+  message: `the points list has more than ${MAX_COLUMNS} columns: is it a points list?`
+})
+
+/**
+ * What a header has, for the error about a column it lacks: the columns the reader knows, and how many more. The
+ * others' text stays out of it, as the file named may be no points list at all.
+ */
+export const describeHeader = (header: ReadonlyArray<string>) => {
+  const columns = headerColumns(header)
+  // As the list spells them: a known column's name or one of its aliases.
+  const known = header.filter((_, index) => readColumns.includes(columns[index] ?? ""))
+  const others = columns.length - known.length
+  if (known.length === 0) return `none of its header's ${columns.length} columns is one a points list has`
+  return `its header has ${known.map((column) => column.trim()).join(", ")}${others === 0 ? "" : ` and ${plural(others, "column")} the list does not read`}`
 }
 
 /** A points list's records, either form: its header first. A list that cannot be read at all fails. */
@@ -1079,10 +1106,11 @@ const groupRows = Effect.fnUntraced(function* (text: string, profiles: ReadonlyM
   const [headerRecord, ...records] = read.success
   if (headerRecord === undefined) return yield* fail("the points list is empty")
   const header = headerRecord.fields
+  if (header.length > MAX_COLUMNS) return yield* tooManyColumns
   const columns = headerColumns(header)
   for (const required of ["device", "point"]) {
     if (!columns.includes(required)) {
-      return yield* fail(`the points list needs a "${required}" column; its header has ${header.join(", ")}`)
+      return yield* fail(`the points list needs a "${required}" column; ${describeHeader(header)}`)
     }
   }
   // Only columns the reader reads: unknown ones are ignored, so two of the same name (two "Notes") are fine.

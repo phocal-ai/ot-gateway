@@ -18,7 +18,8 @@
  * device or a broker.
  */
 import { Effect, FileSystem, Schema } from "effect"
-import { join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
+import { isLink, ownFilesOnly } from "./SafeFile.ts"
 
 /** A debug command that could not do its work: no recording there, a copy in the way, names left in a copy. */
 export class DebugFailed extends Schema.TaggedError<DebugFailed>()("DebugFailed", {
@@ -423,7 +424,10 @@ export const analyze = (files: {
       kind: "records-left-out",
       subject: "",
       title: "the recording left records out",
-      detail: text(files.manifest["full"]) || `${text(manifestTotals["leftOut"])} records left out`,
+      detail:
+        text(files.manifest["full"]) ||
+        text(files.manifest["datagramsFull"]) ||
+        `${text(manifestTotals["leftOut"])} records left out`,
       evidence: "manifest.json: full, totals.leftOut"
     })
   }
@@ -508,7 +512,7 @@ export const formatAnalysis = (analysis: Analysis) => {
 
 /** Read a recording's files (each may be missing) and analyze them. */
 export const analyzeFolder = Effect.fn("analyzeFolder")(function* (folder: string) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   // A file the recording never wrote is empty; one that cannot be read must not pass for a recording with no problems.
   const read = (file: string) =>
     fs.readFileString(join(folder, file)).pipe(
@@ -536,9 +540,19 @@ export const analyzeFolder = Effect.fn("analyzeFolder")(function* (folder: strin
   })
 })
 
-/** A recording's manifest.json, which makes a folder a recording. */
+/** A recording's manifest.json, which makes a folder a recording. The folder is a real one, not a link to another. */
 export const readManifest = Effect.fn("readManifest")(function* (folder: string) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
+  // debug/ is in the gateway's folder too: neither it nor the recording in it may lead somewhere else.
+  const recording = resolve(folder)
+  const parent = dirname(recording)
+  if ((yield* isLink(recording)) || (basename(parent) === "debug" && (yield* isLink(parent)))) {
+    return yield* new DebugFailed({
+      message: `${folder} is a link, not a debug recording's own folder`,
+      code: "debug-recording-missing",
+      hint: "name the folder it leads to, if that is the recording you mean"
+    })
+  }
   const content = yield* fs.readFileString(join(folder, "manifest.json")).pipe(
     Effect.catchTag("PlatformError", () =>
       Effect.fail(

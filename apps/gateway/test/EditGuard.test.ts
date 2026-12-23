@@ -48,43 +48,56 @@ describe("writeRefusal", () => {
   const loopback = editAccess("127.0.0.1", noToken)
 
   it("lets the page's own write through", () => {
-    expect(writeRefusal(fromPage, loopback, noToken)).toBeUndefined()
+    expect(writeRefusal(fromPage, loopback, noToken, true)).toBeUndefined()
     expect(isSameOrigin("https://gw.local:8443", "gw.local:8443")).toBe(true)
     expect(isSameOrigin("http://localhost:8080", "localhost")).toBe(false)
   })
 
   it("refuses a write without Origin, from another origin, or without the custom header", () => {
-    expect(writeRefusal({ ...fromPage, origin: undefined }, loopback, noToken)).toContain("no Origin header")
-    expect(writeRefusal({ ...fromPage, origin: "http://evil.example" }, loopback, noToken)).toContain("another site")
-    expect(writeRefusal({ ...fromPage, origin: "http://127.0.0.1:9999" }, loopback, noToken)).toContain("another site")
-    expect(writeRefusal({ ...fromPage, origin: "null" }, loopback, noToken)).toContain("another site")
-    expect(writeRefusal({ ...fromPage, "x-ot-gateway": undefined }, loopback, noToken)).toContain(
+    expect(writeRefusal({ ...fromPage, origin: undefined }, loopback, noToken, true)).toContain("no Origin header")
+    expect(writeRefusal({ ...fromPage, origin: "http://evil.example" }, loopback, noToken, true)).toContain(
+      "another site"
+    )
+    expect(writeRefusal({ ...fromPage, origin: "http://127.0.0.1:9999" }, loopback, noToken, true)).toContain(
+      "another site"
+    )
+    expect(writeRefusal({ ...fromPage, origin: "null" }, loopback, noToken, true)).toContain("another site")
+    expect(writeRefusal({ ...fromPage, "x-ot-gateway": undefined }, loopback, noToken, true)).toContain(
       "X-OT-Gateway".toLowerCase()
     )
   })
 
   it("refuses every write on a LAN page without a token, and asks for the token when one is set", () => {
     const lanPage = { host: "192.168.1.20:8080", origin: "http://192.168.1.20:8080", "x-ot-gateway": "1" }
-    expect(writeRefusal(lanPage, editAccess("0.0.0.0", noToken), noToken)).toContain("OT_GATEWAY_EDIT_TOKEN")
+    expect(writeRefusal(lanPage, editAccess("0.0.0.0", noToken), noToken, false)).toContain("OT_GATEWAY_EDIT_TOKEN")
     const withToken = editAccess("0.0.0.0", token)
-    expect(writeRefusal(lanPage, withToken, token)).toContain("Authorization: Bearer")
-    expect(writeRefusal({ ...lanPage, authorization: "Bearer wrong" }, withToken, token)).toContain(
+    expect(writeRefusal(lanPage, withToken, token, false)).toContain("Authorization: Bearer")
+    expect(writeRefusal({ ...lanPage, authorization: "Bearer wrong" }, withToken, token, false)).toContain(
       "Authorization: Bearer"
     )
-    expect(writeRefusal({ ...lanPage, authorization: "s3cret-token" }, withToken, token)).toContain(
+    expect(writeRefusal({ ...lanPage, authorization: "s3cret-token" }, withToken, token, false)).toContain(
       "Authorization: Bearer"
     )
     expect(
-      writeRefusal({ ...lanPage, authorization: "Bearer s3cret-token-long-enough" }, withToken, token)
+      writeRefusal({ ...lanPage, authorization: "Bearer s3cret-token-long-enough" }, withToken, token, false)
     ).toBeUndefined()
     // A token never makes a foreign origin acceptable.
     expect(
       writeRefusal(
         { ...lanPage, origin: "http://evil.example", authorization: "Bearer s3cret-token-long-enough" },
         withToken,
-        token
+        token,
+        false
       )
     ).toContain("another site")
+  })
+
+  it("takes a write through a proxy to a loopback page only with a token", () => {
+    expect(writeRefusal(fromPage, loopback, noToken, false)).toContain("needs OT_GATEWAY_EDIT_TOKEN")
+    const withToken = editAccess("127.0.0.1", token)
+    expect(writeRefusal(fromPage, withToken, token, false)).toContain("Authorization: Bearer")
+    const authorized = { ...fromPage, authorization: "Bearer s3cret-token-long-enough" }
+    expect(writeRefusal(authorized, withToken, token, false)).toBeUndefined()
   })
 
   it("only GET and HEAD skip the rules", () => {
@@ -169,19 +182,38 @@ describe("describeConfigChange", () => {
 })
 
 describe("makeEditThrottle", () => {
+  const a = { address: "10.0.0.7", session: "a" }
+  const b = { address: "10.0.0.7", session: "b" }
+
   it("lets five wrong tokens through, then waits 1 s doubling, and starts over after a right one", () => {
     const throttle = makeEditThrottle()
-    for (let i = 0; i < 4; i++) throttle.judged(false, 0)
-    expect(throttle.waitMs(0)).toBe(0)
-    throttle.judged(false, 0)
-    expect(throttle.waitMs(0)).toBe(1000)
-    expect(throttle.waitMs(1000)).toBe(0)
-    throttle.judged(false, 1000)
-    expect(throttle.waitMs(1000)).toBe(2000)
-    throttle.judged(true, 3000)
-    expect(throttle.waitMs(3000)).toBe(0)
-    throttle.judged(false, 3000)
-    expect(throttle.waitMs(3000)).toBe(0)
+    for (let i = 0; i < 4; i++) throttle.judged(a, false, 0)
+    expect(throttle.waitMs(a, 0)).toBe(0)
+    throttle.judged(a, false, 0)
+    expect(throttle.waitMs(a, 0)).toBe(1000)
+    expect(throttle.waitMs(a, 1000)).toBe(0)
+    throttle.judged(a, false, 1000)
+    expect(throttle.waitMs(a, 1000)).toBe(2000)
+    throttle.judged(a, true, 3000)
+    expect(throttle.waitMs(a, 3000)).toBe(0)
+    throttle.judged(a, false, 3000)
+    expect(throttle.waitMs(a, 3000)).toBe(0)
+  })
+
+  it("makes only the sender of the wrong tokens wait", () => {
+    const throttle = makeEditThrottle()
+    for (let i = 0; i < 20; i++) throttle.judged(a, false, 0)
+    expect(throttle.waitMs(a, 0)).toBe(60_000)
+    expect(throttle.waitMs(b, 0)).toBe(0)
+  })
+
+  it("counts an address over all its sessions, ten to one", () => {
+    const throttle = makeEditThrottle()
+    for (let i = 0; i < 49; i++) throttle.judged({ address: "10.0.0.7", session: `s-${i}` }, false, 0)
+    expect(throttle.waitMs(b, 0)).toBe(0)
+    throttle.judged(a, false, 0)
+    expect(throttle.waitMs(b, 0)).toBe(1000)
+    expect(throttle.waitMs({ address: "10.0.0.8", session: "c" }, 0)).toBe(0)
   })
 })
 

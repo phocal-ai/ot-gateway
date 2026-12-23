@@ -80,18 +80,23 @@ export const logCounts = (lines: ReadonlyArray<LogLine>) => ({
   errors: lines.filter((line) => (severity[line.level] ?? 5) >= 4).length
 })
 
+/** What a client or a device wrote into a line, without control characters: the text is pasted into terminals. */
+const printable = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")
+
 /** The lines as text, oldest first, one per line as the gateway's own output has them, a cause indented below. */
 export const logsAsText = (lines: ReadonlyArray<LogLine>) =>
   lines
     .toSorted((a, b) => a.id - b.id)
     .map((line) => {
       const annotations = annotationText(line)
-      const head = `${new Date(line.at).toISOString()} ${line.level.padEnd(5)} ${line.message}${annotations === "" ? "" : ` ${annotations}`}`
+      const head = printable(
+        `${new Date(line.at).toISOString()} ${line.level.padEnd(5)} ${line.message}${annotations === "" ? "" : ` ${annotations}`}`
+      )
       return line.cause === undefined
         ? head
         : `${head}\n${line.cause
             .split("\n")
-            .map((row) => `    ${row}`)
+            .map((row) => `    ${printable(row)}`)
             .join("\n")}`
     })
     .join("\n")

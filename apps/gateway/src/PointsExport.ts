@@ -37,6 +37,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path"
 import { csvLine } from "./Csv.ts"
 import { qudtUnit, readableName, readColumns } from "./PointsList.ts"
 import { slugify } from "./Slug.ts"
+import { writeAtomically } from "./TempFile.ts"
 
 /** One row of the list, as the JSON form has it: the columns that have a value, numbers as numbers. */
 export type ExportRow = Readonly<Record<string, string | number>>
@@ -546,25 +547,24 @@ export const writeExport = Effect.fn("writeExport")(function* (
       "name a folder that exists, such as ~/Downloads"
     )
   }
-  yield* fs
-    .writeFileString(absolute, text, { flag: options.force ? "w" : "wx" })
-    .pipe(
-      Effect.catchTag("PlatformError", (error) =>
-        Effect.fail(
-          error.reason._tag === "AlreadyExists"
-            ? failure(
-                "output-exists",
-                `${absolute} exists. Nothing was written.`,
-                "add --force to write over it, or name another file"
-              )
-            : failure(
-                "output-unwritable",
-                `${absolute} cannot be written: ${error.message}`,
-                "name a file in a folder you can write to, not a folder itself"
-              )
-        )
+  // With --force, the file named is replaced, never what a link of that name leads to.
+  yield* (options.force ? writeAtomically(absolute, text) : fs.writeFileString(absolute, text, { flag: "wx" })).pipe(
+    Effect.catchTag("PlatformError", (error) =>
+      Effect.fail(
+        error.reason._tag === "AlreadyExists"
+          ? failure(
+              "output-exists",
+              `${absolute} exists. Nothing was written.`,
+              "add --force to write over it, or name another file"
+            )
+          : failure(
+              "output-unwritable",
+              `${absolute} cannot be written: ${error.message}`,
+              "name a file in a folder you can write to, not a folder itself"
+            )
       )
     )
+  )
   return { path: absolute, bytes: Buffer.byteLength(text) }
 })
 

@@ -86,7 +86,7 @@ describe("BACnet writes", () => {
         point("valve", "analog-output"),
         point("fan", "binary-output", 10)
       ])
-      expect(early.reason).toBe("connection")
+      expect(early).toMatchObject({ reason: "connection" })
 
       yield* driver.write("valve", 42.5)
       yield* driver.write("fan", true)
@@ -106,11 +106,11 @@ describe("BACnet writes", () => {
   it.effect("refuses a value of the wrong type before sending it, and reports what the device refuses", () =>
     Effect.gen(function* () {
       const { driver, simulated } = yield* setup([point("valve", "analog-output"), point("temp", "analog-input")])
-      expect((yield* Effect.flip(driver.write("valve", true))).reason).toBe("configuration")
+      expect(yield* Effect.flip(driver.write("valve", true))).toMatchObject({ reason: "configuration" })
       expect(simulated.writes).toEqual([])
       // An input in service is not writable (clause 12.2.4): the device says so.
       const refused = yield* Effect.flip(driver.write("temp", 20))
-      expect(refused.reason).toBe("protocol")
+      expect(refused).toMatchObject({ reason: "protocol" })
     }).pipe(Effect.scoped)
   )
 })

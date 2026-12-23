@@ -80,6 +80,12 @@ describe("watch", () => {
     expect(JSON.parse(messageRecord(old, at, "from gateway old-pi"))).toMatchObject({ stale: "from gateway old-pi" })
   })
 
+  it("keeps a payload nested too deep to write again as the text it is", () => {
+    const payload = `${"[".repeat(200_000)}${"]".repeat(200_000)}`
+    const at = new Date(0)
+    expect(JSON.parse(messageRecord({ topic: "t", payload, retain: false }, at))).toMatchObject({ payload })
+  })
+
   it("keeps a publisher's control characters off the terminal: tabs become a space, the rest ?", () => {
     const at = new Date(2026, 10, 5, 9, 4, 7)
     const line = formatMessage(

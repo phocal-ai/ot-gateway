@@ -33,7 +33,7 @@ Reading is all a gateway does until you say otherwise. A command from MQTT reach
 
 The gateway writes an accepted command once, logs it and publishes one result. It never replays a command from the buffer. A Modbus write is never resent. [How a command is written](#how-a-command-is-written) below has every rule and every reason a result can carry.
 
-Two more protections apply to BACnet. A device with a writable point needs a fixed `address` in the config, so a forged I-Am cannot redirect its writes to another host. And the gateway asks the device at that address which device it is, at start and every hour, and reads nothing from one that answers with another instance.
+Two more protections apply to BACnet. A device with a writable point needs a fixed `address` in the config, so a forged I-Am cannot redirect its writes to another host. Without one, nothing on the network proves which host a device is: the gateway reads none that two hosts answer for, but give every device its `address` where values matter. And the gateway asks the device at that address which device it is, at start and every hour, and reads nothing from one that answers with another instance.
 
 The status page sends no commands by itself. It can allow a point to take commands, which is a config change and goes through the edit guard below. For a point that takes commands it can send one value as a test, after a confirmation that names the point and the value (`POST /api/test/write`): that request passes the same edit guard, and the value then goes through the command guard like a command from MQTT, so the point's `writable` and `limits` hold, the write is logged and its result goes to the point's `$set/result` topic. Who may edit the config from the page may so also write within the limits the config sets; a page opened from another machine without the edit token can do neither.
 
@@ -48,7 +48,7 @@ ot-gateway points read-only heat-pump-1/setpoint                          # no m
 ot-gateway restart                                                      # the running gateway reads the config again
 ```
 
-It writes `"writable": true` and the `limits` into `ot-gateway.json` (the previous file is kept as `.bak`) after checking the result, and sends nothing to the device. "Allow commands…" on the status page and editing the file do the same. An AI agent can run it too, through the CLI or the `points_allow_commands` MCP tool, which only checks until it is told to write: it is for when you name the point and its limits, never for an agent to decide on its own. No points list, profile or discovery makes a point writable.
+It shows the device the point is on (`device`): check that address and instance or unit id against the device itself or the commissioning sheet, since a scan takes them from whoever answers. It writes `"writable": true` and the `limits` into `ot-gateway.json` (the previous file is kept as `.bak`) after checking the result, and sends nothing to the device. "Allow commands…" on the status page and editing the file do the same. An AI agent can run it too, through the CLI or the `points_allow_commands` MCP tool, which only checks until it is told to write: it is for when you name the point and its limits, never for an agent to decide on its own. No points list, profile or discovery makes a point writable.
 
 A point with `"writable": true` takes commands on `v1/site/building/device/point/$set`, as `{"value": 21.5}` and nothing else beside it (a number, `true`/`false` for a coil, bool register or binary object, a whole number from 1 for a BACnet multi-state object, or `null` to release a BACnet point). The gateway subscribes only when some point is writable, with No Local, so nothing it publishes itself is ever taken for a command. A command is written only if all of these hold, and otherwise refused without touching the device:
 
@@ -56,7 +56,7 @@ A point with `"writable": true` takes commands on `v1/site/building/device/point
 - the point exists and is writable (a BACnet device with writable points needs a fixed `address`, so a spoofed I-Am cannot redirect its writes);
 - the value has the point's type, and a number lies within the point's `limits` (`{"min": 15, "max": 25}`, in engineering units, required on every writable numeric point);
 - the session is clean: a command sent while the gateway was offline is never delivered later;
-- it is fresh: a command that waited more than 10 s for its turn (or longer than its MQTT message expiry) is refused as `expired` rather than applied late. Each device has its own queue, so a device that stops answering delays only its own commands. Up to 16 commands wait per device; more are dropped and counted.
+- it is fresh: a command that waited more than 10 s for its turn (or longer than its MQTT message expiry) is refused as `expired` rather than applied late. Each device has its own queue, so a device that stops answering delays only its own commands. Modbus units behind one connection take turns on it, and a command whose turn there comes too late is refused as `expired` as well, unsent. Up to 16 commands wait per device; more are dropped and counted.
 
 The value is unscaled into device units (19.9 at a scaling factor of 0.1 is register value 199) and written once, with a 10 s deadline: Modbus with FC 05 (coil), FC 06 (one register) or FC 16 (32-bit values, both halves in one request), never resent; BACnet with WriteProperty at the point's `priority` (default 8, manual operator; 1 to 16, not 6). A BACnet client resends a request whose answer was lost, as the standard has it, so a device may apply the same value at the same priority twice in a row, which leaves the same state; another BACnet client writing the same priority slot within those seconds could be overwritten.
 
@@ -86,14 +86,14 @@ Bound to the network (`status.bindAddress: "0.0.0.0"`, to open it from a phone),
 
 - Without a page password (`ot-gateway secret set page-password`) or an edit token, it answers other machines nothing but how to set one.
 - The password gets the browser a session cookie for 30 days (HttpOnly, SameSite=Strict, and Secure over HTTPS). The cookie is signed with the password and a random key the gateway draws when it starts and keeps only in memory, so nobody can make a cookie by guessing the password, and a copied one cannot be cracked offline. A restart or a new password signs everyone out.
-- After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s.
-- Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own.
+- After five wrong passwords in a row, the next try waits, 1 s doubling to 60 s. Wrong edit tokens wait the same way, per signed-in browser, and per address after ten times as many.
+- Requests from the gateway's own machine need no sign-in. A reverse proxy on the gateway must send `X-Forwarded-For`, or what it forwards counts as the machine's own. With that header, what it forwards to a page on `127.0.0.1` signs in with the page password too, and changes something only with an edit token.
 
 Changing the config from the page goes through the edit guard:
 
 - Every request that changes something must carry an `Origin` header that matches the address it went to, and the `X-OT-Gateway` header. A page on another site can send neither.
 - On loopback, with no token set, that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. Once a token is set, every write needs it, on loopback too. `ot-gateway secret set edit-token --generate` writes one; a token shorter than 16 characters keeps editing off and does not sign in. The page asks for it once and keeps it until the browser tab closes. After five wrong tokens in a row from other machines, their next writes with a token wait, 1 s doubling to 60 s; a write from the gateway's own machine never waits.
-- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again.
+- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again, and a broker test is refused while a save is being applied.
 
 Every answer carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so another website cannot show the page in a hidden frame and trick a click on a save or a command, and `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
@@ -103,6 +103,7 @@ Give a page on the network a certificate with `status.tls` ([configuration](conf
 
 ## Secrets
 
+- The gateway reads the broker password, the page password and the edit token from `ot-gateway.env` when it starts, over an older value in its environment (a container keeps the environment it was made with). Emptying the line of the page password or the edit token unsets it at the next start.
 - The broker password and the edit token live in `ot-gateway.env` next to the config, never in `ot-gateway.json`. The config holds only the name of the variable.
 - `ot-gateway secret set broker-password` asks for the value without showing it, or reads it from stdin. The value is never a command-line argument, never printed and never in a `--json` result. The file stays readable by you alone.
 - The status page never receives the password. It shows only whether the variable is set.
@@ -121,7 +122,7 @@ Modbus TCP and BACnet/IP have no authentication and no encryption (BACnet/SC has
 
 - Keep the devices on their own network or VLAN, and let only the gateway's machine reach across.
 - Give the gateway's machine one interface on the device network and one toward the broker. It does not route between them.
-- Set `bacnet.bbmdAddress` when a BBMD forwards messages from other subnets. Without it the gateway drops forwarded messages that do not come from the device itself, and logs a warning.
+- Set `bacnet.bbmdAddress` when a BBMD forwards messages from other subnets. Without it the gateway drops forwarded messages that do not come from the device itself, and logs a warning. An answer to one of its own requests counts only from the device that was asked, never forwarded.
 
 The gateway treats every byte from a device, the broker and the local API as untrusted. It bounds every length it reads off the wire before it allocates, and it drops a frame it cannot read without stopping. Every test run replays the codecs' fuzz corpus, and the fuzzers run longer every night. [How it is verified](verification.md) describes the rest.
 

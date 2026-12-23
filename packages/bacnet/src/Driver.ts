@@ -49,6 +49,7 @@ import {
   type AnyBacnetDevice,
   type BacnetSettings,
   DriverError,
+  makeLogLimit,
   monotonicMillis,
   pointReadFailures,
   pushedPoints,
@@ -57,7 +58,21 @@ import {
   tappedSocket
 } from "@ot-gateway/core"
 import type { BacnetPoint, Driver, Network, PointValue, QualityFlag, Reading, WriteValue } from "@ot-gateway/core"
-import { Clock, Duration, Effect, Equal, Metric, Option, Queue, Result, Schedule, Schema, Stream } from "effect"
+import {
+  Clock,
+  Duration,
+  Effect,
+  Equal,
+  Exit,
+  Metric,
+  Option,
+  Queue,
+  Result,
+  Schedule,
+  Schema,
+  Scope,
+  Stream
+} from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { AbortReason, MAX_APDU_IP, RejectReason } from "./Apdu.ts"
 import {
@@ -66,6 +81,7 @@ import {
   BacnetSocketError,
   BacnetTimeout,
   type DeviceAddress,
+  type FoundDevice,
   makeBacnetClient,
   formatLinkAddress,
   type LinkAddress,
@@ -653,7 +669,6 @@ const makeCovSubscriptions = (deps: {
     processId: number,
     round: CovRound
   ) {
-    const moved = entry.subscribedAt !== undefined && !sameAddress(entry.subscribedAt, location)
     const outcome = yield* client
       .subscribeCov(location, { processId, object: entry.object, confirmed: false, lifetime: timing.lifetimeSeconds })
       .pipe(
@@ -676,7 +691,7 @@ const makeCovSubscriptions = (deps: {
       case "Accepted": {
         round.silentInARow = 0
         entry.silent = 0
-        if (moved || entry.subscribedAt === undefined) entry.heardAt = undefined
+        if (entry.subscribedAt === undefined) entry.heardAt = undefined
         entry.subscribedAt = location
         entry.nextAttemptAt = now + timing.renewMs
         if (entry.refused === undefined) return
@@ -696,10 +711,8 @@ const makeCovSubscriptions = (deps: {
       }
       case "Silent":
         // No answer: the subscription may still be live; it lapses on its own if the device stays silent.
-        // One made at an address the device has left is gone, so it is not retried at every check.
         round.silentInARow++
         entry.silent++
-        if (moved) entry.subscribedAt = undefined
         entry.nextAttemptAt = now + Math.min(timing.retryMaxMs, timing.retryMs * 2 ** (entry.silent - 1))
     }
   })
@@ -710,12 +723,13 @@ const makeCovSubscriptions = (deps: {
    * and back off, and the round ends early once several in a row got no
    * answer, so silent objects cannot hold up the renewals of the others.
    */
-  const maintain = (processId: number) =>
+  const maintain = (processIdFor: (location: DeviceAddress) => Effect.Effect<number>) =>
     Effect.gen(function* () {
       const location = deps.location()
       const now = yield* monotonicMillis
       // A device that timed out or is busy is left alone; the cycle that finds it again subscribes everything anew.
       if (location === undefined || !deps.reachable(now)) return
+      const processId = yield* processIdFor(location)
       const due = objects
         .filter(
           (entry) =>
@@ -806,7 +820,6 @@ const makeCovSubscriptions = (deps: {
   const changes: Stream.Stream<Reading> = Stream.callback<Reading>(
     (output) =>
       Effect.gen(function* () {
-        const processId = yield* client.newProcessId
         const arrived = yield* Queue.sliding<{
           notification: CovNotification
           from: DeviceAddress
@@ -814,13 +827,35 @@ const makeCovSubscriptions = (deps: {
         }>(BACKLOG)
         // Stamped as it arrives: it may wait here and for the pipeline, which orders it against polls by this.
         const clock = yield* Clock.Clock
-        yield* client.onCovNotification(processId, (notification, from) => {
-          Queue.offerUnsafe(arrived, { notification, from, receivedAt: clock.monotonicTimeNanosUnsafe() })
+        const streamScope = yield* Effect.scope
+        const listenWithNewId = Effect.gen(function* () {
+          const processId = yield* client.newProcessId
+          const scope = yield* Scope.fork(streamScope)
+          yield* client
+            .onCovNotification(processId, (notification, from) => {
+              Queue.offerUnsafe(arrived, { notification, from, receivedAt: clock.monotonicTimeNanosUnsafe() })
+            })
+            .pipe(Scope.provide(scope))
+          return { processId, scope }
         })
-        yield* Effect.addFinalizer(() => stop(processId))
+        let listening = yield* listenWithNewId
+        /** The address `listening`'s identifier was last sent to. */
+        let toldAt: DeviceAddress | undefined
+        // One identifier per address: a device found at another address is subscribed with a new one.
+        const processIdFor = Effect.fnUntraced(function* (location: DeviceAddress) {
+          if (toldAt !== undefined && !sameAddress(toldAt, location)) {
+            const previous = listening
+            listening = yield* listenWithNewId
+            yield* Scope.close(previous.scope, Exit.void)
+            forget()
+          }
+          toldAt = location
+          return listening.processId
+        })
+        yield* Effect.addFinalizer(() => stop(listening.processId))
         // A notification about another device is most likely a wrong `deviceInstance` in the config: said once.
         let warnedAboutDevice = false
-        yield* maintain(processId).pipe(
+        yield* maintain(processIdFor).pipe(
           Effect.catchDefect(logDefect("COV subscription check failed")),
           Effect.repeat(Schedule.spaced(timing.checkMs)),
           Effect.forkScoped
@@ -870,12 +905,7 @@ const makeCovSubscriptions = (deps: {
       const active = objects.flatMap((entry) =>
         entry.subscribedAt === undefined ? [] : [{ object: entry.object, at: entry.subscribedAt }]
       )
-      for (const entry of objects) {
-        entry.subscribedAt = undefined
-        entry.heardAt = undefined
-        entry.nextAttemptAt = 0
-        entry.silent = 0
-      }
+      forget()
       if (active.length === 0) return Effect.void
       return Effect.forEach(active, ({ object, at }) => client.subscribeCov(at, { processId, object }), {
         concurrency: 4,
@@ -901,6 +931,12 @@ const makeCovSubscriptions = (deps: {
       entry.nextAttemptAt = 0
       entry.silent = 0
     }
+  }
+
+  /** No subscription counts any more, and every object is due: the stream stops, or its identifier was replaced. */
+  const forget = () => {
+    resync()
+    for (const entry of objects) entry.subscribedAt = undefined
   }
 
   return { objects: objects.length, changes, pushedPointIds, resync }
@@ -1065,7 +1101,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
     return name === undefined || name === "" ? undefined : name
   }
 
-  const remember = (found: Location, how: string) =>
+  const remember = (found: Location, how: string, level: "Info" | "Warn" = "Info") =>
     Effect.suspend(() => {
       location = found
       largestBatch = options.batchSize ?? batchSizeFor(found.maxApdu)
@@ -1090,7 +1126,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       flagsRefusalLogged = false
       stateTexts.clear()
       wantedTexts.clear()
-      return Effect.log(how).pipe(
+      return Effect.logWithLevel(level)(how).pipe(
         Effect.annotateLogs({
           instance: device.deviceInstance,
           address: formatLinkAddress(found.address),
@@ -1102,15 +1138,49 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       )
     })
 
+  /**
+   * Why the last broadcast found no one device: several hosts answered for the instance. Said for as long as that is
+   * the last word, since the values of the wrong one would be published as this device's.
+   */
+  let contested: string | undefined
+  const backOffBroadcast = (now: number) => {
+    nextBroadcastAt = now + broadcastBackoffMs
+    broadcastBackoffMs = Math.min(LOCATE_BACKOFF.maxMs, broadcastBackoffMs * 2)
+  }
+
+  /**
+   * The one host that answered for the instance. Of several, the one the device was read at so far, if it is among
+   * them; otherwise none, since nothing in an I-Am says which is the device.
+   */
+  const settleAnswers = Effect.fnUntraced(function* (found: FoundDevice, now: number) {
+    if (found.conflicts.length === 0) return found
+    const answers: ReadonlyArray<DeviceAddress> = [found, ...found.conflicts]
+    const said = contested !== undefined
+    contested = `${answers.length} hosts answer as device ${device.deviceInstance}: ${answers.map(formatDeviceAddress).join(", ")}; give the device its address in the config (vmac for BACnet/SC), or one of them another instance`
+    if (!said) {
+      yield* Effect.logWarning("several hosts answer as one BACnet device").pipe(
+        Effect.annotateLogs({ instance: device.deviceInstance, hosts: answers.map(formatDeviceAddress).join(", ") })
+      )
+    }
+    const before = location
+    if (before !== undefined && answers.some((answer) => sameAddress(answer, before))) return before
+    backOffBroadcast(now)
+    return undefined
+  })
+
   /** Who-Is to every network, at most as often as the backoff allows; `undefined` when not found (or not asked). */
   const broadcastLocate = Effect.gen(function* () {
     const now = yield* monotonicMillis
     if (now < nextBroadcastAt) return undefined
     return yield* client.locate(device.deviceInstance).pipe(
+      Effect.flatMap((found) => {
+        if (found.conflicts.length === 0) contested = undefined
+        return settleAnswers(found, now)
+      }),
       Effect.catchTag("BacnetTimeout", () =>
         Effect.sync(() => {
-          nextBroadcastAt = now + broadcastBackoffMs
-          broadcastBackoffMs = Math.min(LOCATE_BACKOFF.maxMs, broadcastBackoffMs * 2)
+          contested = undefined
+          backOffBroadcast(now)
           return undefined
         })
       )
@@ -1256,10 +1326,11 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       const found = yield* broadcastLocate
       if (found !== undefined) {
         const moved = location !== undefined && formatLinkAddress(location.address) !== formatLinkAddress(found.address)
-        yield* remember(found, moved ? "BACnet device moved" : "found BACnet device")
+        yield* moved ? remember(found, "BACnet device moved", "Warn") : remember(found, "found BACnet device")
       }
     }
     if (location !== undefined) return location
+    if (contested !== undefined) return yield* fail("configuration", contested)
     const waitSeconds = Math.ceil(Math.max(0, nextBroadcastAt - (yield* monotonicMillis)) / 1000)
     return yield* new BacnetTimeout({
       message: `device ${device.deviceInstance} did not answer Who-Is; asking again in ${waitSeconds} s`
@@ -1743,6 +1814,9 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       return Effect.log("trying more points per request again").pipe(Effect.annotateLogs({ batchSize }))
     })
 
+  /** A point that keeps changing between readable and failing writes a few lines an hour, not one a cycle. */
+  const logLimit = makeLogLimit()
+
   /**
    * Log a point that starts failing, fails differently, or recovers. Only
    * points the device answered for count: one it did not get to says nothing
@@ -1761,17 +1835,20 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
           case "Value":
             if (before === undefined) return Effect.void
             failing.delete(id)
-            return Effect.log("point readable again").pipe(Effect.annotateLogs({ point: id }))
+            return logLimit.changed(id, Effect.log("point readable again").pipe(Effect.annotateLogs({ point: id })))
           case "Failed":
             if (before === outcome.reason) return Effect.void
             failing.set(id, outcome.reason)
-            return Effect.logWarning("cannot read point").pipe(
-              Effect.annotateLogs({
-                point: id,
-                object: `${outcome.point.point.objectType}:${outcome.point.object.instance}`,
-                property: outcome.point.point.property,
-                reason: outcome.reason
-              })
+            return logLimit.changed(
+              id,
+              Effect.logWarning("cannot read point").pipe(
+                Effect.annotateLogs({
+                  point: id,
+                  object: `${outcome.point.point.objectType}:${outcome.point.object.instance}`,
+                  property: outcome.point.point.property,
+                  reason: outcome.reason
+                })
+              )
             )
         }
       },
@@ -1847,9 +1924,20 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
   })
   // tla:cov end
 
+  /** The connection to the hub the subscriptions were made over (BACnet/SC). */
+  let hubSession = yield* client.hubSession
+
   /** Read the points `due` at this tick (all when `undefined`), except those COV keeps up to date. */
   const readDue = (due: ReadonlySet<string> | undefined) =>
     Effect.gen(function* () {
+      // tla:cov begin (NewSession: resync after the hub took the gateway anew)
+      // Notifications sent meanwhile are gone, and those to come go to an address the gateway may no longer have.
+      const session = yield* client.hubSession
+      if (session !== hubSession) {
+        hubSession = session
+        cov?.resync()
+      }
+      // tla:cov end
       const { polled, pushed, probes } = yield* toPoll(due)
       // Before the device is looked for, so the gauge falls to 0 as subscriptions lapse while it is unreachable.
       if (cov !== undefined) yield* Metric.update(pushedPoints, pushed)
@@ -1867,6 +1955,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       // tla:cov end
       const { outcomes, requests, shrunk, timedOut, busy } = yield* readPoints(target, polled)
       yield* report(outcomes)
+      yield* logLimit.settle
       // Names first asked for here are read now, so a point's first value already goes out with its state's name.
       for (const outcome of outcomes) {
         if (outcome._tag === "Value") textFor(outcome.point, outcome.value, cycle.now)
@@ -1939,7 +2028,13 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
         // tla:cov end
         // An unreadable answer is contained per batch in `readPoints`, so it never gets here.
         BacnetSocketError: (error) => fail("connection", error.message)
-      })
+      }),
+      // Silent at its address while others answer for it: which one it is now is what a person has to say.
+      Effect.catchTag("DriverError", (error) =>
+        error.reason === "timeout" && contested !== undefined && lostCycles > LOST_AFTER_CYCLES
+          ? fail("configuration", contested)
+          : Effect.fail(error)
+      )
     )
 
   const driver: Driver = {

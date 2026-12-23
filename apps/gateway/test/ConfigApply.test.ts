@@ -53,6 +53,7 @@ const configText = (
     clientId?: string
     passwordEnv?: string
     buffer?: string
+    broker?: string
     /** The `bacnet` block, and a BACnet device with it. */
     bacnet?: Record<string, unknown>
   }
@@ -63,7 +64,7 @@ const configText = (
       building: "b",
       ...(changes.id === undefined ? {} : { id: changes.id }),
       mqtt: {
-        url: `mqtt://${BROKER}:1883`,
+        url: `mqtt://${changes.broker ?? BROKER}:1883`,
         clientId: changes.clientId ?? "gw",
         ...(changes.passwordEnv === undefined ? {} : { passwordEnv: changes.passwordEnv })
       },
@@ -391,6 +392,26 @@ describe("applying a config saved from the status page", () => {
         .filter((message) => !message.topic.endsWith("$meta"))
         .map((message) => decodeValue(message.payload).ts)
       expect(delivered.filter((ts) => ts < appliedAt).length).toBeGreaterThanOrEqual(5)
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps the values that wait when a public test broker is saved and does not answer", () =>
+    Effect.gen(function* () {
+      const { fs, path, port, running, control, startBroker } = yield* startGateway({ brokerUp: false })
+      yield* settle(20)
+      const before = yield* read(port)
+      const triedAt = yield* Clock.currentTimeMillis
+      const refused = yield* save(port, configText(port, { broker: "test.mosquitto.org" }), before.body["etag"])
+      expect(refused.status).toBe(422)
+      const files = yield* fs.readDirectory(path.slice(0, path.lastIndexOf("/")))
+      expect(files.filter((name) => name.includes("other-broker"))).toEqual([])
+      yield* startBroker
+      yield* settle(120)
+      const delivered = topicsUnder(control, "v1/s/b/meter/power")
+        .filter((message) => !message.topic.endsWith("$meta"))
+        .map((message) => decodeValue(message.payload).ts)
+      expect(delivered.filter((ts) => ts < triedAt).length).toBeGreaterThanOrEqual(5)
       yield* Fiber.interrupt(running)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
