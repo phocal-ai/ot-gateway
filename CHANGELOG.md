@@ -8,7 +8,12 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## v0.43.0 (2026-12-23)
 
-A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice: a status page behind a reverse proxy needs a page password, a proxy or `NODE_EXTRA_CA_CERTS` moves to `environment` once you take over the new `compose.yaml`, a BACnet device two hosts answer for is no longer read until it has an `address`, and a BACnet/SC hub that lists the gateway by its UUID sees a new one once.
+A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:
+
+- **The gateway:** a status page behind a reverse proxy needs a page password. A BACnet device two hosts answer for is no longer read until it has an `address`. A point that pushes changes of value faster than once a second is sent once a second. A BACnet/SC hub that lists the gateway by its UUID sees a new one once. A proxy or `NODE_EXTRA_CA_CERTS` moves to `environment` once you take over the new `compose.yaml`.
+- **Scripts:** `/api/messages` answers the first 500 topics and `page`. `report send --yes` needs `--digest`. Commands send a broker password from the shell only as `MQTT_PASSWORD`, or with `OT_GATEWAY_BROKER_URL` beside it. `OT_GATEWAY_DATA_DIR` is no longer read from `ot-gateway.env`. A config or env file that is a link out of its folder is refused.
+
+What changed:
 
 - **Status page on the network: a stricter sign-in check.** On a page bound to the network, a request from a machine that has not signed in gets only the page's own files, any other request needs the sign-in, and wrong edit tokens wait whatever they are sent to. Nothing changes for a page on 127.0.0.1, the default.
 - **A BACnet device that two hosts claim to be is not read.** A device without a fixed `address` is found by Who-Is. The gateway now listens half a second longer after the first answer, and when a second host answers for the same instance it reads neither, with a `configuration` error that names both (a device already being read stays where it is). `doctor` says the same. Give the device its `address`, or one of the two another instance.
