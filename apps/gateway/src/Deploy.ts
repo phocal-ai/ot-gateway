@@ -851,8 +851,10 @@ interface Container {
   readonly id: string
   readonly name: string
   readonly running: boolean
-  /** Its Compose project; empty for one that `docker run` or `docker compose run` made, which `up` never replaces. */
+  /** Its Compose project; empty for one that `docker run` made. */
   readonly project: string
+  /** Made by `docker compose run` (the setup guide's test run): `up` does not replace it, but it has the volume. */
+  readonly oneOff: boolean
   readonly service: string
   /** The folder its compose.yaml was in when `up` made it. */
   readonly folder: string
@@ -873,7 +875,7 @@ const allContainers = Effect.fn("allContainers")(function* () {
     const [id = "", name = "", state = "", project = "", service = "", oneOff = "", ...folder] = line.split("\t")
     if (id === "") return []
     const running = state !== "exited" && state !== "created" && state !== "dead"
-    return [{ id, name, running, project: oneOff === "True" ? "" : project, service, folder: folder.join("\t") }]
+    return [{ id, name, running, project, oneOff: oneOff === "True", service, folder: folder.join("\t") }]
   })
 })
 
@@ -893,7 +895,10 @@ const sameFolder = Effect.fnUntraced(function* (one: string, folder: string) {
 
 /** The `container_name` of the `gateway` service in compose.yaml, as it is written there. */
 const containerNameIn = (text: string) =>
-  /^ +container_name:[ \t]*(\S+)/m.exec(text.slice(Math.max(0, text.search(/^ +gateway:/m))))?.[1]
+  /^ +container_name:[ \t]*(\S+)/m.exec(
+    // The service's own lines: the deeper ones, blank ones and comments, up to the next service.
+    /^( +)gateway:[^\n]*\n((?:\1 +[^\n]*\n|[ \t]*(?:#[^\n]*)?\r?\n)*)/m.exec(`${text}\n`)?.[2] ?? ""
+  )?.[1]
 
 /** The `sed` that gives compose.yaml (`text`) the project name `to`, and the gateway's container too. */
 export const renameCompose = (compose: string, text: string, to: string) => {
@@ -902,7 +907,7 @@ export const renameCompose = (compose: string, text: string, to: string) => {
     "sed -i",
     /^name:/m.test(text) ? `-e 's/^name:.*/name: ${to}/'` : `-e '1i name: ${to}'`,
     ...(container !== undefined && /^[\w."-]+$/.test(container)
-      ? [`-e 's/^\\( *container_name: *\\)${container.replaceAll(".", "\\.")}\\( .*\\)*$/\\1${to}/'`]
+      ? [`-e 's/^\\( *container_name: *\\)${container.replaceAll(".", "\\.")}\\([[:space:]].*\\)*$/\\1${to}/'`]
       : []),
     shellArgument(compose)
   ].join(" ")
@@ -939,7 +944,7 @@ const composeNameOf = Effect.fn("composeNameOf")(function* (paths: DeployPaths, 
   const docker = yield* Docker
   const containers = yield* allContainers()
   const before = yield* Effect.filter(containers, (container) =>
-    container.project !== "" && container.service === "gateway" && container.folder !== ""
+    container.project !== "" && !container.oneOff && container.service === "gateway" && container.folder !== ""
       ? sameFolder(container.folder, paths.folder)
       : Effect.succeed(false)
   )
@@ -982,7 +987,11 @@ const composeNameOf = Effect.fn("composeNameOf")(function* (paths: DeployPaths, 
  * v0.43.0 or earlier, which all have the name `ot-gateway`), `up` would replace that gateway and `down` remove it.
  * And a folder whose name was changed while its gateway runs would get a second one with the same config beside it.
  */
-const ownGateway = Effect.fn("ownGateway")(function* (paths: DeployPaths, options: Pick<DeployOptions, "cli" | "cwd">) {
+const ownGateway = Effect.fn("ownGateway")(function* (
+  paths: DeployPaths,
+  options: Pick<DeployOptions, "cli" | "cwd">,
+  command: "start" | "down"
+) {
   const docker = yield* Docker
   // Compose says which project this is: the name in the file, or COMPOSE_PROJECT_NAME.
   const inProject = yield* docker.run(composeArgs(paths, "ps", "-aq", "--no-trunc"), { timeout: "20 seconds" })
@@ -991,9 +1000,16 @@ const ownGateway = Effect.fn("ownGateway")(function* (paths: DeployPaths, option
   }
   const ours = new Set(inProject.stdout.split(/\s+/).filter((id) => id !== ""))
   const containers = yield* allContainers()
+  const foreignRuns: Array<Container> = []
+  let hasOwn = false
   for (const container of containers) {
     if (container.project === "" || container.folder === "") continue
+    if (container.oneOff) {
+      foreignRuns.push(container)
+      continue
+    }
     const here = yield* sameFolder(container.folder, paths.folder)
+    if (ours.has(container.id) && here) hasOwn = true
     if (ours.has(container.id) && !here) {
       const text = yield* (yield* FileSystem.FileSystem).readFileString(paths.compose)
       const name = freeName(
@@ -1015,6 +1031,22 @@ const ownGateway = Effect.fn("ownGateway")(function* (paths: DeployPaths, option
         next: `docker ps --filter name=${container.name}`
       })
     }
+  }
+  // A test run in another folder with this name has the volume open: the owner goes on beside it, a newcomer does not.
+  if (command === "down" || hasOwn) return
+  for (const run of foreignRuns) {
+    if (!run.running || !ours.has(run.id) || (yield* sameFolder(run.folder, paths.folder))) continue
+    const text = yield* (yield* FileSystem.FileSystem).readFileString(paths.compose)
+    const name = freeName(
+      paths.folder,
+      containers.flatMap((each) => [each.name, each.project])
+    )
+    return yield* new DeployFailed({
+      code: "compose-name-taken",
+      message: `a test run of ${run.folder} (${run.name}) has the Docker name ${run.project}, which ${paths.compose} names too: nothing was changed, as both would use one outbox`,
+      hint: `If the name is this folder's, stop the test run first: docker stop ${run.name}. Else give this folder a name of its own: ${renameCompose(paths.compose, text, name)} (it then starts with an empty outbox and history)`,
+      next: `ls -la ${shellArgument(run.folder)}`
+    })
   }
 })
 
@@ -1196,7 +1228,7 @@ export const up = Effect.fn("up")(function* (target: string, options: UpOptions)
   const paths = yield* deployPaths(target)
   const config = yield* checkedConfig(paths, options)
   const composeWritten = yield* ensureCompose(paths, config)
-  yield* ownGateway(paths, options)
+  yield* ownGateway(paths, options, "start")
   return yield* Effect.scoped(
     Effect.gen(function* () {
       // An upgrade changing this folder makes up wait; one stopped halfway is put right first.
@@ -1267,7 +1299,7 @@ export const down = Effect.fn("down")(function* (target: string, options: Pick<D
       next: "docker ps"
     })
   }
-  yield* ownGateway(paths, options)
+  yield* ownGateway(paths, options, "down")
   const docker = yield* Docker
   const result = yield* docker.run(composeArgs(paths, "down"), { timeout: "2 minutes" })
   if (result.exitCode !== 0)
@@ -1852,7 +1884,7 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
   }
   if (options.check) return yield* upgradeLocked(paths, options, Option.none())
   // Without a compose.yaml the upgrade says so itself.
-  if (yield* (yield* FileSystem.FileSystem).exists(paths.compose)) yield* ownGateway(paths, options)
+  if (yield* (yield* FileSystem.FileSystem).exists(paths.compose)) yield* ownGateway(paths, options, "start")
   // tla:upgrade begin (Lock, RecoverWrite, RecoverUp: the lock for the whole upgrade, a stopped one put right first)
   const report = yield* Effect.scoped(
     Effect.gen(function* () {

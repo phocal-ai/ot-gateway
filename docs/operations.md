@@ -181,7 +181,7 @@ then run `ot-gateway up`. The file must be readable by user 1000 (`up` says so w
 
 ### Folders made by v0.43.0 or earlier: one name for all
 
-Until v0.43.0, every folder's `compose.yaml` had the name `ot-gateway`, so starting a second gateway on a machine replaced the first. Nothing changes for a gateway that runs: `upgrade` and `up` leave its name as it is, and with it its outbox and history. To start from the release's `compose.yaml`, move the old one aside in the same folder: `up` takes the name over from it. For a second one, make its folder with a newer `ot-gateway init`, or rename the older folder as below.
+Until v0.43.0, every folder's `compose.yaml` had the name `ot-gateway`, so starting a second gateway on a machine replaced the first. Nothing changes for a gateway that runs: `upgrade` and `up` leave its name as it is, and with it its outbox and history. To start from the release's `compose.yaml`, move the old one aside in the same folder: `up` takes the name over from it. For a second one, upgrade the first (`ot-gateway upgrade`), then make the new folder with `ot-gateway init`: a new folder starts on the release of the gateway that runs, and only a release after v0.43.0 gives it a name of its own. Or rename the second folder as below.
 
 ## Two gateways on one machine
 

@@ -818,7 +818,15 @@ describe("the folder's name in Docker", () => {
         { id: "b2", project: "ot-gateway", folder: "/srv/copy", oneOff: true }
       ])
       yield* down(directory, { cli: "ot-gateway", cwd: directory }).pipe(Effect.provide(docker.layer))
-      expect(docker.calls).toHaveLength(1)
+      yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer))
+      expect(docker.calls).toHaveLength(2)
+      // Without a gateway of its own here, up would share the test run's volume.
+      const newcomer = dockerWith("ot-gateway", [
+        { id: "b2", project: "ot-gateway", folder: "/srv/copy", oneOff: true }
+      ])
+      const error = yield* up(directory, upOnly(directory)).pipe(Effect.provide(newcomer.layer), Effect.flip)
+      expect(error).toMatchObject({ code: "compose-name-taken" })
+      expect(newcomer.calls).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -837,7 +845,7 @@ describe("the folder's name in Docker", () => {
       "  broker:",
       "    container_name: ot-gateway-broker",
       "  gateway:",
-      '    container_name: "ot-gateway" # ours',
+      '    container_name: "ot-gateway" # ours\r',
       ""
     ].join("\n")
     writeFileSync(path, text)
@@ -845,6 +853,11 @@ describe("the folder's name in Docker", () => {
     expect(readFileSync(path, "utf8")).toBe(
       "name: ot-gateway-b\nservices:\n  broker:\n    container_name: ot-gateway-broker\n  gateway:\n    container_name: ot-gateway-b\n"
     )
+  })
+
+  it("leaves another service's container name alone when the gateway has none", () => {
+    const text = "services:\n  gateway:\n    image: x\n\n  sidecar:\n    container_name: side\n"
+    expect(renameCompose("compose.yaml", text, "ot-gateway-b")).not.toContain("side")
   })
 
   it.effect("starts no second gateway beside the folder's own when compose.yaml's name was changed", () =>
