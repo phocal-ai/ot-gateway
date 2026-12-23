@@ -10,13 +10,16 @@
  */
 import { GatewayConfig, type Limits, parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Option, Predicate, Result, Schema } from "effect"
+import { DEFAULT_PASSWORD_ENV } from "./Broker.ts"
 import { describeConfigChange } from "./ConfigChange.ts"
+import { brokerMove } from "./ConfigEditor.ts"
 import { pathIssues } from "./ConfigPaths.ts"
 import { configIssues, describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { afterSave, ConfigEditFailed, type ConfigEdited, editConfigFile, type RawConfig } from "./ConfigFileEdit.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
-import { shellArgument } from "./Output.ts"
+import { shellArgument, ThroughMcp } from "./Output.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 
 /** ` --config=<path>` for a command to run again, when the config is not the one a command finds itself. */
 const configFlag = (path: string) => (path === defaultConfigPath ? "" : ` --config=${shellArgument(path)}`)
@@ -216,9 +219,29 @@ const pathsStayAsTheyAre = (path: string) => (before: GatewayConfig, after: Gate
       })
 }
 
-/** Both guards of `config set`: commands stay as they are, and so do the file paths an edit may not move. */
-const editAllowed = (cli: string, path: string) => (before: GatewayConfig, after: GatewayConfig) =>
-  writesStayAsTheyAre(cli)(before, after) ?? pathsStayAsTheyAre(path)(before, after)
+/**
+ * An agent does not decide where the broker password goes: with one in use, the broker, its TLS settings and the
+ * variable the password is read from stay as they are. A person changes them, on the command line or the status page.
+ */
+const passwordStaysWithItsBroker = (path: string) => (before: GatewayConfig, after: GatewayConfig) => {
+  const variable = after.mqtt.passwordEnv
+  if (variable === undefined) return undefined
+  const another = variable !== before.mqtt.passwordEnv && variable !== DEFAULT_PASSWORD_ENV
+  if (!another && brokerMove(after.mqtt, before.mqtt) === undefined) return undefined
+  return new ConfigEditFailed({
+    message: another
+      ? `an agent does not choose the variable the broker password is read from (${variable})`
+      : "an agent does not move the gateway to another broker, or change its TLS settings, while a password goes there",
+    code: "broker-password-held",
+    hint: `the person changes mqtt.url, mqtt.tls or mqtt.passwordEnv in a terminal with ot-gateway config set${configFlag(path)}, or on the status page under Settings, Broker`
+  })
+}
+
+/** The guards of `config set`: commands stay as they are, and so do the file paths an edit may not move. */
+const editAllowed = (cli: string, path: string, throughMcp: boolean) => (before: GatewayConfig, after: GatewayConfig) =>
+  writesStayAsTheyAre(cli)(before, after) ??
+  pathsStayAsTheyAre(path)(before, after) ??
+  (throughMcp ? passwordStaysWithItsBroker(path)(before, after) : undefined)
 
 export interface ConfigChangeReport {
   readonly ok: true
@@ -301,6 +324,7 @@ export const setConfigValue = Effect.fn("setConfigValue")(function* (
   options: { readonly dryRun: boolean; readonly command?: string | undefined; readonly with?: string | undefined }
 ) {
   const cli = options.command ?? "ot-gateway"
+  const throughMcp = yield* ThroughMcp
   const segments = parsePath(key)
   const also = options.with === undefined ? undefined : parseWith(options.with)
   if (options.with !== undefined && (also === undefined || !("set" in value))) {
@@ -341,7 +365,7 @@ export const setConfigValue = Effect.fn("setConfigValue")(function* (
           })
         }
       },
-      allowed: editAllowed(cli, path)
+      allowed: editAllowed(cli, path, throughMcp)
     },
     options
   ).pipe(
@@ -472,7 +496,7 @@ export const undoConfig = Effect.fn("undoConfig")(function* (
   path: string,
   options: { readonly dryRun: boolean; readonly command?: string | undefined }
 ) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   const cli = options.command ?? "ot-gateway"
   const backup = `${path}.bak`
   const again = `${cli} config undo${configFlag(path)}`
@@ -512,6 +536,10 @@ export const undoConfig = Effect.fn("undoConfig")(function* (
       )
     })
   )
+  if ((yield* ThroughMcp) && Option.isSome(current)) {
+    const refused = passwordStaysWithItsBroker(path)(current.value, restored)
+    if (refused !== undefined) return yield* refused
+  }
   const changed = previous !== file.text
   const changes = Option.match(current, {
     onNone: () => [`${path} is not a valid config now`],

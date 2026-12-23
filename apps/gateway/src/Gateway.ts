@@ -102,6 +102,7 @@ import {
   switchableStatus
 } from "./Status.ts"
 import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
+import { servedWebRoot } from "./WebAssets.ts"
 import { plural } from "./Words.ts"
 
 export interface GatewayOptions {
@@ -1005,8 +1006,10 @@ export const runGateway = Effect.fn("Gateway")(
           )
         }
       }
+      const { webRoot: namedRoot, ...settings } = config.status
+      const webRoot = yield* servedWebRoot(namedRoot, options.configFile?.path)
       yield* serveStatus(
-        config.status,
+        { ...settings, ...(webRoot === undefined ? {} : { webRoot }) },
         status.state,
         historyHandler(() => running.config, history),
         editor,

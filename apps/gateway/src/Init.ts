@@ -37,7 +37,8 @@ import {
 } from "./Folder.ts"
 import { type LanInterface, lanInterfaces } from "./Networks.ts"
 import { devicesFromFile } from "./Import.ts"
-import { shellArgument } from "./Output.ts"
+import { DEFAULT_PASSWORD_ENV } from "./Broker.ts"
+import { shellArgument, ThroughMcp } from "./Output.ts"
 import { writeAtomically } from "./TempFile.ts"
 import { textInput } from "./TextInput.ts"
 import { CurrentUi, plainUi, spinning, type Ui } from "./Ui.ts"
@@ -267,6 +268,11 @@ const login = Effect.fn("login")(function* (flags: InitFlags) {
   if (username === "") {
     if (flags.passwordEnv !== undefined) return yield* new InitError({ message: "--password-env needs --username" })
     return undefined
+  }
+  if (flags.passwordEnv !== undefined && flags.passwordEnv !== DEFAULT_PASSWORD_ENV && (yield* ThroughMcp)) {
+    return yield* new InitError({
+      message: `an agent does not choose the variable the broker password is read from (${flags.passwordEnv}): leave passwordEnv out for ${DEFAULT_PASSWORD_ENV}, or the person runs init in a terminal`
+    })
   }
   const passwordEnv = yield* answer(
     "password-env",

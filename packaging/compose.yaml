@@ -46,11 +46,6 @@ services:
           create_host_path: false
       # A named volume starts with the image's ownership (the gateway's user), so nothing needs a chown.
       - data:/var/lib/ot-gateway
-    # Secrets (the broker password the config's mqtt.passwordEnv names) and OTEL_* variables. Compose reads the
-    # file as you, so it can stay readable by you only (chmod 600).
-    env_file:
-      - path: ./config/ot-gateway.env
-        required: false
     # Docker keeps container logs forever by default, on the SD card. Three files of 10 MB at most,
     # and the gateway logs transitions, not states, so that is days to weeks of history.
     logging:
@@ -66,11 +61,16 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64m
-    # SQLite's temporary files (a large sort of the history) on the data volume, not in that small /tmp in memory.
-    # The variables that load code into Node or the loader are pinned (empty, or the image's compile cache): `environment` wins over env_file, and
-    # config/ot-gateway.env is in a folder the container may write, so it must not decide what the next start runs.
     environment:
+      # Secrets (the broker password the config's mqtt.passwordEnv names) and OTEL_* variables: the gateway reads the
+      # file itself, as user 1000, so it can stay readable by that user only (chmod 600). Not env_file: what the
+      # gateway does not take from the file (a proxy, NODE_EXTRA_CA_CERTS) goes here instead, as this file is yours.
+      OT_GATEWAY_ENV_FILE: /etc/ot-gateway/ot-gateway.env
+      # SQLite's temporary files (a large sort of the history) on the data volume, not in that small /tmp in memory.
       SQLITE_TMPDIR: /var/lib/ot-gateway
+      # What loads code into Node, or says which Node, is pinned, for an env_file added by hand: `environment` wins.
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      OPENSSL_CONF: ""
       NODE_OPTIONS: ""
       NODE_PATH: ""
       LD_PRELOAD: ""

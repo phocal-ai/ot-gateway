@@ -7,7 +7,7 @@
  * on every load (`no-cache`, answered 304 from its ETag while unchanged), so a page after an upgrade never names the
  * scripts of the release before.
  */
-import { Effect, FileSystem, Layer, Path } from "effect"
+import { Effect, FileSystem, Layer, Path, PlatformError } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
 
 /** Hashed names: a new build gets new names, so a browser may keep these for a year without asking. */
@@ -87,6 +87,63 @@ const safeDecode = (pathname: string) => {
   }
 }
 
+/** Whether `path`, links followed, is `root` or in it; a path that does not exist is not. */
+const reallyIn = (fs: FileSystem.FileSystem, path: Path.Path, root: string, candidate: string) =>
+  Effect.gen(function* () {
+    const real = yield* fs.realPath(root)
+    const file = yield* fs.realPath(candidate)
+    return file === real || file.startsWith(real.endsWith(path.sep) ? real : `${real}${path.sep}`)
+  }).pipe(Effect.orElseSucceed(() => false))
+
+/**
+ * The folder the page is served from: `status.webRoot`, unless it is in the folder of the config that names it, or
+ * the default. That folder is the gateway's to write and holds its secrets, so it is never served as a page.
+ */
+export const servedWebRoot = Effect.fn("servedWebRoot")(function* (
+  webRoot: string | undefined,
+  configPath: string | undefined
+) {
+  if (webRoot === undefined || configPath === undefined) return webRoot
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const folder = path.dirname(path.resolve(configPath))
+  const named = path.resolve(webRoot)
+  const inFolder = named === folder || named.startsWith(`${folder}${path.sep}`)
+  if (!inFolder && !(yield* reallyIn(fs, path, folder, named))) return webRoot
+  yield* Effect.logWarning(
+    "status.webRoot is in the config's own folder: the page that comes with the gateway is served"
+  ).pipe(
+    Effect.annotateLogs({ webRoot, fix: "put the page in a folder outside the config's, or take status.webRoot out" })
+  )
+  return undefined
+})
+
+/** The static server's files, as `fs` has them, without one whose real place is outside `root`: it is not there. */
+const withinRoot = (root: string) =>
+  Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      return FileSystem.FileSystem.of({
+        ...fs,
+        stat: (file) =>
+          Effect.flatMap(reallyIn(fs, path, root, file), (inside) =>
+            inside
+              ? fs.stat(file)
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "stat",
+                    pathOrDescriptor: file
+                  })
+                )
+          )
+      })
+    })
+  )
+
 /**
  * `GET /_next/static/*` from `<webRoot>/_next/static`, compressed when a `.br` or `.gz` is beside the file and the
  * browser takes it, and the rest of `webRoot` as the static server does, single-page fallback included.
@@ -111,6 +168,7 @@ export const webAssets = (webRoot: string) =>
         const isFile = (candidate: string) =>
           fs.stat(candidate).pipe(
             Effect.map((info) => info.type === "File"),
+            Effect.flatMap((regular) => (regular ? reallyIn(fs, path, root, candidate) : Effect.succeed(false))),
             Effect.catchTag("PlatformError", () => Effect.succeed(false))
           )
         /** The file, or a 304 when the browser has it already (a hard reload revalidates even immutable ones). */
@@ -144,5 +202,7 @@ export const webAssets = (webRoot: string) =>
         )
       )
     ),
-    HttpStaticServer.layer({ root: webRoot, spa: true, cacheControl: REVALIDATE })
+    HttpStaticServer.layer({ root: webRoot, spa: true, cacheControl: REVALIDATE }).pipe(
+      Layer.provide(withinRoot(webRoot))
+    )
   )

@@ -66,7 +66,7 @@ A change by hand is read when the gateway starts: the gateway does not watch the
 
 ### Secrets
 
-The broker password, the status page's password and its edit token are not in `ot-gateway.json`: they are lines of `ot-gateway.env` next to it, which Docker Compose and the CLI read. `ot-gateway secret` writes them without the value ever being an argument (it would stay in the shell's history), printed, or in a result:
+The broker password, the status page's password and its edit token are not in `ot-gateway.json`: they are lines of `ot-gateway.env` next to it, which the gateway and the CLI read. `ot-gateway secret` writes them without the value ever being an argument (it would stay in the shell's history), printed, or in a result:
 
 ```bash
 ot-gateway secret set broker-password        # asks for it without showing it, and writes the variable mqtt.passwordEnv names

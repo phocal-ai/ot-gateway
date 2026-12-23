@@ -165,7 +165,10 @@ export const loadConfig = Effect.fn("loadConfig")(function* (path: string) {
     })
   )
   yield* loadFolderEnv(path)
-  return (yield* configFileSource(path)).resolve(config)
+  const source = yield* configFileSource(path)
+  const resolved = source.resolve(config)
+  configFiles.set(resolved.mqtt, source.path)
+  return resolved
 })
 
 /**
@@ -174,8 +177,18 @@ export const loadConfig = Effect.fn("loadConfig")(function* (path: string) {
  */
 export const loadFolderEnv = (path: string) => {
   const folder = dirname(resolve(path))
-  return folder === process.cwd() ? Effect.void : Effect.sync(() => loadEnvFile(join(folder, envFileName)))
+  return folder === process.cwd()
+    ? Effect.void
+    : Effect.sync(() =>
+        // Two folders in one process (the MCP server): each config's own file says its password.
+        loadEnvFile(join(folder, envFileName), process.env, { overOthersBut: process.env["OT_GATEWAY_ENV_FILE"] })
+      )
 }
+
+const configFiles = new WeakMap<MqttSettings, string>()
+
+/** The config file `settings` were loaded from (`loadConfig`), absolute; undefined for settings made otherwise. */
+export const configFileOf = (settings: MqttSettings) => configFiles.get(settings)
 
 /**
  * The config file at `path` as the status page's editor needs it: its absolute path, and how a config saved there

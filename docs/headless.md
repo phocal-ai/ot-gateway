@@ -233,7 +233,7 @@ chmod 600 "$env.new" && mv "$env.new" "$env"
 
 The single quotes keep a password with spaces or a `#` whole. A password that itself contains a single quote goes in double quotes instead.
 
-`ot-gateway.env` is readable by you alone; keep it out of git. Docker Compose and every `ot-gateway` command read it from `config/`.
+`ot-gateway.env` is readable by you alone; keep it out of git. The gateway and every `ot-gateway` command read it from `config/`.
 
 Run without a terminal and without its answers, `init` writes nothing, exits with 2 and says which flags it lacks, with a full command to copy:
 

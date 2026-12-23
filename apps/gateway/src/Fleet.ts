@@ -29,19 +29,21 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { BrokerCommandError, brokerClient, brokerEndpoint, firstDialOf, sameBroker } from "./Broker.ts"
+import {
+  BROKER_PASSWORD_ENV,
+  BROKER_URL_ENV,
+  BrokerCommandError,
+  brokerClient,
+  brokerEndpoint,
+  firstDialOf,
+  sameBroker
+} from "./Broker.ts"
 import { envSource } from "./EnvFile.ts"
 import { withoutControls } from "./Discover.ts"
 import { type ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { localTime, UsageMistake } from "./Output.ts"
 import { ago } from "./StatusReport.ts"
 import { count, firstOf, LISTED, named, plural } from "./Words.ts"
-
-/** Where `--broker` takes the password from, as the config's `mqtt.passwordEnv` would name it. */
-export const BROKER_PASSWORD_ENV = "OT_GATEWAY_BROKER_PASSWORD"
-
-/** The broker `OT_GATEWAY_BROKER_PASSWORD` is kept for: `--broker` sends it to that broker and no other. */
-export const BROKER_URL_ENV = "OT_GATEWAY_BROKER_URL"
 
 /** How long a command waits for retained messages after the broker accepted its subscription, by default. */
 export const DEFAULT_WAIT_SECONDS = 2

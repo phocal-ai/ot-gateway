@@ -104,7 +104,8 @@ import { printableNetworkReport, runNetworkDoctor } from "./NetworkDoctor.ts"
 import { backgroundRuns, processesLayer, restartBackground, startBackground, stopBackground } from "./Background.ts"
 import { mcpPreface, readSetupGuide } from "./SetupGuide.ts"
 import { udpPortHolders } from "./PortHolders.ts"
-import { deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
+import { existsSync } from "node:fs"
+import { DeployFailed, deployPaths, dockerLayer, down, isDockerTag, nextLine, up, upgrade } from "./Deploy.ts"
 import { DEPLOY_FILE } from "./DeployRecord.ts"
 import { makeConfigStore, type Recovered } from "./ConfigStore.ts"
 import {
@@ -232,7 +233,8 @@ import {
   formatPublished,
   publishOnce,
   publishReadings,
-  roundTripFailure
+  roundTripFailure,
+  configPasswordHeld
 } from "./Broker.ts"
 import { runGateway } from "./Gateway.ts"
 import { liveHostSources } from "./Host.ts"
@@ -266,7 +268,8 @@ import {
   AgentHints,
   agentHint,
   isJsonFlag,
-  jsonFromEnvironment
+  jsonFromEnvironment,
+  ThroughMcp
 } from "./Output.ts"
 import { installedScript, runsFromPackageCache, updateCommand } from "./UpdateNotice.ts"
 import { readVersion } from "./Version.ts"
@@ -602,6 +605,11 @@ const runConfigured = Effect.fnUntraced(function* (
   // The previous config is back in the file: run that, not the one read before.
   const config = Option.isSome(recovered) && path !== undefined ? yield* loadConfig(path) : loaded
   // tla:config-save end
+  // On the machine that also runs it under Compose, the container may write this config: the shell's variables are
+  // not all its to name. Elsewhere (systemd, the container) what started the gateway set them for it.
+  const underCompose = path !== undefined && existsSync(join(composeFolderOf(path), "compose.yaml"))
+  const held = underCompose ? configPasswordHeld(config.mqtt) : undefined
+  if (held !== undefined) return yield* held
   const ui = terminalUi()
   const pageUrl = config.status === undefined ? undefined : statusUrlOf(config.status)
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
@@ -4931,10 +4939,12 @@ const mcpCommand = Command.make("mcp", {}, (): Effect.Effect<void, never, NodeSe
       run: (argv): Effect.Effect<unknown, unknown, NodeServices> =>
         Effect.andThen(
           Effect.sync(() => {
-            loadEnvFile()
-            loadEnvFile(join(configFolderName, envFileName))
+            // A file here wins over one of another folder that a call before this one read.
+            const over = { overOthersBut: process.env["OT_GATEWAY_ENV_FILE"] }
+            loadEnvFile(join(configFolderName, envFileName), process.env, over)
+            loadEnvFile(envFileName, process.env, over)
           }),
-          runCli(argv)
+          runCli(argv).pipe(Effect.provideService(ThroughMcp, true))
         ),
       log
     })
@@ -5047,10 +5057,20 @@ const upOrRestart = (recreate: boolean) =>
         // --force keeps asking for the container, as it does for up.
         // On macOS only where the folder has no compose.yaml: with one, its gateway may run as a container
         // (up --force), and a second gateway next to it would fight it for its topics; restart then refuses as up.
-        const background =
-          recreate &&
-          !force &&
-          ((yield* backgroundRuns(config)) || (context.platform === "darwin" && !(yield* hasCompose(config))))
+        // The record of a background gateway is in config/, which a gateway under Compose may write, so with a
+        // compose.yaml it does not decide what runs: the person says which of the two is meant.
+        const composed = recreate && (yield* hasCompose(config))
+        const inBackground = recreate && !force && (yield* backgroundRuns(config))
+        if (composed && inBackground) {
+          const at = config === DEFAULT_CONFIG ? "" : ` ${shellArgument(config)}`
+          return yield* new DeployFailed({
+            code: "already-running",
+            message: `this folder has a compose.yaml and a record of a gateway in the background (${context.cli} start): restart does not choose between them`,
+            hint: `For Docker Compose: ${context.cli} stop${at}, then ${context.cli} up${at}. For the background: ${context.cli} stop${at}, then ${context.cli} start${at}. If you never ran start here, look at the .pid file next to the config first`,
+            next: `${context.cli} status${at}`
+          })
+        }
+        const background = !composed && recreate && !force && (inBackground || context.platform === "darwin")
         const report = background
           ? yield* restartBackground(config, { ...context, ...wait })
           : yield* up(config, { ...context, recreate, force, ...wait })
