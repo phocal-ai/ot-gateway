@@ -11,6 +11,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Latch,
   Metric,
   Option,
   Random,
@@ -51,9 +52,17 @@ import {
   pollDuration,
   publishFailures,
   readFailures,
+  valuesMerged,
   withMetricAttributes
 } from "./Telemetry.ts"
+import { makePushLimit } from "./PushLimit.ts"
 import { metaTopic, pointTopic, topicPrefixOf } from "./Topic.ts"
+
+/** How often held pushed values are looked at while there are any: they go out this much late at most. */
+const HELD_CHECK_MS = 250
+
+/** At most one warning per device in this long about values pushed too fast. */
+const MERGED_LOG_INTERVAL_MS = 10 * 60_000
 
 /** The root span of one polling cycle: what sampling decides on, and what the gateway keeps when it failed. */
 export const POLL_CYCLE_SPAN = "Device.pollCycle"
@@ -765,27 +774,64 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   // A broker outage fails every pushed value: each is counted, and logged only if publishing was not failing yet.
   const pushLost = (message: string, annotations: Record<string, unknown>) =>
     Effect.all([publishFailed("values", message, annotations), Metric.update(publishFailures, 1)])
+  const handlePushed = (reading: Reading) =>
+    Effect.void.pipe(
+      // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
+      // tla:cov begin (Handle: a pushed value is handled under the same permit, without polledSince)
+      Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
+      // tla:cov end
+      // The value is lost; the next change, renewal notification or poll brings the point's value again.
+      Effect.catchTags({
+        PublishError: (error) =>
+          pushLost("publish of a pushed value failed", { topic: error.topic, error: error.message }),
+        // Publishing is the only step of handling a value that can block, so it counts as a publish failure.
+        PipelineTimeout: (error) =>
+          pushLost("handling a pushed value hung, dropped it", { point: reading.pointId, error: error.message })
+      })
+    )
+  const pushLimit = makePushLimit()
+  const held = yield* Latch.make(false)
+  // A pushed value is let through and handled in one turn, held ones too: otherwise one taken from the limit could
+  // wait for the permit while a newer one of its point passes it, and the point would end on the older value.
+  const pushing = yield* Semaphore.make(1)
+  let mergedLoggedAt = Number.NEGATIVE_INFINITY
+  /**
+   * Handles what the limit held back, when its time comes. It keeps `receivedAt`, so a poll that started after it
+   * arrived wins over it as over any pushed value that waited.
+   */
+  const releaseHeld = Effect.gen(function* () {
+    yield* held.await
+    yield* Effect.sleep(HELD_CHECK_MS)
+    const now = yield* monotonicMillis
+    const releaseOne = Effect.gen(function* () {
+      const reading = pushLimit.takeDue(now)
+      if (reading !== undefined) yield* handlePushed(reading)
+      else if (!pushLimit.holding()) yield* held.close
+      return reading !== undefined
+    }).pipe(Semaphore.withPermit(pushing))
+    while (yield* releaseOne) {}
+    const merged = pushLimit.takeMerged()
+    if (merged === 0) return
+    yield* Metric.update(valuesMerged, merged)
+    if (now - mergedLoggedAt < MERGED_LOG_INTERVAL_MS) return
+    mergedLoggedAt = now
+    yield* Effect.logWarning(
+      "the device pushes values of a point faster than once a second; sending the newest once a second"
+    )
+  }).pipe(Effect.forever)
   const pushed =
     driver.changes === undefined
       ? Effect.void
-      : Stream.runForEach(driver.changes, (reading) =>
-          Metric.update(counters.pushed, 1).pipe(
-            // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
-            // tla:cov begin (Handle: a pushed value is handled under the same permit, without polledSince)
-            Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
-            // tla:cov end
-            // The value is lost; the next change, renewal notification or poll brings the point's value again.
-            Effect.catchTags({
-              PublishError: (error) =>
-                pushLost("publish of a pushed value failed", { topic: error.topic, error: error.message }),
-              // Publishing is the only step of handling a value that can block, so it counts as a publish failure.
-              PipelineTimeout: (error) =>
-                pushLost("handling a pushed value hung, dropped it", {
-                  point: reading.pointId,
-                  error: error.message
-                })
-            })
-          )
+      : Effect.raceFirst(
+          Stream.runForEach(driver.changes, (reading) =>
+            Effect.gen(function* () {
+              yield* Metric.update(counters.pushed, 1)
+              const now = pushLimit.admit(reading, yield* monotonicMillis)
+              if (now === undefined) yield* held.open
+              else yield* handlePushed(now)
+            }).pipe(Semaphore.withPermit(pushing))
+          ),
+          releaseHeld
         ).pipe(
           // A bug on the push side must not stop the device: polling goes on.
           Effect.catchDefect((defect) =>

@@ -4,7 +4,7 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { historyDisabled, historyDropped } from "@ot-gateway/core"
+import { historyDisabled, historyDropped, historyFailures } from "@ot-gateway/core"
 import { Clock, Effect, FileSystem, Metric, Tracer } from "effect"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
@@ -111,6 +111,30 @@ describe("openHistory", () => {
       expect((yield* history.series({ device: "ventilation-1", point: "other", from: 0, to: 10_000 })).buckets).toEqual(
         []
       )
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps writing, for every device, when one point's values add up past the largest number", () =>
+    Effect.gen(function* () {
+      const path = yield* tempPath
+      const history = yield* openHistory({ path, retentionDays: 7 }, { flushEveryMs: 5_000 })
+      const huge = 1.7e308
+      for (const [ts, value] of [
+        [0, huge],
+        [1_000, huge]
+      ] as const)
+        history.sink.record("d", "energy", value, ts)
+      yield* TestClock.adjust("5 seconds")
+      for (const [ts, value] of [
+        [6_000, -huge],
+        [7_000, -huge]
+      ] as const)
+        history.sink.record("d", "energy", value, ts)
+      history.sink.record("other", "power", 5, 6_000)
+      yield* TestClock.adjust("5 seconds")
+      expect((yield* Metric.value(Metric.withAttributes(historyFailures, { operation: "write" }))).count).toBe(0)
+      const series = yield* history.series({ device: "other", point: "power", from: 0, to: 10_000, buckets: 1 })
+      expect(series.buckets).toMatchObject([{ min: 5, max: 5, count: 1 }])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

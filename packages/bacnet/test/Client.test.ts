@@ -633,7 +633,7 @@ const discoverHearing = Effect.fnUntraced(function* (network: MemoryNetwork, fra
     requestTimeout: "1 second"
   })
   const discovering = yield* client.discover({ within: "1 second" }).pipe(Effect.forkChild)
-  const located = yield* client.locate(SENTINEL).pipe(Effect.forkChild)
+  const located = yield* client.locate(SENTINEL, { target: { address: at("10.0.2.9") } }).pipe(Effect.forkChild)
   yield* TestClock.adjust("10 millis")
   yield* Effect.forEach([...frames, iAmFrame(SENTINEL)], (payload) =>
     peerWriter.write({ payload, address: at("10.0.0.1") })
@@ -645,6 +645,42 @@ const discoverHearing = Effect.fnUntraced(function* (network: MemoryNetwork, fra
 })
 
 const sourceOf = (source: DeviceAddress) => ({ at: formatLinkAddress(source.address), network: source.network })
+
+describe("locate by broadcast", () => {
+  const locating = Effect.fnUntraced(function* (hosts: ReadonlyArray<readonly [ip: string, atMs: number]>) {
+    const network = makeMemoryNetwork()
+    const socket = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47_808 })
+    const client = yield* makeBacnetClient(socket, {
+      broadcastAddress: at("255.255.255.255"),
+      requestTimeout: "1 second"
+    })
+    const located = yield* client.locate(1001).pipe(Effect.forkChild)
+    let now = 0
+    for (const [ip, atMs] of hosts) {
+      yield* TestClock.adjust(`${atMs - now} millis`)
+      now = atMs
+      const peer = yield* network.host(ip).udp({ address: ip, port: 47_808 })
+      yield* peer.reader
+      yield* (yield* peer.writer).write({ payload: iAmFrame(1001), address: at("10.0.0.1") })
+    }
+    // In steps, so the client reads what arrived before the window it opens is over.
+    for (let i = 0; i < 9; i++) yield* TestClock.adjust("100 millis")
+    const { address, conflicts } = yield* Fiber.join(located)
+    return [address, ...conflicts.map((other) => other.address)].map(formatLinkAddress)
+  })
+
+  it.effect("names every host that answers for the instance, not only the first", () =>
+    Effect.gen(function* () {
+      expect(yield* locating([["10.0.2.9", 10]])).toEqual(["10.0.2.9:47808"])
+      expect(
+        yield* locating([
+          ["10.0.2.9", 10],
+          ["10.0.2.66", 200]
+        ])
+      ).toEqual(["10.0.2.9:47808", "10.0.2.66:47808"])
+    }).pipe(Effect.scoped)
+  )
+})
 
 describe("discover with a quiet period", () => {
   /** Discover under the test clock while a peer sends one I-Am at each of `at` (milliseconds after Who-Is). */

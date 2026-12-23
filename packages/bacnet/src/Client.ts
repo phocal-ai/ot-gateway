@@ -316,12 +316,13 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   /**
    * Find one device by instance: Who-Is for exactly that instance, resent
    * like a request. With a `target`, only an I-Am from that address counts,
-   * so a device elsewhere with the same instance is not taken for it.
+   * so a device elsewhere with the same instance is not taken for it. Without one, the first answer is waited on
+   * for others a moment longer (`CONFLICT_WINDOW`), and what else answered for the instance is in `conflicts`.
    */
   readonly locate: (
     instance: number,
     options?: Omit<DiscoverOptions, "range" | "within">
-  ) => Effect.Effect<DiscoveredDevice<A>, BacnetTimeout | BacnetSocketError>
+  ) => Effect.Effect<FoundDevice<A>, BacnetTimeout | BacnetSocketError>
   /** Subscribe to an object's changes, or cancel that with neither `confirmed` nor `lifetime`. */
   readonly subscribeCov: (
     target: DeviceAddress,
@@ -561,6 +562,9 @@ const sameNetwork = (left: NetworkAddress | undefined, right: NetworkAddress | u
     : left.network === right.network &&
       left.address.length === right.address.length &&
       left.address.every((byte, index) => byte === right.address[index])
+
+/** How long `locate` waits for a second host that claims the instance, after the first answered its broadcast. */
+const CONFLICT_WINDOW = Duration.millis(500)
 
 /** Whether `device` answered from `target`: the same IP address and port, and the same network behind a router. */
 const sameDevice = (device: DeviceAddress, target: DeviceAddress) =>
@@ -1819,7 +1823,8 @@ const makeClient = <L extends LinkAddress>(
         observedLocate(
           instance,
           Effect.suspend(() => {
-            const found = Deferred.makeUnsafe<DiscoveredDevice<L>>()
+            const found = Deferred.makeUnsafe<void>()
+            const answers = makeDiscoveryCollector<L>({ maxDevices: 1 })
             const whoIs: WhoIs = { range: { low: instance, high: instance } }
             const attempt = (
               locateOptions.target === undefined
@@ -1833,13 +1838,23 @@ const makeClient = <L extends LinkAddress>(
                   Effect.fail(
                     new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
                   )
+              }),
+              // Every host that has the instance answers a broadcast: the first one in is no more it than the next.
+              Effect.andThen(locateOptions.target === undefined ? Effect.sleep(CONFLICT_WINDOW) : Effect.void),
+              Effect.flatMap(() => {
+                const [device] = answers.devices()
+                return device === undefined
+                  ? Effect.die(new Error("an answered Who-Is without a device"))
+                  : Effect.succeed(device)
               })
             )
             return listening(
               (device) => {
                 const target = locateOptions.target
                 const fromTarget = target === undefined || sameDevice(device, target)
-                if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+                if (device.instance !== instance || !fromTarget) return
+                answers.add(device)
+                Deferred.doneUnsafe(found, Effect.void)
               },
               attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
             )

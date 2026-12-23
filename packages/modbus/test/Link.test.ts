@@ -7,8 +7,8 @@
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import { describe, expect, it } from "@effect/vitest"
-import type { ModbusDevice, ModbusPoint } from "@ot-gateway/core"
-import { Duration, Effect } from "effect"
+import { type ModbusDevice, type ModbusPoint, monotonicMillis } from "@ot-gateway/core"
+import { Duration, Effect, Fiber } from "effect"
 import type * as SocketServer from "effect/socket/SocketServer"
 import {
   endpointOf,
@@ -135,6 +135,24 @@ describe("a link shared by several units", () => {
       while (control.open > 0) yield* Effect.sleep("10 millis")
       expect(yield* readPower(alive)).toBe(202)
       expect(control.accepted).toBe(2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("does not send a write whose turn comes after it stopped being good", () =>
+    Effect.gen(function* () {
+      const { port, control } = yield* startGateway
+      const link = yield* linkTo(port)
+      control.silentUnits.add(1)
+      // Unit 1 says nothing and holds the link for its 200 ms timeout; the write for unit 2 is good for 50.
+      const ahead = yield* Effect.forkChild(Effect.exit(readPower(link.unit(1))), { startImmediately: true })
+      const write = { functionCode: FunctionCode.WriteSingleRegister, address: 0, value: 7 } as const
+      const late = yield* Effect.flip(link.unit(2).write(write, (yield* monotonicMillis) + 50))
+      expect(late._tag).toBe("WriteExpired")
+      yield* Fiber.join(ahead)
+      expect(control.writes).toEqual([])
+      expect(yield* readPower(link.unit(2))).toBe(202)
+      yield* link.unit(2).write(write, (yield* monotonicMillis) + 5_000)
+      expect(control.writes).toEqual([write])
     }).pipe(Effect.scoped)
   )
 

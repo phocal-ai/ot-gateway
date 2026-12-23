@@ -253,12 +253,23 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
       const where = fixed === undefined ? "through the hub" : `at VMAC ${fixed.vmac}`
       const notFound = `device ${device.deviceInstance} not found ${where}: no I-Am answered`
       return client.locate(device.deviceInstance, fixed === undefined ? {} : { target: { address: fixed } }).pipe(
-        Effect.map((found): Finding => ({
-          check: "device",
-          status: "ok",
-          subject: device.id,
-          message: `bacnet-sc device ${device.deviceInstance}: answered from VMAC ${found.address.vmac}`
-        })),
+        Effect.map((found): Finding => {
+          if (found.conflicts.length > 0) {
+            const nodes = [found, ...found.conflicts].map((node) => node.address.vmac).join(", ")
+            return deviceFailure(
+              device,
+              "configuration",
+              `${found.conflicts.length + 1} nodes answer as device ${device.deviceInstance}: VMACs ${nodes}; set the device's vmac, or give one of them another instance`,
+              nextOf(device)
+            )
+          }
+          return {
+            check: "device",
+            status: "ok",
+            subject: device.id,
+            message: `bacnet-sc device ${device.deviceInstance}: answered from VMAC ${found.address.vmac}`
+          }
+        }),
         Effect.catchTags({
           BacnetTimeout: () => Effect.succeed(deviceFailure(device, "connection", notFound, nextOf(device))),
           BacnetSocketError: (error) =>

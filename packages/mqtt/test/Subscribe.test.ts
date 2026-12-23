@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { makeMemoryNetwork, mqttSubscribes } from "@ot-gateway/core"
-import { Effect, Exit, Fiber, Metric, Scope } from "effect"
+import { Effect, Exit, Fiber, Metric, Queue, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { makeMqttClient } from "../src/Client.ts"
 import type { InboundMessage } from "../src/Client.ts"
@@ -125,6 +125,46 @@ describe("MQTT subscriptions", () => {
       ])
       expect(control.connects.map((connect) => connect.protocolVersion)).toEqual([4])
     })
+  )
+})
+
+describe("a message the client cannot take", () => {
+  it.effect("is dropped alone when it is above the limit MQTT 3.1.1 cannot announce", () =>
+    Effect.gen(function* () {
+      const { control, startBroker, received } = yield* setup(true, "3.1.1")
+      publishToSubscribers(control, { ...command(1, { retain: true }), payload: "x".repeat(1_100_000) })
+      yield* startBroker
+      yield* TestClock.adjust("2 seconds")
+      publishToSubscribers(control, command(2))
+      yield* TestClock.adjust("2 minutes")
+      expect(received.map((message) => message.payload)).toEqual(['{"value":2}'])
+      expect(control.connects).toHaveLength(1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("is dropped alone when a field of it does not decode, and ends the connection at a QoS never granted", () =>
+    Effect.gen(function* () {
+      const { control, startBroker, received } = yield* setup()
+      yield* startBroker
+      yield* TestClock.adjust("2 seconds")
+      const [subscriber] = [...control.subscribers]
+      if (subscriber === undefined) return yield* Effect.die(new Error("no subscriber"))
+      const send = (flags: number, ...body: ReadonlyArray<number>) =>
+        Queue.offer(subscriber.outgoing, Uint8Array.of(0x30 | flags, body.length, ...body))
+      // Topic "s", packet identifier 9, a user property "k" whose value is not UTF-8: nothing reads it.
+      yield* send(0x02, 0, 1, 0x73, 0, 9, 7, 0x26, 0, 1, 0x6b, 0, 1, 0xff, 0x31)
+      // A topic that is not UTF-8, and a property that does not exist.
+      yield* send(0x02, 0, 1, 0xff, 0, 10, 0)
+      yield* send(0x00, 0, 1, 0x73, 1, 0x7f)
+      yield* TestClock.adjust("1 second")
+      publishToSubscribers(control, command(2))
+      yield* TestClock.adjust("1 second")
+      expect(received.map((message) => message.payload)).toEqual(["1", '{"value":2}'])
+      expect(control.connects).toHaveLength(1)
+      yield* send(0x04, 0, 1, 0x73, 0, 11, 0)
+      yield* TestClock.adjust("30 seconds")
+      expect(control.connects).toHaveLength(2)
+    }).pipe(Effect.scoped)
   )
 })
 

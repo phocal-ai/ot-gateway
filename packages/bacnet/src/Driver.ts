@@ -66,6 +66,7 @@ import {
   BacnetSocketError,
   BacnetTimeout,
   type DeviceAddress,
+  type FoundDevice,
   makeBacnetClient,
   formatLinkAddress,
   type LinkAddress,
@@ -1065,7 +1066,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
     return name === undefined || name === "" ? undefined : name
   }
 
-  const remember = (found: Location, how: string) =>
+  const remember = (found: Location, how: string, level: "Info" | "Warn" = "Info") =>
     Effect.suspend(() => {
       location = found
       largestBatch = options.batchSize ?? batchSizeFor(found.maxApdu)
@@ -1090,7 +1091,7 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       flagsRefusalLogged = false
       stateTexts.clear()
       wantedTexts.clear()
-      return Effect.log(how).pipe(
+      return Effect.logWithLevel(level)(how).pipe(
         Effect.annotateLogs({
           instance: device.deviceInstance,
           address: formatLinkAddress(found.address),
@@ -1102,15 +1103,49 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       )
     })
 
+  /**
+   * Why the last broadcast found no one device: several hosts answered for the instance. Said for as long as that is
+   * the last word, since the values of the wrong one would be published as this device's.
+   */
+  let contested: string | undefined
+  const backOffBroadcast = (now: number) => {
+    nextBroadcastAt = now + broadcastBackoffMs
+    broadcastBackoffMs = Math.min(LOCATE_BACKOFF.maxMs, broadcastBackoffMs * 2)
+  }
+
+  /**
+   * The one host that answered for the instance. Of several, the one the device was read at so far, if it is among
+   * them; otherwise none, since nothing in an I-Am says which is the device.
+   */
+  const settleAnswers = Effect.fnUntraced(function* (found: FoundDevice, now: number) {
+    if (found.conflicts.length === 0) return found
+    const answers: ReadonlyArray<DeviceAddress> = [found, ...found.conflicts]
+    const said = contested !== undefined
+    contested = `${answers.length} hosts answer as device ${device.deviceInstance}: ${answers.map(formatDeviceAddress).join(", ")}; give the device its address in the config (vmac for BACnet/SC), or one of them another instance`
+    if (!said) {
+      yield* Effect.logWarning("several hosts answer as one BACnet device").pipe(
+        Effect.annotateLogs({ instance: device.deviceInstance, hosts: answers.map(formatDeviceAddress).join(", ") })
+      )
+    }
+    const before = location
+    if (before !== undefined && answers.some((answer) => sameAddress(answer, before))) return before
+    backOffBroadcast(now)
+    return undefined
+  })
+
   /** Who-Is to every network, at most as often as the backoff allows; `undefined` when not found (or not asked). */
   const broadcastLocate = Effect.gen(function* () {
     const now = yield* monotonicMillis
     if (now < nextBroadcastAt) return undefined
     return yield* client.locate(device.deviceInstance).pipe(
+      Effect.flatMap((found) => {
+        if (found.conflicts.length === 0) contested = undefined
+        return settleAnswers(found, now)
+      }),
       Effect.catchTag("BacnetTimeout", () =>
         Effect.sync(() => {
-          nextBroadcastAt = now + broadcastBackoffMs
-          broadcastBackoffMs = Math.min(LOCATE_BACKOFF.maxMs, broadcastBackoffMs * 2)
+          contested = undefined
+          backOffBroadcast(now)
           return undefined
         })
       )
@@ -1256,10 +1291,11 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
       const found = yield* broadcastLocate
       if (found !== undefined) {
         const moved = location !== undefined && formatLinkAddress(location.address) !== formatLinkAddress(found.address)
-        yield* remember(found, moved ? "BACnet device moved" : "found BACnet device")
+        yield* moved ? remember(found, "BACnet device moved", "Warn") : remember(found, "found BACnet device")
       }
     }
     if (location !== undefined) return location
+    if (contested !== undefined) return yield* fail("configuration", contested)
     const waitSeconds = Math.ceil(Math.max(0, nextBroadcastAt - (yield* monotonicMillis)) / 1000)
     return yield* new BacnetTimeout({
       message: `device ${device.deviceInstance} did not answer Who-Is; asking again in ${waitSeconds} s`
@@ -1939,7 +1975,13 @@ export const makeBacnetDriverFromClient = Effect.fn("makeBacnetDriverFromClient"
         // tla:cov end
         // An unreadable answer is contained per batch in `readPoints`, so it never gets here.
         BacnetSocketError: (error) => fail("connection", error.message)
-      })
+      }),
+      // Silent at its address while others answer for it: which one it is now is what a person has to say.
+      Effect.catchTag("DriverError", (error) =>
+        error.reason === "timeout" && contested !== undefined && lostCycles > LOST_AFTER_CYCLES
+          ? fail("configuration", contested)
+          : Effect.fail(error)
+      )
     )
 
   const driver: Driver = {

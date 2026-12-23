@@ -118,7 +118,7 @@ const scriptedClient = () => {
       Effect.suspend(() =>
         state.offline
           ? Effect.fail(timeout)
-          : Effect.succeed({ instance, address: state.at, maxApdu: 1476, segmentation: 3, vendorId: 1 })
+          : Effect.succeed({ instance, address: state.at, maxApdu: 1476, segmentation: 3, vendorId: 1, conflicts: [] })
       ),
     subscribeCov: (target, request) =>
       Effect.suspend((): Effect.Effect<void, BacnetTimeout | BacnetDeviceError> => {

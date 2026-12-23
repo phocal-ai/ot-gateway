@@ -221,13 +221,13 @@ export const makeModbusDriverFromClient = (
     readAll: readBlocks(blocks),
     readPoints: (pointIds) =>
       readBlocks(blocks.filter((block) => block.points.some((point) => pointIds.has(point.id)))),
-    write: (pointId, value) =>
+    write: (pointId, value, notAfter) =>
       Effect.gen(function* () {
         const point = device.points.find((candidate) => candidate.id === pointId)
         if (point === undefined) return yield* fail("configuration", `no point ${pointId}`)
         const request = writeRequestFor(point, value)
         if (typeof request === "string") return yield* fail("configuration", `${pointId}: ${request}`)
-        yield* client.write(request)
+        yield* client.write(request, notAfter)
       }).pipe(
         Effect.catchTags({
           ModbusException: (error) =>

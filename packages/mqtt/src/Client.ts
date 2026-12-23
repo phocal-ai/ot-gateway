@@ -22,7 +22,14 @@
  * has its wall clock stepped by NTP), two publishes in a row get no PUBACK,
  * or the broker breaks the protocol.
  */
-import { describeSocketError, monotonicMillis, mqttConnected, mqttConnects, mqttSubscribes } from "@ot-gateway/core"
+import {
+  describeSocketError,
+  monotonicMillis,
+  mqttConnected,
+  mqttConnects,
+  mqttDiscarded,
+  mqttSubscribes
+} from "@ot-gateway/core"
 import { Deferred, Duration, Effect, Exit, Latch, Metric, Random, Redacted, Result, Schema, Semaphore } from "effect"
 import type * as Socket from "effect/socket/Socket"
 import { PacketType } from "./Codec.ts"
@@ -41,6 +48,7 @@ import {
   encodePuback,
   encodeSubscribe,
   makeFrameReader,
+  publishFrame,
   Property,
   pubackRefusesMessage,
   refusesProtocolLevel
@@ -251,6 +259,8 @@ interface Session {
   nextPacketId: number
   /** Publishes in a row whose PUBACK did not come in time; any PUBACK resets it. */
   pubackTimeouts: number
+  /** Whether a message above the limit is being dropped as it arrives: a PUBACK then waits behind the rest of it. */
+  readonly discarding: () => boolean
   /** Set when the client itself dropped the connection for missing PUBACKs: a slow broker, not a bad message. */
   droppedForSilence: boolean
 }
@@ -272,6 +282,9 @@ const countConnect = (outcome: "ok" | "failed" | "rejected") =>
 
 const countSubscribe = (outcome: "granted" | "refused" | "missing") =>
   Metric.update(Metric.withAttributes(mqttSubscribes, { outcome }), 1)
+
+/** At most one log line a minute about messages dropped unread: whoever may publish decides how many there are. */
+const DISCARD_LOG_INTERVAL_MS = 60_000
 
 /** A topic name a client may publish to (§4.7): non-empty, no wildcards, at most 65,535 bytes. */
 const topicProblem = (topic: string): string | undefined => {
@@ -308,6 +321,27 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
   // Wire order: each publish waits until the one called before it has written its packet or given up.
   let lastTurn: Deferred.Deferred<void> = Deferred.makeUnsafe<void>()
   Deferred.doneUnsafe(lastTurn, Effect.void)
+
+  let discardLoggedAt = Number.NEGATIVE_INFINITY
+  let discardedSince = 0
+  /** Count and (throttled, across connections) log a message dropped unread, and acknowledge it if it asks for that. */
+  const discardMessage = Effect.fnUntraced(function* (
+    reason: "too-large" | "unreadable",
+    detail: string,
+    acknowledge: Effect.Effect<void, MqttConnectionError> | undefined
+  ) {
+    yield* Metric.update(Metric.withAttributes(mqttDiscarded, { reason }), 1)
+    discardedSince++
+    const now = yield* monotonicMillis
+    if (now - discardLoggedAt >= DISCARD_LOG_INTERVAL_MS) {
+      yield* Effect.logWarning(
+        "dropped a message another MQTT client published; a retained one comes back on every connect until it is cleared"
+      ).pipe(Effect.annotateLogs({ reason, detail, dropped: discardedSince }))
+      discardLoggedAt = now
+      discardedSince = 0
+    }
+    if (acknowledge !== undefined) yield* acknowledge
+  })
 
   /** One connection, from dialing until it fails. Never succeeds. */
   /** `onConnected` returns how many dials failed before this one, for the log. */
@@ -346,7 +380,9 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
             Effect.andThen(Effect.fail(new MqttConnectionError({ message })))
           )
 
-        const frames = makeFrameReader(maximumPacketSize)
+        // MQTT 5 was told the limit in CONNECT, so a larger packet is the broker's error; 3.1.1 cannot be told.
+        const frames = makeFrameReader(maximumPacketSize, { discardLargePublishes: version === 4 })
+        let lastReceived = yield* monotonicMillis
         const nextPacket = Effect.gen(function* () {
           while (true) {
             const frame = frames.next()
@@ -360,7 +396,17 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
                   0x95,
                   `broker sent a ${frame.size}-byte packet, above the ${maximumPacketSize}-byte limit`
                 )
+              case "Discarded":
+                lastReceived = yield* monotonicMillis
+                yield* discardMessage(
+                  "too-large",
+                  `${frame.size} bytes, above the ${maximumPacketSize}-byte limit`,
+                  frame.packetId === undefined ? undefined : write(encodePuback(frame.packetId, 0, version))
+                )
+                break
               case "Incomplete":
+                // Bytes of a message that is dropped as it comes: a large one may take longer than the keep alive.
+                if (frames.discarding()) lastReceived = yield* monotonicMillis
                 for (const chunk of yield* pull) frames.push(typeof chunk === "string" ? encoder.encode(chunk) : chunk)
             }
           }
@@ -452,6 +498,7 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
           abort: yield* Deferred.make<never, MqttConnectionError>(),
           nextPacketId: 1,
           pubackTimeouts: 0,
+          discarding: frames.discarding,
           droppedForSilence: false
         }
         const pingSeconds = effectiveKeepAlive > 0 ? effectiveKeepAlive : keepAliveSeconds
@@ -518,7 +565,7 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
           )
         }
 
-        let lastReceived = yield* monotonicMillis
+        lastReceived = yield* monotonicMillis
         const readLoop = Effect.gen(function* () {
           while (true) {
             const packet = yield* nextPacket
@@ -543,7 +590,21 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
               case PacketType.PUBLISH: {
                 const publish = decodePublish(packet.flags, packet.body, dialedWith)
                 if (Result.isFailure(publish)) {
-                  return yield* protocolError(0x81, `unreadable PUBLISH: ${publish.failure.message}`)
+                  const message = `unreadable PUBLISH: ${publish.failure.message}`
+                  const framed = publishFrame(packet.flags, packet.body)
+                  // A QoS above 1 was never granted, and a body shorter than its topic is no message at all: the
+                  // broker is wrong there, not what it forwards.
+                  if ((packet.flags & 0x06) > 0x02 || Result.isFailure(framed))
+                    return yield* protocolError(0x81, message)
+                  // The frame is whole and the fault is in what another client wrote, which not every broker checks:
+                  // closing would let one retained message keep the gateway off the broker, so only it is dropped.
+                  const { packetId } = framed.success
+                  yield* discardMessage(
+                    "unreadable",
+                    message,
+                    packetId === undefined ? undefined : write(encodePuback(packetId, 0, dialedWith))
+                  )
+                  break
                 }
                 const { topic, payload, retain, packetId, messageExpirySeconds, responseTopic, correlationData } =
                   publish.success
@@ -799,7 +860,7 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
                 blameless = true
                 // A connection that answers pings but acknowledges nothing is no use: after a few
                 // PUBACKs in a row fail to come, drop it and dial again.
-                current.pubackTimeouts++
+                if (!current.discarding()) current.pubackTimeouts++
                 if (current.pubackTimeouts >= maxPubackTimeouts) {
                   current.droppedForSilence = true
                   yield* Deferred.fail(

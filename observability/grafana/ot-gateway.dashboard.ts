@@ -474,6 +474,10 @@ timeseries(
     {
       expr: `sum by (outcome) (increase(ot_gateway_mqtt_subscribes_total{${sel}}[$__rate_interval]))`,
       legendFormat: "{{outcome}}"
+    },
+    {
+      expr: `sum by (reason) (increase(ot_gateway_mqtt_messages_discarded_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "message dropped: {{reason}}"
     }
   ],
   {
@@ -482,7 +486,7 @@ timeseries(
     w: 12,
     stack: true,
     description:
-      "The gateway subscribes to $set topics on every connect. granted is healthy; refused means the broker denied the filter (check its ACL); missing means no SUBACK came within 10 s. The connection is kept, but no command arrives on it until the next reconnect."
+      "The gateway subscribes to $set topics on every connect. granted is healthy; refused means the broker denied the filter (check its ACL); missing means no SUBACK came within 10 s. The connection is kept, but no command arrives on it until the next reconnect. message dropped counts messages of other clients that were too large or did not decode."
   }
 )
 timeseries(

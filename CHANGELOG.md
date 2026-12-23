@@ -7,6 +7,11 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 ## Unreleased
 
 - **Status page on the network: a stricter sign-in check.** On a page bound to the network, a request from a machine that has not signed in gets only the page's own files, any other request needs the sign-in, and wrong edit tokens wait whatever they are sent to. Nothing changes for a page on 127.0.0.1, the default.
+- **A BACnet device that two hosts claim to be is not read.** A device without a fixed `address` is found by Who-Is. The gateway now listens half a second longer after the first answer, and when a second host answers for the same instance it reads neither, with a `configuration` error that names both (a device already being read stays where it is). `doctor` says the same. Give the device its `address`, or one of the two another instance.
+- **A device cannot flood the outbox and the history.** A point that pushes changes of value faster than once a second has its first ten sent as they come, then the newest once a second (`ot_gateway_values_merged_total` counts the rest). Polled values are as before.
+- **One unusable message no longer costs the broker connection.** A message above 1 MiB from an MQTT 3.1.1 broker, or one whose properties or topic do not decode, is dropped, acknowledged and counted (`ot_gateway_mqtt_messages_discarded_total`), and the connection stays up.
+- **A command that expires while it waits for a shared Modbus connection is refused.** It was checked before the wait only; now again right before it is sent, as `expired`.
+- **The history keeps writing** when a point's values are so large that their sum is past the largest number.
 
 ## v0.42.0 (2026-12-22)
 

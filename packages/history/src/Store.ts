@@ -90,6 +90,13 @@ const ChangeRow = Schema.Struct({ ts: Schema.Int, value: Schema.Finite })
 /** Rows per statement: 4 or 9 bound values each, well under SQLite's limit of 32,766. */
 const CHUNK = 500
 
+/**
+ * A minute's sum stays a number however large its values are: past the largest double it stays there, so the
+ * average of such a minute is too small rather than the row unwritable (SQLite stores NaN as NULL).
+ */
+const MAX_SUM = Number.MAX_VALUE
+export const finiteSum = (sum: number) => Math.min(MAX_SUM, Math.max(-MAX_SUM, sum))
+
 /** The minute rollups of a batch of reads: one row per point and minute, to merge into what is stored. */
 export const rollup = (rows: ReadonlyArray<Row>) => {
   const minutes = new Map<
@@ -128,7 +135,7 @@ export const rollup = (rows: ReadonlyArray<Row>) => {
       if (row.ts >= current.last) current.close = row.value
       current.min = Math.min(current.min, row.value)
       current.max = Math.max(current.max, row.value)
-      current.sum += row.value
+      current.sum = finiteSum(current.sum + row.value)
       current.count += 1
       current.first = Math.min(current.first, row.ts)
       current.last = Math.max(current.last, row.ts)
@@ -219,7 +226,7 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
               ON CONFLICT (device, point, minute) DO UPDATE SET
                 min = MIN(minutes.min, excluded.min),
                 max = MAX(minutes.max, excluded.max),
-                sum = minutes.sum + excluded.sum,
+                sum = MIN(${MAX_SUM}, MAX(${-MAX_SUM}, minutes.sum + excluded.sum)),
                 count = minutes.count + excluded.count,
                 first = MIN(minutes.first, excluded.first),
                 last = MAX(minutes.last, excluded.last),

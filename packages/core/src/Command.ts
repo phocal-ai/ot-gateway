@@ -228,7 +228,8 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     const { value } = payload.value
     const wrong = valueRejection(device, point, value)
     if (wrong !== undefined) return wrong
-    // Last before the write: a command that waited too long behind others is not applied late.
+    // Last before the write: a command that waited too long behind others is not applied late. The driver checks it
+    // again when the write's turn on a shared connection comes.
     const waited = (yield* monotonicMillis) - command.receivedAt
     const maxAge = Math.min(maxAgeMillis, (command.expirySeconds ?? Number.POSITIVE_INFINITY) * 1000)
     if (waited > maxAge) return rejected("expired", `waited ${waited} ms for its turn, longer than ${maxAge} ms`)
@@ -238,7 +239,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     }
     // The device takes raw units: undo the point's scaling (value = raw * factor + offset).
     const raw = typeof value === "number" ? toDeviceUnits(value, point.scaling) : value
-    return yield* driver.write(point.id, raw).pipe(
+    return yield* driver.write(point.id, raw, command.receivedAt + maxAge).pipe(
       Effect.as<CommandOutcome>({ status: "written", value }),
       Effect.timeoutOrElse({
         duration: writeTimeout,
@@ -249,9 +250,11 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
             message: `no answer within ${Duration.format(Duration.fromInputUnsafe(writeTimeout))}; the device may have applied it`
           })
       }),
-      Effect.catchTag("DriverError", (error) =>
-        Effect.succeed<CommandOutcome>({ status: "failed", reason: error.reason, message: error.message })
-      )
+      Effect.catchTags({
+        DriverError: (error) =>
+          Effect.succeed<CommandOutcome>({ status: "failed", reason: error.reason, message: error.message }),
+        WriteExpired: (error) => Effect.succeed(rejected("expired", error.message))
+      })
     )
   })
 

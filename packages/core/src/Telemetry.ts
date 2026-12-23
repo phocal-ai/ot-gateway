@@ -196,6 +196,25 @@ export const mqttSubscribes = Metric.counter("ot_gateway_mqtt_subscribes", {
 })
 
 /**
+ * Values a device pushed that a newer one replaced before they were handled, because the point pushed faster than
+ * the limit (`PushLimit.ts`). No series until a device does that.
+ */
+export const valuesMerged = Metric.counter("ot_gateway_values_merged", {
+  description: "Pushed values replaced by a newer one because the point pushed too fast",
+  incremental: true
+})
+
+/**
+ * Messages another client published that the gateway received and dropped unread, by `reason`: `too-large` (above
+ * its limit, which MQTT 3.1.1 cannot tell the broker) or `unreadable` (a field that does not decode). The
+ * connection stays up.
+ */
+export const mqttDiscarded = Metric.counter("ot_gateway_mqtt_messages_discarded", {
+  description: "Messages from the MQTT broker dropped unread, by reason",
+  incremental: true
+})
+
+/**
  * 1 while the gateway holds a broker connection, else 0. The unit is a UCUM
  * annotation, which Grafana's OTLP translation drops, so the name gets no
  * `_ratio` suffix.

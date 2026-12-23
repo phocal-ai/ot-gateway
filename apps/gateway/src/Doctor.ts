@@ -489,12 +489,23 @@ const askBacnet = Effect.fnUntraced(function* (
       return asked
         .locate(device.deviceInstance, address === undefined ? {} : { target: { address: address.success, ...routed } })
         .pipe(
-          Effect.map((found): Finding => ({
-            check: "device",
-            status: "ok",
-            subject: device.id,
-            message: `bacnet-ip device ${device.deviceInstance}: answered from ${NetAddress.formatInet(found.address)}`
-          })),
+          Effect.map((found): Finding => {
+            if (found.conflicts.length > 0) {
+              const hosts = [found, ...found.conflicts].map((host) => NetAddress.formatInet(host.address)).join(", ")
+              return deviceFailure(
+                device,
+                "configuration",
+                `${found.conflicts.length + 1} hosts answer as device ${device.deviceInstance}: ${hosts}; set the device's address, or give one of them another instance`,
+                nextOf(device)
+              )
+            }
+            return {
+              check: "device",
+              status: "ok",
+              subject: device.id,
+              message: `bacnet-ip device ${device.deviceInstance}: answered from ${NetAddress.formatInet(found.address)}`
+            }
+          }),
           Effect.catchTags({
             BacnetTimeout: () => Effect.succeed(deviceFailure(device, "connection", notFound, nextOf(device))),
             BacnetSocketError: (error) =>

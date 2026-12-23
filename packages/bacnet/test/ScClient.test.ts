@@ -120,7 +120,9 @@ describe("BACnet client on BACnet/SC", () => {
       })
       expect(device.writes.map((write) => write.value)).toEqual([{ type: "real", value: 22.5 }])
 
-      const located = yield* client.locate(2001)
+      const locating = yield* client.locate(2001).pipe(Effect.forkChild)
+      for (let i = 0; i < 10; i++) yield* TestClock.adjust("100 millis")
+      const located = yield* Fiber.join(locating)
       expect(located.address).toEqual({ _tag: "ScVmac", vmac: formatVmac(DEVICE_VMAC) })
     }).pipe(Effect.scoped)
   )
