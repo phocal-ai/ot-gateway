@@ -4,9 +4,10 @@
 #
 #   mkdir -p ~/.local/bin && curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/main/packaging/ot-gateway -o ~/.local/bin/ot-gateway && chmod +x ~/.local/bin/ot-gateway && . ~/.profile
 #
-# The image tag follows the gateway: OT_GATEWAY_TAG when set, else the tag of the running `ot-gateway` container,
-# else the default in the compose.yaml of the current folder or of ~/ot-gateway (OT_GATEWAY_HOME), else the
-# release this file came with. So the command and the gateway are the same version, and upgrade together.
+# The image tag follows the gateway: OT_GATEWAY_TAG when set, else the tag of the running container that the
+# compose.yaml of the current folder names (`ot-gateway` in a folder without one), else the default in the
+# compose.yaml of the current folder or of ~/ot-gateway (OT_GATEWAY_HOME), else the release this file came with.
+# So the command and the gateway are the same version, and upgrade together.
 #
 # A terminal gets -t (colors, prompts); a pipe or an agent does not, so `ot-gateway points template > points.csv`
 # writes plain lines. Files outside the current folder are not visible to the command.
@@ -14,7 +15,7 @@
 # The first run pulls the image (retried, its progress kept off stdout, which carries --json output); the moving tags
 # dev and latest are checked for a newer image on every run. The long-running
 # commands get a fixed container name, so `docker stop ot-gateway-demo` (-run, -watch, -simulate, -simulate-modbus) stops one started in the
-# background; only one of each runs at a time. The Compose service's container is `ot-gateway`.
+# background; only one of each runs at a time. The Compose service's container has the name in the folder's compose.yaml.
 set -eu
 
 image=${OT_GATEWAY_IMAGE:-ghcr.io/phocal-ai/ot-gateway}
@@ -32,7 +33,14 @@ command -v docker >/dev/null 2>&1 || {
 
 tag=${OT_GATEWAY_TAG:-}
 if [ -z "$tag" ]; then
-  running=$(docker inspect --format '{{.Config.Image}}' ot-gateway 2>/dev/null) || running=
+  # The gateway of this folder, by the container name in its compose.yaml: another one on the machine may run
+  # another release.
+  container=ot-gateway
+  if [ -f ./compose.yaml ]; then
+    container=$(sed -n 's/^ *container_name: *\([A-Za-z0-9][A-Za-z0-9_.-]*\).*/\1/p' ./compose.yaml | head -n 1)
+  fi
+  running=
+  [ -z "$container" ] || running=$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null) || running=
   # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.43.0@sha256:…).
   case $running in "$image":*) tag=${running#"$image":} ;; esac
 fi

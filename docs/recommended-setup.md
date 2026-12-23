@@ -46,7 +46,7 @@ The rest of this page says why, part by part, and ends with a checklist for the 
 
 Modbus TCP and BACnet/IP are local protocols: no sign-in, no encryption, and BACnet finds devices by broadcast. So the gateway sits on the same network as the devices, and only MQTT over TLS leaves the site. Never poll a building's devices across the internet.
 
-A config has one `site` and one `building`, and every topic starts with them (`v1/site/building/device/point`). So a building gets a gateway of its own, and a site with three buildings gets three. Two gateways in one building each need their own `id`, their own `mqtt.clientId` and device ids the other does not use; a gateway notices another one publishing into its topics and says so.
+A config has one `site` and one `building`, and every topic starts with them (`v1/site/building/device/point`). So a building gets a gateway of its own, and a site with three buildings gets three. Two gateways in one building each need their own `id`, their own `mqtt.clientId` and device ids the other does not use; a gateway notices another one publishing into its topics and says so. They can share one machine: see [Two gateways on one machine](operations.md#two-gateways-on-one-machine).
 
 ## The machine
 

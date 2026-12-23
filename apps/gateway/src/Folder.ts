@@ -24,6 +24,23 @@ import { fileURLToPath } from "node:url"
 export const composeTemplatePath = fileURLToPath(new URL("../../../packaging/compose.yaml", import.meta.url))
 
 /**
+ * The name a gateway's folder gets in Docker: the Compose project, its container, and with `_data` its volume.
+ * `ot-gateway-<site>-<building>`, as init names the MQTT client, and the gateway's `id` when it is not the default.
+ * Two folders on one machine need two names: Compose takes one name for one gateway, so `up` in the second folder
+ * would replace the first one's container and take its volume. The template's own name, `ot-gateway`, is what every
+ * folder had until v0.43.0; a folder that has it keeps it, and with it its outbox and history.
+ */
+export const composeNameFor = (config: Pick<GatewayConfig, "site" | "building" | "id">) =>
+  ["ot-gateway", config.site, config.building, ...(config.id === "main" ? [] : [config.id])].join("-")
+
+/** The template (packaging/compose.yaml) with `name` as its project and container, and in the comment on its volume. */
+export const withComposeName = (template: string, name: string) =>
+  template
+    .replace(/^name: ot-gateway$/m, () => `name: ${name}`)
+    .replace(/^( *container_name: )ot-gateway$/m, (_, key: string) => `${key}${name}`)
+    .replace("`ot-gateway_data`", () => `\`${name}_data\``)
+
+/**
  * Why there is no compose.yaml on macOS and Windows: Docker Desktop runs containers in a VM that reaches no device on
  * the LAN, so the gateway runs on the machine itself (`ot-gateway start`). `ot-gateway up --force` writes one anyway.
  */
@@ -129,7 +146,7 @@ export const writeFolderFiles = Effect.fn("writeFolderFiles")(function* (
   if (noCompose === undefined) {
     yield* create(
       path.join(composeFolderOf(configPath), "compose.yaml"),
-      yield* fs.readFileString(composeTemplatePath),
+      withComposeName(yield* fs.readFileString(composeTemplatePath), composeNameFor(config)),
       0o644
     )
   }

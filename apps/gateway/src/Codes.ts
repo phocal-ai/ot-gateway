@@ -827,6 +827,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: 'Add --debug, --debug-hours and the hours ("72") to the command by hand, or start from the release\'s compose.yaml (move yours aside, then up writes one).'
   },
   {
+    code: "compose-name-taken",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade", "down"],
+    meaning:
+      "The gateway of another folder on this machine has the Docker name that this folder's compose.yaml names, so the command would replace or stop that gateway: a copied folder, or two folders made by v0.43.0 or earlier. Nothing was changed.",
+    fix: "Give this folder a name of its own in compose.yaml, at name: and container_name: (the message has the command); it then starts with an empty outbox and history. For a folder that was moved, remove the old container instead (docker rm -f and its name), which keeps both.",
+    next: "docker ps"
+  },
+  {
+    code: "compose-renamed",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade", "down"],
+    meaning:
+      "This folder's gateway runs under another Docker name than its compose.yaml has now, so the command would leave it running and start a second one with the same config. Nothing was changed.",
+    fix: "Put the old name back at name: and container_name: in compose.yaml, which keeps the outbox and history, or remove the old container first (docker rm -f and its name).",
+    next: "docker ps"
+  },
+  {
     code: "tag-overridden",
     area: "deploy",
     reportedBy: ["upgrade"],
