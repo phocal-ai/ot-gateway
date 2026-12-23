@@ -309,8 +309,9 @@ grafana_names() {
   local file=$1 days=$2 label values url=${GRAFANA_MCP_URL%/} tmp="$1.tmp"
   : >"$tmp"
   for label in site building device instance; do
-    values=$(curl -fsS --max-time 20 -G \
-      -H "Authorization: Bearer $GRAFANA_MCP_READ_TOKEN" \
+    # The token on stdin, not on curl's command line, which every user of the machine can read.
+    values=$(printf 'Authorization: Bearer %s\n' "$GRAFANA_MCP_READ_TOKEN" | curl -fsS --max-time 20 -G \
+      -H @- \
       --data-urlencode 'match[]=ot_gateway_poll_cycles_total{deployment_environment!~"dev|devloop|development|local|test|ci"}' \
       --data-urlencode "start=$(($(date +%s) - days * 86400))" --data-urlencode "end=$(date +%s)" \
       "$url/api/datasources/proxy/uid/grafanacloud-prom/api/v1/label/$label/values" 2>/dev/null) || {

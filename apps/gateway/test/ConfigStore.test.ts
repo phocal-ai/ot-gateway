@@ -174,6 +174,25 @@ describe("ConfigStore", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("gives up on a lock it cannot read as on one that is held", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+      const { etag } = yield* store.read
+      yield* fs.makeDirectory(`${path}.lock`)
+      const exit = yield* untilDone(yield* Effect.forkChild(store.save(withDevice("page"), etag)))
+      expect((yield* Effect.flip(exit)).message).toContain("another save holds")
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("saves a file every user may write as one they may read", () =>
+    Effect.gen(function* () {
+      const { path, store } = yield* folderWithConfig(withDevice("before"))
+      chmodSync(path, 0o666)
+      yield* store.save(withDevice("after"), (yield* store.read).etag)
+      expect(statSync(path).mode & 0o777).toBe(0o644)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("breaks a lock left by a process that ended, and saves", () =>
     Effect.gen(function* () {
       const { fs, folder, path, store } = yield* folderWithConfig(withDevice("before"))

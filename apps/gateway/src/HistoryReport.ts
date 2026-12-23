@@ -118,9 +118,13 @@ const MAX_GAP_STEPS = 100_000
 export const gapsOf = (series: HistorySeries): ReadonlyArray<Gap> => {
   // An answer from another gateway may name any step: one too small to walk in time is no list of gaps.
   if (!(series.stepMs > 0) || (series.to - series.from) / series.stepMs > MAX_GAP_STEPS) return []
+  if (!Number.isSafeInteger(series.from) || !Number.isSafeInteger(series.to)) return []
+  // Counted, not added up: a step too small for the numbers it is added to would never get to the end.
+  const steps = Math.ceil((series.to - series.from) / series.stepMs)
   const filled = new Set(series.buckets.map((bucket) => bucket.t))
   const gaps: Array<Gap> = []
-  for (let start = series.from; start < series.to; start += series.stepMs) {
+  for (let step = 0; step < steps; step++) {
+    const start = series.from + step * series.stepMs
     if (filled.has(start)) continue
     const end = Math.min(start + series.stepMs, series.to)
     const previous = gaps.at(-1)

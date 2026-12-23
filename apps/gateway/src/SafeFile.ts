@@ -26,6 +26,15 @@ class NotOfFolder extends Error {
   readonly code = "EPERM"
 }
 
+/** A file longer than what is read of its kind. */
+class TooLarge extends Error {
+  readonly code = "EFBIG"
+}
+
+/** The most an env file is read for, and a config: far beyond any real one. */
+export const MAX_ENV_BYTES = 1024 * 1024
+export const MAX_CONFIG_BYTES = 64 * 1024 * 1024
+
 const outside = (path: string) =>
   new NotOfFolder(
     `${path} is a link to a file outside its folder, or not a regular file, which ot-gateway does not follow there: put the file itself in its place`
@@ -79,11 +88,19 @@ const openOwn = (path: string, flags: number) => {
   }
 }
 
+/** The bytes of an open regular file, when they are no more than `limit`. */
+const readUpTo = (path: string, descriptor: number, limit: number | undefined) => {
+  if (limit !== undefined && fstatSync(descriptor).size > limit) {
+    throw new TooLarge(`${path} is larger than ${limit / 1024 / 1024} MB, more than ot-gateway reads of it`)
+  }
+  return readFileSync(descriptor)
+}
+
 /** The bytes of `path`, a file of its own folder; throws as `readFileSync` does, and for anything else. */
-export const readOwnFileSync = (path: string): Buffer => {
+export const readOwnFileSync = (path: string, limit?: number): Buffer => {
   const descriptor = openOwn(path, constants.O_RDONLY)
   try {
-    return readFileSync(descriptor)
+    return readUpTo(path, descriptor, limit)
   } finally {
     closeSync(descriptor)
   }
@@ -98,11 +115,36 @@ const appendOwnFileSync = (path: string, text: string) => {
   }
 }
 
+/**
+ * The text of `path`, a regular file of at most `limit` bytes. A link is followed (an operator may keep a config or a
+ * certificate elsewhere); a pipe, a device or a file that is too large is an error at once, never a read that waits.
+ */
+export const readRegularFileSync = (path: string, limit: number) => {
+  const descriptor = openSync(path, constants.O_RDONLY | NON_BLOCK)
+  try {
+    if (!fstatSync(descriptor).isFile()) throw new NotOfFolder(`${path} is not a regular file`)
+    return readUpTo(path, descriptor, limit).toString("utf8")
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+/** `readRegularFileSync`, with what goes wrong as Effect's FileSystem says it. */
+export const readRegularFile = (path: string, limit: number) =>
+  attempt("readFileString", path, () => readRegularFileSync(path, limit))
+
 /** Whether `path` itself is a link, wherever it leads. */
 export const isLink = (path: string) =>
-  Effect.sync(() => lstatSync(resolve(path), { throwIfNoEntry: false })?.isSymbolicLink() === true)
+  Effect.sync(() => {
+    try {
+      return lstatSync(resolve(path)).isSymbolicLink()
+    } catch {
+      return false
+    }
+  })
 
 const errnoTags: Readonly<Record<string, PlatformError.SystemErrorTag>> = {
+  EEXIST: "AlreadyExists",
   ENOENT: "NotFound",
   EACCES: "PermissionDenied",
   EPERM: "PermissionDenied",
@@ -110,20 +152,23 @@ const errnoTags: Readonly<Record<string, PlatformError.SystemErrorTag>> = {
   ENOTDIR: "BadResource"
 }
 
+/** What node:fs threw, as the error Effect's FileSystem gives for it. */
+export const asPlatformError = (method: string, path: string) => (cause: unknown) => {
+  const code = cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : ""
+  return PlatformError.systemError({
+    _tag: errnoTags[code] ?? "Unknown",
+    module: "FileSystem",
+    method,
+    pathOrDescriptor: path,
+    ...(cause instanceof NotOfFolder || cause instanceof TooLarge ? { description: cause.message } : {}),
+    cause
+  })
+}
+
 const attempt = <A>(method: string, path: string, run: () => A) =>
   Effect.try({
     try: run,
-    catch: (cause) => {
-      const code = cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : ""
-      return PlatformError.systemError({
-        _tag: errnoTags[code] ?? "Unknown",
-        module: "FileSystem",
-        method,
-        pathOrDescriptor: path,
-        ...(cause instanceof NotOfFolder ? { description: cause.message } : {}),
-        cause
-      })
-    }
+    catch: asPlatformError(method, path)
   })
 
 /**

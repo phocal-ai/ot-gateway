@@ -22,6 +22,7 @@
 import { type GatewayConfig, monotonicMillis } from "@ot-gateway/core"
 import { Console, Context, Duration, Effect, FileSystem, Layer, Option, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { readFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { DeployFailed, deployPaths, type FetchSnapshot, liveSnapshot, valuesFlowLine, waitForValues } from "./Deploy.ts"
 import { plural } from "./Words.ts"
@@ -73,6 +74,8 @@ export class Processes extends Context.Service<
     readonly alive: (pid: number) => Effect.Effect<boolean>
     /** The process's command line, when it can be read. */
     readonly commandLine: (pid: number) => Effect.Effect<Option.Option<string>>
+    /** Whether the process runs in a container of this machine: `start` never made it. */
+    readonly inContainer: (pid: number) => Effect.Effect<boolean>
     /** Sends `signal` to the process and its group. */
     readonly signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => Effect.Effect<void>
   }
@@ -90,6 +93,20 @@ const processAlive = (pid: number) =>
     } catch (error) {
       // EPERM: it exists, under another user.
       return error instanceof Error && "code" in error && error.code === "EPERM"
+    }
+  })
+
+/**
+ * Whether `pid` runs in a process namespace below this one, as a container's does (Linux: `NSpid` in its status then
+ * has a pid for each). Elsewhere, and for one that cannot be read, no.
+ */
+const processInContainer = (pid: number) =>
+  Effect.sync(() => {
+    try {
+      const pids = /^NSpid:(.*)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]
+      return (pids?.trim().split(/\s+/).length ?? 1) > 1
+    } catch {
+      return false
     }
   })
 
@@ -162,7 +179,13 @@ export const processesLayer = Layer.effect(
         Effect.map(Option.flatten),
         Effect.orElseSucceed(() => Option.none<string>())
       )
-    return Processes.of({ launch, alive: processAlive, commandLine, signal: sendSignal })
+    return Processes.of({
+      launch,
+      alive: processAlive,
+      commandLine,
+      inContainer: processInContainer,
+      signal: sendSignal
+    })
   })
 )
 
@@ -180,11 +203,13 @@ export const isGatewayOf = (line: string, config: string) => / run /.test(` ${li
 
 /**
  * What the record's pid is now: `gone`, still the gateway of its config (`gateway`), another program (`other`: a
- * reboot reuses pids), or alive but not known (`unknown`: `ps` did not answer), which is never signalled.
+ * reboot reuses pids), a container's (`container`: the pid file is in a folder the container may write, and `start`
+ * makes none there), or alive but not known (`unknown`: `ps` did not answer). Only `gateway` is ever signalled.
  */
 const pidState = Effect.fn("pidState")(function* (record: PidRecord) {
   const processes = yield* Processes
   if (!(yield* processes.alive(record.pid))) return "gone" as const
+  if (yield* processes.inContainer(record.pid)) return "container" as const
   const line = yield* processes.commandLine(record.pid)
   if (Option.isNone(line)) return "unknown" as const
   return isGatewayOf(line.value, record.config) ? ("gateway" as const) : ("other" as const)
@@ -414,6 +439,14 @@ export const stopBackground = Effect.fn("stopBackground")(function* (
       message: `pid ${pid} is alive, but whether it is still the gateway of ${paths.config} could not be read (ps did not answer), so it was left alone`,
       hint: "Check what the pid runs, and stop it yourself if it is the gateway",
       next: `ps -o command= -p ${pid}`
+    })
+  }
+  if (state === "container") {
+    return yield* new DeployFailed({
+      code: "pid-unconfirmed",
+      message: `pid ${pid} runs in a container, so start did not make it, and it was left alone: whether a gateway of ${paths.config} runs there is Docker Compose's to say`,
+      hint: "Under Docker Compose, down stops the gateway",
+      next: `${options.cli} down${argument}`
     })
   }
   if (state !== "gateway") {

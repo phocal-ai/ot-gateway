@@ -7,6 +7,14 @@
 const isFormula = (text: string) =>
   /^\s*[=+\-@]|^[\t\r]/.test(text) && !(text.trim() !== "" && Number.isFinite(Number(text)))
 
+/**
+ * A separator inside a field with a formula start after it. A spreadsheet that splits on another separator than the
+ * file was written with (a semicolon in many locales) ignores the quotes there and starts a cell in the middle of a
+ * field. `'*` is what guards it already.
+ */
+const INNER_FORMULA = /([;,\t\r\n]\s*)('*)(?=[=+\-@])/g
+const INNER_GUARDED = /([;,\t\r\n]\s*)'('*)(?=[=+\-@])/g
+
 /** Whether `field` reads as guarded: one or more `'`, then a formula. */
 const isGuarded = (field: string) => {
   const rest = field.replace(/^'+/, "")
@@ -14,7 +22,8 @@ const isGuarded = (field: string) => {
 }
 
 /** A field as written, without the `'` `csvField` put before a formula (or before a field that looked guarded). */
-export const withoutFormulaGuard = (field: string) => (isGuarded(field) ? field.slice(1) : field)
+export const withoutFormulaGuard = (field: string) =>
+  (isGuarded(field) ? field.slice(1) : field).replace(INNER_GUARDED, "$1$2")
 
 /** One row as a line, without its line break: `separator` between the fields (a comma unless given). */
 export const csvLine = (fields: ReadonlyArray<string | number>, separator = ",") => fields.map(csvField).join(separator)
@@ -30,6 +39,7 @@ export const toCsv = (rows: ReadonlyArray<ReadonlyArray<string | number>>) =>
  */
 const csvField = (value: string | number) => {
   // A field that looks guarded already gets a guard too, so the reader's taking one off gives it back as it was.
-  const text = typeof value === "string" && (isFormula(value) || isGuarded(value)) ? `'${value}` : String(value)
+  const inner = typeof value === "string" ? value.replace(INNER_FORMULA, "$1'$2") : String(value)
+  const text = typeof value === "string" && (isFormula(value) || isGuarded(value)) ? `'${inner}` : inner
   return /[",;\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }

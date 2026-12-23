@@ -108,22 +108,23 @@ export const messageRecord = (
   stale?: string,
   contract?: ContractViolation
 ) => {
-  let payload: unknown = message.payload
+  const record = (payload: unknown) =>
+    jsonText({
+      at: at.toISOString(),
+      // The same moment on this machine's clock, as the other answers carry it (JsonTimes.ts).
+      atLocal: localIsoTime(at),
+      topic: message.topic,
+      retained: message.retain,
+      ...(stale === undefined ? {} : { stale }),
+      ...(contract === undefined ? {} : { contract }),
+      payload
+    })
   try {
-    payload = JSON.parse(message.payload)
+    return record(JSON.parse(message.payload))
   } catch {
-    // Not JSON (a plain MQTT client's message): kept as the string it is.
+    // Not JSON (a plain MQTT client's message), or nested deeper than it can be written again: kept as the string it is.
+    return record(message.payload)
   }
-  return jsonText({
-    at: at.toISOString(),
-    // The same moment on this machine's clock, as the other answers carry it (JsonTimes.ts).
-    atLocal: localIsoTime(at),
-    topic: message.topic,
-    retained: message.retain,
-    ...(stale === undefined ? {} : { stale }),
-    ...(contract === undefined ? {} : { contract }),
-    payload
-  })
 }
 
 /** A message off the contract: which message its topic says it is, and every mistake, with where it is. */

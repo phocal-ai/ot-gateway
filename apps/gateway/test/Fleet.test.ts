@@ -113,6 +113,9 @@ describe("gateway names", () => {
       const error = yield* Effect.flip(pickGateway(gateways, { id: "main" }, "main"))
       expect(error.code).toBe("gateway-ambiguous")
       expect(error.message).toContain("s/a/main, s/b/main")
+      const odd = gateways.map((gateway) => ({ ...gateway, name: "a;id\u001b[2J/main" }))
+      const hint = (yield* Effect.flip(pickGateway(odd, { id: "main" }, "main"))).hint
+      expect(hint).toContain("gateways status 'a;id?[2J/main'")
       expect((yield* pickGateway(gateways, { prefix: "s/b", id: "main" }, "s/b/main")).name).toBe("s/b/main")
     }).pipe(Effect.runSync))
 })

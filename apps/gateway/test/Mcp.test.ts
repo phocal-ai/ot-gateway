@@ -11,6 +11,7 @@ import {
   boundedLines,
   lineConsole,
   type McpPrompt,
+  MAX_RESULT_CHARS,
   PROTOCOL_VERSIONS,
   runTool,
   serveMcp,
@@ -21,6 +22,12 @@ import { printJson } from "../src/Output.ts"
 import { mcpPreface, readSetupGuide, withoutFrontmatter } from "../src/SetupGuide.ts"
 
 const silent = lineConsole(() => {})
+
+const endless: RunCommand<never> = () =>
+  Effect.gen(function* () {
+    const line = "x".repeat(MAX_RESULT_CHARS / 4)
+    for (let index = 0; index < 8; index++) yield* printJson({ index, line })
+  })
 
 const toolNamed = (name: string) => {
   const tool = mcpTools.find((each) => each.name === name)
@@ -593,6 +600,16 @@ describe("mcp tool calls through the CLI", () => {
         expect(result.structuredContent).toMatchObject({ $id: expect.stringContaining("health.schema.json") })
       })
     )
+  )
+
+  it.effect("ends a result that is too long with a line that says it was cut", () =>
+    Effect.gen(function* () {
+      const result = yield* runTool(endless, ["events"], silent)
+      expect(result.isError).toBe(true)
+      const [content] = result.content
+      expect(content?.text.length).toBeLessThan(MAX_RESULT_CHARS + 1_000)
+      expect(content?.text).toContain('"code":"output-too-large"')
+    })
   )
 
   it.effect("setup_guide: the guide, starting with which tool each command is; guide setup without --mcp too", () =>

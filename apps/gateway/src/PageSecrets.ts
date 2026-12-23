@@ -16,15 +16,36 @@
  */
 import { Config, ConfigProvider, Context, Effect, type FileSystem, Option } from "effect"
 import { dirname, join } from "node:path"
+import { parseEnv } from "node:util"
 import { EDIT_TOKEN_VARIABLE } from "./EditGuard.ts"
 import { envFileName } from "./EnvFile.ts"
 import { PAGE_PASSWORD_VARIABLE } from "./PageLogin.ts"
-import { envFileValue, envValue, readEnvFile, SecretFailed, writeEnvFile, writeEnvVariable } from "./Secret.ts"
+import {
+  envFileValue,
+  envFileWith,
+  envValue,
+  readEnvFile,
+  SecretFailed,
+  tryEnvFile,
+  withEnvFileLock,
+  writeEnvFile,
+  writeEnvVariable
+} from "./Secret.ts"
 
-/** A secret that was set, and how to take it back: the file and the gateway's memory as they were before. */
+/**
+ * A secret the running gateway uses, not yet in the env file: the file gets it once what it is for runs, so a gateway
+ * that ends in between starts with the config and the secret from before.
+ */
 export interface HeldSecret {
-  /** Puts back what was there before the set, once; a file changed since by someone else is left as it is. */
+  /** The gateway's memory as it was before the set. The file never changed. */
   readonly restore: Effect.Effect<void>
+  /**
+   * Empties the variable in the file, so whichever config the next start reads has no secret that was for the other.
+   * With `ifUnchanged`, only while the file is as it was at the set: a secret someone set since stays.
+   */
+  readonly clearKept: (options?: { readonly ifUnchanged: boolean }) => Effect.Effect<void, SecretFailed>
+  /** Writes the secret into the file. */
+  readonly keep: Effect.Effect<void, SecretFailed>
 }
 
 export interface PageSecretsShape {
@@ -32,7 +53,10 @@ export interface PageSecretsShape {
   readonly provider: ConfigProvider.ConfigProvider
   /** The env file secrets go into; undefined for a gateway without a config file (the demo, a test). */
   readonly file: string | undefined
-  /** Sets `variable` to `value`, in the env file and for every `Config` read from now on. */
+  /**
+   * Sets `variable` to `value` for every `Config` read from now on, once the env file is known to take it; `keep`
+   * then writes it there.
+   */
   readonly set: (variable: string, value: string) => Effect.Effect<HeldSecret, SecretFailed>
 }
 
@@ -120,41 +144,33 @@ export const makePageSecrets = Effect.fn("makePageSecrets")(function* (options: 
     }
     const written = envValue(value)
     if (written instanceof SecretFailed) return yield* written
-    const wrote = yield* writeEnvVariable(file, variable, written).pipe(Effect.provideContext(files))
+    const text = yield* tryEnvFile(file, variable).pipe(Effect.provideContext(files))
     const had = values.get(variable)
     values.set(variable, value)
     refresh()
     let restored = false
-    const restore = Effect.gen(function* () {
+    const restore = Effect.sync(() => {
       if (restored) return
       restored = true
       if (had === undefined) values.delete(variable)
       else values.set(variable, had)
       refresh()
-      // Only our own write is taken back: a file someone changed since keeps their change.
-      const now = yield* readEnvFile(file)
-      if (now !== wrote.text) return
-      yield* writeEnvFile(file, wrote.previous ?? envFileWithout(wrote.text, variable))
-    }).pipe(
-      Effect.provideContext(files),
-      Effect.catchTag("SecretFailed", (error) =>
-        Effect.logWarning("the previous broker password could not be put back into ot-gateway.env").pipe(
-          Effect.annotateLogs({ error: error.message, file })
-        )
-      )
-    )
-    return { restore } satisfies HeldSecret
+    })
+    const clearKept = (clear?: { readonly ifUnchanged: boolean }) =>
+      withEnvFileLock(
+        file,
+        Effect.gen(function* () {
+          const now = yield* readEnvFile(file)
+          if (now === undefined || (clear?.ifUnchanged === true && now !== text)) return
+          if ((parseEnv(now)[variable] ?? "") !== "") yield* writeEnvFile(file, envFileWith(now, variable, ""))
+        })
+      ).pipe(Effect.provideContext(files))
+    const keep = writeEnvVariable(file, variable, written).pipe(Effect.asVoid, Effect.provideContext(files))
+    return { restore, clearKept, keep } satisfies HeldSecret
   })
 
   return { provider, file, set } satisfies PageSecretsShape
 })
-
-/** The env file's text with the variable's line empty again, for a file that did not exist before the write. */
-const envFileWithout = (text: string, variable: string) =>
-  text
-    .split("\n")
-    .map((line) => (line.startsWith(`${variable}=`) ? `${variable}=` : line))
-    .join("\n")
 
 /** `effect` with every `Config` read going through the gateway's secrets, and `PageSecrets` for whoever sets one. */
 export const withPageSecrets =

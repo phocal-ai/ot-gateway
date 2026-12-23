@@ -3,7 +3,7 @@
  * folder the page is served from (`status.webRoot`) and the SQLite files of the outbox and the history. Pointed at
  * the config's folder, the web root would serve `ot-gateway.env` to whoever opens the page; a database path
  * pointed at another file would have the gateway create, move aside or overwrite it. A person changes them by
- * editing ot-gateway.json by hand.
+ * editing ot-gateway.json by hand. On the page, the certificate files too (`certificateIssues`).
  */
 import type { ConfigIssue } from "@ot-gateway/api"
 import type { GatewayConfig } from "@ot-gateway/core"
@@ -20,10 +20,63 @@ export const isEditableDatabasePath = (path: string) => path === ":memory:" || D
 export interface RanWith {
   readonly buffer: ReadonlySet<string>
   readonly history: ReadonlySet<string>
+  /** The certificate and key files, of every block that names some. */
+  readonly certificates?: ReadonlySet<string>
+}
+
+/** The blocks of a config that name certificate files. */
+type CertificateBlocks = Pick<GatewayConfig, "mqtt" | "status"> & { readonly bacnet?: GatewayConfig["bacnet"] }
+
+/** Every certificate and key file `config` names, with where. */
+const certificateFiles = (config: CertificateBlocks) =>
+  (
+    [
+      [["mqtt", "tls"], config.mqtt.tls],
+      [["bacnet", "sc"], config.bacnet?.sc],
+      [["status", "tls"], config.status?.tls]
+    ] as const
+  ).flatMap(([block, files]) =>
+    (["caFile", "certFile", "keyFile"] as const).flatMap((key) => {
+      const file =
+        files === undefined || !(key in files) ? undefined : (files as Readonly<Record<string, unknown>>)[key]
+      return typeof file === "string" ? [{ path: [...block, key], file }] : []
+    })
+  )
+
+/** A certificate file the page may name: a relative path in the config's folder, no `..`, nothing hidden. */
+const FOLDER_FILE = /^(\.\/)?([A-Za-z0-9_-][A-Za-z0-9._ -]*\/)*[A-Za-z0-9_-][A-Za-z0-9._ -]*$/
+
+/**
+ * Why the page may not save or test the certificate files `candidate` names, by path: a file the gateway runs with
+ * (or ran with since it started), or one in the config's folder, and no other of the machine's. `resolved` is
+ * `candidate` with its paths resolved as `current`'s are.
+ */
+export const certificateIssues = (
+  candidate: CertificateBlocks,
+  resolved: CertificateBlocks,
+  current: CertificateBlocks,
+  ranWith: ReadonlySet<string> = new Set()
+): ReadonlyArray<ConfigIssue> => {
+  const known = new Set([...certificateFiles(current).map(({ file }) => file), ...ranWith])
+  const files = certificateFiles(resolved)
+  return certificateFiles(candidate).flatMap(({ path, file }, index) =>
+    FOLDER_FILE.test(file) || known.has(files[index]?.file ?? file)
+      ? []
+      : [
+          {
+            path,
+            message: `${JSON.stringify(file)} is not in the config's folder: put the file there and give its name, or edit ot-gateway.json by hand for another place`
+          }
+        ]
+  )
 }
 
 /** Adds `config`'s resolved database paths to `ranWith`. */
-export const rememberPaths = (ranWith: { buffer: Set<string>; history: Set<string> }, config: GatewayConfig) => {
+export const rememberPaths = (
+  ranWith: { buffer: Set<string>; history: Set<string>; certificates?: Set<string> },
+  config: GatewayConfig
+) => {
+  for (const { file } of certificateFiles(config)) ranWith.certificates?.add(file)
   for (const block of ["buffer", "history"] as const) {
     const path = config[block]?.path
     if (path !== undefined) ranWith[block].add(path)

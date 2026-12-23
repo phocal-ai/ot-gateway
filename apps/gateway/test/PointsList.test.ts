@@ -70,6 +70,10 @@ describe("parseDelimited", () => {
     ]
     expect(parseDelimited(`${csvLine(fields)}\n`)).toEqual([fields])
     expect(csvLine(["=1+1", "-5", 7])).toBe("'=1+1,-5,7")
+    // A semicolon is another spreadsheet's separator: what follows one inside a field is guarded too.
+    const inner = ["Pump; =1+1", "a;'=1", "a,-5;x", "=1;=2", "'=1;'=2"]
+    expect(parseDelimited(`a,b,c,d,e,f,g,h\n${csvLine(inner)}\n`)[1]).toEqual(inner)
+    expect(csvLine(["Pump; =1+1"])).toBe(`"Pump; '=1+1"`)
   })
 })
 

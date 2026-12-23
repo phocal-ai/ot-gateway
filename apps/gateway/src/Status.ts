@@ -74,6 +74,7 @@ import { makeMessageMinutes } from "./MessageWindow.ts"
 import { pointCatalog } from "./PointCatalog.ts"
 import { pointsListFormat } from "./PointsSchema.ts"
 import {
+  readCertificateFile,
   bufferDisabled,
   bufferDrained,
   bufferDropped,
@@ -1026,8 +1027,8 @@ interface Listener {
  */
 const readStatusTls = (fs: FileSystem.FileSystem, tls: StatusTls) =>
   Effect.gen(function* () {
-    const cert = yield* fs.readFileString(tls.certFile)
-    const key = yield* fs.readFileString(tls.keyFile)
+    const cert = yield* readCertificateFile(tls.certFile)
+    const key = yield* readCertificateFile(tls.keyFile)
     // Checked here, not when the server is made: a key that is not PEM, has a passphrase or does not match the
     // certificate would otherwise throw inside the server's construction and take the loopback page down with it.
     yield* Effect.try({

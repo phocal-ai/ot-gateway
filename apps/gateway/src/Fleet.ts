@@ -17,6 +17,7 @@
  * Retained messages come right after the subscription, so a command connects, waits `--wait` seconds (2 by default)
  * and answers from what arrived; `status` answers as soon as the one health message is in.
  */
+import { shellArgument } from "./Output.ts"
 import {
   type DeviceHealthPayload,
   HealthPayload,
@@ -291,7 +292,7 @@ export const pickGateway = (
       new FleetError({
         code: "gateway-ambiguous",
         message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => withoutControls(gateway.name)).join(", ")}`,
-        hint: `name one by its prefix and id, such as ot-gateway gateways status ${matching[0]?.name ?? ""}`
+        hint: `name one by its prefix and id, such as ot-gateway gateways status ${shellArgument(withoutControls(matching[0]?.name ?? ""))}`
       })
     )
   }

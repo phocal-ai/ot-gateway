@@ -19,7 +19,8 @@ import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
 import { ownFilesOnly } from "./SafeFile.ts"
-import { temporaryBeside } from "./TempFile.ts"
+import { makeFileLock } from "./ConfigStore.ts"
+import { temporaryBeside, writeNewFile } from "./TempFile.ts"
 
 /** Why a secret was not set; the file is as it was. */
 export class SecretFailed extends Schema.TaggedError<SecretFailed>()("SecretFailed", {
@@ -144,15 +145,6 @@ export const envFileValue = (text: string, name: string): string | undefined => 
 /** The variable's name as an env file takes it: letters, digits and _. */
 export const isVariableName = (name: string) => VARIABLE.test(name)
 
-/** What a write of one variable changed: whether the file had a value for it, and the file's text before. */
-export interface EnvFileWrite {
-  readonly replaced: boolean
-  /** The file's text before the write; undefined when there was no file. */
-  readonly previous: string | undefined
-  /** The text the file holds now. */
-  readonly text: string
-}
-
 const notWritten = (what: string, file: string) => (error: { readonly message: string }) =>
   new SecretFailed({
     message: `could not ${what} ${file}: ${error.message}`,
@@ -172,25 +164,23 @@ export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, t
   const fs = yield* FileSystem.FileSystem
   const temporary = temporaryBeside(file)
   yield* Effect.gen(function* () {
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* fs.open(temporary, { flag: "wx", mode: OWNER_ONLY })
-        yield* handle.writeAll(new TextEncoder().encode(text))
-        yield* handle.sync
-      })
-    )
-    const before = yield* fs.stat(file).pipe(Effect.option)
-    const [uid, gid] = [Option.flatMap(before, (info) => info.uid), Option.flatMap(before, (info) => info.gid)]
-    const kept =
-      Option.isSome(uid) && Option.isSome(gid)
-        ? yield* fs.chown(temporary, uid.value, gid.value).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false)
-          )
-        : false
-    // 640 is someone's choice of a group; a file every user could read is closed to the owner's alone.
-    const group = kept && Option.isSome(before) && (before.value.mode & 0o044) === 0o040 ? 0o040 : 0
-    yield* fs.chmod(temporary, OWNER_ONLY | group)
+    const before = Option.getOrUndefined(yield* fs.stat(file).pipe(Effect.option))
+    yield* writeNewFile(temporary, text, {
+      mode: OWNER_ONLY,
+      prepare: async (handle) => {
+        const [uid, gid] = [
+          Option.getOrUndefined(before?.uid ?? Option.none()),
+          Option.getOrUndefined(before?.gid ?? Option.none())
+        ]
+        if (before === undefined || uid === undefined || gid === undefined) return
+        const kept = await handle.chown(uid, gid).then(
+          () => true,
+          () => false
+        )
+        // 640 is someone's choice of a group; a file every user could read is closed to the owner's alone.
+        if (kept && (before.mode & 0o044) === 0o040) await handle.chmod(OWNER_ONLY | 0o040)
+      }
+    })
     yield* fs.rename(temporary, file)
   }).pipe(
     Effect.mapError(notWritten("write", file)),
@@ -207,25 +197,73 @@ export const readEnvFile = Effect.fn("readEnvFile")(function* (file: string) {
   )
 })
 
+/**
+ * `change` with the env file to itself (`ot-gateway.env.lock`, as a config save takes the config's): `secret set`,
+ * `telemetry grafana` and the page each read the file and write it back, and none may undo another's change.
+ */
+export const withEnvFileLock = <A, E, R>(file: string, change: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const services = yield* Effect.context<R>()
+    const { locked } = yield* makeFileLock(file)
+    return yield* locked(Effect.result(Effect.provideContext(change, services))).pipe(
+      Effect.catchTag("ConfigWriteFailed", (error) =>
+        Effect.fail(
+          new SecretFailed({
+            message: error.message,
+            code: "secret-not-writable",
+            hint: `the user running this must be able to write the folder of ${file}; a lock an ended command left goes by itself after a few seconds`
+          })
+        )
+      ),
+      Effect.flatMap(Effect.fromResult)
+    )
+  })
+
+/** Why `variable` cannot be set in an env file that holds `text`, or undefined when it can. */
+const bareLineProblem = (text: string, file: string, variable: string) => {
+  const bare = bareLineOf(text, variable)
+  return bare === undefined
+    ? undefined
+    : new SecretFailed({
+        message: `line ${bare} of ${file} names ${variable} without a value: nothing was written`,
+        code: "secret-not-writable",
+        hint: `take that line out, then run this again`
+      })
+}
+
+/**
+ * Whether `variable` can be set in the env file, found out by writing the file as it is (or, where there is none, with
+ * the variable empty), and the text it holds.
+ */
+export const tryEnvFile = Effect.fn("tryEnvFile")(function* (file: string, variable: string) {
+  return yield* withEnvFileLock(
+    file,
+    Effect.gen(function* () {
+      const text = (yield* readEnvFile(file)) ?? `${variable}=\n`
+      const problem = bareLineProblem(text, file, variable)
+      if (problem !== undefined) return yield* problem
+      yield* writeEnvFile(file, text)
+      return text
+    })
+  )
+})
+
 /** Sets `variable` to `written` (a value as `envValue` spells it) in the env file `file`; every other line stays. */
 export const writeEnvVariable = Effect.fn("writeEnvVariable")(function* (
   file: string,
   variable: string,
   written: string
 ) {
-  const previous = yield* readEnvFile(file)
-  const before = previous ?? ""
-  const bare = bareLineOf(before, variable)
-  if (bare !== undefined) {
-    return yield* new SecretFailed({
-      message: `line ${bare} of ${file} names ${variable} without a value: nothing was written`,
-      code: "secret-not-writable",
-      hint: `take that line out, then run this again`
+  return yield* withEnvFileLock(
+    file,
+    Effect.gen(function* () {
+      const before = (yield* readEnvFile(file)) ?? ""
+      const problem = bareLineProblem(before, file, variable)
+      if (problem !== undefined) return yield* problem
+      yield* writeEnvFile(file, envFileWith(before, variable, written))
+      return { replaced: (parseEnv(before)[variable] ?? "") !== "" }
     })
-  }
-  const text = envFileWith(before, variable, written)
-  yield* writeEnvFile(file, text)
-  return { replaced: (parseEnv(before)[variable] ?? "") !== "", previous, text } satisfies EnvFileWrite
+  )
 })
 
 export interface SecretSetReport {

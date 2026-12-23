@@ -81,22 +81,24 @@ describe("PageSecrets", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
-  it.effect("sets a password in the file and for the next read, and takes it back", () =>
+  it.effect("sets a password for the next read, and in the file only when it is kept", () =>
     Effect.gen(function* () {
-      const { fs, file, secrets } = yield* folderWith(`# The MQTT broker password.\n${VARIABLE}=\nTZ=UTC\n`, {})
-      expect(yield* read(secrets.provider)).toBeUndefined()
+      const text = (value: string) => `# The MQTT broker password.\n${VARIABLE}=${value}\nTZ=UTC\n`
+      const { fs, file, secrets } = yield* folderWith(text("before"), {})
       const held = yield* secrets.set(VARIABLE, "first")
       expect(yield* read(secrets.provider)).toBe("first")
-      expect(yield* fs.readFileString(file)).toBe(`# The MQTT broker password.\n${VARIABLE}=first\nTZ=UTC\n`)
-      const second = yield* secrets.set(VARIABLE, "second")
-      yield* second.restore
-      expect(yield* read(secrets.provider)).toBe("first")
-      expect(yield* fs.readFileString(file)).toContain(`${VARIABLE}=first\n`)
+      expect(yield* fs.readFileString(file)).toBe(text("before"))
       yield* held.restore
       // Twice is once.
       yield* held.restore
-      expect(yield* read(secrets.provider)).toBeUndefined()
-      expect(yield* fs.readFileString(file)).toBe(`# The MQTT broker password.\n${VARIABLE}=\nTZ=UTC\n`)
+      expect(yield* read(secrets.provider)).toBe("before")
+      expect(yield* fs.readFileString(file)).toBe(text("before"))
+      const second = yield* secrets.set(VARIABLE, "second")
+      yield* second.clearKept()
+      expect(yield* fs.readFileString(file)).toBe(text(""))
+      yield* second.keep
+      expect(yield* fs.readFileString(file)).toBe(text("second"))
+      expect(yield* read(secrets.provider)).toBe("second")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
@@ -105,7 +107,7 @@ describe("PageSecrets", () => {
       const { fs, file, secrets } = yield* folderWith(undefined, {})
       const held = yield* secrets.set(VARIABLE, "typed")
       yield* fs.writeFileString(file, `${VARIABLE}=by-hand\n`)
-      yield* held.restore
+      yield* held.clearKept({ ifUnchanged: true })
       expect(yield* fs.readFileString(file)).toBe(`${VARIABLE}=by-hand\n`)
       const refused = yield* secrets.set(VARIABLE, "it's").pipe(Effect.flip)
       expect(refused.code).toBe("secret-not-writable")

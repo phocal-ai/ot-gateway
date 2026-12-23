@@ -10,7 +10,8 @@
  */
 import { Cause, Config, ConfigProvider, Effect, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { envFileOf, envFileWith, envValue, readEnvFile, SecretFailed, writeEnvFile } from "./Secret.ts"
+import { withheldHeaders, withheldText } from "./OtlpHeaders.ts"
+import { envFileOf, envFileWith, envValue, readEnvFile, SecretFailed, withEnvFileLock, writeEnvFile } from "./Secret.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
@@ -138,13 +139,18 @@ export const setupGrafana = Effect.fn("setupGrafana")(function* (
   const variables = grafanaVariables(input.endpoint, input.instanceId, input.token)
   if (variables instanceof TelemetryFailed) return yield* variables
   const file = yield* envFileOf(configPath)
-  let text = (yield* readEnvFile(file)) ?? ""
-  for (const [name, value] of variables) {
-    const written = envValue(value)
-    if (written instanceof SecretFailed) return yield* written
-    text = envFileWith(text, name, written)
-  }
-  yield* writeEnvFile(file, text)
+  yield* withEnvFileLock(
+    file,
+    Effect.gen(function* () {
+      let text = (yield* readEnvFile(file)) ?? ""
+      for (const [name, value] of variables) {
+        const written = envValue(value)
+        if (written instanceof SecretFailed) return yield* written
+        text = envFileWith(text, name, written)
+      }
+      yield* writeEnvFile(file, text)
+    })
+  )
   const at = configFlag(configPath)
   return {
     ok: true,
@@ -297,7 +303,11 @@ export const testTelemetry = Effect.fn("testTelemetry")(function* (
   configPath: string,
   env: Readonly<Record<string, string | undefined>>,
   nowMs: number,
-  options: { readonly command?: string | undefined } = {}
+  options: {
+    readonly command?: string | undefined
+    /** Which env file set a variable; the CLI's own when left out. */
+    readonly sources?: ((name: string) => string | undefined) | undefined
+  } = {}
 ) {
   const cli = options.command ?? "ot-gateway"
   const at = configFlag(configPath)
@@ -328,6 +338,22 @@ export const testTelemetry = Effect.fn("testTelemetry")(function* (
     })
   }
   const host = hostIn(target.url) ?? "the endpoint"
+  if (Object.keys(target.headers).length > 0) {
+    const withheld = withheldHeaders(env, options.sources)
+    const url = new URL(target.url)
+    const clear = url.protocol !== "https:" && !isLocalHost(url.hostname)
+    if (withheld.size > 0 || clear) {
+      return yield* new TelemetryFailed({
+        message:
+          withheld.size > 0
+            ? withheldText(withheld)
+            : `the endpoint must be https:// for ${url.hostname}: over http:// the credential would cross the network in clear text`,
+        code: "telemetry-endpoint-invalid",
+        hint: "set the endpoint and its token together, for Grafana Cloud with the command below",
+        next: grafanaCommand(cli, configPath)
+      })
+    }
+  }
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.timeout(TEST_TIMEOUT_MS))
   const request = HttpClientRequest.post(target.url).pipe(
     HttpClientRequest.setHeaders(target.headers),

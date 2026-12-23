@@ -15,7 +15,7 @@
 import { objectTypeNumber } from "@ot-gateway/bacnet"
 import { Result } from "effect"
 import { csvLine, toCsv } from "./Csv.ts"
-import { detectDelimiter, headerColumns, isJsonList, readDelimited } from "./PointsList.ts"
+import { describeHeader, detectDelimiter, headerColumns, isJsonList, readDelimited } from "./PointsList.ts"
 import { slugify } from "./Slug.ts"
 
 /** U+FEFF, which spreadsheet exports put before the header; spelled out because the character is invisible. */
@@ -120,7 +120,7 @@ export const appendToPointsList = (
   const header = headerColumns(headerRecord.fields)
   if (!header.includes("device") || !header.includes("point")) {
     return Result.fail(
-      `its header has no device and point columns (it has ${headerRecord.fields.join(", ")}); is it a points list?`
+      `it has no device and point columns: ${describeHeader(headerRecord.fields)}; is it a points list?`
     )
   }
   const field = (fields: ReadonlyArray<string>, column: string) => fields[header.indexOf(column)]?.trim() ?? ""

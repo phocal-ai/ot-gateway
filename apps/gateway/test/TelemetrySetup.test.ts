@@ -7,6 +7,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, type Scope } from "effect"
 import { createServer, type IncomingHttpHeaders } from "node:http"
 import { parseEnv } from "node:util"
+import { withheldHeaders } from "../src/OtlpHeaders.ts"
 import {
   formatTelemetrySet,
   grafanaVariables,
@@ -247,6 +248,41 @@ describe("testTelemetry", () => {
         expect(error).toMatchObject({ code: "telemetry-refused" })
       })
     )
+  )
+
+  it.live(
+    "sends no credential of the shell to an endpoint the env file names, nor in clear text off this network",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const { path, envFile } = yield* folder()
+          const server = yield* collector(200)
+          const env = envFor(server.url)
+          const fromFile =
+            (...names: ReadonlyArray<string>) =>
+            (name: string) =>
+              names.includes(name) ? envFile : undefined
+          const sources = fromFile("OTEL_EXPORTER_OTLP_ENDPOINT")
+          const error = yield* Effect.flip(testTelemetry(path, env, 0, { sources }))
+          expect(error).toMatchObject({
+            code: "telemetry-endpoint-invalid",
+            message: expect.stringContaining("not sent")
+          })
+          const clear = yield* Effect.flip(testTelemetry(path, envFor("http://collector.example/otlp"), 0))
+          expect(clear.message).toContain("must be https://")
+          expect(server.received).toEqual([])
+          // Both from the file, or the endpoint the shell's own: sent.
+          const both = fromFile("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")
+          yield* testTelemetry(path, env, 0, { sources: both })
+          yield* testTelemetry(path, env, 0, { sources: fromFile("OTEL_EXPORTER_OTLP_HEADERS") })
+          expect(server.received).toHaveLength(2)
+          // One signal's own endpoint from the file is enough to hold the shared headers back.
+          const metrics = { ...env, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "https://elsewhere.example" }
+          expect([...withheldHeaders(metrics, fromFile("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"))]).toEqual([
+            "OTEL_EXPORTER_OTLP_HEADERS"
+          ])
+        })
+      )
   )
 
   it.effect("says telemetry is off when nothing points anywhere, and sends nothing", () =>

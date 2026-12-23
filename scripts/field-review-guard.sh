@@ -35,6 +35,25 @@
 # scripts/test-field-review.sh tests it.
 set -euo pipefail
 
+# A hook that runs out of time does not block the call, and neither does one that ends with another status than 2. So
+# the check runs in a process group of its own, ends before the hook's 10 s, and blocks (exit 2) however it fails.
+if [ "${1:-}" != --bounded ]; then
+  # perl, as macOS has no timeout(1).
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork // exit 2;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 2 }
+    $SIG{ALRM} = sub { kill "KILL", -$pid; print STDERR "field-review-guard: the check took too long: refused\n"; exit 2 };
+    alarm $seconds;
+    waitpid($pid, 0);
+    exit($? == 0 ? 0 : 2);
+  ' 8 bash "$0" --bounded || exit 2
+  exit 0
+fi
+
+# The most text one commit, push or pull request is checked for, and one list of names.
+max_bytes=2000000
+
 deny() {
   jq -n --arg reason "$1" \
     '{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason } }'
@@ -170,8 +189,8 @@ for pattern in "${publishes[@]}"; do
     if [[ $command =~ ^git\ +commit ]]; then
       check_paths HEAD "" --cached
       files=$(git -C "$cwd" diff --cached --name-status --no-color -M 2>/dev/null) &&
-        diff=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv --text -U0 2>/dev/null) ||
-        deny "Could not read what this commit stages (git diff --cached failed)."
+        diff=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv --text -U0 2>/dev/null | head -c "$((max_bytes + 1))") ||
+        deny "Could not read what this commit stages (git diff --cached failed, or it is too large to check)."
       published+=$'\n'"$files"$'\n'"$(grep -E '^\+' <<<"$diff" || true)"
     elif [[ $command =~ ^(git\ +push|gh\ +pr) ]]; then
       head=HEAD
@@ -181,8 +200,8 @@ for pattern in "${publishes[@]}"; do
       check_paths "$base" "$head" "$base" "$head"
       # -m: a merge's own changes too. --text: no .gitattributes hides a file as binary. A message has no + in front,
       # so everything but removed lines and git's own marks counts.
-      log=$(git -C "$cwd" log -m -p -U0 --no-color --no-ext-diff --no-textconv --text --format=%B "$base..$head" 2>/dev/null) ||
-        deny "Could not read the commits this publishes (git log failed)."
+      log=$(git -C "$cwd" log -m -p -U0 --no-color --no-ext-diff --no-textconv --text --format=%B "$base..$head" 2>/dev/null | head -c "$((max_bytes + 1))") ||
+        deny "Could not read the commits this publishes (git log failed, or they are too large to check)."
       published+=$'\n'"$(grep -vE '^(-|@@ |index [0-9a-f]+\.\.|(new|deleted) file mode |(old|new) mode )' <<<"$log" || true)"
     fi
     # A token's value is public the moment it is pushed. Values are compared, never shown.
@@ -194,16 +213,21 @@ for pattern in "${publishes[@]}"; do
         *"$value"*) deny "This holds the value of $variable. Nothing that holds a token is published." ;;
       esac
     done
-    lower=$(printf '%s' "$published" | tr '[:upper:]' '[:lower:]')
+    [ "${#published}" -le "$max_bytes" ] || deny "This is too large to check for names. Commit less at once."
+    lower=$(tr '[:upper:]' '[:lower:]' <<<"$published")
     for file in "$names" "$key_names"; do
       [ -n "$file" ] && [ -f "$file" ] || continue
-      while IFS= read -r name || [ -n "$name" ]; do
-        name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-        [ "${#name}" -ge 3 ] || continue
-        case $lower in
-          *"$name"*) deny "This names something from a site (one of the names in $file), in the command, or in the files, messages or added lines of a commit. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
-        esac
-      done <"$file"
+      [ "$(wc -c <"$file")" -le "$max_bytes" ] || deny "The list of names in $file is too long to check: nothing is published."
+      # One pass for all of them, whatever their number.
+      listed=$(tr '[:upper:]' '[:lower:]' <"$file" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | awk 'length($0) >= 3')
+      [ -n "$listed" ] || continue
+      found=0
+      grep -qF -f <(printf '%s\n' "$listed") <<<"$lower" || found=$?
+      case $found in
+        0) deny "This names something from a site (one of the names in $file), in the command, or in the files, messages or added lines of a commit. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
+        1) ;;
+        *) deny "The check for names failed: nothing is published." ;;
+      esac
     done
     exit 0
   fi

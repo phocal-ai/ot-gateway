@@ -11,6 +11,8 @@
  * nothing and are for the simulator alone. `simulate sc --certs <folder>` writes the demo CA and a gateway
  * certificate into a folder, for `bacnet.sc` on the gateway's machine.
  */
+import { isLink } from "./SafeFile.ts"
+import { writeAtomically } from "./TempFile.ts"
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer"
 import {
   BvlcScSubprotocol,
@@ -132,6 +134,7 @@ export const writeDemoCertificates = Effect.fn("writeDemoCertificates")(function
   yield* fs
     .makeDirectory(folder, { recursive: true })
     .pipe(Effect.mapError((error) => failed(`--certs: could not make ${folder}: ${error.message}`)))
+  if (yield* isLink(folder)) return yield* failed(`--certs: ${folder} is a link: name the folder itself`)
   const targets = demoGatewayFiles.map(([name, text]) => [path.join(folder, name), text] as const)
   for (const [file, text] of targets) {
     const existing = yield* fs.readFileString(file).pipe(Effect.option)
@@ -144,9 +147,9 @@ export const writeDemoCertificates = Effect.fn("writeDemoCertificates")(function
   for (const [file, text] of targets) {
     // Readable by all, unlike a site's key: the demo's protects nothing, and under Compose the gateway runs as another
     // user (uid 1000) than the one who wrote it, which a key only its owner can read would stop.
-    yield* fs
-      .writeFileString(file, text, { mode: 0o644 })
-      .pipe(Effect.mapError((error) => failed(`--certs: could not write ${file}: ${error.message}`)))
+    yield* writeAtomically(file, text, 0o644).pipe(
+      Effect.mapError((error) => failed(`--certs: could not write ${file}: ${error.message}`))
+    )
   }
   return targets.map(([file]) => file)
 })
