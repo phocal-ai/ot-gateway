@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Exit, Fiber, Layer, Metric, Queue, Stream, Tracer } from "effect"
+import { Clock, Effect, Exit, Fiber, Layer, Metric, Queue, Semaphore, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   DebugMode,
@@ -960,6 +960,38 @@ describe("runDevice closing aggregate windows", () => {
       })
     )
   }
+
+  it.effect("loses no value when many devices close their windows at once and the broker takes few at a time", () =>
+    Effect.gen(function* () {
+      const { delivered, layer } = slowPublisher({ delayMs: () => 400 })
+      const { publish } = yield* Publisher.pipe(Effect.provide(layer))
+      // As the MQTT client does: 20 in flight (Receive Maximum), and waiting for a slot counts against 10 s.
+      const inflight = yield* Semaphore.make(20)
+      const limited = Layer.succeed(Publisher, {
+        publish: (topic, payload) =>
+          inflight.withPermit(publish(topic, payload)).pipe(
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () =>
+                Effect.fail(new PublishError({ topic, reason: "unavailable", message: "no free inflight slot" }))
+            })
+          )
+      })
+      const points = manyPoints(20, { publish: { mode: "aggregate", intervalMs: 60_000 } })
+      const fibers = yield* Effect.forEach(
+        Array.from({ length: 40 }, (_, index) => `device-${index}`),
+        (id) =>
+          runDevice({ site: "s", building: "b", pollIntervalMs: 5000 }, constantDriver(id, points)).pipe(
+            Effect.provide(limited),
+            Effect.forkChild
+          )
+      )
+      yield* TestClock.adjust("100 seconds")
+      yield* Effect.forEach(fibers, Fiber.interrupt, { discard: true })
+
+      expect(new Set(valuesOf(delivered).map((value) => value.topic)).size).toBe(800)
+    })
+  )
 
   it.effect("offers a sample the broker did not take again at the next boundary, and a taken one only once", () =>
     Effect.gen(function* () {

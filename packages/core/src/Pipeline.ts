@@ -7,6 +7,7 @@
  */
 import {
   Clock,
+  Context,
   Deferred,
   Duration,
   Effect,
@@ -153,6 +154,16 @@ const nothing: Outgoing | undefined = undefined
  * the MQTT client's Receive Maximum bounds it further. Values of one point never overtake each other.
  */
 const PUBLISH_CONCURRENCY = 16
+
+/**
+ * Turns for window values that all devices share. Windows are aligned to the clock, so every device's close at the
+ * same instant, while the MQTT client counts a publish's wait for the broker's Receive Maximum against its publish
+ * timeout: with `PUBLISH_CONCURRENCY` each, many devices would queue until publishes fail. A device always sends one
+ * value at a time and more only on a shared turn, so what waits at the client stays small.
+ */
+const WindowTurns = Context.Reference<Semaphore.Semaphore>("@ot-gateway/core/WindowTurns", {
+  defaultValue: () => Semaphore.makeUnsafe(2 * PUBLISH_CONCURRENCY)
+})
 
 /** Retry transient driver failures with jittered exponential backoff, capped at 5 attempts per cycle. */
 const retryPolicy = {
@@ -530,6 +541,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * waiting up to the publish timeout, so the cycle's later points are recorded but not offered to it again.
    */
   let unavailable: PublishError | undefined
+  const windowTurns = yield* WindowTurns
 
   /** Publishes one point's message; false when the broker refused it (counted and logged once per topic). */
   const send = Effect.fnUntraced(function* (pointId: string, message: object) {
@@ -564,9 +576,9 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * device is fine: then its value held unchanged (a quiet change-of-value point); otherwise nothing is known.
    *
    * Every window of the interval closes, whether or not the broker takes its message, so no window stays open
-   * across an outage and later reports it as one interval. Then the messages go out `PUBLISH_CONCURRENCY` at a
-   * time: a device's windows all close together, and one at a time over a slow uplink a large device would not be
-   * done before the deadline. After the first broker failure no new publish starts (a broker that is down would make
+   * across an outage and later reports it as one interval. Then the messages go out up to `PUBLISH_CONCURRENCY` at
+   * a time, as far as `WindowTurns` has turns free: a device's windows all close together, and one at a time over a
+   * slow uplink a large device would not be done before the deadline. After the first broker failure no new publish starts (a broker that is down would make
    * each wait for the publish timeout), and the failure is reported once, after all of them. A sample point whose
    * latest value was not sent keeps it fresh, so the next boundary offers it.
    */
@@ -595,13 +607,18 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       outgoing.push({ pointId: point.id, message: closed.message })
     }
     let failed: PublishError | undefined
+    const ownTurn = yield* Semaphore.make(1)
+    const publishClosed = Effect.fnUntraced(function* ({ message, onHandled, pointId }: (typeof outgoing)[number]) {
+      if (failed !== undefined) return
+      const sent = yield* Effect.result(send(pointId, message))
+      if (Result.isFailure(sent)) failed ??= sent.failure
+      else onHandled?.()
+    })
     yield* Effect.forEach(
       outgoing,
-      Effect.fnUntraced(function* ({ message, onHandled, pointId }) {
-        if (failed !== undefined) return
-        const sent = yield* Effect.result(send(pointId, message))
-        if (Result.isFailure(sent)) failed ??= sent.failure
-        else onHandled?.()
+      Effect.fnUntraced(function* (closed) {
+        const shared = yield* windowTurns.withPermitsIfAvailable(1)(publishClosed(closed))
+        if (Option.isNone(shared)) yield* ownTurn.withPermit(publishClosed(closed))
       }),
       { concurrency: PUBLISH_CONCURRENCY, discard: true }
     )
