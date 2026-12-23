@@ -93,7 +93,7 @@ Changing the config from the page goes through the edit guard:
 
 - Every request that changes something must carry an `Origin` header that matches the address it went to, and the `X-OT-Gateway` header. A page on another site can send neither.
 - On loopback, with no token set, that is enough. Bound to the LAN, editing is off until you set `OT_GATEWAY_EDIT_TOKEN` in `ot-gateway.env`. Once a token is set, every write needs it, on loopback too. `ot-gateway secret set edit-token --generate` writes one; a token shorter than 16 characters keeps editing off and does not sign in. The page asks for it once and keeps it until the browser tab closes. After five wrong tokens in a row from other machines, their next writes with a token wait, 1 s doubling to 60 s; a write from the gateway's own machine never waits.
-- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again, and a broker test waits until a running save is done.
+- The kept broker password goes only to the broker it was set for. A save or a broker test that points the broker at another host, or from `mqtts://` to `mqtt://`, needs the password typed again, and a broker test is refused while a save is being applied.
 
 Every answer carries `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, so another website cannot show the page in a hidden frame and trick a click on a save or a command, and `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 

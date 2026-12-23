@@ -94,11 +94,14 @@ export const makePageSecrets = Effect.fn("makePageSecrets")(function* (options: 
       )
       if (started === inFile) continue
       values.set(variable, inFile)
+      // A container keeps the environment it was made with, so a newer value in the file is nothing unusual.
       if (started !== "") {
-        yield* Effect.logWarning(
+        yield* (
           inFile === ""
-            ? "a secret is empty in ot-gateway.env but set in this process's environment: it counts as not set"
-            : "a secret in ot-gateway.env differs from this process's environment: using the file's"
+            ? Effect.logWarning(
+                "a secret is empty in ot-gateway.env but set in this process's environment: it counts as not set"
+              )
+            : Effect.logInfo("a secret in ot-gateway.env differs from this process's environment: using the file's")
         ).pipe(Effect.annotateLogs({ variable, file }))
       }
     }

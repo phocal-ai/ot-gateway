@@ -23,6 +23,7 @@ import {
   addNote,
   exportRecording,
   formatExport,
+  kindsOf,
   makeAddressMap,
   makeNameReplacer,
   namesOf,
@@ -263,7 +264,7 @@ describe("the shared copy", () => {
         }
       ]
     }
-    const names = namesOf([config, { site: "later-site", devices: [] }])
+    const names = siteNamesOf(config, kindsOf({ site: "later-site", devices: [] })).names
     for (const { value } of identifiersOf(Schema.decodeUnknownSync(GatewayConfig)(config))) {
       expect([...names.keys()]).toContain(value)
     }
@@ -280,6 +281,8 @@ describe("the shared copy", () => {
     const replace = makeNameReplacer(names, short)
     expect(replace("published v1/hq/north/7/t1")).toBe("published v1/site-1/building-1/device-1/point-1")
     expect(replace("7 of 7 points read on 192.168.0.0/7")).toBe("7 of 7 points read on 192.168.0.0/7")
+    expect(replace("read 7/t1; retry 7/7, 2/7")).toBe("read device-1/point-1; retry 7/7, 2/7")
+    expect(replace("/etc/7/x")).toBe("/etc/7/x")
     expect(replace("7", "device")).toBe("device-1")
     expect(replace("7", "deviceInstance")).toBe("7")
   })

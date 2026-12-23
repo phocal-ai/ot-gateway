@@ -170,7 +170,7 @@ describe("matchMapping", () => {
     expect(matchMapping(other, mapping)).toMatchObject({
       ok: true,
       matched: 0,
-      missing: [{ object: "Heizzentrale Vorlauf T" }]
+      missing: [{ object: "Heizzentrale Vorlauf T", didYouMean: "Vorlauf T" }]
     })
     // Two devices of one name: discover writes the second with its instance behind the name.
     const second = matchMapping(other.replace("lueftung", "heizzentrale-2002"), mapping)

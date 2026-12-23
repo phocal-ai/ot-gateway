@@ -32,6 +32,7 @@ import { arch, homedir, hostname, networkInterfaces, platform, release } from "n
 import { readdirSync, statfsSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { localIsoTime } from "./Output.ts"
+import { kindsOf, type NameOfKind } from "./DebugExport.ts"
 import { GatewayLogs, knownSecrets } from "./LogRing.ts"
 import { redactJson, redactText } from "./Support.ts"
 
@@ -324,8 +325,8 @@ export const homeRelative = (folder: string, home = homedir()) =>
  * end their recording, never the log's, the spans' and the metrics'.
  */
 const DATAGRAM_SHARE = 0.8
-/** Configs applied while recording that the manifest keeps, for the names `debug export` replaces. */
-const MAX_CONFIGS = 100
+
+const nameKey = ({ kind, name }: NameOfKind) => `${kind} ${name}`
 
 /** At most this much waits in memory for the disk: past it, records are left out rather than piling up on the heap. */
 const MAX_PENDING_BYTES = 16 * 1024 * 1024
@@ -429,7 +430,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     full: boolean
     /** The datagrams' own share is used up. */
     datagramsFull: boolean
-    /** A config was applied since the manifest was written. */
+    /** Names came with a config applied since the manifest was written. */
     manifestDue: boolean
     ended: boolean
     behind: boolean
@@ -452,21 +453,20 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
   const scrub = (text: string) =>
     redactText(text, ringSecrets === undefined ? ownSecrets : [...ownSecrets, ...ringSecrets])
 
-  // The configs applied since the start, redacted: `debug export` replaces their names too.
-  const configs: Array<unknown> = []
-  const seenConfigs = new Set([JSON.stringify(redactJson(options.config))])
-  let configsLeftOut = 0
+  // The names in the configs applied since the start: `debug export` replaces them too. Never a config's own problem.
+  const knownNames = new Set(kindsOf(redactJson(options.config)).map(nameKey))
+  const appliedNames: Array<NameOfKind> = []
   const applied = (config: GatewayConfig) => {
-    const redacted = redactJson(config)
-    const text = JSON.stringify(redacted)
-    if (seenConfigs.has(text)) return
-    state.manifestDue = true
-    if (configs.length >= MAX_CONFIGS) {
-      configsLeftOut++
-      return
+    try {
+      for (const each of kindsOf(redactJson(config))) {
+        if (knownNames.has(nameKey(each))) continue
+        knownNames.add(nameKey(each))
+        appliedNames.push(each)
+        state.manifestDue = true
+      }
+    } catch {
+      totals.leftOut++
     }
-    seenConfigs.add(text)
-    configs.push(redacted)
   }
 
   const queue = (file: string, bytes: Uint8Array) => {
@@ -505,8 +505,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     networks: networks(),
     configPath: options.configPath ?? null,
     config: redactJson(options.config),
-    ...(configs.length === 0 ? {} : { configs }),
-    ...(configsLeftOut === 0 ? {} : { configsLeftOut }),
+    ...(appliedNames.length === 0 ? {} : { appliedNames }),
     environment: Object.keys(options.env)
       .filter((name) => /^(OT_GATEWAY_|OTEL_)/.test(name) && (options.env[name] ?? "") !== "")
       .toSorted(),

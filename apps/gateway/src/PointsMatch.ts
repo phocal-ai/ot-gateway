@@ -203,16 +203,14 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
     byObject.set(key, [...(byObject.get(key) ?? []), record])
   }
   const deviceAt = at("device")
-  const instanceAt = at("device_instance")
   const all = records.slice(1).map((record) => {
     const device = slugify(record[deviceAt] ?? "")
-    const instance = record[instanceAt] ?? ""
     return {
       record,
       slug: slugify(record[pointAt] ?? ""),
       device,
-      // Two devices of one name: discover writes the second with its instance behind the name.
-      deviceNames: [device, device.endsWith(`-${instance}`) ? device.slice(0, -instance.length - 1) : ""]
+      // Two devices of one name: discover writes the second with its instance or a counter behind the name.
+      deviceNames: [device, device.replace(/-\d+$/, "")]
     }
   })
   /**
@@ -291,6 +289,14 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
   // offered for one missing name only: the closest.
   const descriptionAt = header.indexOf("description")
   const unmappedRecords = unmapped.map((record) => [objectKey(record[pointAt] ?? ""), record] as const)
+  // The object a name ends in, on a device whose id is not what the name starts with: the person says whether it is.
+  const endsOf = (object: string) => {
+    const slug = slugify(object)
+    const open = all.filter((each) => !used.has(each.record) && !undecided.has(each.record) && each.slug !== "")
+    const ends = open.filter((each) => slug.endsWith(`-${each.slug}`))
+    const longest = Math.max(0, ...ends.map((each) => each.slug.length))
+    return ends.filter((each) => each.slug.length === longest).map((each) => each.record)
+  }
   const guesses = notFound.map(({ object, description }) => {
     const said = plain(description)
     const sameText =
@@ -304,8 +310,10 @@ export const matchMapping = (found: string, mapping: string): MatchResult => {
       .filter((each) => each.distance <= room)
       .toSorted((left, right) => left.distance - right.distance)
     const closest = near.length > 0 && near[0]?.distance !== near[1]?.distance ? near[0]?.record : undefined
-    const record = sameText.length === 1 ? sameText[0]?.[1] : closest
-    const distance = sameText.length === 1 ? -1 : (near[0]?.distance ?? 0)
+    const ends = endsOf(object)
+    const sure = sameText.length === 1 ? sameText[0]?.[1] : ends.length === 1 ? ends[0] : undefined
+    const record = sure ?? closest
+    const distance = sure === undefined ? (near[0]?.distance ?? 0) : -1
     return { object, likely: record?.[pointAt], distance }
   })
   const best = new Map<string, number>()

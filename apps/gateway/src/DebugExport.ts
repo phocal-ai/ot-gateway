@@ -218,6 +218,30 @@ const urlHost = (url: string) => {
   }
 }
 
+/** A name of the site and what it names (`device`, `host`): how a recording keeps those of a config applied later. */
+export interface NameOfKind {
+  readonly kind: string
+  readonly name: string
+}
+
+/** The names of `config` with their kinds. */
+export const kindsOf = (config: unknown): ReadonlyArray<NameOfKind> => {
+  const { names, short } = siteNamesOf(config)
+  return [...names, ...short].map(([name, placeholder]) => ({ kind: placeholder.replace(/-\d+$/, ""), name }))
+}
+
+/** `appliedNames` of a manifest: what it holds that is a name with its kind. */
+const laterNames = (value: unknown): ReadonlyArray<NameOfKind> =>
+  Array.isArray(value)
+    ? value.flatMap((each: unknown) =>
+        typeof each === "object" && each !== null && "kind" in each && "name" in each
+          ? typeof each.kind === "string" && typeof each.name === "string"
+            ? [{ kind: each.kind, name: each.name }]
+            : []
+          : []
+      )
+    : []
+
 /**
  * The site's own names in one (redacted) config or several, each with its placeholder: the site and the building,
  * the gateway's id, the topic prefix's levels, every device's, piece of equipment's and point's id, every name,
@@ -225,7 +249,7 @@ const urlHost = (url: string) => {
  * report; a test holds the two together. `short` are the ids and names too short, or too much a number, to look for
  * in a sentence: they are replaced where they stand alone (`makeNameReplacer`).
  */
-export const siteNamesOf = (config: unknown) => {
+export const siteNamesOf = (config: unknown, later: ReadonlyArray<NameOfKind> = []) => {
   const names = new Map<string, string>()
   const short = new Map<string, string>()
   const counts: Record<string, number> = {}
@@ -261,6 +285,7 @@ export const siteNamesOf = (config: unknown) => {
     }
   }
   walk(config, undefined)
+  for (const { kind, name } of later) add(name, kind)
   return { names, short }
 }
 
@@ -272,6 +297,9 @@ const escape = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 /** Keys whose whole value may be an id or a name of the config: in a log line's annotations, a span or a metric. */
 const NAME_KEY =
   /(?:^|[._])(?:id|site|building|device|point|name|description|location|objectName|equip|equipment|gateway)$/i
+
+/** Text without spaces, quotes and brackets that holds a slash: a topic, a `device/point`, a path. */
+const SEGMENTS = /(?<![^\s"'(),:;])[^\s"'(),:;/]*\/[^\s"'(),:;]*/g
 
 /** The placeholders by their term in lower case. */
 const byLower = (terms: ReadonlyMap<string, string>) =>
@@ -298,20 +326,23 @@ export const makeNameReplacer = (
     names.size === 0 ? text : text.replace(pattern, (term) => long.get(term.toLowerCase()) ?? term)
   if (short.size === 0) return (text: string, _key?: string) => replaceLong(text)
   const brief = byLower(short)
-  const level = new RegExp(`(?<![^\\s"'(/])(${anyOf(short)})(?![^\\s"'),:/])`, "gi")
+  const known = (segment: string) => brief.has(segment.toLowerCase()) || long.has(segment.toLowerCase())
+  // A run of segments is a topic from its third on; `device/point` when it names two, not both numbers (`1/2`).
+  const inTopic = (run: string) => {
+    const segments = run.split("/")
+    const isTopic =
+      !run.startsWith("/") &&
+      (segments.length > 2 || (segments.every(known) && segments.some((segment) => !/^\d+$/.test(segment)))) &&
+      segments.some(known)
+    if (!isTopic || /^\d+(?:\.\d+){3}\//.test(run)) return run
+    return segments.map((segment) => brief.get(segment.toLowerCase()) ?? segment).join("/")
+  }
   return (text: string, key?: string) => {
     if (key !== undefined && NAME_KEY.test(key)) {
       const whole = brief.get(text.toLowerCase())
       if (whole !== undefined) return whole
     }
-    const levels = text.replace(level, (term, _group: string, at: number) => {
-      const before = text[at - 1] === "/"
-      const inTopic = before || text[at + term.length] === "/"
-      // `192.168.1.0/24` is a network, not a topic.
-      const inNetwork = before && /\d\.\d+\/$/.test(text.slice(0, at))
-      return inTopic && !inNetwork ? (brief.get(term.toLowerCase()) ?? term) : term
-    })
-    return replaceLong(levels)
+    return replaceLong(text.replace(SEGMENTS, inTopic))
   }
 }
 
@@ -447,8 +478,7 @@ const writeCopy = Effect.fn("writeCopy")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem
 
-  const configs = manifest["configs"]
-  const { names, short } = siteNamesOf([manifest["config"], ...(Array.isArray(configs) ? configs : [])])
+  const { names, short } = siteNamesOf(manifest["config"], laterNames(manifest["appliedNames"]))
   const host = manifest["host"]
   const hostName = typeof host === "object" && host !== null && "hostname" in host ? host.hostname : undefined
   if (typeof hostName === "string" && worthReplacing(hostName) && !GENERIC_NAMES.has(hostName.toLowerCase())) {
@@ -467,6 +497,8 @@ const writeCopy = Effect.fn("writeCopy")(function* (
   const sharedManifest = mapStrings(
     {
       ...manifest,
+      // Only a list of names, which the copy is to be without.
+      appliedNames: undefined,
       ...(typeof manifest["configPath"] === "string" ? { configPath: basename(manifest["configPath"]) } : {}),
       // IPv6 addresses say where the machine was (a prefix is often global): left out, the interface's name kept.
       ...(Array.isArray(manifest["networks"])

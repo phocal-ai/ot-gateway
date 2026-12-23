@@ -270,7 +270,7 @@ describe("makeDebugRecording", () => {
       const manifest: unknown = JSON.parse(yield* fs.readFileString(join(folder, "manifest.json")))
       expect(manifest).toMatchObject({
         config: { site: "first-site" },
-        configs: [{ site: "later-site" }],
+        appliedNames: [{ kind: "site", name: "later-site" }],
         datagramsFull: expect.stringContaining("16000 bytes")
       })
       expect(manifest).not.toHaveProperty("full")
