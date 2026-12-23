@@ -154,6 +154,10 @@ describe("a status page bound to the network", () => {
       ]) {
         expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
       }
+      // A request target that is not a path is never taken for a file of the page.
+      for (const path of ["*", "*api/status", "http://a:99999/api/status", "http://a:99999/api/session"]) {
+        expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
+      }
       for (const path of ["/API/session", "/api/SESSION", "//api/session"]) {
         expect([path, (yield* ask(port, { path })).status]).toEqual([path, 401])
       }
@@ -299,11 +303,11 @@ const tokenEditor: ConfigEditor = {
 /** One check from the page, as a write: the edit guard judges it before the handler. */
 const write = (
   port: number,
-  options: { readonly token?: string; readonly remote?: boolean; readonly cookie?: string }
+  options: { readonly token?: string; readonly remote?: boolean; readonly cookie?: string; readonly path?: string }
 ) =>
   ask(port, {
     method: "POST",
-    path: "/api/config/check",
+    path: options.path ?? "/api/config/check",
     ...(options.remote === undefined ? {} : { remote: options.remote }),
     headers: {
       ...fromPage(port),
@@ -329,7 +333,10 @@ describe("the edit token on a page bound to the network", () => {
       for (let i = 0; i < 8; i++) expect((yield* write(port, { cookie })).status).toBe(403)
       // This machine's wrong tokens are not counted either.
       for (let i = 0; i < 8; i++) expect((yield* write(port, { token: "wrong", remote: false })).status).toBe(403)
-      for (let i = 0; i < 5; i++) expect((yield* write(port, { cookie, token: "wrong" })).status).toBe(403)
+      // However the request names the API, a wrong token counts.
+      for (const path of ["/api/config/check", "//api/config/check", "*api/config/check", "http://a:99999/api/config"])
+        expect((yield* write(port, { cookie, token: "wrong", path })).status).toBe(403)
+      expect((yield* write(port, { cookie, token: "wrong" })).status).toBe(403)
       const waiting = yield* write(port, { cookie, token: EDIT_TOKEN })
       expect([waiting.status, JSON.parse(waiting.body).message, waiting.headers["retry-after"]]).toEqual([
         403,

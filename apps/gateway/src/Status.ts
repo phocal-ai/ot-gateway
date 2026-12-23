@@ -1007,9 +1007,11 @@ const readRequestOf = (request: HttpServerRequest.HttpServerRequest, bindAddress
 /**
  * Whether a request's path is one the router serves from the API. The router matches without regard to case,
  * collapses repeated slashes and decodes percent-escapes, so `/API/status`, `//api/status` and `/%61pi/status` all
- * reach `/api/status`: the gate reads the path the same way. A path that does not decode counts as the API's.
+ * reach `/api/status`: the gate reads the path the same way. A path that does not decode counts as the API's, and so
+ * does a request target that is not a path: whoever has not signed in gets only what is plainly a file of the page.
  */
 export const isApiPath = (path: string) => {
+  if (!path.startsWith("/")) return true
   let decoded: string
   try {
     decoded = decodeURIComponent(path)

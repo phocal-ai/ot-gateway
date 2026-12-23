@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **Status page on the network: a stricter sign-in check.** On a page bound to the network, a request from a machine that has not signed in gets only the page's own files, and any other request needs the sign-in. Nothing changes for a page on 127.0.0.1, the default.
+
 ## v0.42.0 (2026-12-22)
 
 The config and the MQTT contract (2.2) do not change. `import --replace` now keeps the Brick and Haystack tags a point, equipment or device already has when the new list gives none (a point only while its unit, object type, table and data type are unchanged), where it used to draft them again from the point's name.
