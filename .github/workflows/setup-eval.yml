@@ -29,7 +29,7 @@ on:
         required: false
         default: claude-sonnet-5-5
       product_ref:
-        description: "Another branch or tag whose guide, CLI and MCP server to measure with this run's eval (empty: this run's own), for a before and after"
+        description: "Another branch or tag of this repository whose guide, CLI and MCP server to measure with this run's eval (empty: this run's own), for a before and after"
         required: false
         default: ""
 
@@ -75,7 +75,8 @@ jobs:
         env:
           PRODUCT_REF: ${{ inputs.product_ref }}
         run: |
-          git fetch --depth=1 origin "$PRODUCT_REF"
+          # A branch or a tag here: a bare name could also be a commit or a pull request's ref, which come from anywhere.
+          git fetch --depth=1 origin "refs/heads/$PRODUCT_REF" || git fetch --depth=1 origin "refs/tags/$PRODUCT_REF"
           # restore, not checkout: files only this branch has are removed too. Everything but the eval and the workflows.
           git restore --source=FETCH_HEAD --staged --worktree -- . ':!evals' ':!.github' ':!repos'
           echo "Product from $PRODUCT_REF ($(git rev-parse --short FETCH_HEAD)), eval from $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
@@ -98,10 +99,28 @@ jobs:
           export CLAUDE="npx -y @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
           # shellcheck disable=SC2086 # task names are checked words
           evals/setup/run.sh --runs "$RUNS" --model "$MODEL" --set "$SET" $TASKS
-          cat "$EVAL_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # The summary and the transcripts are public, and the agent's shell could read its own environment.
+      - name: Look for the token in what the run wrote
+        id: clean
+        if: always()
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          EVAL_OUT: ${{ runner.temp }}/setup-eval
+        run: |
+          [ -d "$EVAL_OUT" ] || exit 0
+          status=0
+          grep -rqF -- "$CLAUDE_CODE_OAUTH_TOKEN" "$EVAL_OUT" || status=$?
+          # 1: read everything and found nothing.
+          if [ "$status" != 1 ]; then
+            echo "::error::A file of the run holds the Claude token or could not be read; nothing is shown or uploaded."
+            exit 1
+          fi
+          echo "clean=true" >> "$GITHUB_OUTPUT"
+          [ ! -f "$EVAL_OUT/summary.md" ] || cat "$EVAL_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.clean.outputs.clean == 'true'
         with:
           name: setup-eval
           path: ${{ runner.temp }}/setup-eval/

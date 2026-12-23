@@ -21,9 +21,8 @@
 #   from the job's environment. Values are compared, never printed.
 # - Nor a site's, building's or device's name (R8.2: the repository is public). The
 #   workflow lists the names from Grafana under $RUNNER_TEMP before the agent starts, and
-#   `gateway key` turns names into a key (an HMAC under HEALTH_KEY_SECRET, or the Grafana
-#   URL without that secret, so the same names give the same key on every run) and
-#   remembers them too. Text that holds a known name as a word is refused, and a new
+#   `gateway key` turns names into a key (an HMAC under HEALTH_KEY_SECRET, so the
+#   same names give the same key on every run) and remembers them too. Text that holds a known name as a word is refused, and a new
 #   issue's marker is a budget key or a key this run made, never free text.
 #
 # Anything else exits 2 with a short message. scripts/test-health-gh.sh tests it.
@@ -132,13 +131,9 @@ remember_name() {
   grep -qxF -- "$name" "$names" 2>/dev/null || printf '%s\n' "$name" >>"$names"
 }
 
-# hmac TEXT: the first 10 hex digits of its HMAC-SHA256 under HEALTH_KEY_SECRET, or under
-# the Grafana URL (without a trailing slash, so both spellings give one key) when the
-# repository has no such secret.
+# hmac TEXT: the first 10 hex digits of its HMAC-SHA256 under HEALTH_KEY_SECRET.
 hmac() {
-  local secret=${HEALTH_KEY_SECRET:-}
-  [ -n "$secret" ] || secret=${GRAFANA_MCP_URL%/}
-  printf '%s' "$1" | openssl dgst -sha256 -hmac "$secret" -r | cut -c1-10
+  printf '%s' "$1" | openssl dgst -sha256 -hmac "$HEALTH_KEY_SECRET" -r | cut -c1-10
 }
 
 # gateway key ENVIRONMENT SITE BUILDING [DEVICE]: prints ENVIRONMENT/gw-<hex>[/dev-<hex>] and
@@ -147,8 +142,7 @@ hmac() {
 # arguments, so a site can never be read as the environment.
 gateway_key() {
   [ $# -eq 3 ] || [ $# -eq 4 ] || refuse "usage: gateway key ENVIRONMENT SITE BUILDING [DEVICE] (no environment label: none)"
-  [ -n "${HEALTH_KEY_SECRET:-}" ] || [ -n "${GRAFANA_MCP_URL:-}" ] ||
-    refuse "neither HEALTH_KEY_SECRET nor GRAFANA_MCP_URL is set; the keys are made with one of them"
+  [ -n "${HEALTH_KEY_SECRET:-}" ] || refuse "HEALTH_KEY_SECRET is not set; the keys are made with it"
   local environment=$1 site=$2 building=$3 device=${4:-} name key
   [[ $environment =~ ^[a-z0-9_.-]{1,40}$ ]] || refuse "the environment is lower-case letters, digits, '_', '.' and '-', or none"
   [ -n "$site" ] && [ -n "$building" ] || refuse "gateway key needs a site and a building"

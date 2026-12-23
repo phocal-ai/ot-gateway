@@ -2,7 +2,7 @@ name: Deps
 
 # Weekly dependency update. Claude Code updates the dependencies within their
 # ranges (prompt: .github/prompts/deps.md), and when a newer Effect 4 release
-# exists, this workflow first pulls repos/effect to its tag (CLAUDE.md,
+# at least a week old exists, this workflow first pulls repos/effect to its tag (CLAUDE.md,
 # "Reference repos") so the agent bumps effect and @effect/* to match. The result
 # is a pull request against dev.
 #
@@ -24,7 +24,7 @@ name: Deps
 # Pushing and opening the pull request use ROUTINE_TOKEN, a fine-grained token
 # limited to this repository (Contents and Pull requests: read and write), so the
 # pull request starts CI, Interop and Image like a person's. When the update changes
-# only package.json files, pnpm-lock.yaml and pnpm-workspace.yaml, publish then
+# only versions in package.json files and pnpm-lock.yaml, publish then
 # waits for every check and merges it into dev when all of them pass, updating the
 # branch first if dev moved; a failed check leaves the pull request open for a
 # person. An update that changes any other file waits for a person to review and
@@ -83,8 +83,8 @@ jobs:
             exit 0
           fi
           # One open update at a time: a new one waits until the last is merged or closed.
-          open=$(gh pr list --repo "$REPO" --state open --base dev --json headRefName \
-            -q '[.[] | select(.headRefName | startswith("deps/weekly-"))] | length')
+          open=$(gh pr list --repo "$REPO" --state open --base dev --limit 1000 --json headRefName,isCrossRepository \
+            -q '[.[] | select(.isCrossRepository == false and (.headRefName | startswith("deps/weekly-")))] | length')
           if [ "$open" != 0 ]; then
             echo "::notice::An update pull request is still open; skipped."
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -113,7 +113,12 @@ jobs:
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           mkdir -p .routine
           current=$(jq -r '.dependencies.effect' packages/core/package.json)
-          latest=$(npm view 'effect@4' version --json | jq -r 'if type == "array" then .[-1] else . end')
+          # The newest release as old as pnpm-workspace.yaml's minimumReleaseAge asks for: pnpm installs no younger one.
+          minutes=$(sed -nE 's/^minimumReleaseAge: *([0-9]+)$/\1/p' pnpm-workspace.yaml)
+          latest=$(npm view effect time --json | jq -r --argjson minutes "${minutes:-10080}" '
+            [to_entries[] | select((.key | test("^4\\.[0-9]+\\.[0-9]+$"))
+              and (.value | sub("\\.[0-9]+Z$"; "Z") | fromdate) <= now - $minutes * 60) | .key]
+            | sort_by(split(".") | map(tonumber)) | last // ""')
           if [[ ! $latest =~ ^4\.[0-9]+\.[0-9]+$ ]]; then
             echo "skipped: npm did not answer with an Effect 4 version" > .routine/effect.txt
           elif [ "$latest" = "$current" ] || [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n 1)" = "$current" ]; then
@@ -193,11 +198,14 @@ jobs:
           # not replace the scripts that check it.
           checks="$RUNNER_TEMP/routine-checks"
           mkdir -p "$checks"
-          cp .github/scripts/routine-diff-check.sh .github/scripts/routine-manifests-only.sh "$checks/"
+          cp .github/scripts/routine-diff-check.sh .github/scripts/routine-manifests-only.sh \
+            .github/scripts/routine-lockfile-check.py "$checks/"
           git apply --index "$RUNNER_TEMP/routine-out/change.patch"
           "$checks/routine-diff-check.sh"
           # Only an update of dependency versions merges on its own.
           manifests_only=$("$checks/routine-manifests-only.sh")
+          # An Effect release changes repos/effect too, which a person reads.
+          [ -z "$EFFECT" ] || manifests_only=false
           echo "manifests-only=$manifests_only" >> "$GITHUB_OUTPUT"
           git commit -q -m "deps: weekly update" -m "$(head -n 1 "$RUNNER_TEMP/routine-out/report.md")"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
