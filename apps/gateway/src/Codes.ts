@@ -1382,6 +1382,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway --help"
   },
   {
+    code: "output-too-large",
+    area: "cli",
+    reportedBy: ["mcp"],
+    meaning: "An MCP tool's command printed more than 4 MB: the result ends where it was cut.",
+    fix: "Ask for less: one device, a shorter time, a lower count.",
+    next: "ot-gateway events --since 1h"
+  },
+  {
     code: "output-not-a-list",
     area: "cli",
     reportedBy: ["points export", "devices export", "topics export", "gateways export", "simulate modbus"],

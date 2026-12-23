@@ -6,7 +6,7 @@ import { type DatagramRecord, DatagramTap, parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Logger, References } from "effect"
 import { TestClock } from "effect/testing"
 import * as NetAddress from "effect/net/NetAddress"
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -195,6 +195,31 @@ describe("makeDebugRecording", () => {
       })
       // Names only: the value of a variable never reaches the folder.
       expect(readFileSync(join(folder, "manifest.json"), "utf8")).not.toContain("Authorization=secret")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("writes through the files it made, and into no folder that is a link", () =>
+    Effect.gen(function* () {
+      const parent = mkdtempSync(join(tmpdir(), "debug-recording-"))
+      const config = yield* configNamed("site")
+      const options = { config, configPath: undefined, version: "test", hours: 1, env: {} }
+      const mine = join(parent, "mine.txt")
+      writeFileSync(mine, "mine")
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const recording = yield* makeDebugRecording({ ...options, parent: join(parent, "debug") })
+          if (recording === undefined) return yield* Effect.die(new Error("no recording"))
+          for (const name of ["log.ndjson", "manifest.json"]) {
+            rmSync(join(recording.folder, name))
+            symlinkSync(mine, join(recording.folder, name))
+          }
+          yield* recording.record(Effect.logInfo("a line of the log"))
+        })
+      )
+      expect(readFileSync(mine, "utf8")).toBe("mine")
+      symlinkSync(join(parent, "debug"), join(parent, "alias"))
+      const linked = yield* Effect.scoped(makeDebugRecording({ ...options, parent: join(parent, "alias") }))
+      expect(linked).toBeUndefined()
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

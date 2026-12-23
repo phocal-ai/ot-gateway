@@ -38,6 +38,19 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 - **`/api/messages` answers with a page.** Without parameters it is now the first 500 topics (`page` says how many there are); `ot-gateway messages` and the status page still show all of them. A browser request another website makes to the API is refused.
 - **History questions take at most half of the gateway's time.** They are answered one after another, a range of more than two hours comes from the minute values, and more than 32 waiting at once are told to try again.
 - **A device that sends data nobody asked for is disconnected.** After 64 KiB of it a Modbus connection is closed and dialled again at the next read.
+- **A password typed on the status page reaches `ot-gateway.env` once the config it is for runs.** Until then the file keeps the one before, also when the gateway ends in between.
+- **Writes to `ot-gateway.env` take turns.** `secret set`, `telemetry grafana` and the status page hold `ot-gateway.env.lock` while they change it, so two at once both count.
+- **The CLI takes less from an env file.** Variables of the shell (`SSH_*`, `USER`, `GITHUB_*`, `GIT_*`, `npm_*`, `OT_GATEWAY_DATA_DIR`) are left out and named, a line taken out of the file is forgotten by a running MCP server, and a command on another gateway's folder no longer sees the first one's variables. Set `OT_GATEWAY_DATA_DIR` in the shell or the service instead.
+- **OTLP headers go only where they were set for.** When the endpoint comes from `ot-gateway.env` and the headers do not, they are not sent and the log says so: put both in the file, as `telemetry grafana` does. `telemetry test` sends no credential over `http://` beyond the local network.
+- **`run` and `start` in a folder Docker Compose also runs open databases only there.** A `buffer.path` or `history.path` elsewhere needs `OT_GATEWAY_DATA_DIR` in the shell.
+- **`init --force` is an edit like any other.** It keeps the config before as `.bak`, leaves a file that is no gateway config alone, and empties a password that was kept for another broker.
+- **`points allow-commands` shows the device.** The answer has `device` (address, instance or unit id) and what to check before commands are allowed.
+- **`discover modbus --save` takes `<id>@<address>:<port>/<unit id>`**, which saves a unit only where the scan listed it (`save` in the `--json` of the scan).
+- **An agent clears only what this gateway left on the broker.** The MCP tool `clear_retained` refuses other topics; `publish <topic> --retain` is still there for a person.
+- **`stop` leaves a container's process alone** and names `down`.
+- **The status page takes certificate files from the config's folder**, or the ones the gateway runs with. A certificate, config or env file that is no regular file, or far too large, is an error at once.
+- **Lists stay lists.** A points list has at most 500 columns, an error about its header names only columns the gateway knows, and in a written CSV a formula after a separator inside a field is guarded too (`import` takes the guard off again).
+- **An MCP result ends at 4 MB**, with `output-too-large` as its last line.
 
 ## v0.42.0 (2026-12-22)
 

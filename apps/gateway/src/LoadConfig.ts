@@ -10,10 +10,13 @@
  * certificate files of `mqtt.tls` always start at the config's folder, where a person puts them.
  */
 import { type GatewayConfig, type MqttSettings, parseConfig } from "@ot-gateway/core"
-import { Config, Effect, FileSystem, Option, Schema } from "effect"
-import { dirname, isAbsolute, join, resolve } from "node:path"
+import { Config, Effect, Option, Schema } from "effect"
+import { realpathSync } from "node:fs"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { configIssues } from "./ConfigStore.ts"
-import { envFileName, loadEnvFile } from "./EnvFile.ts"
+import { dropOtherFolders, envFileName, loadEnvFile } from "./EnvFile.ts"
+import { composeFolderOf } from "./Folder.ts"
+import { isLinkSync, MAX_CONFIG_BYTES, readRegularFile } from "./SafeFile.ts"
 import { LISTED, named, plural } from "./Words.ts"
 
 /**
@@ -46,6 +49,55 @@ export const dataDirectory = Config.String("OT_GATEWAY_DATA_DIR").pipe(
 const notAFile = (path: string) => path === ":memory:" || path.startsWith("file:")
 
 const resolvePath = (base: string, path: string) => (isAbsolute(path) || notAFile(path) ? path : resolve(base, path))
+
+/** `folder` with every link in it resolved, also when its last parts are not there yet. */
+const realFolder = (folder: string): string => {
+  try {
+    return realpathSync(folder)
+  } catch {
+    const parent = dirname(folder)
+    return parent === folder ? folder : join(realFolder(parent), basename(folder))
+  }
+}
+
+/** The files SQLite keeps beside a database, and the database itself. */
+const databaseSuffixes = ["", "-wal", "-shm", "-journal"]
+
+/**
+ * Why the gateway does not open the databases `config` (its paths resolved) names, or undefined when it does. For a
+ * `run` or `start` in a folder Docker Compose also runs, where the config is one the container may write: the
+ * databases are files of the config's folder, or of the one `OT_GATEWAY_DATA_DIR` names in the environment of
+ * whoever starts it, and no links.
+ */
+export const databasePathHeld = (
+  config: Pick<GatewayConfig, "buffer" | "history">,
+  configPath: string,
+  dataFolder: string | undefined = process.env["OT_GATEWAY_DATA_DIR"]
+): ConfigFileError | undefined => {
+  const folder = dirname(resolve(configPath))
+  const roots = [folder, ...(dataFolder === undefined || dataFolder === "" ? [] : [resolve(dataFolder)])].map(
+    realFolder
+  )
+  for (const [key, path] of [
+    ["buffer.path", config.buffer?.path],
+    ["history.path", config.history?.path]
+  ] as const) {
+    if (path === undefined || path === ":memory:") continue
+    const parent = path.startsWith("file:") ? undefined : realFolder(dirname(resolve(path)))
+    const within = parent !== undefined && roots.some((root) => parent === root || parent.startsWith(`${root}${sep}`))
+    const linked = within ? databaseSuffixes.find((suffix) => isLinkSync(`${path}${suffix}`)) : undefined
+    if (within && linked === undefined) continue
+    return new ConfigFileError({
+      path: configPath,
+      code: "invalid-config",
+      message: within
+        ? `${key}: ${path}${linked ?? ""} is a link, which the gateway does not follow in a folder Docker Compose also runs: put the file itself there, or name another path`
+        : `${key}: ${path} is outside ${folder}, and Docker Compose also runs this folder: use a path in it, or set OT_GATEWAY_DATA_DIR to the database's folder in the shell that starts the gateway (not in ot-gateway.env)`,
+      issues: [{ path: key, message: within ? "a link" : "outside the config's folder" }]
+    })
+  }
+  return undefined
+}
 
 /**
  * `mqtt` with the files of its `tls` block resolved against `folder`, the config's own: certificates are put next
@@ -136,8 +188,7 @@ export const mistakesText = (issues: ReadonlyArray<{ readonly path?: string; rea
 }
 
 export const loadConfig = Effect.fn("loadConfig")(function* (path: string) {
-  const fs = yield* FileSystem.FileSystem
-  const text = yield* fs.readFileString(path).pipe(
+  const text = yield* readRegularFile(path, MAX_CONFIG_BYTES).pipe(
     Effect.catchReason("PlatformError", "NotFound", () =>
       Effect.fail(
         new ConfigFileError({
@@ -175,15 +226,15 @@ export const loadConfig = Effect.fn("loadConfig")(function* (path: string) {
  * The gateway's folder holds ot-gateway.env too: started from elsewhere (a checkout's root), the CLI finds the
  * broker password there as well. main.ts has read the working directory's already, and set variables win.
  */
-export const loadFolderEnv = (path: string) => {
-  const folder = dirname(resolve(path))
-  return folder === process.cwd()
-    ? Effect.void
-    : Effect.sync(() =>
-        // Two folders in one process (the MCP server): each config's own file says its password.
-        loadEnvFile(join(folder, envFileName), process.env, { overOthersBut: process.env["OT_GATEWAY_ENV_FILE"] })
-      )
-}
+export const loadFolderEnv = (path: string) =>
+  Effect.sync(() => {
+    // Two folders in one process (the MCP server, a command run from elsewhere): each config's own file says its
+    // secrets, and what another gateway's file said is not passed on.
+    dropOtherFolders(composeFolderOf(path), composeFolderOf)
+    const folder = dirname(resolve(path))
+    if (folder === process.cwd()) return
+    loadEnvFile(join(folder, envFileName), process.env, { overOthersBut: process.env["OT_GATEWAY_ENV_FILE"] })
+  })
 
 const configFiles = new WeakMap<MqttSettings, string>()
 

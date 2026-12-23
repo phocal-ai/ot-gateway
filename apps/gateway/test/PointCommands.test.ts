@@ -94,6 +94,8 @@ describe("setPointCommands", () => {
           ok: true,
           point: "heat-pump-1/setpoint",
           source: "holding 10 · int16 ABCD",
+          device: "Modbus TCP 10.0.0.5:502, unit 1",
+          confirm: expect.stringContaining("check that this is the device meant"),
           topic: "v1/s/b/heat-pump-1/setpoint",
           setTopic: "v1/s/b/heat-pump-1/setpoint/$set",
           writable: true,

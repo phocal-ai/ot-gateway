@@ -61,6 +61,7 @@ import {
 import { dirname } from "node:path"
 import { checkBroker } from "./Broker.ts"
 import { type ConfigEditor, pageIssues, passwordIssue } from "./ConfigEditor.ts"
+import { certificateIssues } from "./ConfigPaths.ts"
 import { resolveConfigPaths, resolveTlsPaths } from "./LoadConfig.ts"
 import { hubHint, hubOutcome } from "./DoctorSc.ts"
 import { checkConfigText } from "./ConfigStore.ts"
@@ -482,6 +483,7 @@ export const makeSetupTools = Effect.fn("makeSetupTools")(function* (deps: {
       Effect.gen(function* () {
         const refused = [
           ...pageIssues(config, deps.running(), password !== undefined),
+          ...certificateIssues({ mqtt: candidate.mqtt }, { mqtt: config.mqtt }, deps.running()),
           ...(typed === undefined ? [] : [typed])
         ]
         if (refused.length > 0) {

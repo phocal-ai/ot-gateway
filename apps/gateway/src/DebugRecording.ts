@@ -16,6 +16,8 @@
  *
  * The folder holds the site's data as it is (addresses, names, values): it stays on this machine.
  */
+import { isLink } from "./SafeFile.ts"
+import { writeAtomically } from "./TempFile.ts"
 import {
   BvlcFunction,
   ConfirmedService,
@@ -26,7 +28,20 @@ import {
   UnconfirmedService
 } from "@ot-gateway/bacnet"
 import { DatagramTap, type DatagramRecord, type GatewayConfig } from "@ot-gateway/core"
-import { Context, Effect, Exit, FileSystem, Logger, Metric, Option, Redacted, Result, Schedule, Tracer } from "effect"
+import {
+  Context,
+  Effect,
+  Exit,
+  FileSystem,
+  Logger,
+  Metric,
+  Option,
+  PlatformError,
+  Redacted,
+  Result,
+  Schedule,
+  Tracer
+} from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { arch, homedir, hostname, networkInterfaces, platform, release } from "node:os"
 import { readdirSync, statfsSync, statSync } from "node:fs"
@@ -385,6 +400,9 @@ const earlierBytes = (parent: string, own: string) => {
 export const recordingLimit = (wanted: number, free: number | undefined, earlier = 0, total = DEFAULT_TOTAL_BYTES) =>
   Math.max(0, Math.min(wanted, total - earlier, free === undefined ? wanted : Math.floor(free / 2)))
 
+/** What a recording holds beside its manifest. */
+const RECORDED_FILES = ["bacnet.pcap", "frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson"]
+
 /** A secret value as text, whether it is `Redacted` or not. */
 const secretText = (secret: Redacted.Redacted | string) =>
   Redacted.isRedacted(secret) ? Redacted.value(secret) : secret
@@ -398,7 +416,19 @@ const secretText = (secret: Redacted.Redacted | string) =>
 export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (options: RecordingOptions) {
   const fs = yield* FileSystem.FileSystem
   const startedAt = Date.now()
-  const made = yield* makeRecordingFolder(fs, options.parent, recordingName(startedAt)).pipe(Effect.result)
+  const made = yield* makeRecordingFolder(fs, options.parent, recordingName(startedAt)).pipe(
+    // Each file is made once, now, and written through its handle: the folder is one another process may write, and a
+    // name in it may stand for another file by the time of the next write.
+    Effect.flatMap((folder) =>
+      Effect.map(
+        Effect.forEach(RECORDED_FILES, (file) =>
+          Effect.map(fs.open(join(folder, file), { flag: "wx" }), (handle) => [file, handle] as const)
+        ),
+        (handles) => ({ folder, handles: new Map<string, FileSystem.File>(handles) })
+      )
+    ),
+    Effect.result
+  )
   if (Result.isFailure(made)) {
     yield* Effect.logWarning(
       "debug recording off: could not make its folder; debug mode runs without it (run the gateway from a folder it may write to)"
@@ -411,7 +441,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     )
     return undefined
   }
-  const folder = made.success
+  const { folder, handles } = made.success
   const maxBytes = recordingLimit(
     options.maxBytes ?? DEFAULT_MAX_BYTES,
     freeBytes(folder),
@@ -509,7 +539,7 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     environment: Object.keys(options.env)
       .filter((name) => /^(OT_GATEWAY_|OTEL_)/.test(name) && (options.env[name] ?? "") !== "")
       .toSorted(),
-    files: ["bacnet.pcap", "frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson"],
+    files: RECORDED_FILES,
     notes: [
       "The gateway's own address in bacnet.pcap is the address its BACnet socket is bound to (0.0.0.0 for every address), not the interface's.",
       "A datagram whose send failed is not in bacnet.pcap or frames.ndjson; its request span says so."
@@ -521,7 +551,9 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
     ...(state.stopped === undefined ? {} : { stopped: state.stopped })
   })
   const writeManifest = (ended: number | undefined) =>
-    fs.writeFileString(path("manifest.json"), scrub(`${JSON.stringify(manifest(ended), null, 2)}\n`))
+    writeAtomically(path("manifest.json"), scrub(`${JSON.stringify(manifest(ended), null, 2)}\n`)).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs)
+    )
 
   yield* writeManifest(undefined)
   queue("bacnet.pcap", pcapHeader())
@@ -562,7 +594,9 @@ export const makeDebugRecording = Effect.fn("makeDebugRecording")(function* (opt
           bytes.set(chunk, at)
           at += chunk.length
         }
-        yield* fs.writeFile(path(file), bytes, { flag: "a" })
+        // A folder moved or deleted meanwhile ends the recording: its files would grow where nobody finds them.
+        yield* fs.stat(path(file))
+        yield* handles.get(file)?.writeAll(bytes) ?? Effect.void
       }
       if (state.manifestDue) {
         state.manifestDue = false
@@ -681,6 +715,15 @@ const step = <E>(effect: Effect.Effect<void, E>) =>
  */
 const makeRecordingFolder = (fs: FileSystem.FileSystem, parent: string, name: string) =>
   Effect.gen(function* () {
+    if (yield* isLink(parent)) {
+      return yield* PlatformError.systemError({
+        _tag: "BadResource",
+        module: "FileSystem",
+        method: "makeDirectory",
+        pathOrDescriptor: parent,
+        description: "it is a link: make the folder itself"
+      })
+    }
     yield* fs.makeDirectory(parent, { recursive: true })
     for (let attempt = 1; ; attempt++) {
       const folder = join(parent, attempt === 1 ? name : `${name}-${attempt}`)

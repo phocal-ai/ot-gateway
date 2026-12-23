@@ -37,7 +37,7 @@ import {
 import type { PlatformError } from "effect/PlatformError"
 import { createHash, randomUUID } from "node:crypto"
 import { ownFilesOnly } from "./SafeFile.ts"
-import { temporaryBeside } from "./TempFile.ts"
+import { temporaryBeside, writeNewFile } from "./TempFile.ts"
 
 /** The file's text and its ETag. */
 export interface ConfigText {
@@ -216,68 +216,19 @@ export class ConfigStore extends Context.Service<ConfigStore, ConfigStoreShape>(
   static readonly layer = (path: string) => Layer.effect(ConfigStore, makeConfigStore(path))
 }
 
-export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPath: string) {
-  // What is read here is written back into the folder (as the .bak, or by undo): only the folder's own files.
+// tla:config-save begin (test/tla/config-save/ConfigSave.tla: the permit and the lock file of a save)
+/**
+ * One writer at a time of the file at `path`, in this process (a permit) and between processes (`<path>.lock`): the
+ * config's, and the env file's beside it.
+ */
+export const makeFileLock = Effect.fnUntraced(function* (path: string) {
   const fs = ownFilesOnly(yield* FileSystem.FileSystem)
-  const paths = yield* Path.Path
-  const path = paths.resolve(configPath)
-  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the store's permit, Save's ETag check, WriteBak, WriteFile, Restore)
-  // One save at a time: two browsers saving at once cannot both pass the ETag check. The lock file does the same
-  // between processes: the page and the CLI.
   const writing = yield* Semaphore.make(1)
   const lockPath = `${path}.lock`
   // This boot of the machine (Linux; containers share it with the host), so a lock from before a power cut is stale.
   const bootId = yield* fs.readFileString("/proc/sys/kernel/random/boot_id").pipe(
     Effect.map((text) => text.trim()),
     Effect.orElseSucceed(() => "")
-  )
-  const pendingPath = `${path}.pending`
-
-  const unreadable = (error: PlatformError) =>
-    new ConfigUnreadable({ message: `could not read ${path}: ${error.message}` })
-
-  const read = fs.readFileString(path).pipe(
-    Effect.map((text): ConfigText => ({ text, etag: etagOf(text) })),
-    Effect.mapError(unreadable)
-  )
-
-  /** `text` into `target` through a new `<target>.<random>.tmp`: written, synced, given `mode`, renamed over it. */
-  const replaceFile = (target: string, text: string, mode: number) => {
-    const temporary = temporaryBeside(target)
-    return Effect.gen(function* () {
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const file = yield* fs.open(temporary, { flag: "wx", mode })
-          yield* file.writeAll(new TextEncoder().encode(text))
-          yield* file.sync
-        })
-      )
-      // The mode of a file that was there already is not changed by open: set it.
-      yield* fs.chmod(temporary, mode)
-      yield* fs.rename(temporary, target)
-    }).pipe(
-      Effect.mapError(writeFailed(target)),
-      // A temporary file left by a failed write is in the way of nothing, but is not left lying around either.
-      Effect.tapError(() =>
-        fs
-          .remove(temporary)
-          .pipe(
-            Effect.catchTag("PlatformError", (error) =>
-              error.reason._tag === "NotFound"
-                ? Effect.void
-                : Effect.logWarning("could not remove a temporary config file").pipe(
-                    Effect.annotateLogs({ path: temporary, error: error.message })
-                  )
-            )
-          )
-      )
-    )
-  }
-
-  /** The file's permission bits, so a config readable by its owner only stays that way. */
-  const modeOf = fs.stat(path).pipe(
-    Effect.map((info) => info.mode & 0o777),
-    Effect.orElseSucceed(() => 0o644)
   )
 
   /** Remove `file`; one that is gone already is fine, any other failure is logged. */
@@ -380,6 +331,7 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
           const token = randomUUID()
           const mine = `${bootId} ${process.pid} ${token}\n`
           const started = yield* Clock.currentTimeMillis
+          let broke = false
           while (!(yield* tryLock(mine))) {
             const now = yield* Clock.currentTimeMillis
             const held = yield* fs.readFileString(lockPath).pipe(Effect.option)
@@ -387,12 +339,13 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
               Effect.map((info) => Option.map(info.mtime, (date) => date.getTime())),
               Effect.orElseSucceed(() => Option.none<number>())
             )
-            // Gone meanwhile: try again at once.
-            if (Option.isNone(held) || Option.isNone(modified)) continue
-            if (isStale(held.value, modified.value, now)) {
+            // Broken once at most: a stale lock that does not go is waited for like any other, up to the limit.
+            if (!broke && Option.isSome(held) && Option.isSome(modified) && isStale(held.value, modified.value, now)) {
+              broke = true
               yield* breakStale(held.value, token)
               continue
             }
+            // One that cannot be read counts as held: only a try that takes it says it is free.
             if (now - started >= wait) return yield* lockBusy
             yield* restore(Effect.sleep(LOCK_RETRY))
           }
@@ -401,6 +354,61 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
         })
       )
     ).pipe(Semaphore.withPermit(writing))
+
+  return { locked, writing, removeQuietly }
+})
+// tla:config-save end
+
+export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPath: string) {
+  // What is read here is written back into the folder (as the .bak, or by undo): only the folder's own files.
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
+  const paths = yield* Path.Path
+  const path = paths.resolve(configPath)
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: the store's permit, Save's ETag check, WriteBak, WriteFile, Restore)
+  // One save at a time: two browsers saving at once cannot both pass the ETag check. The lock file does the same
+  // between processes: the page and the CLI.
+  const { locked, writing, removeQuietly } = yield* makeFileLock(path)
+  const pendingPath = `${path}.pending`
+
+  const unreadable = (error: PlatformError) =>
+    new ConfigUnreadable({ message: `could not read ${path}: ${error.message}` })
+
+  const read = fs.readFileString(path).pipe(
+    Effect.map((text): ConfigText => ({ text, etag: etagOf(text) })),
+    Effect.mapError(unreadable)
+  )
+
+  /** `text` into `target` through a new `<target>.<random>.tmp`: written, synced, given `mode`, renamed over it. */
+  const replaceFile = (target: string, text: string, mode: number) => {
+    const temporary = temporaryBeside(target)
+    return writeNewFile(temporary, text, { mode }).pipe(
+      Effect.andThen(fs.rename(temporary, target)),
+      Effect.mapError(writeFailed(target)),
+      // A temporary file left by a failed write is in the way of nothing, but is not left lying around either.
+      Effect.tapError(() =>
+        fs
+          .remove(temporary)
+          .pipe(
+            Effect.catchTag("PlatformError", (error) =>
+              error.reason._tag === "NotFound"
+                ? Effect.void
+                : Effect.logWarning("could not remove a temporary config file").pipe(
+                    Effect.annotateLogs({ path: temporary, error: error.message })
+                  )
+            )
+          )
+      )
+    )
+  }
+
+  /**
+   * The file's permission bits, so a config readable by its owner only stays that way; never more than reading for
+   * the others, whatever the file has now.
+   */
+  const modeOf = fs.stat(path).pipe(
+    Effect.map((info) => info.mode & 0o664),
+    Effect.orElseSucceed(() => 0o644)
+  )
 
   /**
    * Whether a save keeps `previous` as the `.bak`: always, except for a config without devices in a folder without a

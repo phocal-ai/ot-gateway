@@ -14,6 +14,7 @@ import { FetchHttpClient, HttpClient, type HttpClientError } from "effect/http"
 import { Otlp, OtlpSerialization } from "effect/observability"
 import { keepFailedCycles } from "./CycleSampling.ts"
 import { signalDestinations, type TelemetrySignal } from "./DebugRun.ts"
+import { withheldHeaders, withheldText } from "./OtlpHeaders.ts"
 
 export const serviceName = "ot-gateway"
 
@@ -331,20 +332,22 @@ export const otlpHttpClient = Layer.effect(
  * a value `traceSampleRatio` tolerates. The gateway samples once, at the cycle.
  */
 const samplerKeys: ReadonlySet<string> = new Set(["OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG"])
-export const withoutTraceSampler = ConfigProvider.layer(
-  Effect.gen(function* () {
-    const current = yield* ConfigProvider.ConfigProvider
-    return ConfigProvider.make((path) =>
-      path.length === 1 && samplerKeys.has(String(path[0])) ? Effect.succeed(undefined) : current.load(path)
-    )
-  })
-)
+const without = (keys: ReadonlySet<string>) =>
+  ConfigProvider.layer(
+    Effect.gen(function* () {
+      const current = yield* ConfigProvider.ConfigProvider
+      return ConfigProvider.make((path) => (keys.has(String(path[0])) ? Effect.succeed(undefined) : current.load(path)))
+    })
+  )
+export const withoutTraceSampler = without(samplerKeys)
 
 /** `version` is the build (`readVersion`), exported as `service.version`. */
 export const telemetryLayer = (config: Pick<GatewayConfig, "site" | "building">, version: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const envAttributes = yield* Config.String("OTEL_RESOURCE_ATTRIBUTES").pipe(Config.withDefault(""))
+      const withheld = withheldHeaders()
+      if (withheld.size > 0) yield* Effect.logWarning(`telemetry: ${withheldText(withheld)}`)
       const envServiceName = yield* Config.String("OTEL_SERVICE_NAME").pipe(Config.withDefault(serviceName))
       return Otlp.layerFromConfig({
         resource: {
@@ -357,7 +360,7 @@ export const telemetryLayer = (config: Pick<GatewayConfig, "site" | "building">,
             ...(envAttributes.includes("service.instance.id=") ? {} : { "service.instance.id": hostname() })
           }
         }
-      }).pipe(Layer.provide(withoutTraceSampler))
+      }).pipe(Layer.provide(without(new Set([...samplerKeys, ...withheld]))))
     })
   ).pipe(
     Layer.provide(OtlpSerialization.layerProtobuf),

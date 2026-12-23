@@ -25,7 +25,7 @@ import type { GatewayConfig, MqttSettings } from "@ot-gateway/core"
 import { Config, Effect, Fiber, Option, type Redacted, Result, Semaphore } from "effect"
 import { brokerEndpoint } from "./Broker.ts"
 import { describeConfigChange } from "./ConfigChange.ts"
-import { pathIssues, rememberPaths } from "./ConfigPaths.ts"
+import { certificateIssues, pathIssues, rememberPaths } from "./ConfigPaths.ts"
 import { describeIssues, makeConfigStore } from "./ConfigStore.ts"
 import { type EditAccess, editAccess, editToken } from "./EditGuard.ts"
 import { type HeldSecret, MAX_PASSWORD_LENGTH, type PageSecretsShape } from "./PageSecrets.ts"
@@ -137,6 +137,12 @@ export const passwordIssue = (password: string): ConfigIssue | undefined => {
   return written instanceof SecretFailed ? { path: PASSWORD_ISSUE_PATH, message: written.message } : undefined
 }
 
+/** The gateway runs with a password its env file does not hold: the next start would not have it. */
+const notKept = (error: SecretFailed) =>
+  Effect.logError(
+    "the broker password could not be written into ot-gateway.env: set it with ot-gateway secret set broker-password before the next restart"
+  ).pipe(Effect.annotateLogs({ error: error.message }))
+
 /** No config to go back to, and why. */
 const none = (reason: string): ConfigPrevious => ({ available: false, reason, changes: [] })
 
@@ -194,11 +200,15 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   // The database paths this process has run with: the start config's, then those of every config a save applied
   // (each check reads the running config). Undo may bring one of them back. In memory only: after a restart, the
   // paths of the config it started with alone.
-  const ranWith = { buffer: new Set<string>(), history: new Set<string>() }
+  const ranWith = { buffer: new Set<string>(), history: new Set<string>(), certificates: new Set<string>() }
   const movedPaths = (candidate: GatewayConfig) => {
     const running = deps.running()
     rememberPaths(ranWith, running)
-    return pathIssues(candidate, deps.file.resolve(candidate), running, ranWith)
+    const resolved = deps.file.resolve(candidate)
+    return [
+      ...pathIssues(candidate, resolved, running, ranWith),
+      ...certificateIssues(candidate, resolved, running, ranWith.certificates)
+    ]
   }
   rememberPaths(ranWith, deps.running())
   const token = yield* editToken
@@ -311,9 +321,9 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     // A password alone leaves the file as it is: nothing to write, and the backup keeps the config before.
     const onDisk = newPassword === undefined ? undefined : yield* store.read
     const unchanged = onDisk !== undefined && onDisk.text === text && onDisk.etag === etag
-    // The password goes into ot-gateway.env and the gateway's memory first, so the new connection dials with it.
-    // Taken back when the broker does not take it. A gateway cut off in between keeps the typed password in the
-    // file (as `secret set` would have left it, unchecked): the broker card then says the login is refused.
+    // The password goes into the gateway's memory first, so the new connection dials with it, and is taken back when
+    // the broker does not take it. ot-gateway.env gets it once the config it is for runs, so a gateway cut off in
+    // between starts with the broker and the password from before.
     const variable = Result.isSuccess(candidate) ? candidate.success.mqtt.passwordEnv : undefined
     const secret =
       newPassword === undefined || variable === undefined
@@ -332,6 +342,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
         Effect.tapError(() => takeBack),
         Effect.mapError((failed) => new ConfigApplyFailed({ message: `${failed.message}${passwordNote}` }))
       )
+      yield* secret === undefined ? Effect.void : secret.keep.pipe(Effect.catchTag("SecretFailed", notKept))
       yield* Effect.logInfo("broker password set from the status page")
       return { etag, applied: change }
     }
@@ -340,8 +351,14 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
     const applied = yield* deps.apply(deps.file.resolve(saved.config), secret).pipe(Effect.result)
     if (Result.isSuccess(applied)) {
       const change = applied.success
+      // The file's password is the previous broker's until it is written: emptied while .pending still goes back to
+      // the previous config, written after, so no start in between logs in at one broker with the other's password.
+      if (secret !== undefined) yield* secret.clearKept().pipe(Effect.catchTag("SecretFailed", notKept))
       yield* store.clearPending(text)
-      if (secret !== undefined) yield* Effect.logInfo("broker password set from the status page")
+      if (secret !== undefined) {
+        yield* secret.keep.pipe(Effect.catchTag("SecretFailed", notKept))
+        yield* Effect.logInfo("broker password set from the status page")
+      }
       // Writes are a decision (VISION.md): the line says which points take commands now, and within what.
       const writes = change.changes.filter((line) => line.startsWith("write"))
       if (writes.length > 0) {
@@ -352,11 +369,31 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
       return { etag: saved.etag, applied: change }
     }
     const failed = applied.failure
-    yield* takeBack
     // The previous config runs again: so the file says what runs, it gets the previous text back, unless the file
     // changed since this save (an edit from the CLI), which is kept. And .bak gets back what it held before this
     // save, so undo still goes back to the config from before the last change that took.
     const restored = yield* Effect.result(store.restore(saved.previous, text, saved.backupBefore))
+    // The file may still name the broker that did not take the login: the password kept is not for that one.
+    if (secret !== undefined && !(Result.isSuccess(restored) && restored.success === "restored")) {
+      const left = yield* store.read.pipe(
+        Effect.flatMap((file) => store.check(file.text)),
+        Effect.result
+      )
+      const named = Result.isSuccess(left) && Result.isSuccess(left.success) ? left.success.success.mqtt : undefined
+      if (named === undefined || brokerMove(named, deps.running().mqtt) !== undefined) {
+        yield* secret
+          .clearKept({ ifUnchanged: true })
+          .pipe(
+            Effect.andThen(
+              Effect.logWarning(
+                "ot-gateway.env no longer holds the broker password: the config file names another broker than the running one; set it with ot-gateway secret set broker-password before a restart"
+              )
+            ),
+            Effect.catchTag("SecretFailed", notKept)
+          )
+      }
+    }
+    yield* takeBack
     return yield* new ConfigApplyFailed({
       message: `${
         Result.isSuccess(restored)

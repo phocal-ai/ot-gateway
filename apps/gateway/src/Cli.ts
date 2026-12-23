@@ -139,7 +139,13 @@ import {
   scanModbus,
   scanToPointsList
 } from "./ModbusDiscover.ts"
-import { defaultModbusRange, draftOverview, modbusDrafts, selectModbusDrafts } from "./ModbusDiscoverSave.ts"
+import {
+  defaultModbusRange,
+  draftOverview,
+  modbusDrafts,
+  pinnedDraft,
+  selectModbusDrafts
+} from "./ModbusDiscoverSave.ts"
 import { clearCommands, diffConfigs, diffReport, diffTitle, formatDiff, sideOfConfig } from "./Diff.ts"
 import {
   describeNotCarried,
@@ -238,7 +244,15 @@ import {
 } from "./Broker.ts"
 import { runGateway } from "./Gateway.ts"
 import { liveHostSources } from "./Host.ts"
-import { ConfigFileError, configFileSource, loadConfig, loadFolderEnv, mistakeKinds } from "./LoadConfig.ts"
+import { ownLeftover } from "./Leftover.ts"
+import {
+  ConfigFileError,
+  configFileSource,
+  databasePathHeld,
+  loadConfig,
+  loadFolderEnv,
+  mistakeKinds
+} from "./LoadConfig.ts"
 import { closestMatch } from "./Suggest.ts"
 import {
   describeProfile,
@@ -612,6 +626,8 @@ const runConfigured = Effect.fnUntraced(function* (
   const underCompose = path !== undefined && existsSync(join(composeFolderOf(path), "compose.yaml"))
   const held = underCompose ? configPasswordHeld(config.mqtt) : undefined
   if (held !== undefined) return yield* held
+  const databases = underCompose ? databasePathHeld(config, path) : undefined
+  if (databases !== undefined) return yield* databases
   const ui = terminalUi()
   const pageUrl = config.status === undefined ? undefined : statusUrlOf(config.status)
   if (human) yield* Console.error(ui.header("ot-gateway run", version))
@@ -887,7 +903,7 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
       ...(repeats.length === 0
         ? []
         : [
-            `${listed(repeats)} answered as the first unit of ${repeats.length === 1 ? "its" : "their"} address does, as one device that ignores the unit id answers on any, so all left ${repeats.length === 1 ? "it" : "them"} out: when ${repeats.length === 1 ? "it is a device" : "they are devices"} of ${repeats.length === 1 ? "its" : "their"} own (meters behind a gateway can read alike), save by id with ${scanCommand(report, `${configFlag} --save ${repeats.map((draft) => draft.device.id).join(",")}`, cli)}`
+            `${listed(repeats)} answered as the first unit of ${repeats.length === 1 ? "its" : "their"} address does, as one device that ignores the unit id answers on any, so all left ${repeats.length === 1 ? "it" : "them"} out: when ${repeats.length === 1 ? "it is a device" : "they are devices"} of ${repeats.length === 1 ? "its" : "their"} own (meters behind a gateway can read alike), save by id with ${scanCommand(report, `${configFlag} --save ${repeats.map(pinnedDraft).join(",")}`, cli)}`
           ])
     ].join("; ") || undefined
   if (picked.length === 0 && unchanged.length === 0) {
@@ -910,7 +926,8 @@ const discoverModbusSave = Effect.fn("discoverModbusSave")(function* (
   const savedAs = new Map(picked.map((draft, index) => [draft, merged.added[index] ?? draft.device.id]))
   const next =
     options.dryRun && picked.length > 0
-      ? [scanCommand(report, `${configFlag} --save ${shellArgument(selection)}`, cli)]
+      ? // The units this run listed, each at its address: the next scan saves these or says one is gone.
+        [scanCommand(report, `${configFlag} --save ${shellArgument(picked.map(pinnedDraft).join(","))}`, cli)]
       : [`${cli} read${argument}`, startCommand(cli, argument, process.platform)]
   const result = {
     ok: true,
@@ -1125,7 +1142,7 @@ const discoverModbusCommand = Command.make(
     ),
     save: Flag.String("save").pipe(
       Flag.withDescription(
-        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit with a profile, recognized or given with --profile) or the ids the scan lists, comma-separated (a unit without a profile named by id is saved with its placeholder point)"
+        "Without asking: save the units found into the config, as discover --save does for BACnet: all (every unit with a profile, recognized or given with --profile) or the ids the scan lists, comma-separated, each as <id>@<endpoint>/<unit id> to take it only at that address (a unit without a profile named by id is saved with its placeholder point)"
       ),
       Flag.optional,
       Flag.map(Option.getOrUndefined)
@@ -3391,6 +3408,10 @@ const publishCommand = Command.make(
   ({ topic, payload, config, retain, qos, json }) =>
     refuseConfigAsPayload(payload).pipe(
       Effect.andThen(loadConfig(config)),
+      // An agent clears what this gateway left behind, and nothing else on the broker.
+      Effect.tap((decoded) =>
+        Effect.flatMap(ThroughMcp, (throughMcp) => (throughMcp ? ownLeftover(decoded, config, topic) : Effect.void))
+      ),
       Effect.flatMap((decoded) => publishOnce(decoded, topic, payload, { retain, qos })),
       Effect.flatMap((result) => (json ? printJson(result) : Console.log(formatPublished(result)))),
       jsonFailure(json, { topic })

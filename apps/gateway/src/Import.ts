@@ -23,6 +23,7 @@ import { describeTranslation, edeToPointsList, isEde } from "./Ede.ts"
 import { tagDevices, type Tagging } from "./AutoTag.ts"
 import { resolveProfile } from "./Profile.ts"
 import { dirname } from "node:path"
+import { shellArgument } from "./Output.ts"
 import { nounFor } from "./Words.ts"
 
 /** The devices of the points list at `path`, with the profiles it names (Profile.ts) loaded. */
@@ -327,10 +328,11 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const cli = options.command ?? "ot-gateway"
   const path = configPath ?? defaultConfigPath
   const exists = yield* fs.exists(path)
+  const listArgument = shellArgument(listPath)
   const checkOnly = options.dryRun && configPath === undefined && !exists
   if (!exists && !checkOnly) {
     return yield* new PointsListError({
-      message: `no config at ${path}; import adds to one and never makes one. ${cli} init <folder>${listPath === givenAsText ? "" : ` --points ${listPath}`} writes the gateway's folder${listPath === givenAsText ? "" : " with this list's devices"}; or name the config that is there: ${cli} import ${listPath} <config>`
+      message: `no config at ${path}; import adds to one and never makes one. ${cli} init <folder>${listPath === givenAsText ? "" : ` --points ${listArgument}`} writes the gateway's folder${listPath === givenAsText ? "" : " with this list's devices"}; or name the config that is there: ${cli} import ${listArgument} <config>`
     })
   }
   const existing = checkOnly ? [] : (yield* loadConfig(path)).devices.map((device) => device.id)
@@ -346,7 +348,7 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
       Effect.fail(
         error.message.endsWith("is already in the config")
           ? new PointsListError({
-              message: `${error.message}. For a list that changed since its import: ${cli} import ${listPath} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device> takes it out`,
+              message: `${error.message}. For a list that changed since its import: ${cli} import ${listArgument}${configPath === undefined ? "" : ` ${shellArgument(configPath)}`} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device>${configPath === undefined ? "" : ` --config ${shellArgument(configPath)}`} takes it out`,
               ...(error.issues === undefined ? {} : { issues: error.issues })
             })
           : error
