@@ -75,7 +75,21 @@ runs:
         # a new file over them, which there only the file's owner may do. The sandbox user owns the files at the
         # root (their content was already its to write); the folders, .git, .github and .claude among them, stay
         # the runner user's.
-        sudo find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -type f -exec chown ot-routine {} +
+        # But not what Claude Code reads as its instructions.
+        sudo find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -type f ! -name CLAUDE.md ! -name AGENTS.md -exec chown ot-routine {} +
+        # The runner's own tools: its images leave some of the folders on the PATH, the tool cache among them,
+        # writable for every user. The programs in them run as the runner user after this step.
+        sudo chmod -R go-w "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}"
+        IFS=: read -ra path_dirs <<< "$PATH"
+        for dir in "${path_dirs[@]}"; do
+          dir=$(realpath -m -- "$dir")
+          [ -d "$dir" ] || continue
+          sudo find "$dir" -maxdepth 1 -type f -perm /022 -exec chmod go-w {} +
+          while [ "$dir" != / ]; do
+            sudo chmod go-w "$dir"
+            dir=$(dirname "$dir")
+          done
+        done
         # The workflow's inputs to the agent stay out of the change.
         mkdir -p .routine
         echo "/.routine/" >> .git/info/exclude
@@ -95,6 +109,14 @@ runs:
       run: |
         # Without pipefail, tee hides a Claude failure (bad token, CLI error) and the job passes.
         set -o pipefail
+        # Claude Code takes these files as instructions: the ones of this commit, or none.
+        changed=$(git status --porcelain --untracked-files=all -- ':(glob)**/CLAUDE.md' ':(glob)**/AGENTS.md'
+          find . -name CLAUDE.local.md -not -path '*/node_modules/*')
+        if [ -n "$changed" ]; then
+          echo "::error::Installing the packages changed what the agent reads as instructions; it does not run:"
+          printf '%s\n' "$changed"
+          exit 1
+        fi
         # What the agent can reach:
         # - Read, Grep and Glob for the checkout; Edit and Write for the checkout but not
         #   .git, .github, .claude, repos or packaging/install.sh (and the publishing job
@@ -102,6 +124,8 @@ runs:
         # - Bash for the commands routine-bash-guard.sh allows: read-only git, and
         #   routine-run.sh, which runs code as the sandbox user.
         # - blockReadsOutsideWorkingDirectories keeps the file tools in the checkout.
+        # - With local settings only (a fresh checkout has none, and .claude is the runner
+        #   user's), no plugin or hook of the project's .claude/settings.json loads.
         # - dontAsk denies whatever would need approval. No GitHub token is in this job.
         # - .github/scripts/routine-problem.sh (allowed by the guard) records a report of a
         #   broken task or environment in $ROUTINE_PROBLEMS, which a later job posts.
@@ -133,7 +157,7 @@ runs:
           -p "$("$tools_dir/bin/routine-prompt.sh" "$tools_dir/prompt.md" "$ROUTINE_MINUTES")" \
           --model "$CLAUDE_MODEL" \
           --strict-mcp-config \
-          --settings "$settings" \
+          --setting-sources local --settings "$settings" \
           --permission-mode dontAsk \
           --tools "$tools" \
           --allowedTools "${allowed[@]}" \

@@ -277,6 +277,8 @@ prepare() {
   git -C "$root" fetch --quiet origin dev "$branch"
   git -C "$root" worktree add --quiet --detach "$worktree" "origin/$branch"
   [ -f "$worktree/.claude/skills/field-review/SKILL.md" ] || die "origin/$branch has no .claude/skills/field-review/SKILL.md"
+  # Read before anything from the worktree runs.
+  git_dir=$(git -C "$worktree" rev-parse --absolute-git-dir)
   if $grafana; then check_mcp_binary "$worktree/.mcp.json.example"; fi
   (cd "$worktree" && pnpm install --frozen-lockfile --silent)
 }
@@ -394,6 +396,8 @@ review() {
   # in the MCP config itself, so no file holds it. Git hooks are off for the agent's commits.
   # Its own process group (job control on for this one job), so the limit and the cleanup
   # stop claude and everything it started, which would otherwise keep the log pipe open.
+  # git gets the folder of this worktree by name and no setting that starts a program: what is
+  # in the worktree is the agent's and its tests' to write.
   # With only local settings (none in a fresh worktree), no project or user hooks run
   # outside the sandbox and no plugin loads.
   set -m
@@ -401,7 +405,9 @@ review() {
     cd "$worktree" &&
       FIELD_REVIEW_REPORT_DIR="$reports" FIELD_REVIEW_NAMES="$names" FIELD_REVIEW_KEY_NAMES="$key_names" \
         ROUTINE_STARTED="$(date +%s)" ROUTINE_MINUTES="$minutes" ROUTINE_PROBLEMS="$problems" \
-        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+        GIT_DIR="$git_dir" GIT_WORK_TREE="$worktree" \
+        GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
+        GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=core.pager GIT_CONFIG_VALUE_2=cat \
         exec claude -p "$prompt" --model "$model" \
         "${mcp[@]}" \
         --setting-sources local --settings "$(settings_json)" \

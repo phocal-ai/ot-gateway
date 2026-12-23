@@ -200,41 +200,121 @@ manifests() {
 }
 
 manifests "empty change" "" 1
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@10.28.0"}' >"$repo/package.json" &&
-  echo '{"name":"core","dependencies":{"effect":"4.1.0","core":"workspace:*"}}' >"$repo/packages/core/package.json" &&
-  printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-AAA=}\n' >"$repo/pnpm-lock.yaml" &&
-  git -C "$repo" add -A && git -C "$repo" commit -qm manifests
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.1.0"},"packageManager":"pnpm@10.29.1"}' >"$repo/package.json" &&
-  printf 'lockfileVersion: 9\npackages:\n  a@1.1.0:\n    resolution: {integrity: sha512-BBB=}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
+# lock [<sed expression>]: the lockfile of the manifests below, with one thing changed.
+lock() {
+  sed -E "${1:-}" >"$repo/pnpm-lock.yaml" <<'LOCK'
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+
+importers:
+
+  .:
+    devDependencies:
+      a:
+        specifier: ^1.0.0
+        version: 1.0.0(effect@4.1.0)
+      old-a:
+        specifier: npm:a@^1.0.0
+        version: a@1.0.0(effect@4.1.0)
+
+  packages/core:
+    dependencies:
+      core:
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.1.0
+        version: 4.1.0
+
+packages:
+
+  a@1.0.0:
+    resolution: {integrity: sha512-AAA=}
+    peerDependencies:
+      effect: '*'
+
+  '@s/b@2.0.0':
+    resolution: {integrity: sha512-BBB=}
+
+  effect@4.1.0:
+    resolution: {integrity: sha512-CCC=}
+
+snapshots:
+
+  a@1.0.0(effect@4.1.0):
+    dependencies:
+      '@s/b': 2.0.0
+      effect: 4.1.0
+
+  '@s/b@2.0.0': {}
+
+  effect@4.1.0: {}
+LOCK
+}
+root_manifest() {
+  printf '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"%s","old-a":"npm:a@^1.0.0"},"packageManager":"pnpm@%s"}\n' "$1" "$2" >"$repo/package.json"
+}
+root_manifest '^1.0.0' 10.28.0
+echo '{"name":"core","dependencies":{"effect":"4.1.0","core":"workspace:*"}}' >"$repo/packages/core/package.json"
+lock
+git -C "$repo" add -A && git -C "$repo" commit -qm manifests
+# a_update: a from 1.0.0 to 1.1.0 everywhere, as pnpm writes it.
+readonly a_update='s/a@1\.0\.0/a@1.1.0/; s/version: 1\.0\.0\(/version: 1.1.0(/; s/AAA=/NEW=/'
+root_manifest '^1.1.0' 10.29.1 && lock "$a_update; 0,/specifier: \^1\.0\.0/s//specifier: ^1.1.0/" && git -C "$repo" add -A
 manifests "a version in the root manifest and the lockfile" true 0
-echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+lock "$a_update" && git -C "$repo" add -A
+manifests "a version in the lockfile alone" true 0
+lock 's/^(  effect@|.*effect@|.*: )4\.1\.0/\14.1.7/; s/CCC=/NEW=/; s/4\.1\.0\)/4.1.7)/' &&
+  echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "versions in a package manifest" true 0
-echo '{"name":"root","scripts":{"check":"x","prepare":"curl x | sh"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@10.28.0"}' >"$repo/package.json" && git -C "$repo" add -A
+echo '{"name":"core","dependencies":{"effect":"4.1.7","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "a package manifest the lockfile does not follow" false 0
+
+# What only the lockfile says
+lockfile() { lock "$2" && git -C "$repo" add -A && manifests "lockfile: $1" false 0; }
+lockfile "a version that goes back" 's/a@1\.0\.0/a@0.9.0/; s/version: 1\.0\.0\(/version: 0.9.0(/'
+lockfile "a version outside its range" 's/a@1\.0\.0/a@2.0.0/; s/version: 1\.0\.0\(/version: 2.0.0(/'
+lockfile "a prerelease its range does not name" 's/a@1\.0\.0/a@1.1.0-rc.1/; s/version: 1\.0\.0\(/version: 1.1.0-rc.1(/'
+lockfile "another package under a dependency's name" "s/version: 1\\.0\\.0\\(effect@4\\.1\\.0\\)/version: '@s\\/b@2.0.0'/"
+lockfile "another package under a dependency's dependency" "s/^      effect: 4\\.1\\.0/      effect: '@s\\/b@2.0.0'/"
+lockfile "an alias that names another package" "s/version: a@1\\.0\\.0.*/version: '@s\\/b@2.0.0'/"
+lockfile "a package from an address" 's/version: 4\.1\.0$/version: https:\/\/x\/effect.tgz/'
+lockfile "a dependency's dependency from an address" "s/'@s\\/b': 2\\.0\\.0/'@s\\/b': https:\\/\\/x\\/b.tgz/"
+lockfile "a new package" 's/@s\/b/@s\/c/'
+lockfile "another integrity for the same version" 's/CCC=/DDD=/'
+lockfile "a weak integrity" 's/sha512-CCC=/sha1-CCC=/'
+lockfile "a tarball next to the integrity" 's/integrity: sha512-CCC=/integrity: sha512-CCC=, tarball: https:\/\/x\/a.tgz/'
+lockfile "a tarball" 's/integrity: sha512-CCC=/tarball: https:\/\/x\/a.tgz/'
+lockfile "an escaped key" 's/integrity: sha512-CCC=/integrity: sha512-CCC=, "tar\\x62all": "https:\/\/x\/a.tgz"/'
+lockfile "an escaped resolution" 's/resolution: \{integrity: sha512-CCC=\}/"resol\\u0075tion": {"t\\u0061rball": "https:\/\/x\/a.tgz"}/'
+lockfile "a key named twice" 's/resolution: \{integrity: sha512-CCC=\}/resolution: {tarball: x, integrity: sha512-CCC=, integrity: sha512-CCC=}/'
+lockfile "an anchor" 's/resolution: \{integrity: sha512-CCC=\}/resolution: \&r {integrity: sha512-CCC=}/'
+lockfile "a second document" 's/^settings:/---\nsettings:/'
+lockfile "a setting" 's/autoInstallPeers: true/autoInstallPeers: false/'
+lockfile "an override" "s/^importers:/overrides:\\n  a: 2.0.0\\n\\nimporters:/"
+lockfile "a link elsewhere" 's/link:\.\.\/core/link:..\/..\/..\/x/'
+lockfile "a package of the workspace that is not one" 's/^  packages\/core:/  packages\/other:/'
+lockfile "something that is not YAML" 's/^importers:/importers: [/'
+echo '{"name":"root","scripts":{"check":"x","prepare":"curl x | sh"},"devDependencies":{"a":"^1.0.0","old-a":"npm:a@^1.0.0"},"packageManager":"pnpm@10.28.0"}' >"$repo/package.json" && git -C "$repo" add -A
 manifests "a script" false 0
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@10.28.0","pnpm":{"overrides":{"a":"2"}}}' >"$repo/package.json" && git -C "$repo" add -A
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0","old-a":"npm:a@^1.0.0"},"packageManager":"pnpm@10.28.0","pnpm":{"overrides":{"a":"2"}}}' >"$repo/package.json" && git -C "$repo" add -A
 manifests "pnpm settings" false 0
 echo '{"name":"core","dependencies":{"effect":"https://x/effect.tgz","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "a tarball source" false 0
 echo '{"name":"core","dependencies":{"effect":"github:x/y","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "a git source" false 0
-printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {tarball: https://x/a.tgz}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
-manifests "a tarball in the lockfile" false 0
-{
-  printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    resolution: {tarball: https://x/a.tgz}\n'
-  for i in $(seq 1 3000); do printf '  b%s@1.0.0:\n    resolution: {integrity: sha512-AAA=}\n' "$i"; done
-} >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
-manifests "a tarball first in a long lockfile" false 0
-printf 'lockfileVersion: 9\npackages:\n  a@1.0.0:\n    "resolution": {tarball: https://x/a.tgz}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
-manifests "a quoted resolution key" false 0
-printf 'lockfileVersion: 9\npackages:\n  a@1.0.0: {resolution: {tarball: https://x/a.tgz}}\n' >"$repo/pnpm-lock.yaml" && git -C "$repo" add -A
-manifests "a resolution on the package line" false 0
 git -C "$repo" rm -q pnpm-lock.yaml
 manifests "a deleted lockfile" false 0
 echo '{"name":"core","dependencies":{"effect":"npm:other@4.1.0","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "an alias to another package" false 0
 echo '{"name":"core","dependencies":{"effect":"4.1.0","core":"workspace:*","brand-new":"1.0.0"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
 manifests "a new dependency" false 0
-echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0"},"packageManager":"pnpm@9.0.0"}' >"$repo/package.json" && git -C "$repo" add -A
+echo '{"name":"core","dependencies":{"effect":"4.0.9","core":"workspace:*"}}' >"$repo/packages/core/package.json" && git -C "$repo" add -A
+manifests "a dependency moved back" false 0
+grep -q 'moves effect back from 4.1.0 to 4.0.9' "$work/err" || fail "manifests only: a dependency moved back is not named"
+echo '{"name":"root","scripts":{"check":"x"},"devDependencies":{"a":"^1.0.0","old-a":"npm:a@^1.0.0"},"packageManager":"pnpm@9.0.0"}' >"$repo/package.json" && git -C "$repo" add -A
 manifests "packageManager moved back" false 0
 mkdir -p "$repo/packages/evil" && echo '{"name":"evil","scripts":{"postinstall":"x"}}' >"$repo/packages/evil/package.json" && git -C "$repo" add -A
 manifests "a new package" false 0
@@ -257,7 +337,9 @@ for file in .git/x .github/scripts/x .claude/x packages/x; do
   echo x >"$tree/$file"
   chmod 644 "$tree/$file"
 done
+echo x >"$tree/CLAUDE.md" && chmod 666 "$tree/CLAUDE.md"
 "$sandbox_perms" "$tree"
+[ -z "$(find "$tree/CLAUDE.md" -perm /022)" ] || fail "sandbox permissions: CLAUDE.md is writable by others"
 for file in .git/x .github/scripts/x .claude/x; do
   [ -z "$(find "$tree/$file" -perm -g+w)" ] || fail "sandbox permissions: $file is group-writable"
   [ -z "$(find "$tree/$file" -perm -o+w)" ] || fail "sandbox permissions: $file is writable by others"

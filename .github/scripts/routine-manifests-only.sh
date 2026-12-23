@@ -11,7 +11,10 @@
 #   devDependencies, peerDependencies and optionalDependencies, and packageManager's
 #   pnpm version, and every such value is a version range, workspace:* or an npm: alias
 #   with a version (no file:, link:, git or URL source);
-# - in the lockfile, every resolution is a registry one ({integrity: ...}).
+# - no such value goes back to an older version;
+# - the lockfile holds newer versions of the packages it had, from the registry and as the
+#   package.json files ask for them (routine-lockfile-check.py, which must lie next to this
+#   script).
 # Otherwise it prints `false`, with the reasons on stderr: scripts, pnpm settings,
 # overrides, pnpm-workspace.yaml, a new package and other files wait for a person,
 # because CI and every `pnpm install` run what they say. Exits 0 in both cases, 1 when
@@ -62,20 +65,27 @@ while IFS= read -r path; do
       bad=$(git show ":$path" | jq -r --arg spec "$spec" \
         "[.[$deps[]] | objects | to_entries[] | select(.value | type != \"string\" or (test(\$spec) | not)) | .key] | join(\", \")")
       [ -z "$bad" ] || no "$path takes $bad from a source other than the registry"
+      # A version that goes back would bring an old fault in again.
+      versions="[.[$deps[]] | objects | to_entries[] | [.key, (.value | tostring | sub(\"^npm:.*@\"; \"\") | ltrimstr(\"^\") | ltrimstr(\"~\"))]] | sort[] | @tsv"
+      while IFS=$'\t' read -r _ old name new; do
+        if [ "$old" != "$new" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
+          no "$path moves $name back from $old to $new"
+        fi
+      done < <(paste <(git show "HEAD:$path" | jq -r "$versions") <(git show ":$path" | jq -r "$versions"))
       ;;
     pnpm-lock.yaml)
       if ! git cat-file -e "HEAD:$path" 2>/dev/null || ! git cat-file -e ":$path" 2>/dev/null; then
         no "$path is added or removed"
         continue
       fi
-      # Every line that names a resolution or a source must be pnpm's registry form: captured first, so that
-      # pipefail and an early exit of grep cannot turn a match into a pass.
-      lock=$(git show ":$path") || { no "$path cannot be read"; continue; }
-      bad=$(grep -E 'resolution|tarball|codeload|git\+|git:|type: *(git|directory)' <<<"$lock" |
-        grep -vE '^ +resolution: \{integrity: [A-Za-z0-9+/=-]+\}$' || true)
-      [ -z "$bad" ] || no "$path resolves a package from a source other than the registry"
       ;;
     *) no "$path is not a manifest" ;;
   esac
 done <<<"$names"
+
+# Also when only a package.json changed: the lockfile has to say the same.
+if git cat-file -e HEAD:pnpm-lock.yaml 2>/dev/null && git cat-file -e :pnpm-lock.yaml 2>/dev/null; then
+  reasons=$(python3 -I "$(dirname "$0")/routine-lockfile-check.py") || reasons="pnpm-lock.yaml cannot be checked"
+  [ -z "$reasons" ] || no "$reasons"
+fi
 echo "$answer"

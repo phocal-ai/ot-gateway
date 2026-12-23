@@ -10,7 +10,8 @@
 #   --textconv, -O, no path outside the checkout)
 # - git switch -c field-review/<topic> [origin/dev], git add <paths>, git commit -m '<text>' ...
 # - git push -u origin field-review/<topic>: that one branch, nothing else (no refspec, no force)
-# - gh pr create --base dev ... (never another repository), gh pr list | view
+# - gh pr create --base dev [--head field-review/<topic>] --title '<text>' --body '<text>',
+#   gh pr list [--state, --limit, --base dev, --head field-review/<topic>], gh pr view [<n>] [--comments]
 # - .github/scripts/routine-problem.sh '<text>': a report of a broken task or environment
 #
 # - git restore --staged <paths>: take a file out of a commit again
@@ -26,7 +27,9 @@
 # $FIELD_REVIEW_NAMES (and, for a session, $FIELD_REVIEW_KEY_NAMES, which the agent cannot
 # write), one per line, and this hook refuses a branch, commit, push or pull request until
 # one of them exists (R8.1, R8.2: the repository is public). A commit's files and added lines
-# are checked too, and a commit whose staged diff cannot be read is refused.
+# are checked too, and a commit whose staged diff cannot be read is refused. A push and a pull
+# request are checked for everything they publish: every commit since origin/dev, its files,
+# message and added lines. None of it may hold the value of a token in this environment.
 #
 # Arguments are plain words or single-quoted strings ('\'' for an apostrophe).
 # scripts/test-field-review.sh tests it.
@@ -56,6 +59,7 @@ words="( +$word)*"
 sandbox='scripts/field-review-sandbox\.sh +'
 pkg='@ot-gateway/[a-z][a-z0-9-]*'
 branch='field-review/[a-z0-9][a-z0-9-]*'
+text="('[^']*'|\\\\')+"
 
 reads=(
   "^git +(status|diff|log|show)$words *\$"
@@ -63,7 +67,8 @@ reads=(
   "^${sandbox}pnpm +--filter +$pkg +(test|typecheck)$words *\$"
   "^${sandbox}pnpm +--filter +$pkg +exec +vitest$words *\$"
   "^git +add$words *\$"
-  "^gh +pr +(list|view)$words *\$"
+  "^gh +pr +list( +--state +(open|closed|merged|all)| +--limit +[0-9]+| +--base +dev| +--head +$branch)* *\$"
+  "^gh +pr +view( +[0-9]+)?( +--comments)? *\$"
   "^git +restore +--staged$words *\$"
 )
 problem="^\\.github/scripts/routine-problem\\.sh$words *\$"
@@ -72,7 +77,7 @@ publishes=(
   "^git +switch +-c +$branch( +origin/dev)? *\$"
   "^git +commit( +-m +$word)+ *\$"
   "^git +push +-u +origin +$branch *\$"
-  "^gh +pr +create$words *\$"
+  "^gh +pr +create( +--base +dev| +--head +$branch| +--title +$text| +--body +$text)+ *\$"
 )
 
 # git can write a file with --output, read outside the checkout with --no-index and run a
@@ -94,9 +99,13 @@ if [[ $command =~ ^git ]] && ! [[ $command =~ ^git\ +commit ]]; then
 fi
 
 if [[ $command =~ ^gh\ +pr\ +create ]]; then
-  [[ $command =~ \ --base\ +dev(\ |$) ]] || deny "gh pr create needs --base dev."
-  [[ $command =~ \ (-R|--repo)(\ |=) ]] && deny "gh pr create opens pull requests in this repository only; leave out --repo."
-  [[ $command =~ \ (-w|--web|-F|--body-file)(\ |=|$) ]] && deny "Give the text with --title and --body '<text>'; no file, no browser."
+  # The options outside the quoted text: --base dev, --title and --body once each, --head at most once.
+  options=" $(tr '\n' ' ' <<<"$command" | sed -E "s/(\\\\'|'[^']*')/ /g") "
+  for option in --base --title --body --head; do
+    count=$({ grep -oE -- " $option " <<<"$options" || true; } | wc -l)
+    [ "$count" -eq 1 ] || { [ "$option" = --head ] && [ "$count" -eq 0 ]; } ||
+      deny "gh pr create takes --base dev, --title '<text>' and --body '<text>' once each, and at most one --head field-review/<topic>."
+  done
 fi
 
 # This one runs outside the sandbox, so only as the copy this guard's checkout holds: code
@@ -107,15 +116,33 @@ if [[ $command =~ $problem ]]; then
   exit 0
 fi
 
-# only_lowers_sleeps <repo dir>: the staged tools/rules/test-sleeps.json ({ total, files }) only lowers counts
-# or drops files against HEAD, which is what removing a sleep from a test does (R9.3).
+# only_lowers_sleeps <before> <after>: tools/rules/test-sleeps.json ({ total, files }) at <after> (empty: the index) only
+# lowers the counts it has at <before>.
 only_lowers_sleeps() {
   local old new
-  old=$(git -C "$1" show HEAD:tools/rules/test-sleeps.json 2>/dev/null) || return 1
-  new=$(git -C "$1" show :tools/rules/test-sleeps.json 2>/dev/null) || return 1
+  old=$(git -C "$cwd" show "$1:tools/rules/test-sleeps.json" 2>/dev/null) || return 1
+  new=$(git -C "$cwd" show "$2:tools/rules/test-sleeps.json" 2>/dev/null) || return 1
   jq -en --argjson old "$old" --argjson new "$new" \
     '($new | type == "object") and ($new.total | type == "number") and $new.total <= $old.total and ($new.files | type == "object")
       and all($new.files | to_entries[]; (.value | type == "number") and .value >= 0 and .value <= ($old.files[.key] // 0))' >/dev/null 2>&1
+}
+
+# check_paths <before> <after> <diff arguments>: refuses a change to the rules that judge a change.
+check_paths() {
+  local before=$1 after=$2 path
+  shift 2
+  git -C "$cwd" diff --name-only --no-renames "$@" >/dev/null 2>&1 || deny "Could not read what this publishes (git diff failed)."
+  while IFS= read -r -d '' path; do
+    case $path in
+      tools/rules/test-sleeps.json)
+        only_lowers_sleeps "$before" "$after" ||
+          deny "This raises a count in $path. A sleep a test must have is a person's decision: take it out (git restore --staged $path) and say why in the report."
+        ;;
+      .github/* | .claude/* | tools/rules/* | REVIEW.md | RULES.md | CLAUDE.md | AGENTS.md | size-budget.json)
+        deny "This changes $path. The rules that judge a change, and the scripts of the unattended runs, are changed by a person: take it out of the commit (git restore --staged $path), and say in the report what you would change and why."
+        ;;
+    esac
+  done < <(git -C "$cwd" diff --name-only --no-renames -z "$@" 2>/dev/null)
 }
 
 for pattern in "${reads[@]}"; do
@@ -133,35 +160,48 @@ for pattern in "${publishes[@]}"; do
       [ -n "$names" ] && [ -s "$names" ] ||
         deny "List the site, building, device and gateway names this week's data showed in ${names:-the names file}, one per line (SKILL.md, section 1), before a commit, push or pull request."
     fi
-    lower=$(printf '%s' "$command" | tr '[:upper:]' '[:lower:]')
-    # A commit also carries the files it adds or renames and the lines it adds: a test written from a recording must
-    # not hold a name either. A diff that cannot be read is not passed.
+    # What it publishes: the command itself, and
+    # - for a commit, the files it adds or renames and the lines it adds (a test written from a recording must not hold a
+    #   name either);
+    # - for a push or a pull request, every commit since origin/dev: its message, its files and the lines it adds. The
+    #   checks of a commit do not cover one that was made another way.
+    # What cannot be read is not passed.
+    published=$command
     if [[ $command =~ ^git\ +commit ]]; then
-      files=$(git -C "$cwd" diff --cached --name-status --no-color -M 2>/dev/null) ||
+      check_paths HEAD "" --cached
+      files=$(git -C "$cwd" diff --cached --name-status --no-color -M 2>/dev/null) &&
+        diff=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv --text -U0 2>/dev/null) ||
         deny "Could not read what this commit stages (git diff --cached failed)."
-      while IFS= read -r -d '' path; do
-        case $path in
-          tools/rules/test-sleeps.json)
-            only_lowers_sleeps "$cwd" ||
-              deny "This commit raises a count in $path. A sleep a test must have is a person's decision: take it out (git restore --staged $path) and say why in the report."
-            ;;
-          .github/* | .claude/* | tools/rules/* | REVIEW.md | RULES.md | CLAUDE.md | AGENTS.md | size-budget.json)
-            deny "This commit changes $path. The rules that judge a change, and the scripts of the unattended runs, are changed by a person: take it out of the commit (git restore --staged $path), and say in the report what you would change and why."
-            ;;
-        esac
-      done < <(git -C "$cwd" diff --cached --name-only --no-renames -z 2>/dev/null)
-      diff=$(git -C "$cwd" diff --cached --no-color --no-ext-diff --no-textconv -U0 2>/dev/null) ||
-        deny "Could not read what this commit stages (git diff --cached failed)."
-      staged=$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)
-      lower+=$'\n'$(printf '%s\n%s' "$files" "$staged" | tr '[:upper:]' '[:lower:]')
+      published+=$'\n'"$files"$'\n'"$(grep -E '^\+' <<<"$diff" || true)"
+    elif [[ $command =~ ^(git\ +push|gh\ +pr) ]]; then
+      head=HEAD
+      if [[ $(tr '\n' ' ' <<<"$command" | sed -E "s/(\\\\'|'[^']*')/ /g") =~ \ ($branch)(\ |$) ]]; then head="refs/heads/${BASH_REMATCH[1]}"; fi
+      base=$(git -C "$cwd" merge-base refs/remotes/origin/dev "$head" 2>/dev/null) ||
+        deny "Could not read what this publishes: $head has no commit in common with origin/dev, or is no branch here."
+      check_paths "$base" "$head" "$base" "$head"
+      # -m: a merge's own changes too. --text: no .gitattributes hides a file as binary. A message has no + in front,
+      # so everything but removed lines and hunk marks counts.
+      log=$(git -C "$cwd" log -m -p -U0 --no-color --no-ext-diff --no-textconv --text --format=%B "$base..$head" 2>/dev/null) ||
+        deny "Could not read the commits this publishes (git log failed)."
+      published+=$'\n'"$(grep -vE '^(-|@@ )' <<<"$log" || true)"
     fi
+    # A token's value is public the moment it is pushed. Values are compared, never shown.
+    for variable in GRAFANA_MCP_READ_TOKEN GRAFANA_MCP_URL GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN \
+      TURBO_TOKEN OTEL_EXPORTER_OTLP_HEADERS; do
+      value=${!variable:-}
+      [ "${#value}" -ge 8 ] || continue
+      case $published in
+        *"$value"*) deny "This holds the value of $variable. Nothing that holds a token is published." ;;
+      esac
+    done
+    lower=$(printf '%s' "$published" | tr '[:upper:]' '[:lower:]')
     for file in "$names" "$key_names"; do
       [ -n "$file" ] && [ -f "$file" ] || continue
       while IFS= read -r name || [ -n "$name" ]; do
         name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
         [ "${#name}" -ge 3 ] || continue
         case $lower in
-          *"$name"*) deny "This names something from a site (one of the names in $file), in the command, the files a commit adds or the lines it adds. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
+          *"$name"*) deny "This names something from a site (one of the names in $file), in the command, or in the files, messages or added lines of a commit. Describe it by what the gateway did, and take test data from the shared copy; the repository is public." ;;
         esac
       done <"$file"
     done

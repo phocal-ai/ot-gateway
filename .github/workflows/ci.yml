@@ -40,6 +40,7 @@ jobs:
       tla: ${{ steps.need.outputs.tla }}
       macos: ${{ steps.need.outputs.macos }}
       page: ${{ steps.need.outputs.page }}
+      sandbox: ${{ steps.need.outputs.sandbox }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: What changed
@@ -56,9 +57,11 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ] || [ "$BASE_REF" = main ]; then
             printf 'code=true\ntla=true\npage=true\n' >> "$GITHUB_OUTPUT"
             macos=$all_macos
+            sandbox=true
           elif ! git fetch --quiet --depth=1 origin "$BASE" 2>/dev/null; then
             # No base to compare with (a new branch, a force push): a pull request runs everything, a push the models.
             if [ "$EVENT" = pull_request ]; then code=true; macos=$all_macos; else code=false; macos=; fi
+            sandbox=$code
             printf 'code=%s\ntla=true\npage=%s\n' "$code" "$code" >> "$GITHUB_OUTPUT"
           else
             changed=$(git diff --name-only "$BASE" HEAD)
@@ -72,6 +75,8 @@ jobs:
             # source, the example config the run starts from and the dependencies.
             if [ "$EVENT" = pull_request ] && grep -qE '^(apps/web/|apps/gateway/|packages/|examples/gateway\.json$|package\.json$|pnpm-lock\.yaml$|\.nvmrc$|\.claude/skills/verify/scripts/|\.github/workflows/ci\.yml$)' <<< "$changed"; then page=true; else page=false; fi
             echo "page=$page" >> "$GITHUB_OUTPUT"
+            # The field review's sandbox is macOS's own.
+            if [ "$EVENT" = pull_request ] && grep -qE '^(scripts/field-review-sandbox\.sh$|package\.json$|\.github/workflows/ci\.yml$)' <<< "$changed"; then sandbox=true; else sandbox=false; fi
             if [ "$EVENT" != pull_request ]; then
               macos=
             elif [ "$LABELED" = true ] || grep -qxE "$list|\.github/workflows/ci\.yml" <<< "$changed"; then
@@ -86,15 +91,12 @@ jobs:
             fi
           fi
           echo "macos=$(echo $macos)" >> "$GITHUB_OUTPUT"
+          echo "sandbox=$sandbox" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   quality:
     runs-on: ubuntu-latest
     env:
-      # Turborepo remote cache on Vercel (team wimluks-projects), for pushes to dev only. A Vercel
-      # token cannot be limited to the cache, and a pull request runs its own code, which could read it.
-      # So pull requests, including the bots' (deps.yml, triage.yml), build without the remote cache.
-      TURBO_TOKEN: ${{ github.event_name == 'push' && secrets.TURBO_TOKEN || '' }}
       TURBO_TEAM: wimluks-projects
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
@@ -106,6 +108,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+        env:
+          # Turborepo remote cache on Vercel (team wimluks-projects), for pushes to dev only. A Vercel
+          # token cannot be limited to the cache, and a pull request runs its own code, which could read it.
+          # So pull requests, including the bots' (deps.yml, triage.yml), build without the remote cache, and
+          # no other step gets the token.
+          TURBO_TOKEN: ${{ github.event_name == 'push' && secrets.TURBO_TOKEN || '' }}
       - run: scripts/test-health-gh.sh
       - run: scripts/test-routines.sh
       - run: scripts/test-field-review.sh
@@ -114,8 +122,6 @@ jobs:
       - run: evals/field/test.sh
       - run: evals/setup/test.sh
       - run: apps/site/scripts/test-ignore-build.sh
-      # Through turbo, so on a push to dev the export comes from the remote cache when the page and the
-      # packages it reads did not change. A pull request has no remote cache and builds it.
       - name: Build the status page
         run: pnpm exec turbo run build --filter=@ot-gateway/web
         env:
@@ -151,6 +157,25 @@ jobs:
   # tools/rules/platform-tests.json to the files a change touches (changes decides, on Linux, so a change that needs
   # none starts no macOS runner), all of them with the ci:macos label (from the next push), on a manual start and on a
   # pull request into main. macOS runners are few.
+  # The sandbox of the weekly field review (scripts/field-review-sandbox.sh) holds, and the commands of the review work in it.
+  field-review-sandbox:
+    needs: changes
+    if: needs.changes.outputs.sandbox == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/field-review-sandbox.sh --self-test
+      - run: scripts/field-review-sandbox.sh pnpm lint
+      - run: scripts/field-review-sandbox.sh pnpm typecheck
+      - run: scripts/field-review-sandbox.sh pnpm --filter @ot-gateway/bacnet test
+
   macos:
     needs: changes
     if: needs.changes.outputs.macos != ''
