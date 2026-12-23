@@ -1391,7 +1391,7 @@
       "id": 28,
       "type": "timeseries",
       "title": "Command subscription by outcome",
-      "description": "The gateway subscribes to $set topics on every connect. granted is healthy; refused means the broker denied the filter (check its ACL); missing means no SUBACK came within 10 s. The connection is kept, but no command arrives on it until the next reconnect.",
+      "description": "The gateway subscribes to $set topics on every connect. granted is healthy; refused means the broker denied the filter (check its ACL); missing means no SUBACK came within 10 s. The connection is kept, but no command arrives on it until the next reconnect. message dropped counts messages of other clients that were too large or did not decode.",
       "datasource": {
         "type": "prometheus",
         "uid": "grafanacloud-prom"
@@ -1411,6 +1411,15 @@
           },
           "expr": "sum by (outcome) (increase(ot_gateway_mqtt_subscribes_total{service_namespace=\"ot-gateway\", deployment_environment=~\"$environment\", site=~\"$site\", building=~\"$building\", device=~\"$device\"}[$__rate_interval]))",
           "legendFormat": "{{outcome}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "sum by (reason) (increase(ot_gateway_mqtt_messages_discarded_total{service_namespace=\"ot-gateway\", deployment_environment=~\"$environment\", site=~\"$site\", building=~\"$building\", device=~\"$device\"}[$__rate_interval]))",
+          "legendFormat": "message dropped: {{reason}}"
         }
       ],
       "fieldConfig": {

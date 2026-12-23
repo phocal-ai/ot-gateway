@@ -84,13 +84,13 @@ describe("Modbus writes", () => {
         ["setpoint", null]
       ] as const) {
         const error = yield* Effect.flip(driver.write(id, value))
-        expect(error.reason).toBe("configuration")
+        expect(error).toMatchObject({ reason: "configuration" })
       }
       expect(control.writes).toEqual([])
 
       control.refuseWrites = ExceptionCode.ServerDeviceFailure
       const refused = yield* Effect.flip(driver.write("mode", 2))
-      expect([refused.reason, refused.message]).toEqual(["protocol", "device refused the write: server_device_failure"])
+      expect(refused).toMatchObject({ reason: "protocol", message: "device refused the write: server_device_failure" })
     }).pipe(Effect.scoped)
   )
 
@@ -103,7 +103,7 @@ describe("Modbus writes", () => {
           : undefined
       yield* driver.write("mode", 4)
       const refused = yield* Effect.flip(driver.write("mode", 6))
-      expect([refused.reason, refused.message]).toEqual(["protocol", "device refused the write: illegal_data_value"])
+      expect(refused).toMatchObject({ reason: "protocol", message: "device refused the write: illegal_data_value" })
       expect(bank.holding.get(10)).toBe(4)
       expect(control.writes).toEqual([{ functionCode: FunctionCode.WriteSingleRegister, address: 10, value: 4 }])
     }).pipe(Effect.scoped)

@@ -18,6 +18,7 @@ import {
   valuesPublished,
   valuesSuppressed
 } from "../src/index.ts"
+import { PUSH_BURST } from "../src/PushLimit.ts"
 import type { AnyPoint, DeviceHealth, Driver, EquipOf, HealthRegistry, Reading } from "../src/index.ts"
 
 const point: AnyPoint = {
@@ -467,6 +468,78 @@ describe("runDevice with pushed values", () => {
         { value: 19, unit: "unit:DEG_C", ts: 4000 }
       ])
       expect(yield* countOf(pushedReadings, { device: "pushing" })).toBe(3)
+    })
+  )
+
+  it.effect("sends the newest of a storm of pushed values once a second, after the first few", () =>
+    Effect.gen(function* () {
+      const { messages, layer } = yield* makeMemoryPublisher
+      const pushes = yield* Queue.unbounded<Reading>()
+      const driver: Driver = { ...scriptedDriver([200], "storm"), changes: Stream.fromQueue(pushes) }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 600_000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1 second")
+      let value = 0
+      for (let step = 0; step < 200; step++) {
+        // 100 values a second, each far from the last.
+        for (let i = 0; i < 5; i++) {
+          value += 100
+          yield* Queue.offer(pushes, { pointId: point.id, value, timestamp: value })
+        }
+        yield* TestClock.adjust("50 millis")
+      }
+      yield* TestClock.adjust("2 seconds")
+      yield* Fiber.interrupt(fiber)
+      const sent = messages.slice(2).map((message) => JSON.parse(message.payload).ts)
+      expect(sent.length).toBeGreaterThanOrEqual(18)
+      expect(sent.length).toBeLessThanOrEqual(PUSH_BURST + 12)
+      expect(sent).toEqual(sent.toSorted((left, right) => left - right))
+      expect(sent.at(-1)).toBe(value)
+    })
+  )
+
+  it.effect("never lets a held pushed value overtake a newer one of its point, however slow the broker is", () =>
+    Effect.gen(function* () {
+      const sent: Array<readonly [topic: string, value: number]> = []
+      const slow = Layer.succeed(Publisher, {
+        publish: (topic, payload) =>
+          topic.endsWith("$meta")
+            ? Effect.void
+            : Effect.delay(
+                Effect.sync(() => sent.push([topic, JSON.parse(payload).value])),
+                topic.endsWith("/a") && sent.length >= 2 * PUSH_BURST ? "1200 millis" : 0
+              )
+      })
+      const pushes = yield* Queue.unbounded<Reading>()
+      const driver: Driver = {
+        deviceId: "two",
+        points: [
+          { id: "a", name: "A", writable: false },
+          { id: "b", name: "B", writable: false }
+        ],
+        readAll: Effect.succeed([]),
+        write: () => Effect.void,
+        changes: Stream.fromQueue(pushes)
+      }
+      const push = (pointId: string, value: number) => Queue.offer(pushes, { pointId, value, timestamp: value })
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 600_000 }, driver).pipe(
+        Effect.provide(slow),
+        Effect.forkChild
+      )
+      for (let value = 1; value <= PUSH_BURST + 1; value++) {
+        yield* push("a", value)
+        yield* push("b", value)
+      }
+      // Both are due; a's publish takes 1.2 s, and b changes again meanwhile.
+      yield* TestClock.adjust("1100 millis")
+      yield* TestClock.adjust("1 second")
+      yield* push("b", 200)
+      for (let step = 0; step < 30; step++) yield* TestClock.adjust("250 millis")
+      yield* Fiber.interrupt(fiber)
+      const last = (id: string) => sent.findLast(([topic]) => topic.endsWith(`/${id}`))?.[1]
+      expect([last("a"), last("b")]).toEqual([PUSH_BURST + 1, 200])
     })
   )
 

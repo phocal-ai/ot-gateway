@@ -19,7 +19,8 @@
    socket error, a busy device, every point refused) fails the cycle and changes nothing else;
  - the notification stream takes notifications, stamped as they arrive (receivedAt): one from the address the device
    is found at, for this device, counts (heardAt); any other is ignored. One that counts waits (in the driver's
-   queue, the stream's buffer, or for the pipeline's permit) until the pipeline handles it: published, unless a poll
+   queue, the stream's buffer, the limit on a point that pushes faster than once a second, which keeps the newest
+   for about a second at most and never lets a point's values pass each other, or for the pipeline's permit) until the pipeline handles it: published, unless a poll
    begun after it arrived was published meanwhile (polledAt), and marking a cycle in progress that began before it
    arrived, whose polled value is then dropped (pushedAt);
  - the device: its subscription table, each entry with the lifetime left, a present value per object that changes

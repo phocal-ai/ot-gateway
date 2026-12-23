@@ -17,6 +17,11 @@ export class DriverError extends Schema.TaggedError<DriverError>()("DriverError"
   message: Schema.String
 }) {}
 
+/** A write the driver did not send: its turn came after the time the command was good for. The device saw nothing. */
+export class WriteExpired extends Schema.TaggedError<WriteExpired>()("WriteExpired", {
+  message: Schema.String
+}) {}
+
 /**
  * A failure while publishing northbound. `unavailable`: the broker cannot be
  * reached right now, so the message may be retried (or buffered).

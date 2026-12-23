@@ -212,8 +212,9 @@ class Reader {
           props.set(id, new Uint8Array(this.binary()))
           break
         case "pair":
-          this.string()
-          this.string()
+          // A user property is another client's text that nothing here reads: skipped by its lengths, not decoded.
+          this.binary()
+          this.binary()
           break
         case undefined:
           throw new MqttCodecError({ message: `unknown property 0x${id.toString(16)}` })
@@ -276,6 +277,8 @@ export type Frame =
   | { readonly _tag: "Invalid"; readonly message: string }
   /** The fixed header announces a packet of `size` bytes, above the limit; its body is not waited for. */
   | { readonly _tag: "TooLarge"; readonly size: number }
+  /** A PUBLISH above the limit, dropped to its last byte (`discardLargePublishes`), and what a PUBACK for it names. */
+  | { readonly _tag: "Discarded"; readonly size: number; readonly packetId?: number }
 
 /**
  * Reassembles control packets from the chunks a socket delivers. Chunks are
@@ -290,13 +293,29 @@ export interface FrameReader {
   readonly push: (chunk: Uint8Array) => void
   /** Take the next complete packet, if all of it has arrived. */
   readonly next: () => Frame
+  /** Whether a PUBLISH above the limit is being dropped as it arrives, so more of it is no sign of a stall. */
+  readonly discarding: () => boolean
 }
 
-export const makeFrameReader = (maximumPacketSize = Number.POSITIVE_INFINITY): FrameReader => {
+export interface FrameReaderOptions {
+  /**
+   * Drop a PUBLISH above the limit and go on with the next packet, instead of reporting it `TooLarge`. For MQTT
+   * 3.1.1, where the client cannot tell the broker its limit, so a large message is no error of the broker's. At
+   * most the topic and packet identifier (64 KiB) are held.
+   */
+  readonly discardLargePublishes?: boolean
+}
+
+export const makeFrameReader = (
+  maximumPacketSize = Number.POSITIVE_INFINITY,
+  options: FrameReaderOptions = {}
+): FrameReader => {
   const chunks: Array<Uint8Array> = []
   // Bytes of chunks[0] already consumed, and bytes held in total.
   let head = 0
   let buffered = 0
+  /** The PUBLISH being dropped: its size, the bytes still to drop, and whether its packet identifier is to be read. */
+  let discarded: { readonly size: number; left: number; acknowledge: boolean; packetId?: number } | undefined
 
   /** Copy up to `n` bytes from the front without consuming them. */
   const peek = (n: number): Uint8Array => {
@@ -343,13 +362,47 @@ export const makeFrameReader = (maximumPacketSize = Number.POSITIVE_INFINITY): F
     return out
   }
 
+  /** Drop what has arrived of the PUBLISH above the limit; reported once all of it is gone. */
+  const discard = (dropping: NonNullable<typeof discarded>): Frame => {
+    if (dropping.acknowledge) {
+      // The variable header of a QoS 1 PUBLISH: the topic's length, the topic, the packet identifier (§3.3.2).
+      const [high, low] = peek(2)
+      if (high === undefined || low === undefined) return { _tag: "Incomplete" }
+      const length = 2 + ((high << 8) | low) + 2
+      if (length > dropping.left) return { _tag: "Invalid", message: "a PUBLISH shorter than its topic" }
+      if (buffered < length) return { _tag: "Incomplete" }
+      const header = take(length)
+      dropping.packetId = ((header[length - 2] ?? 0) << 8) | (header[length - 1] ?? 0)
+      dropping.acknowledge = false
+      dropping.left -= length
+    }
+    if (buffered <= dropping.left) {
+      dropping.left -= buffered
+      chunks.length = 0
+      head = 0
+      buffered = 0
+    } else {
+      take(dropping.left)
+      dropping.left = 0
+    }
+    if (dropping.left > 0) return { _tag: "Incomplete" }
+    discarded = undefined
+    return {
+      _tag: "Discarded",
+      size: dropping.size,
+      ...(dropping.packetId === undefined ? {} : { packetId: dropping.packetId })
+    }
+  }
+
   return {
     push: (chunk) => {
       if (chunk.length === 0) return
       chunks.push(chunk)
       buffered += chunk.length
     },
+    discarding: () => discarded !== undefined,
     next: () => {
+      if (discarded !== undefined) return discard(discarded)
       // A fixed header is at most 5 bytes: the type byte and a 4-byte remaining length.
       const header = peek(5)
       const first = header[0]
@@ -359,7 +412,13 @@ export const makeFrameReader = (maximumPacketSize = Number.POSITIVE_INFINITY): F
       if (length instanceof MqttCodecError) return { _tag: "Invalid", message: length.message }
       const headerLength = 1 + length.length
       const size = headerLength + length.value
-      if (size > maximumPacketSize) return { _tag: "TooLarge", size }
+      if (size > maximumPacketSize) {
+        if (options.discardLargePublishes !== true || first >> 4 !== PacketType.PUBLISH)
+          return { _tag: "TooLarge", size }
+        take(headerLength)
+        discarded = { size, left: length.value, acknowledge: (first & 0x06) !== 0 }
+        return discard(discarded)
+      }
       if (buffered < size) return { _tag: "Incomplete" }
       take(headerLength)
       return { _tag: "Packet", type: first >> 4, flags: first & 0x0f, body: take(length.value) }
@@ -670,6 +729,19 @@ const writeU16 = (out: Uint8Array, offset: number, value: number): number => {
   out[offset + 1] = value & 0xff
   return offset + 2
 }
+
+/**
+ * The part of a PUBLISH that must hold for any of it to be read: its topic fits the body, and at QoS 1 a packet
+ * identifier follows. Fails when the broker framed it wrong; what is wrong further in came from the publisher.
+ */
+export const publishFrame = (
+  flags: number,
+  body: Uint8Array
+): Result.Result<{ readonly packetId?: number }, MqttCodecError> =>
+  decodeWith(body, (r) => {
+    r.binary()
+    return (flags & 0x06) === 0 ? {} : { packetId: r.u16() }
+  })
 
 /** Decode a PUBLISH body with its fixed-header flags (the broker, and a client receiving commands). */
 export const decodePublish = (

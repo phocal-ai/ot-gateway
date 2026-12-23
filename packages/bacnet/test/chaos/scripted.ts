@@ -76,15 +76,21 @@ export const scriptedClient = () => {
   const state = {
     mode: "ok" as Mode,
     at: here,
+    /** Other hosts that answer Who-Is for the same instance. */
+    conflicts: [] as Array<DeviceAddress>,
     value: 1,
     /** Answers Who-Is; when false, `locate` times out although reads are answered. */
     answersWhoIs: true,
+    /** Hosts answer Who-Is although every read times out: the device is not where it was. */
+    answersWhoIsWhileSilent: false,
     maxApdu: 1476,
     /** Answers a read of the device object's Max_APDU_Length_Accepted; when false, it times out. */
     answersMaxApdu: true,
     /** Analog inputs the device does not have; a ReadPropertyMultiple naming one is refused as a whole. */
     missing: new Set<number>(),
     rpm: 0,
+    /** Where the last ReadPropertyMultiple went. */
+    readAt: "",
     rp: 0,
     /** The device's own instance, which its device object answers with. */
     instance: 2001,
@@ -161,9 +167,10 @@ export const scriptedClient = () => {
         }
         return Effect.succeed([{ type: "real" as const, value: state.value }])
       }),
-    readPropertyMultiple: (_target, specifications) =>
+    readPropertyMultiple: (target, specifications) =>
       Effect.suspend((): Effect.Effect<ReadonlyArray<ReadAccessResult>, BacnetRequestError> => {
         state.rpm++
+        state.readAt = formatLinkAddress(target.address)
         const refused = refusal()
         if (refused !== undefined) return refused
         if (state.mode === "reject-rpm") {
@@ -201,9 +208,16 @@ export const scriptedClient = () => {
     locate: (instance) =>
       Effect.suspend(() => {
         state.locate++
-        return state.mode === "timeout" || !state.answersWhoIs
+        return (state.mode === "timeout" && !state.answersWhoIsWhileSilent) || !state.answersWhoIs
           ? Effect.fail(timeout)
-          : Effect.succeed({ instance, address: state.at, maxApdu: state.maxApdu, segmentation: 3, vendorId: 1 })
+          : Effect.succeed({
+              instance,
+              address: state.at,
+              maxApdu: state.maxApdu,
+              segmentation: 3,
+              vendorId: 1,
+              conflicts: state.conflicts
+            })
       }),
     subscribeCov: (target, request) =>
       Effect.suspend((): Effect.Effect<void, BacnetRequestError> => {

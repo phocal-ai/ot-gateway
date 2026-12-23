@@ -105,6 +105,33 @@ describe("makeFrameReader", () => {
     expect(fits.next()._tag).toBe("TooLarge")
   })
 
+  it("drops a PUBLISH above the limit when told to, however it is split, and reads what follows", () => {
+    const large = encodePublish({ topic: "a/b", payload: new Uint8Array(5000), qos: 1, retain: true, packetId: 0x1234 })
+    const stream = new Uint8Array([...large, ...encodePingresp()])
+    for (const size of [1, 7, 4096, stream.length]) {
+      const frames = makeFrameReader(1024, { discardLargePublishes: true })
+      const seen: Array<unknown> = []
+      for (let at = 0; at < stream.length; at += size) {
+        frames.push(stream.subarray(at, at + size))
+        for (let frame = frames.next(); frame._tag !== "Incomplete"; frame = frames.next()) {
+          seen.push(frame._tag === "Discarded" ? frame : frame._tag)
+        }
+      }
+      expect([size, seen]).toEqual([size, [{ _tag: "Discarded", size: large.length, packetId: 0x1234 }, "Packet"]])
+      expect(frames.discarding()).toBe(false)
+    }
+    // QoS 0 has nothing to acknowledge; anything but a PUBLISH is still the broker's error.
+    const plain = makeFrameReader(1024, { discardLargePublishes: true })
+    plain.push(encodePublish({ topic: "a/b", payload: new Uint8Array(5000), qos: 0, retain: false }))
+    expect(plain.next()).toEqual({ _tag: "Discarded", size: expect.any(Number) })
+    plain.push(bytes(0x90, 0x80, 0x10))
+    expect(plain.next()._tag).toBe("TooLarge")
+    // A topic longer than the packet that holds it.
+    const lying = makeFrameReader(4, { discardLargePublishes: true })
+    lying.push(bytes(0x32, 0x06, 0xff, 0xff, 0, 0, 0, 0))
+    expect(lying.next()._tag).toBe("Invalid")
+  })
+
   it("rejects a remaining length longer than four bytes (§1.5.5)", () => {
     const frames = makeFrameReader()
     frames.push(bytes(0x30, 0xff, 0xff, 0xff, 0xff, 0x01))

@@ -49,7 +49,16 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
-import { MINUTE_MS, RAW_MS, type Row, historyMigrations, makeStore, type Store, withoutSpans } from "./Store.ts"
+import {
+  finiteSum,
+  MINUTE_MS,
+  RAW_MS,
+  type Row,
+  historyMigrations,
+  makeStore,
+  type Store,
+  withoutSpans
+} from "./Store.ts"
 
 /** Reads waiting for the next write, at most; about 200 points read every second for a minute and a half. */
 export const MAX_PENDING = 20_000
@@ -171,7 +180,7 @@ export const mergeBuckets = (
       if (current.last === null || row.ts >= current.last) current.close = row.value
       current.min = Math.min(current.min, row.value)
       current.max = Math.max(current.max, row.value)
-      current.sum += row.value
+      current.sum = finiteSum(current.sum + row.value)
       current.count += 1
       // A stored bucket without times (a rollup from before they were kept) stays without them.
       if (current.first !== null) current.first = Math.min(current.first, row.ts)
