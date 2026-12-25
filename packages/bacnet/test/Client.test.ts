@@ -11,6 +11,7 @@ import {
   driverRequests,
   makeMemoryNetwork,
   type MemoryNetwork,
+  monotonicMillis,
   withMetricAttributes
 } from "@ot-gateway/core"
 import { Effect, Exit, Fiber, Metric, Option, Queue, Result, Schedule, Tracer } from "effect"
@@ -678,6 +679,74 @@ describe("locate by broadcast", () => {
           ["10.0.2.66", 200]
         ])
       ).toEqual(["10.0.2.9:47808", "10.0.2.66:47808"])
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("discover when a datagram is lost", () => {
+  it.effect("asks a second time halfway, and lists a device that answers both once", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const peer = yield* network.host("10.0.2.9").udp({ address: "10.0.2.9", port: 47_808 })
+      const reader = yield* peer.reader
+      const writer = yield* peer.writer
+      const asked: Array<number> = []
+      yield* reader.pull.pipe(
+        Effect.flatMap((datagrams) =>
+          Effect.forEach(datagrams, () =>
+            Effect.gen(function* () {
+              asked.push(yield* monotonicMillis)
+              // 6000 hears both, 6001 the second only.
+              for (const instance of asked.length === 1 ? [6000] : [6000, 6001]) {
+                yield* writer.write({ payload: iAmFrame(instance), address: at("10.0.0.1") })
+              }
+            })
+          )
+        ),
+        Effect.forever,
+        Effect.forkScoped
+      )
+      const socket = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47_808 })
+      const client = yield* makeBacnetClient(socket, { broadcastAddress: at("10.0.2.9") })
+      const started = yield* monotonicMillis
+      const discovering = yield* client.discover({ within: "3 seconds" }).pipe(Effect.forkChild)
+      yield* TestClock.adjust("3 seconds")
+      expect((yield* Fiber.join(discovering)).map((device) => device.instance)).toEqual([6000, 6001])
+      expect(asked.map((when) => when - started)).toEqual([0, 1500])
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("discover when the second Who-Is cannot be sent", () => {
+  it.effect("still lists the devices that answered the first", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const peer = yield* network.host("10.0.2.9").udp({ address: "10.0.2.9", port: 47_808 })
+      yield* peer.reader
+      const opened = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47_808 })
+      let writes = 0
+      // The port is lost after the first Who-Is: a write waits for it and never completes.
+      const socket: DatagramSocket.DatagramSocket = {
+        ...opened,
+        writer: Effect.map(opened.writer, (writer) => ({
+          ...writer,
+          write: (datagram) =>
+            Effect.suspend(() => {
+              writes++
+              return writes === 1 ? writer.write(datagram) : Effect.never
+            })
+        }))
+      }
+      const client = yield* makeBacnetClient(socket, {
+        broadcastAddress: at("10.0.2.9"),
+        requestTimeout: "1 second"
+      })
+      const discovering = yield* client.discover({ within: "2 seconds" }).pipe(Effect.forkChild)
+      yield* TestClock.adjust("500 millis")
+      yield* (yield* peer.writer).write({ payload: iAmFrame(6000), address: at("10.0.0.1") })
+      yield* TestClock.adjust("5 seconds")
+      expect((yield* Fiber.join(discovering)).map((device) => device.instance)).toEqual([6000])
+      expect(writes).toBe(2)
     }).pipe(Effect.scoped)
   )
 })
