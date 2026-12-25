@@ -25,10 +25,13 @@ interface Mutant {
   readonly edits: ReadonlyArray<{ readonly file: string; readonly find: string; readonly replace: string }>
   /** A part of the violation it must cause. */
   readonly breaks: string
+  /** The simulation that must find it; the whole gateway's unless named. */
+  readonly simulation?: "config-saves"
 }
 
 const publisher = "packages/buffer/src/BufferedPublisher.ts"
 const database = "packages/buffer/src/Database.ts"
+const store = "apps/gateway/src/ConfigStore.ts"
 
 const mutants: Readonly<Record<string, Mutant>> = {
   "delete-undelivered": {
@@ -110,6 +113,67 @@ const mutants: Readonly<Record<string, Mutant>> = {
     bug: "a retained command is applied, so each reconnect writes it again",
     edits: [{ file: "packages/core/src/Command.ts", find: "if (command.retain) return", replace: "if (false) return" }],
     breaks: "(retained,"
+  },
+  "save-over-a-change": {
+    bug: "a save does not look whether the file changed since it was read",
+    edits: [{ file: store, find: "if (current.etag !== etag) {", replace: "if (false) {" }],
+    breaks: "which it had not read",
+    simulation: "config-saves"
+  },
+  "restore-over-a-change": {
+    bug: "a rollback does not look whether the file changed since the save",
+    edits: [
+      { file: store, find: 'now.etag === etagOf(saved) ? "restored" : "changed"', replace: '"restored" as Restored' }
+    ],
+    breaks: "which it had not read",
+    simulation: "config-saves"
+  },
+  "save-without-sync": {
+    bug: "a new file is renamed into place before it is on the disk",
+    edits: [{ file: "apps/gateway/src/TempFile.ts", find: "await file.sync()", replace: "" }],
+    breaks: "the gateway does not start",
+    simulation: "config-saves"
+  },
+  "ignore-pending": {
+    bug: "the start does not take back a save that was cut off",
+    edits: [
+      { file: store, find: "if (Option.isSome(found) && found.value.etag === now.etag) {", replace: "if (false) {" }
+    ],
+    breaks: "a page's config that does not start",
+    simulation: "config-saves"
+  },
+  "keep-the-backup": {
+    bug: "a rollback leaves the text it put back in .bak too",
+    edits: [
+      { file: store, find: "if (backupBefore === undefined) return\n", replace: "if (backupBefore !== 1) return\n" }
+    ],
+    breaks: "which the last save replaced",
+    simulation: "config-saves"
+  },
+  // The three this simulation found when it was new.
+  "keep-an-old-pending": {
+    bug: "a save the start could not take back is taken back by a later one, although its config runs",
+    edits: [
+      {
+        file: "apps/gateway/src/ConfigEditor.ts",
+        find: "Effect.flatMap(({ text }) => store.clearPending(text)),",
+        replace: ""
+      }
+    ],
+    breaks: "a .pending is left behind",
+    simulation: "config-saves"
+  },
+  "take-back-another-save": {
+    bug: "the start takes a CLI's save of the same text for the page's that was cut off",
+    edits: [{ file: store, find: "if (!pending) yield* removeQuietly(pendingPath)", replace: "" }],
+    breaks: "but .bak holds",
+    simulation: "config-saves"
+  },
+  "break-a-new-lock": {
+    bug: "a new lock without its text yet is taken for the stale one",
+    edits: [{ file: store, find: "text === held && written === modified", replace: "text === held" }],
+    breaks: "but .bak holds",
+    simulation: "config-saves"
   }
 }
 
@@ -136,7 +200,7 @@ const project = (name: string, mutant: Mutant | undefined) => ({
         ],
   test: {
     name,
-    include: ["test/sim/mutants/Mutant.check.ts"],
+    include: [`test/sim/mutants/${mutant?.simulation === "config-saves" ? "ConfigSaves" : "Mutant"}.check.ts`],
     env: { MUTANT_BUG: mutant?.bug ?? "", MUTANT_BREAKS: mutant?.breaks ?? "" }
   }
 })

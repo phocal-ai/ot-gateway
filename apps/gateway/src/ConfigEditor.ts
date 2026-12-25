@@ -219,6 +219,13 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   // A save outlives the request that started it: the gateway's scope owns it, so a timeout or a closed tab cannot
   // stop it between the write and the restore.
   const scope = yield* Effect.scope
+  // The gateway runs what the file says by now. A .pending still there is from a save cut off before it ended, which
+  // the start could not put right (recoverPending: a full disk): left behind, a later restart would take this config,
+  // which runs, for one that never did, and put the text from before it back.
+  yield* store.read.pipe(
+    Effect.flatMap(({ text }) => store.clearPending(text)),
+    Effect.catchTag("ConfigUnreadable", () => Effect.void)
+  )
   // tla:config-save end
 
   /** The variable `mqtt.passwordEnv` names and whether it is set; never its value. */

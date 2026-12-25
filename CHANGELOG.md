@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **A config saved while the gateway was killed no longer comes back by surprise.** Three rare cases after a crash or a power cut in the middle of a save, found by a new simulation: a start on a full disk ran the new config, and a later restart put the old one back; an undo from the CLI was reverted by the next start when the page's own undo had been cut off just before; and two saves at the same moment could both write when the dead process left an empty lock file.
+
 ## v0.44.0 (2026-12-25)
 
 A reliability release for sites with many devices, slow networks or devices that are off. The config and the MQTT contract (2.2) do not change, and an installed gateway keeps its Docker name, outbox and history. What an existing setup may notice:

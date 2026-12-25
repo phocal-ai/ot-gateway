@@ -126,6 +126,7 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
     access: (path) => call("access", path, () => fs.accessSync(path)),
     chmod: (path, mode) => call("chmod", path, () => fs.chmodSync(path, mode)),
     copyFile: (from, to) => call("copyFile", to, () => fs.copyFileSync(from, to)),
+    link: (from, to) => call("link", to, () => fs.linkSync(from, to)),
     lstat: (path) => call("lstat", path, () => infoOf(fs.lstatSync(path, { bigint: true }))),
     makeDirectory: (path, options) =>
       call("makeDirectory", path, () => void fs.mkdirSync(path, { recursive: false, ...options })),
@@ -149,7 +150,6 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
       call("writeFile", path, () => fs.writeFileSync(path, data, { flag: options?.flag, mode: options?.mode })),
     chown: unsupported("chown"),
     copy: unsupported("copy"),
-    link: unsupported("link"),
     makeTempDirectory: unsupported("makeTempDirectory"),
     makeTempDirectoryScoped: unsupported("makeTempDirectoryScoped"),
     makeTempFile: unsupported("makeTempFile"),
