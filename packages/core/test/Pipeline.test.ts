@@ -997,7 +997,10 @@ describe("runDevice closing aggregate windows", () => {
           yield* Effect.forEach(fibers, Fiber.interrupt, { discard: true })
 
           expect(new Set(valuesOf(delivered).map((value) => value.topic)).size).toBe(devices * count)
-        })
+        }),
+      // The clock is virtual, but 1,700 points go through the pipeline on the real CPU: about 0.4 s alone and
+      // over 5 s on a runner busy with every package's tests. The limit only guards against a hang.
+      60_000
     )
   }
 
