@@ -12,6 +12,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 - **Many BACnet devices behind one router are all read.** Every device's poll went to the router at the same moment. On a slow network behind it (MS/TP) the requests queued until they timed out and were sent again, and with some 60 devices most reads failed. The gateway now has at most four requests under way at once to each network behind a router, and fewer when the network is slow; devices that do not answer are asked one at a time beside them. Waiting for a turn does not count against the device's `cycleTimeoutMs`. Devices that are off hold the others up only when they stop answering, not in every cycle, and commands do not wait.
 
+- **A Modbus device that is off no longer slows the others on its line.** Devices behind one Modbus gateway take turns on one connection, and each request to a device that is off held it for 2 seconds, up to five times in every cycle: with three of 20 meters off, the others were read about a third as often as configured. A device that left three requests in a row unanswered is now asked less often while others on the connection answer, so that all such devices together take about a fifth of its time. This also covers gateways that answer for the device with exception 0A or 0B. When one comes back, the next is asked right away.
+
 ## v0.43.0 (2026-12-23)
 
 A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:

@@ -138,6 +138,27 @@ describe("a link shared by several units", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.live("asks a unit that is off less often while another answers, and sends it a write all the same", () =>
+    Effect.gen(function* () {
+      const { port, control } = yield* startGateway
+      const link = yield* linkTo(port)
+      const [dead, alive] = [link.unit(1), link.unit(2)]
+      expect(yield* readPower(dead)).toBe(101)
+      expect(yield* readPower(alive)).toBe(202)
+      control.silentUnits.add(1)
+      for (let round = 0; round < 3; round++) yield* Effect.flip(readPower(dead))
+      expect(yield* readPower(alive)).toBe(202)
+      // Not sent, so it fails at once, as its last one did, and not after its 200 ms.
+      const started = yield* monotonicMillis
+      expect((yield* Effect.flip(readPower(dead)))._tag).toBe("ModbusTimeout")
+      expect((yield* monotonicMillis) - started).toBeLessThan(100)
+      // A write goes out, and its answer says that the unit is back.
+      control.silentUnits.clear()
+      yield* dead.write({ functionCode: FunctionCode.WriteSingleRegister, address: 0, value: 7 })
+      expect(yield* readPower(dead)).toBe(7)
+    }).pipe(Effect.scoped)
+  )
+
   it.live("does not send a write whose turn comes after it stopped being good", () =>
     Effect.gen(function* () {
       const { port, control } = yield* startGateway

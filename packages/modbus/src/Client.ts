@@ -15,7 +15,8 @@
  * timeout it is dropped only when no unit on it has answered since its own
  * last request: one dead device on a serial bus does not reset the connection
  * the others are using, but a connection that has gone silent for every unit
- * is replaced. Backoff between failing requests comes from the caller (the
+ * is replaced. A unit that is off holds the link until its request times out,
+ * so while others answer it is asked less often (`SilentUnits.ts`). Backoff between failing requests comes from the caller (the
  * pipeline's retry policy and poll interval).
  *
  * A reader fiber per connection consumes everything the device sends, so:
@@ -49,10 +50,13 @@ import {
   encodeWriteRequest,
   frameTransactionId,
   FunctionCode,
+  isGatewayException,
   ModbusFrameError,
   takeFrame
 } from "./Frame.ts"
 import type { BitReadCode, DeviceIdentification, ModbusException, RegisterReadCode, WriteRequest } from "./Frame.ts"
+
+import { makeSilentUnits } from "./SilentUnits.ts"
 
 /** No complete response arrived within the request timeout. */
 export class ModbusTimeout extends Schema.TaggedError<ModbusTimeout>()("ModbusTimeout", {
@@ -236,6 +240,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
   let lastEnded = Number.NEGATIVE_INFINITY
   let connection: Connection | undefined
   let transactionId = 0
+  const silentUnits = makeSilentUnits<ModbusTimeout | ModbusException>()
 
   const disconnect = Effect.suspend(() => {
     const current = connection
@@ -372,6 +377,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       )
     )
 
+  /** One request, by the caller that holds the link (`lock`). */
   const requestWhen = <A, E>(
     unitId: number,
     quantity: number,
@@ -388,29 +394,47 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
     }).pipe(
       Effect.andThen(ready),
       Effect.andThen(
-        // Time from sending (connecting, if need be) to the answer: not the gap or the wait for the lock.
-        timeRequest(send(unitId, quantity, encode, resend)).pipe(
-          Effect.flatMap(decode),
-          Effect.tap(() => countRequest("ok")),
-          Effect.catchTags({
-            ModbusException: (error) => countRequest("exception").pipe(Effect.andThen(Effect.fail(error))),
-            ModbusTimeout: (error) => timedOut(unitId).pipe(Effect.andThen(Effect.fail(error))),
-            ModbusConnectionError: (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error))),
-            ModbusFrameError: (error) => reset("invalid_response").pipe(Effect.andThen(Effect.fail(error)))
-          })
-        )
+        Effect.flatMap(monotonicMillis, (sentAt) => {
+          const heard = Effect.map(monotonicMillis, (now) => silentUnits.answered(unitId, now))
+          const unanswered = (error: ModbusTimeout | ModbusException) =>
+            Effect.map(monotonicMillis, (now) => silentUnits.unanswered(unitId, now, now - sentAt, error))
+          // Time from sending (connecting, if need be) to the answer: not the gap or the wait for the lock.
+          return timeRequest(send(unitId, quantity, encode, resend)).pipe(
+            Effect.flatMap(decode),
+            Effect.tap(() => Effect.andThen(heard, countRequest("ok"))),
+            Effect.catchTags({
+              ModbusException: (error) =>
+                (isGatewayException(error.exceptionCode) ? unanswered(error) : heard).pipe(
+                  Effect.andThen(countRequest("exception")),
+                  Effect.andThen(Effect.fail(error))
+                ),
+              ModbusTimeout: (error) =>
+                unanswered(error).pipe(Effect.andThen(timedOut(unitId)), Effect.andThen(Effect.fail(error))),
+              ModbusConnectionError: (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error))),
+              ModbusFrameError: (error) => reset("invalid_response").pipe(Effect.andThen(Effect.fail(error)))
+            })
+          )
+        })
       ),
-      Effect.ensuring(Effect.flatMap(monotonicMillis, (now) => Effect.sync(() => (lastEnded = now)))),
-      Semaphore.withPermit(lock)
+      Effect.ensuring(Effect.flatMap(monotonicMillis, (now) => Effect.sync(() => (lastEnded = now))))
     )
 
-  /** A read: sent whenever its turn comes, and once more when a reused connection turns out to be closed. */
+  /**
+   * A read: sent whenever its turn comes, and once more when a reused connection turns out to be closed. One to a
+   * unit that has been silent fails without being sent, for a while (`SilentUnits.ts`); a write is always sent.
+   */
   const request = <A>(
     unitId: number,
     quantity: number,
     encode: (transactionId: number) => Uint8Array,
     decode: (frame: Uint8Array) => Effect.Effect<A, ModbusFrameError | ModbusException>
-  ) => requestWhen(unitId, quantity, encode, decode, true, Effect.void)
+  ) =>
+    Effect.flatMap(monotonicMillis, (now) => {
+      const held = silentUnits.held(unitId, now)
+      return held === undefined
+        ? requestWhen(unitId, quantity, encode, decode, true, Effect.void)
+        : Effect.fail<ModbusClientError>(held)
+    }).pipe(Semaphore.withPermit(lock))
 
   const unit = (unitId: number): ModbusClient => ({
     readRegisters: (functionCode, address, quantity) =>
@@ -436,7 +460,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
         (frame) => decodeWriteResponse(frame, unitId, writeRequest),
         false,
         notAfter === undefined ? Effect.void : readyBefore(notAfter)
-      ),
+      ).pipe(Semaphore.withPermit(lock)),
     readDeviceIdentification: () =>
       request(
         unitId,
