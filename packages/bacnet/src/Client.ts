@@ -1855,7 +1855,13 @@ const makeClient = <L extends LinkAddress>(
             askAll(false).pipe(
               Effect.andThen(halfway),
               // The first one went out, so a send that fails now does not end the search.
-              Effect.andThen(Effect.ignore(askAll(true))),
+              Effect.andThen(
+                Effect.catch(askAll(true), (error) =>
+                  Effect.logDebug("could not send the search's second Who-Is").pipe(
+                    Effect.annotateLogs({ error: error.message })
+                  )
+                )
+              ),
               Effect.andThen(halfway),
               Effect.andThen(settle(within))
             )

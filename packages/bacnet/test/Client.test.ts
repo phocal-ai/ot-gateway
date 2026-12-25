@@ -717,6 +717,40 @@ describe("discover when a datagram is lost", () => {
   )
 })
 
+describe("discover when the second Who-Is cannot be sent", () => {
+  it.effect("still lists the devices that answered the first", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const peer = yield* network.host("10.0.2.9").udp({ address: "10.0.2.9", port: 47_808 })
+      yield* peer.reader
+      const opened = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47_808 })
+      let writes = 0
+      // The port is lost after the first Who-Is: a write waits for it and never completes.
+      const socket: DatagramSocket.DatagramSocket = {
+        ...opened,
+        writer: Effect.map(opened.writer, (writer) => ({
+          ...writer,
+          write: (datagram) =>
+            Effect.suspend(() => {
+              writes++
+              return writes === 1 ? writer.write(datagram) : Effect.never
+            })
+        }))
+      }
+      const client = yield* makeBacnetClient(socket, {
+        broadcastAddress: at("10.0.2.9"),
+        requestTimeout: "1 second"
+      })
+      const discovering = yield* client.discover({ within: "2 seconds" }).pipe(Effect.forkChild)
+      yield* TestClock.adjust("500 millis")
+      yield* (yield* peer.writer).write({ payload: iAmFrame(6000), address: at("10.0.0.1") })
+      yield* TestClock.adjust("5 seconds")
+      expect((yield* Fiber.join(discovering)).map((device) => device.instance)).toEqual([6000])
+      expect(writes).toBe(2)
+    }).pipe(Effect.scoped)
+  )
+})
+
 describe("discover with a quiet period", () => {
   /** Discover under the test clock while a peer sends one I-Am at each of `at` (milliseconds after Who-Is). */
   const discoverWithLate = Effect.fnUntraced(function* (times: ReadonlyArray<number>) {
