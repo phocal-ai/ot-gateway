@@ -149,6 +149,8 @@ interface Division {
   join: boolean
   /** Neighbours still to ask as one read, over several reads if need be. */
   runs: Array<ReadonlyArray<ReadBlock>>
+  /** The parts refused or busy when `runs` was made: joined once they answer again. */
+  apart: ReadonlySet<ReadBlock>
   /** When the block is asked as a whole, and what was refused again (monotonic ms). */
   until: number
   waitMs: number
@@ -348,8 +350,10 @@ export const makeModbusDriverFromClient = (
       if (division !== undefined && !division.gaveUp) {
         // What was found is kept, so asking for the rest again costs no value. Busy says nothing: due at the next read.
         if (whole.byAddress) {
-          // All of them, also when one from last time is still to be asked: it may stay busy for good.
-          division.again = division.refused.toSorted((a, b) => b.points.length - a.points.length)
+          // Only once the last round is through: a device read seldom is due at every read, and would never get past it.
+          if (division.again.length === 0) {
+            division.again = division.refused.toSorted((a, b) => b.points.length - a.points.length)
+          }
           division.waitMs = waitMs
           division.until = now + waitMs
         }
@@ -364,6 +368,7 @@ export const makeModbusDriverFromClient = (
           gaveUp: false,
           join: true,
           runs: [],
+          apart: new Set(),
           until: now + waitMs,
           waitMs
         }
@@ -386,6 +391,7 @@ export const makeModbusDriverFromClient = (
       if ("readings" in answer) {
         readings.push(...answer.readings)
         found.missed.delete(part)
+        if (found.apart.has(part)) found.join = true
       } else if (answer.byAddress) {
         const before = found.missed.get(part)
         found.missed.set(part, { since: before?.since ?? now, reads: (before?.reads ?? 0) + 1 })
@@ -403,15 +409,17 @@ export const makeModbusDriverFromClient = (
       else found.refused.push(part)
     }
 
-    const mayAskAgain = () => room() > -SEARCH_REQUESTS
+    // Half the searches are for going on while there is something to find or join: read seldom, a device is due at every
+    // read, and asking again would take them all.
+    const mayAskAgain = () =>
+      room() > -SEARCH_REQUESTS &&
+      (cycle.searches > SEARCH_REQUESTS / 2 || (found.pending.length === 0 && !found.join && found.runs.length === 0))
     for (let part = next(found.again); part !== undefined && mayAskAgain(); part = next(found.again)) {
       cycle.searches--
       const answer = yield* ask(part)
-      if (!("readings" in answer) && !answer.byAddress) {
-        busy.set(part, answer.reason)
-        continue
-      }
       found.again = without(found.again, part)
+      // Refused for another reason now, it is asked again in the next round.
+      if (!("readings" in answer) && !answer.byAddress) continue
       const halves = "readings" in answer ? undefined : halvesOf(part)
       if ("readings" in answer) {
         readings.push(...answer.readings)
@@ -457,7 +465,10 @@ export const makeModbusDriverFromClient = (
       yield* recordRefusal(block, busyReason ?? found.reason, refused)
       // The parts have been read above, so a run that is refused as one read costs a request and no value.
       const answered = found.answered.filter((part) => !isBusy(part))
-      if (found.join) found.runs = [...runsOf(answered, refused)]
+      if (found.join) {
+        found.runs = [...runsOf(answered, refused)]
+        found.apart = new Set(found.answered.filter(isBusy))
+      }
       found.join = false
       for (let run = found.runs[0]; run !== undefined && cycle.searches > 0; run = found.runs[0]) {
         const parts = new Set(run)

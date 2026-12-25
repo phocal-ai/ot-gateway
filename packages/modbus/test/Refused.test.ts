@@ -48,6 +48,8 @@ const setup = (
     asked.length = 0
     const fiber = yield* Effect.forkChild(Effect.result(driver.readAll))
     yield* TestClock.adjust(pause)
+    // A long read may have given way to the clock before its next request.
+    while (fiber.pollUnsafe() === undefined) yield* TestClock.adjust("1 second")
     const result = yield* Fiber.join(fiber)
     const ids =
       result._tag === "Success"
@@ -344,6 +346,18 @@ describe("a block refused for an address in it", () => {
       for (let address = 80; address < 100; address++) missing.delete(address)
       for (let i = 0; i < 130; i++) yield* read
       expect((yield* read).ids).toEqual(idsWithout(100, new Set([7, 60])))
+    })
+  )
+
+  it.effect("gets through more wrong addresses than one read may ask for, on a device read every ten minutes", () =>
+    Effect.gen(function* () {
+      const missing = new Set(Array.from({ length: 40 }, (_, index) => 41 + index).filter((address) => address !== 77))
+      const { read } = setup(125, missing, 125, [], "10 minutes")
+      for (let i = 0; i < 12; i++) yield* read
+      expect((yield* read).ids).toEqual(idsWithout(125, missing))
+      missing.delete(80)
+      for (let i = 0; i < 4; i++) yield* read
+      expect((yield* read).ids).toEqual(idsWithout(125, missing))
     })
   )
 
