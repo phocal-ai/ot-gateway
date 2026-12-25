@@ -220,20 +220,49 @@ describe("a block refused for an address in it", () => {
     })
   )
 
-  it.effect("has every value at the first read a minute after a moment that refused part of every block", () =>
+  it.effect("has every value at the first read after a time in which part of every block was refused", () =>
     Effect.gen(function* () {
-      for (const reach of [1, 30, 60]) {
-        const wrong = Array.from({ length: 10 }, (_, index) => 60 + 125 * index)
-        const missing = new Set(wrong)
-        const { read } = setup(1250, missing, 125, [], "1 minute")
-        for (let i = 0; i < 20; i++) yield* read
-        expect(yield* read).toMatchObject({ ids: idsWithout(1250, missing) })
-        for (const address of wrong) for (let i = -reach; i <= reach; i++) missing.add(address + i)
-        yield* read
-        missing.clear()
-        for (const address of wrong) missing.add(address)
-        for (let i = 0; i < 20; i++) expect((yield* read).ids).toEqual(idsWithout(1250, missing))
+      for (const pause of ["5 seconds", "1 minute"] as const) {
+        for (const reach of [1, 60]) {
+          for (const length of [1, 3, 8]) {
+            const wrong = Array.from({ length: 5 }, (_, index) => 60 + 125 * index)
+            const missing = new Set(wrong)
+            const { read } = setup(625, missing, 125, [], pause)
+            for (let i = 0; i < 12; i++) yield* read
+            expect((yield* read).ids).toEqual(idsWithout(625, missing))
+            for (const address of wrong) for (let i = -reach; i <= reach; i++) missing.add(address + i)
+            for (let i = 0; i < length; i++) yield* read
+            missing.clear()
+            for (const address of wrong) missing.add(address)
+            for (let i = 0; i < 4; i++) expect((yield* read).ids).toEqual(idsWithout(625, missing))
+          }
+        }
       }
+    })
+  )
+
+  it.effect("comes back from half an hour of refusals in twenty blocks, though its parts fill the room", () =>
+    Effect.gen(function* () {
+      const wrong = Array.from({ length: 20 }, (_, index) => 60 + 125 * index)
+      const missing = new Set(wrong.flatMap((address) => Array.from({ length: 61 }, (_, i) => address - 30 + i)))
+      const { read } = setup(2500, missing, 125, [], "1 minute")
+      for (let i = 0; i < 30; i++) yield* read
+      missing.clear()
+      for (const address of wrong) missing.add(address)
+      for (let i = 0; i < 25; i++) yield* read
+      expect((yield* read).ids).toEqual(idsWithout(2500, missing))
+    })
+  )
+
+  it.effect("finds new wrong addresses in every part it kept within ten minutes", () =>
+    Effect.gen(function* () {
+      const missing = new Set([50])
+      const { read } = setup(100, missing)
+      for (let i = 0; i < 20; i++) yield* read
+      expect((yield* read).ids).toEqual(idsWithout(100, missing))
+      missing.add(20).add(70)
+      for (let i = 0; i < 124; i++) yield* read
+      for (let i = 0; i < 4; i++) expect((yield* read).ids).toEqual(idsWithout(100, missing))
     })
   )
 
@@ -315,7 +344,8 @@ describe("a block refused for an address in it", () => {
             for (const address of wrong) missing.add(address)
           }
           const { ids, requests } = yield* read
-          expect(new Set(ids).size).toBe(ids.length)
+          // A string is the read that failed: every part it asked was refused.
+          if (typeof ids !== "string") expect(new Set(ids).size).toBe(ids.length)
           expect(requests, `seed ${seed}`).toBeLessThanOrEqual(bound)
         }
         yield* TestClock.adjust("10 minutes")
