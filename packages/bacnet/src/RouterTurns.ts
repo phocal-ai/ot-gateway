@@ -5,8 +5,12 @@
  * time any more. So only a few requests are under way at once per network behind a router, and the others wait here,
  * where waiting does not count as the device not answering.
  *
- * A device that is off must not keep the others waiting for its whole timeout. One that did not answer its last
- * request, or was not asked yet, gives its turn back after a second, answered or not.
+ * Devices that are off must not hold up the others. A request keeps its turn until it is answered, and at most for
+ * its first attempt. A device that did not answer its last request is asked in a turn of its own kind: one for all
+ * such devices of the network, for a second each, beside the turns of the devices that answer.
+ *
+ * The wait for a turn ends: every turn is given back after `firstAttempt` at the latest, in the order asked. What
+ * bounds it for a poll is the cycle's deadline, which grows with the poll interval as a fixed limit would not.
  */
 import { monotonicMillis } from "@ot-gateway/core"
 import { Duration, Effect, Exit, Scope, Semaphore } from "effect"
@@ -14,19 +18,25 @@ import { Duration, Effect, Exit, Scope, Semaphore } from "effect"
 /** Requests under way at once to one network behind a router: enough to keep a serial trunk busy. */
 export const ROUTER_TURNS = 4
 
-/** How long a request to a device not known to answer keeps its turn. */
-export const UNPROVEN_HOLD = Duration.seconds(1)
+/** How long a request to a device that did not answer its last one keeps the turn such devices share. */
+export const SILENT_HOLD = Duration.seconds(1)
 
-/** The longest a request waits for its turn before it fails: longer than a sound network needs for a full tick. */
-export const TURN_WITHIN = Duration.seconds(30)
+/**
+ * The longest a request to such a device waits: then it counts as unanswered once more, before a cycle's deadline
+ * (at least 30 s) would call it hung. The ones asked wait out their timeout besides, so those that had no turn are
+ * back in the queue before them.
+ */
+export const SILENT_WITHIN = Duration.seconds(20)
 
 /** Routed networks remembered while nothing is asked of them; past this, idle ones are forgotten. */
 const MAX_IDLE_ROUTES = 256
 
 interface Route {
   readonly turns: Semaphore.Semaphore
-  /** The devices (their MAC addresses there) that answered their last request. */
-  readonly answering: Set<string>
+  /** The one turn of the devices in `silent`. */
+  readonly silentTurn: Semaphore.Semaphore
+  /** The devices (their MAC addresses there) that did not answer their last request. */
+  readonly silent: Set<string>
   /** Requests waiting or under way. */
   active: number
 }
@@ -36,10 +46,12 @@ export interface TurnOptions<E> {
   readonly route: string
   /** The device's MAC address on that network. */
   readonly station: string
-  /** Whether a failure means that the device did not answer. */
-  readonly unanswered: (error: E) => boolean
-  /** The failure of a request whose turn did not come within `TURN_WITHIN`. */
-  readonly noTurn: () => E
+  /** How long the request's first attempt waits for its answer. */
+  readonly firstAttempt: Duration.Input
+  /** What a failure says about the device: it answered, it did not, or nothing (the request was never sent). */
+  readonly heard: (error: E) => "answered" | "silent" | "unknown"
+  /** The failure of a request to a device that did not answer its last one either, when no turn came for it. */
+  readonly stillSilent: () => E
 }
 
 export interface RouterTurns {
@@ -60,7 +72,12 @@ export const makeRouterTurns = (): RouterTurns => {
       if (routes.size >= MAX_IDLE_ROUTES) {
         for (const [other, route] of routes) if (route.active === 0) routes.delete(other)
       }
-      const made: Route = { turns: Semaphore.makeUnsafe(ROUTER_TURNS), answering: new Set(), active: 1 }
+      const made: Route = {
+        turns: Semaphore.makeUnsafe(ROUTER_TURNS),
+        silentTurn: Semaphore.makeUnsafe(1),
+        silent: new Set(),
+        active: 1
+      }
       routes.set(key, made)
       return made
     })
@@ -74,25 +91,27 @@ export const makeRouterTurns = (): RouterTurns => {
             const requestScope = yield* Effect.scope
             const turn = yield* Scope.fork(requestScope)
             const waitingSince = yield* monotonicMillis
-            yield* Semaphore.takeScoped(route.turns, 1).pipe(
-              Scope.provide(turn),
-              Effect.timeoutOrElse({ duration: TURN_WITHIN, orElse: () => Effect.fail(options.noTurn()) })
-            )
+            const silent = route.silent.has(options.station)
+            yield* silent
+              ? Semaphore.takeScoped(route.silentTurn, 1).pipe(
+                  Scope.provide(turn),
+                  Effect.timeoutOrElse({ duration: SILENT_WITHIN, orElse: () => Effect.fail(options.stillSilent()) })
+                )
+              : Semaphore.takeScoped(route.turns, 1).pipe(Scope.provide(turn))
             yield* Effect.annotateCurrentSpan({
               "bacnet.turn_wait_seconds": Math.max(0, (yield* monotonicMillis) - waitingSince) / 1000
             })
-            if (!route.answering.has(options.station)) {
-              yield* Effect.sleep(UNPROVEN_HOLD).pipe(
-                Effect.andThen(Scope.close(turn, Exit.void)),
-                Effect.forkIn(requestScope)
-              )
-            }
+            yield* Effect.sleep(silent ? SILENT_HOLD : options.firstAttempt).pipe(
+              Effect.andThen(Scope.close(turn, Exit.void)),
+              Effect.forkIn(requestScope)
+            )
             return yield* request.pipe(
-              Effect.tap(() => Effect.sync(() => route.answering.add(options.station))),
+              Effect.tap(() => Effect.sync(() => route.silent.delete(options.station))),
               Effect.tapError((error) =>
                 Effect.sync(() => {
-                  if (options.unanswered(error)) route.answering.delete(options.station)
-                  else route.answering.add(options.station)
+                  const heard = options.heard(error)
+                  if (heard === "answered") route.silent.delete(options.station)
+                  else if (heard === "silent") route.silent.add(options.station)
                 })
               )
             )

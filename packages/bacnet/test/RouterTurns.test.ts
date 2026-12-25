@@ -10,6 +10,7 @@ import { TestClock } from "effect/testing"
 import {
   answer,
   type Apdu,
+  type BacnetClient,
   decodeFrame,
   type DeviceAddress,
   encodeFrame,
@@ -19,6 +20,7 @@ import {
   ObjectType,
   PropertyId
 } from "../src/index.ts"
+import { makeRouterTurns } from "../src/RouterTurns.ts"
 
 const at = (ip: string) => NetAddress.inetAddressUnsafe(NetAddress.ipFromStringUnsafe(ip), 47_808)
 const TRUNK = 2001
@@ -77,6 +79,22 @@ const trunk = Effect.fnUntraced(function* (messageMillis: number, dead: Readonly
   return { client, seen }
 })
 
+/** Read `macs` at once; when each read ended (ms since the start) and whether it gave a value. */
+const round = (client: BacnetClient, macs: ReadonlyArray<number>) =>
+  Effect.gen(function* () {
+    const started = yield* monotonicMillis
+    return yield* Effect.forEach(
+      macs,
+      (mac) =>
+        Effect.gen(function* () {
+          const result = yield* Effect.result(client.readProperty(station(mac), presentValue))
+          return { mac, ok: Result.isSuccess(result), result, after: (yield* monotonicMillis) - started }
+        }),
+      { concurrency: "unbounded" }
+    )
+  })
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => from + index)
+
 describe("devices behind one router", () => {
   it.effect("all answer when they are read at once, however many wait", () =>
     Effect.gen(function* () {
@@ -97,46 +115,109 @@ describe("devices behind one router", () => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("are not held up for a whole timeout by the ones that are off", () =>
+  it.effect("all answer from the start on a trunk slower than a second for four, and over more than 30 s", () =>
     Effect.gen(function* () {
-      const { client } = yield* trunk(10, new Set([1, 2, 3, 4]))
-      yield* Effect.forEach([1, 2, 3, 4], (mac) => Effect.result(client.readProperty(station(mac), presentValue)), {
-        concurrency: "unbounded"
-      }).pipe(Effect.forkChild)
-      yield* TestClock.adjust("1 millis")
-      const started = yield* monotonicMillis
-      const reading = yield* client
-        .readProperty(station(5), presentValue)
-        .pipe(Effect.andThen(monotonicMillis), Effect.forkChild)
-      yield* TestClock.adjust("2 seconds")
-      expect((yield* Fiber.join(reading)) - started).toBeLessThan(1_200)
+      const { client, seen } = yield* trunk(700)
+      const reading = yield* round(client, range(0, 60)).pipe(Effect.forkChild)
+      yield* TestClock.adjust("45 seconds")
+      expect((yield* Fiber.join(reading)).filter((read) => !read.ok)).toEqual([])
+      expect(seen.served).toHaveLength(60)
+      expect(seen.deepest).toBeLessThanOrEqual(4)
     }).pipe(Effect.scoped)
   )
 
-  it.effect("fail as a timeout when no turn comes, and a write needs none", () =>
+  it.effect("are not held up by the ones that are off, once those did not answer", () =>
     Effect.gen(function* () {
-      // One message takes the trunk 12 s: nothing it is asked is answered in time.
-      const { client, seen } = yield* trunk(12_000)
-      const reads = yield* Effect.forEach(
-        Array.from({ length: 200 }, (_, index) => index),
-        (mac) => Effect.result(client.readProperty(station(mac), presentValue)),
-        { concurrency: "unbounded" }
-      ).pipe(Effect.forkChild)
+      const dead = new Set<number>()
+      const { client } = yield* trunk(20, dead)
+      const all = range(0, 60)
+      const healthy = (
+        reads: ReadonlyArray<{ readonly mac: number; readonly ok: boolean; readonly after: number }>
+      ) => {
+        const reached = reads.filter((read) => !dead.has(read.mac))
+        return { ok: reached.every((read) => read.ok), slowest: Math.max(...reached.map((read) => read.after)) }
+      }
+      const first = yield* round(client, all).pipe(Effect.forkChild)
+      yield* TestClock.adjust("5 seconds")
+      expect((yield* Fiber.join(first)).every((read) => read.ok)).toBe(true)
+      for (const mac of range(0, 40)) dead.add(mac)
+      // The round they go off in: each keeps a turn for its first attempt (3 s), four at once.
+      const second = yield* round(client, all).pipe(Effect.forkChild)
+      yield* TestClock.adjust("60 seconds")
+      const going = healthy(yield* Fiber.join(second))
+      expect(going.ok).toBe(true)
+      expect(going.slowest).toBeLessThan(33_000)
+      const third = yield* round(client, all).pipe(Effect.forkChild)
+      yield* TestClock.adjust("60 seconds")
+      const gone = yield* Fiber.join(third)
+      expect(healthy(gone).ok).toBe(true)
+      expect(healthy(gone).slowest).toBeLessThan(2_000)
+      // The ones that are off end in time for a cycle's deadline, as devices that do not answer.
+      expect(Math.max(...gone.map((read) => read.after))).toBeLessThan(30_000)
+      // Back on, they answer in their first turn.
+      dead.clear()
+      const fourth = yield* round(client, all).pipe(Effect.forkChild)
+      yield* TestClock.adjust("60 seconds")
+      const back = yield* Fiber.join(fourth)
+      expect(back.every((read) => read.ok)).toBe(true)
+      expect(Math.max(...back.map((read) => read.after))).toBeLessThan(5_000)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("take their turns while a write and a cancelled subscription go ahead", () =>
+    Effect.gen(function* () {
+      const { client, seen } = yield* trunk(1_000)
+      const reading = yield* round(client, range(0, 20)).pipe(Effect.forkChild)
       yield* TestClock.adjust("1 millis")
       const before = seen.deepest
       yield* client
         .writeProperty(station(250), { ...presentValue, value: { type: "real", value: 20 }, priority: 8 })
         .pipe(Effect.ignore, Effect.forkChild)
+      yield* client
+        .subscribeCov(station(251), { processId: 1, object: presentValue.object })
+        .pipe(Effect.ignore, Effect.forkChild)
       yield* TestClock.adjust("1 millis")
-      expect(seen.deepest).toBe(before + 1)
-      yield* TestClock.adjust("40 seconds")
-      const messages = (yield* Fiber.join(reads)).flatMap((result) =>
-        Result.isFailure(result) ? [result.failure.message] : []
-      )
-      expect(messages).toHaveLength(200)
-      expect(messages.at(-1)).toBe(
-        "too many requests wait for the router at 10.0.2.1:47808 network 2001: this one had no turn within 30 s"
-      )
+      expect(seen.deepest).toBe(before + 2)
+      yield* TestClock.adjust("60 seconds")
+      yield* Fiber.join(reading)
     }).pipe(Effect.scoped)
+  )
+})
+
+describe("a request's verdict on the device", () => {
+  it.effect("keeps a device silent through a failure that says nothing about it", () =>
+    Effect.gen(function* () {
+      const turns = makeRouterTurns()
+      type Failure = "answered" | "silent" | "unknown"
+      const ask = (request: Effect.Effect<void, Failure>) =>
+        turns.inTurn(
+          {
+            route: "r",
+            station: "1",
+            firstAttempt: "3 seconds",
+            heard: (error: Failure) => error,
+            stillSilent: (): Failure => "silent"
+          },
+          request
+        )
+      /** Whether two requests to the station run beside each other: not when it counts as silent. */
+      const together = Effect.gen(function* () {
+        let running = 0
+        const request = Effect.andThen(
+          Effect.sync(() => running++),
+          Effect.never
+        )
+        const fibers = [yield* ask(request).pipe(Effect.forkChild), yield* ask(request).pipe(Effect.forkChild)]
+        yield* TestClock.adjust("10 millis")
+        yield* Effect.forEach(fibers, Fiber.interrupt)
+        return running === 2
+      })
+      expect(yield* together).toBe(true)
+      yield* Effect.ignore(ask(Effect.fail("silent")))
+      yield* Effect.ignore(ask(Effect.fail("unknown")))
+      expect(yield* together).toBe(false)
+      yield* Effect.ignore(ask(Effect.fail("answered")))
+      expect(yield* together).toBe(true)
+    })
   )
 })

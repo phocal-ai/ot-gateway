@@ -28,7 +28,8 @@
  *   attempt) fails as a timeout instead of waiting without bound.
  *
  * - Of the requests to devices behind one router, a few go out at once and the
- *   others wait their turn (`RouterTurns.ts`), except writes.
+ *   others wait their turn (`RouterTurns.ts`), except writes and
+ *   cancelled subscriptions.
  *
  * If the socket fails while running, it is reopened every 5 s; requests in
  * the meantime time out. A datagram that cannot be handled is logged and
@@ -100,7 +101,7 @@ import {
   type WhoIs,
   whoIsMatches
 } from "./Services.ts"
-import { makeRouterTurns, TURN_WITHIN } from "./RouterTurns.ts"
+import { makeRouterTurns } from "./RouterTurns.ts"
 import type { ScHubConnector } from "./ScHubConnector.ts"
 
 /**
@@ -1736,10 +1737,23 @@ const makeClient = <L extends LinkAddress>(
         {
           route,
           station: address.join("."),
-          unanswered: (error) => error._tag === "BacnetTimeout",
-          noTurn: (): BacnetRequestError =>
+          firstAttempt: requestTimeout,
+          heard: (error) => {
+            switch (error._tag) {
+              case "BacnetDeviceError":
+              case "BacnetCodecError":
+                return "answered"
+              case "BacnetTimeout":
+                // Without a `peer` it had no invoke ID in time, and was never sent.
+                return error.peer === undefined ? "unknown" : "silent"
+              case "BacnetSocketError":
+              case "BacnetEncodeError":
+                return "unknown"
+            }
+          },
+          stillSilent: (): BacnetRequestError =>
             new BacnetTimeout({
-              message: `too many requests wait for the router at ${route}: this one had no turn within ${waitText(Duration.toMillis(TURN_WITHIN))}`
+              message: `no reply from ${route} address ${address.join(".")} to the last request, and other devices there that do not answer are asked first`
             })
         },
         askNow(...args)
@@ -1838,8 +1852,9 @@ const makeClient = <L extends LinkAddress>(
               ? Result.succeed(undefined)
               : Result.fail(new BacnetCodecError({ message: "WriteProperty was answered with data, not a simple ack" }))
         ),
+      // Neither does a cancellation: it has two seconds when the gateway stops.
       subscribeCov: (target, subscription) =>
-        ask(
+        (subscription.confirmed === undefined && subscription.lifetime === undefined ? askNow : ask)(
           target,
           ConfirmedService.SubscribeCov,
           () => encodeSubscribeCov(subscription),
