@@ -112,8 +112,7 @@ export const makeRouterTurns = (): RouterTurns => {
             Effect.annotateLogs({ route: key, requests: limit })
           )
         )
-      ),
-      Effect.andThen(logLimit.settle)
+      )
     )
   }
 
@@ -162,6 +161,7 @@ export const makeRouterTurns = (): RouterTurns => {
             const answered = Effect.gen(function* () {
               route.silent.delete(station)
               if (!once) yield* adapt(route, (yield* monotonicMillis) - askedAt, options)
+              yield* logLimit.settle
             })
             return yield* options.request(once).pipe(
               Effect.tap(() => answered),

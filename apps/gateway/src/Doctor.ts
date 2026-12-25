@@ -284,7 +284,7 @@ export const devicesFromStatus = (
         subject: device.id,
         message: "not failing, but not read lately: a polling cycle is stuck or waits its turn",
         code: "device-late",
-        hint: "the gateway's warnings say which request hangs: ot-gateway logs --level warn",
+        hint: "behind a BACnet router, raise its pollIntervalMs; otherwise the gateway's warnings say which request hangs: ot-gateway logs --level warn",
         next: command("logs", "--level warn --since 10m")
       }
     }

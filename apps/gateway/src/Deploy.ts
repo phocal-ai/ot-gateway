@@ -699,7 +699,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
         message: `the gateway runs, but ${count(last.withValue)} of ${plural(last.total, "point")} with a value ${within}; none yet for ${listed(last.missing)}`,
         hint:
           last.late.length > 0
-            ? `${listed(last.late.map((device) => device.id))} answer slowly: a polling cycle is stuck, or its interval is long`
+            ? `${listed(last.late.map((device) => device.id))} answer slowly: a polling cycle is stuck or waits its turn, or its interval is long`
             : "A point may not exist on its device, its device answers slowly, or it reads something that is not published (the log names it, such as a 64-bit value beyond 2^53): status shows each device",
         next: `${options.cli} status`
       })

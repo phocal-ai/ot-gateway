@@ -133,14 +133,12 @@ const poll = Effect.fnUntraced(function* (
     (mac) => runDevice({ site: "s", building: "b", pollIntervalMs: options.pollIntervalMs }, driverOf(mac)),
     { concurrency: "unbounded", discard: true }
   ).pipe(Effect.provide(layer), Effect.forkScoped)
+  const count = (of: ReadonlyArray<number>, outcome: string) =>
+    Effect.forEach(of, (mac) =>
+      Metric.value(Metric.withAttributes(pollCycles, { device: `${options.name}-${mac}`, outcome }))
+    ).pipe(Effect.map((states) => states.reduce((sum, state) => sum + state.count, 0)))
   return (of: ReadonlyArray<number>) =>
-    Effect.gen(function* () {
-      const count = (outcome: string) =>
-        Effect.forEach(of, (mac) =>
-          Metric.value(Metric.withAttributes(pollCycles, { device: `${options.name}-${mac}`, outcome }))
-        ).pipe(Effect.map((states) => states.reduce((sum, state) => sum + state.count, 0)))
-      return { ok: yield* count("ok"), failed: yield* count("read_failed"), timedOut: yield* count("timed_out") }
-    })
+    Effect.all({ ok: count(of, "ok"), failed: count(of, "read_failed"), timedOut: count(of, "timed_out") })
 })
 
 describe("devices behind one router", () => {
