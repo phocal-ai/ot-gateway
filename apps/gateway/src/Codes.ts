@@ -644,8 +644,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: ["doctor", "the status page"],
     meaning:
-      "The device is not failing, but no read arrived for three poll intervals: a polling cycle is stuck. It becomes cycle-timeout at its deadline.",
-    fix: "The gateway's warnings say which request hangs. Check the machine too: host.eventLoopLagMs and host.cpuPercent in ot-gateway status --json.",
+      "The device is not failing, but no read arrived for three poll intervals: a polling cycle is stuck, or waits its turn on a network behind a BACnet router that has more devices than it can answer in an interval. A stuck one becomes cycle-timeout at its deadline.",
+    fix: "Behind a BACnet router, raise the devices' pollIntervalMs. Otherwise the gateway's warnings say which request hangs. Check the machine too: host.eventLoopLagMs and host.cpuPercent in ot-gateway status --json.",
     next: "ot-gateway logs --level warn --since 10m"
   },
   {

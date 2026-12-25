@@ -1255,7 +1255,8 @@ const makeClient = <L extends LinkAddress>(
      * the answer. Each attempt waits the request timeout or what is left until
      * `deadlineAt`, whichever is shorter, and none starts after it: one timer
      * per attempt, so the request ends by its deadline with the message of the
-     * attempt that ran out.
+     * attempt that ran out. With `once` it is sent once, and that attempt has
+     * the whole deadline.
      */
     const exchange = (
       target: DeviceAddress,
@@ -1265,14 +1266,15 @@ const makeClient = <L extends LinkAddress>(
       body: Uint8Array,
       mismatch: (apdu: Apdu) => string | undefined,
       after: ReadonlyArray<Semaphore.Semaphore>,
-      deadlineAt: number
+      deadlineAt: number,
+      once: boolean
     ) =>
       Effect.gen(function* () {
         // Read before each try: a release between a failed try and the wait resolves this one and takes its place, so
         // a waiter that read it later would sleep on one that nothing resolves. Read here, the wait at worst ends at
         // once and the loop tries again.
         let freed = ids.freed
-        let answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
+        let answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt, once)
         while (Option.isNone(answer)) {
           // Every ID of the device is pending or quarantined: wait until a request frees one or a quarantine ends,
           // within the deadline.
@@ -1292,7 +1294,7 @@ const makeClient = <L extends LinkAddress>(
           )
           if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
           freed = ids.freed
-          answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
+          answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt, once)
         }
         return answer.value
       })
@@ -1318,7 +1320,8 @@ const makeClient = <L extends LinkAddress>(
       body: Uint8Array,
       mismatch: (apdu: Apdu) => string | undefined,
       after: ReadonlyArray<Semaphore.Semaphore>,
-      deadlineAt: number
+      deadlineAt: number,
+      once: boolean
     ) =>
       Effect.acquireUseRelease(
         // Registered uninterruptibly, so an interrupted request never leaves its invoke ID behind.
@@ -1352,7 +1355,7 @@ const makeClient = <L extends LinkAddress>(
                       // A permit that came only as the deadline passed is no better than none: nothing is sent.
                       if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
                       // Timed from here: waiting for an ID or a permit is not the device's latency.
-                      return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken))
+                      return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken, once))
                     })
                   )
                 ),
@@ -1394,9 +1397,11 @@ const makeClient = <L extends LinkAddress>(
         readonly answer: Deferred.Deferred<Apdu>
         readonly dropped: { readonly reason: string | undefined }
         sends: number
-      }
+      },
+      once: boolean
     ) => {
       const { invokeId, answer } = taken
+      const attemptMillis = once ? Number.POSITIVE_INFINITY : requestTimeoutMillis
       const payload = frameFor(
         {
           _tag: "ConfirmedRequest",
@@ -1410,7 +1415,7 @@ const makeClient = <L extends LinkAddress>(
       )
       const attempt = Effect.gen(function* () {
         const left = deadlineAt - (yield* monotonicMillis)
-        const budget = Math.min(requestTimeoutMillis, left)
+        const budget = Math.min(attemptMillis, left)
         const peer = keyOf(target.address)
         const within = waitText(Math.max(0, budget))
         const timedOut = Effect.suspend(() =>
@@ -1418,7 +1423,7 @@ const makeClient = <L extends LinkAddress>(
         ).pipe(
           // The detail stays out of the error people read: an attempt cut short by the request's deadline.
           Effect.tapError(() =>
-            budget === requestTimeoutMillis
+            once || budget === attemptMillis
               ? Effect.void
               : Effect.logDebug("BACnet request attempt got what was left of its deadline").pipe(
                   Effect.annotateLogs({
@@ -1439,7 +1444,7 @@ const makeClient = <L extends LinkAddress>(
       })
       // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
       return attempt.pipe(
-        Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
+        Effect.retry({ times: once ? 0 : retries, while: (error) => error._tag === "BacnetTimeout" }),
         // Answers came on the ID, only about another question: the timeout says so, so a device that keeps answering
         // something else is not taken for a silent one in the log, while it still counts as a timeout.
         Effect.catchTag("BacnetTimeout", (error) => {
@@ -1486,6 +1491,8 @@ const makeClient = <L extends LinkAddress>(
         readonly pools?: ReadonlyArray<Semaphore.Semaphore>
         /** Why a complex ack's body is not about this request's question, if not; a body that does not decode counts. */
         readonly about?: (body: Uint8Array) => string | undefined
+        /** Send it once: a resend would only cost a slow network another message. */
+        readonly once?: boolean
       } = {}
     ): Effect.Effect<A, BacnetRequestError> =>
       Effect.flatMap(
@@ -1511,7 +1518,8 @@ const makeClient = <L extends LinkAddress>(
                   body,
                   answersQuestion(service, question.about),
                   question.pools ?? [],
-                  deadlineAt
+                  deadlineAt,
+                  question.once ?? false
                 )
               ),
             ({ ids }) =>
@@ -1729,32 +1737,15 @@ const makeClient = <L extends LinkAddress>(
 
     /** `askNow`, for a device behind a router when its network has a turn for it (`RouterTurns.ts`). */
     const ask = <A>(...args: Parameters<typeof request<A>>): Effect.Effect<A, BacnetRequestError> => {
-      const [target] = args
+      const [target, service, encode, decode, question] = args
       if (target.network === undefined) return askNow(...args)
       const { network, address } = target.network
-      const peer = keyOf(target.address)
-      const route = `${peer} network ${network}`
-      const noReply = () => {
-        const within = waitText(requestTimeoutMillis)
-        return new BacnetTimeout({ message: `no reply from ${peer} within ${within}`, peer, within })
-      }
+      const route = `${keyOf(target.address)} network ${network}`
       return routerTurns.inTurn({
         route,
         station: address.join("."),
         attemptMillis: requestTimeoutMillis,
-        request: (once) =>
-          once
-            ? observed(
-                args[1],
-                target,
-                request(...args).pipe(
-                  Effect.timeoutOrElse({
-                    duration: requestTimeout,
-                    orElse: () => Effect.andThen(countRequest("timeout"), Effect.fail(noReply()))
-                  })
-                )
-              )
-            : askNow(...args),
+        request: (once) => (once ? askNow(target, service, encode, decode, { ...question, once }) : askNow(...args)),
         heard: (error) => {
           switch (error._tag) {
             case "BacnetDeviceError":
@@ -1763,7 +1754,7 @@ const makeClient = <L extends LinkAddress>(
             case "BacnetTimeout":
               // Without a `peer` it had no invoke ID in time, and was never sent. A device may leave a subscription
               // unanswered and still answer reads.
-              return error.peer === undefined || args[1] === ConfirmedService.SubscribeCov ? "unknown" : "silent"
+              return error.peer === undefined || service === ConfirmedService.SubscribeCov ? "unknown" : "silent"
             case "BacnetSocketError":
             case "BacnetEncodeError":
               return "unknown"
