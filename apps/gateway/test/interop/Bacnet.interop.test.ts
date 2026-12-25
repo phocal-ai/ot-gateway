@@ -121,8 +121,6 @@ describe.runIf(enabled)("interop: BACnet/IP against the BACnet Stack demo server
         yield* driver.write("count", 42)
         const readings = yield* driver.readAll
         expect([valueOf(readings, "whole"), valueOf(readings, "count")]).toEqual([-42, 42])
-        yield* driver.write("whole", null)
-        yield* driver.write("count", null)
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000
   )
