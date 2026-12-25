@@ -94,6 +94,25 @@ export const planReads = (points: ReadonlyArray<ModbusPoint>, options: PlanOptio
   return blocks
 }
 
+/**
+ * The two halves of a block, or undefined when all its points start at one address: that is as small as a read gets.
+ * Points sharing an address stay together.
+ */
+export const halvesOf = (block: ReadBlock): readonly [ReadBlock, ReadBlock] | undefined => {
+  const addresses = [...new Set(block.points.map((point) => point.address))].toSorted((a, b) => a - b)
+  const middle = addresses[Math.ceil(addresses.length / 2)]
+  if (middle === undefined) return undefined
+  const part = (points: ReadonlyArray<ModbusPoint>): ReadBlock => {
+    const address = Math.min(...points.map((point) => point.address))
+    const quantity = Math.max(...points.map((point) => point.address + pointWidth(point))) - address
+    return { ...block, address, quantity, points }
+  }
+  return [
+    part(block.points.filter((point) => point.address < middle)),
+    part(block.points.filter((point) => point.address >= middle))
+  ]
+}
+
 /** The value of `point` inside a register block read starting at `blockAddress`. */
 export const valueFromRegisters = (
   point: ModbusPoint,
