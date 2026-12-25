@@ -96,17 +96,17 @@ For a trial, yes. On macOS `ot-gateway start` runs it in the background. On Wind
 
 ### Does it need internet access?
 
-Yes, plan for a connection. A short outage is fine: the gateway keeps reading, and [values wait until the broker is back](#what-happens-when-the-broker-or-the-internet-connection-is-down). The site needs no inbound rule: every connection to the internet goes out from the gateway's machine. [Security](security.md#what-it-opens-on-the-network) lists what the gateway opens.
+Yes, plan for a connection: a site that never has internet is [not supported today](#can-i-run-it-at-a-site-that-never-has-internet). A short outage is fine: the gateway keeps reading, and [values wait until the broker is back](#what-happens-when-the-broker-or-the-internet-connection-is-down). The site needs no inbound rule: every connection to the internet goes out from the gateway's machine. [Security](security.md#what-it-opens-on-the-network) lists what the gateway opens.
 
 ### Can I run it at a site that never has internet?
 
 Not as a supported setup today, even with the broker and everything else on site. Reading devices and publishing to a local broker do not use the internet themselves, but the rest of the setup counts on it:
 
-- **The time.** Every value carries the time it was read, from the machine's clock. Many small machines, most Raspberry Pis among them, have no battery-backed clock. After a power cut they start with the wrong time until a time server corrects it, and values read before that carry wrong timestamps.
-- **Install and upgrades.** Both download the release from the internet.
+- **The time.** Every value carries the time it was read, from the machine's clock. Many small machines, most Raspberry Pis among them, have no battery-backed clock. After a power cut they start with the wrong time until a time server corrects it, and values read before that carry wrong timestamps. That server is usually on the internet; without one, the site needs its own, or a machine with a battery-backed clock.
+- **Install and upgrades.** Both download the release. An image can be carried over by hand with `docker load` ([Install and upgrade](operations.md#upgrade)), but we do not test a whole site run that way.
 - **Help from outside.** Remote access, and an AI agent that runs in the cloud, need a connection.
 
-We have not tested a site that is offline for good. Support may come later if sites need it: [open an issue](https://github.com/phocal-ai/ot-gateway/issues) and describe yours.
+We have not tested a site that never has internet. Support may come later if sites need it: [open an issue](https://github.com/phocal-ai/ot-gateway/issues) and describe yours.
 
 ### How do I upgrade?
 
