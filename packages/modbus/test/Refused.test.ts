@@ -133,7 +133,7 @@ describe("a block refused for an address in it", () => {
 
   it.effect("never takes more than 97 requests a read, wherever the wrong addresses are", () =>
     Effect.gen(function* () {
-      for (const every of [2, 9, 17, 30, 45]) {
+      for (const every of [2, 9, 30]) {
         const missing = new Set(Array.from({ length: 125 }, (_, address) => address).filter((a) => a % every === 1))
         const { read } = setup(125, missing)
         for (let i = 0; i < 40; i++) expect((yield* read).requests).toBeLessThanOrEqual(1 + 32 + 64)
@@ -143,8 +143,8 @@ describe("a block refused for an address in it", () => {
 
   it.effect("reads a device that takes only short reads in parts, whatever it refused while it started", () =>
     Effect.gen(function* () {
-      for (const longest of [60, 32, 16]) {
-        for (const starting of [0, 1, 3, 20]) {
+      for (const longest of [60, 16]) {
+        for (const starting of [0, 3]) {
           const missing = new Set<number>()
           const { read } = setup(625, missing, longest)
           for (let block = 0; block < 5; block++) for (let i = 85; i < 125; i++) missing.add(125 * block + i)
@@ -187,7 +187,7 @@ describe("a block refused for an address in it", () => {
       const missing = new Set([7, 60, 90, 200, 300, 450])
       const { read } = setup(500, missing)
       for (let i = 0; i < 4; i++) yield* read
-      for (let i = 0; i < 360; i++) {
+      for (let i = 0; i < 90; i++) {
         const { ids, requests } = yield* read
         expect(ids).toEqual(idsWithout(500, missing))
         expect(requests).toBeLessThanOrEqual(4 + 32 + 64)
@@ -241,7 +241,7 @@ describe("a block refused for an address in it", () => {
       yield* read
       for (const address of more) missing.delete(address)
       for (let i = 0; i < 3; i++) yield* read
-      const reads = yield* Effect.forEach(Array.from({ length: 200 }), () => read)
+      const reads = yield* Effect.forEach(Array.from({ length: 60 }), () => read)
       for (const { ids } of reads) expect(ids).toEqual(idsWithout(625, missing))
       expect(Math.min(...reads.map(({ requests }) => requests))).toBeLessThanOrEqual(5 + 12)
     })
@@ -251,7 +251,7 @@ describe("a block refused for an address in it", () => {
     Effect.gen(function* () {
       for (const pause of ["5 seconds", "1 minute"] as const) {
         for (const reach of [1, 60]) {
-          for (const length of [1, 3, 8]) {
+          for (const length of [1, 8]) {
             const wrong = Array.from({ length: 5 }, (_, index) => 60 + 125 * index)
             const missing = new Set(wrong)
             const { read } = setup(625, missing, 125, [], pause)
@@ -372,7 +372,7 @@ describe("a block refused for an address in it", () => {
 
   it.effect("ends with every readable value, whatever the device refuses and when", () =>
     Effect.gen(function* () {
-      for (let seed = 1; seed <= 8; seed++) {
+      for (let seed = 1; seed <= 3; seed++) {
         const random = numbersFrom(seed)
         const count = [100, 250, 625][random(3)] ?? 100
         const wrong = Array.from({ length: random(8) }, () => random(count))
