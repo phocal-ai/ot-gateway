@@ -29,13 +29,15 @@ it.effect(
   "a seed replays the same run on a busy machine",
   () =>
     Effect.gen(function* () {
-      // Many faults in little time, restarts and full disks among them: each restart opens the outbox's file again.
-      const options = { seed: 1, hours: 1, meanFaultGapMinutes: 2, meanCommandGapMinutes: 3 }
+      // Many faults in little time, restarts and full disks among them: each start opens the outbox's file again.
+      const options = { seed: 3, hours: 1, meanFaultGapMinutes: 2, meanCommandGapMinutes: 3 }
       // A clock of its own per run: the test's own would start the second one two hours in.
       const run = simulate(options).pipe(Effect.provide(TestClock.layer()))
       const first = yield* run
       const again = yield* busyThreadPool.pipe(Effect.andThen(run), Effect.scoped)
-      expect(first.faults.map((fault) => fault.kind)).toEqual(expect.arrayContaining(["gateway-restart", "disk-full"]))
+      expect(first.faults.map((fault) => fault.kind)).toEqual(
+        expect.arrayContaining(["gateway-restart", "gateway-kill", "disk-full"])
+      )
       expect(first.accepted.length).toBeGreaterThan(0)
       const { config: _config, ...trace } = first
       expect(again).toMatchObject(trace)

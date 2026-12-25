@@ -42,13 +42,10 @@ import { type BrokerControl, makeBrokerControl, publishToSubscribers, serveMqtt 
 import { Clock, Effect, Exit, Fiber, FileSystem, Logger, Random, Schedule, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { mkdtempSync, rmSync } from "node:fs"
-import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { openDatabase } from "@ot-gateway/buffer"
-import { classifySqliteError, SqlError } from "effect/sql/SqlError"
 import { runGateway } from "../../src/Gateway.ts"
-import { synchronousFiles } from "./Files.ts"
+import { makeGatewayProcess, type OutboxCounts, outboxCounts, rowsIn, type Strike } from "./GatewayProcess.ts"
 
 export const GATEWAY = "10.0.0.1"
 export const BROKER = "10.0.0.2"
@@ -71,7 +68,12 @@ export interface SimulationOptions {
   readonly meanFaultGapMinutes?: number
   /** Mean time between commands (default 10 minutes). */
   readonly meanCommandGapMinutes?: number
+  /** The rows the outbox may hold (default: a few hundred for every fourth seed, so it overflows; else the gateway's). */
+  readonly maxRows?: number
 }
+
+/** Rows of an outbox that an outage of some minutes overflows; the gateway's default takes days to fill. */
+const SMALL_OUTBOX = 300
 
 /** A small, fast, seedable generator (mulberry32), so a schedule is the same for a seed on every machine. */
 export const seeded = (seed: number) => {
@@ -93,6 +95,7 @@ export type FaultKind =
   | "datagram-loss"
   | "gateway-partition"
   | "gateway-restart"
+  | "gateway-kill"
   | "disk-full"
   | "clock-step"
 
@@ -104,6 +107,8 @@ export interface Fault {
   readonly durationMs: number
   /** How far a clock step moves the gateway's wall clock (NTP; a Pi has no real-time clock), in either direction. */
   readonly stepMs?: number
+  /** Where a `gateway-kill` strikes. */
+  readonly strike?: Strike
 }
 
 const weights: ReadonlyArray<readonly [FaultKind, number]> = [
@@ -114,9 +119,11 @@ const weights: ReadonlyArray<readonly [FaultKind, number]> = [
   ["datagram-loss", 2],
   ["gateway-partition", 1],
   ["gateway-restart", 2],
+  ["gateway-kill", 3],
   ["disk-full", 2],
   ["clock-step", 2]
 ]
+export const faultKinds: ReadonlyArray<FaultKind> = weights.map(([kind]) => kind)
 
 /** The faults of a run: none in the first 5 minutes or the last `quietMs`, at most one at a time per target. */
 export const faultSchedule = (
@@ -138,7 +145,14 @@ export const faultSchedule = (
     let roll = random() * total
     const kind = weights.find(([, weight]) => (roll -= weight) < 0)?.[0] ?? "broker-crash"
     // Mostly short faults, sometimes long ones: 10 s to 2 min, or up to 30 min.
-    const durationMs = Math.round(random() < 0.8 ? 10_000 + random() * 110_000 : 120_000 + random() * 1_680_000)
+    const lasting = Math.round(random() < 0.8 ? 10_000 + random() * 110_000 : 120_000 + random() * 1_680_000)
+    // The gateway is started again within a minute; after a kill, a minute more, in which it strikes (`STRIKE_DEADLINE`).
+    const durationMs =
+      kind === "gateway-restart"
+        ? Math.min(lasting, 60_000)
+        : kind === "gateway-kill"
+          ? 60_000 + Math.min(lasting, 60_000)
+          : lasting
     const target =
       kind === "device-crash" || kind === "device-partition"
         ? pick([...modbus, ...bacnet])
@@ -153,6 +167,16 @@ export const faultSchedule = (
                 : GATEWAY
     if (at + durationMs > totalMs - quietMs) break
     if (target === undefined || (busyUntil.get(target) ?? 0) > at) continue
+    if ((kind === "disk-full" || kind === "gateway-kill") && random() < 0.5 && (busyUntil.get(BROKER) ?? 0) <= at) {
+      // Where two faults meet: the broker goes away first and comes back about when this one strikes, so it hits while
+      // the outbox hands over what it kept. Left to chance, a week of faults hardly ever gets there.
+      const outageMs = Math.round(20_000 + random() * 100_000)
+      const meet = at + outageMs + Math.round(kind === "disk-full" ? -random() * 10_000 : random() * 25_000 - 10_000)
+      if (meet + durationMs > totalMs - quietMs) break
+      faults.push({ at, kind: "broker-crash", target: BROKER, durationMs: outageMs })
+      busyUntil.set(BROKER, at + outageMs)
+      at = meet
+    }
     busyUntil.set(target, at + durationMs)
     if (kind === "clock-step") {
       // A step stays: the wall clock is wrong from here on, by 10 s to 2 h, ahead or behind.
@@ -164,19 +188,20 @@ export const faultSchedule = (
       at,
       kind,
       target,
-      durationMs: kind === "gateway-restart" ? Math.min(durationMs, 60_000) : durationMs
+      durationMs,
+      ...(kind === "gateway-kill" ? { strike: { calls: Math.floor(random() * 40), applied: random() < 0.5 } } : {})
     })
   }
   return faults
 }
 
-export const simulationConfig = (devices: number, bufferPath: string) =>
+export const simulationConfig = (devices: number, bufferPath: string, maxRows?: number) =>
   parseConfig(
     JSON.stringify({
       site: "sim",
       building: "building-a",
       mqtt: { url: `mqtt://${BROKER}:1883`, clientId: "ot-gateway-sim" },
-      buffer: { path: bufferPath },
+      buffer: { path: bufferPath, ...(maxRows === undefined ? {} : { maxRows }) },
       devices: [
         ...Array.from({ length: devices }, (_, index) => ({
           protocol: "modbus-tcp",
@@ -362,6 +387,7 @@ export interface SimulationRun {
   readonly problems: ReadonlyArray<string>
   /** Rows left in the outbox once the gateway stopped. */
   readonly backlog: number
+  readonly outbox: OutboxCounts
   /** Open connection ends of the gateway's host while it ran at the end, and after it stopped. */
   readonly gatewayEnds: { readonly running: number; readonly stopped: number }
   readonly udpEndpointsAfterStop: number
@@ -369,42 +395,6 @@ export interface SimulationRun {
   readonly commands: ReadonlyArray<SentCommand>
   /** Every write the simulated devices applied, across their restarts. */
   readonly deviceWrites: ReadonlyArray<DeviceWrite>
-}
-
-/** What SQLite raises when the disk is full: SQLITE_FULL (13), as `node:sqlite` reports it. */
-const diskFull = () =>
-  new SqlError({
-    reason: classifySqliteError(
-      Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR", errcode: 13 }),
-      { message: "Failed to execute statement", operation: "execute" }
-    )
-  })
-
-/**
- * The real outbox, except that every write fails with SQLITE_FULL while
- * `disk.full` is set, as on an SD card that filled up under the running
- * gateway. Reads still work, as they do on a full disk.
- */
-const outboxOnDisk = (disk: { full: boolean }): typeof openDatabase => {
-  const write =
-    <Args extends ReadonlyArray<unknown>, A, E>(operation: (...args: Args) => Effect.Effect<A, E>) =>
-    (...args: Args) =>
-      Effect.suspend((): Effect.Effect<A, E | SqlError> => (disk.full ? Effect.fail(diskFull()) : operation(...args)))
-  return (path) =>
-    Effect.map(openDatabase(path), (database) => {
-      const outbox = database.outbox
-      return {
-        ...database,
-        outbox: {
-          ...outbox,
-          append: write(outbox.append),
-          remove: write(outbox.remove),
-          removeThrough: write(outbox.removeThrough),
-          dropOldest: write(outbox.dropOldest),
-          vacuum: Effect.suspend(() => (disk.full ? Effect.fail(diskFull()) : outbox.vacuum))
-        }
-      }
-    })
 }
 
 /**
@@ -438,7 +428,11 @@ export const simulate = (options: SimulationOptions) =>
     const directory = mkdtempSync(join(tmpdir(), "ot-gateway-sim-"))
     yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(directory, { recursive: true, force: true })))
     const bufferPath = join(directory, "buffer.sqlite")
-    const config = yield* simulationConfig(options.devices ?? 2, bufferPath)
+    const config = yield* simulationConfig(
+      options.devices ?? 2,
+      bufferPath,
+      options.maxRows ?? (options.seed % 4 === 0 ? SMALL_OUTBOX : undefined)
+    )
     const totalMs = options.hours * 3_600_000
     const quietMs = 10 * 60_000
     const faults = faultSchedule(random, config, totalMs, quietMs, (options.meanFaultGapMinutes ?? 20) * 60_000)
@@ -446,6 +440,7 @@ export const simulate = (options: SimulationOptions) =>
     const network = makeMemoryNetwork(random)
     const clock = yield* Clock.clockWith(Effect.succeed)
     const disk = { full: false }
+    const outbox = outboxCounts()
     let wallOffset = WALL_CLOCK_START
     const world = yield* Scope.make()
     yield* Effect.addFinalizer(() => Scope.close(world, Exit.void))
@@ -453,17 +448,19 @@ export const simulate = (options: SimulationOptions) =>
     const received: Array<Received> = []
     const accepted: Array<Received> = []
     const problems: Array<string> = []
-    const logger = Logger.layer([
-      Logger.make(({ logLevel, message }) => {
-        if (logLevel !== "Warn" && logLevel !== "Error" && logLevel !== "Fatal") return
-        // The run's own temporary directory has a new name each time; without it, two runs of a seed log the same lines.
-        const text = (Array.isArray(message) ? message : [message]).join(" ").replaceAll(directory, "<dir>")
-        problems.push(`${logLevel}: ${text}`)
-      })
-    ])
+    const loggerWhile = (alive: () => boolean) =>
+      Logger.layer([
+        Logger.make(({ logLevel, message }) => {
+          if (!alive()) return
+          if (logLevel !== "Warn" && logLevel !== "Error" && logLevel !== "Fatal") return
+          // The run's own temporary directory has a new name each time; without it, two runs of a seed log the same lines.
+          const text = (Array.isArray(message) ? message : [message]).join(" ").replaceAll(directory, "<dir>")
+          problems.push(`${logLevel}: ${text}`)
+        })
+      ])
     const start = <A, E>(effect: Effect.Effect<A, E>) =>
       effect.pipe(
-        Effect.provide(logger),
+        Effect.provide(loggerWhile(() => true)),
         Effect.forkIn(world),
         Effect.map((fiber) => ({ fiber }))
       )
@@ -509,26 +506,32 @@ export const simulate = (options: SimulationOptions) =>
       if (device?.protocol === "bacnet-ip") return device.address ?? ""
       return id
     }
-    const startGateway = start(
-      runGateway(config, {
-        network: network.host(GATEWAY),
-        buffer: { openDatabase: outboxOnDisk(disk) },
+    const startGateway = Effect.suspend(() => {
+      const process = makeGatewayProcess(network, GATEWAY, disk, bufferPath, outbox)
+      return runGateway(config, {
+        network: process.network,
+        buffer: { openDatabase: process.openDatabase },
         onAccepted: (topic, payload, publishOptions) => {
+          if (!process.alive()) return
           // Values only: retained metadata and health, and transient command results, are not buffered.
           if (publishOptions?.retain !== true && publishOptions?.transient !== true) {
             accepted.push({ topic, payload, retain: false, at: clock.currentTimeMillisUnsafe() })
           }
         }
       }).pipe(
-        Effect.provideService(FileSystem.FileSystem, synchronousFiles()),
+        Effect.provideService(FileSystem.FileSystem, process.files),
         Effect.provide(NodeServices.layer),
         Effect.provideService(
           Clock.Clock,
           steppedClock(clock, () => wallOffset)
         ),
-        Random.withSeed(options.seed)
+        Random.withSeed(options.seed),
+        // A dead process logs nothing.
+        Effect.provide(loggerWhile(process.alive)),
+        Effect.forkIn(world),
+        Effect.map((fiber) => ({ fiber, process }))
       )
-    )
+    })
 
     let broker = yield* startBroker
     const devices = new Map<string, { readonly fiber: Fiber.Fiber<unknown, unknown> }>()
@@ -536,6 +539,7 @@ export const simulate = (options: SimulationOptions) =>
       if (device.protocol !== "simulator") devices.set(device.id, yield* startDevice(device.id))
     }
     let gateway = yield* startGateway
+    let kill: Fiber.Fiber<void> | undefined
 
     // The fault schedule runs in virtual time, like everything else.
     const events = faults
@@ -564,6 +568,18 @@ export const simulate = (options: SimulationOptions) =>
           case "gateway-restart":
             if (starting) yield* Fiber.interrupt(gateway.fiber)
             else gateway = yield* startGateway
+            break
+          case "gateway-kill":
+            // Beside the other faults, which do not wait for it to strike.
+            if (starting) {
+              kill = yield* gateway.process
+                .killAt(fault.strike ?? { calls: 0, applied: false }, gateway.fiber)
+                .pipe(Effect.forkIn(world))
+            } else {
+              if (kill !== undefined) yield* Fiber.join(kill)
+              gateway.process.leaveFiles()
+              gateway = yield* startGateway
+            }
             break
           case "datagram-loss":
             network.setLoss(hostOf(fault.target), starting ? 0.3 : 0)
@@ -622,9 +638,7 @@ export const simulate = (options: SimulationOptions) =>
     const running = network.stats().openEnds.get(GATEWAY) ?? 0
     yield* advanceUntilDone(yield* Fiber.interrupt(gateway.fiber).pipe(Effect.forkIn(world)))
     const stopped = network.stats()
-    const database = new DatabaseSync(bufferPath, { readOnly: true })
-    const backlog = Number(database.prepare("SELECT COUNT(*) AS n FROM outbox").get()?.["n"] ?? -1)
-    database.close()
+    const backlog = rowsIn(bufferPath)
     return {
       config,
       faults,
@@ -632,6 +646,7 @@ export const simulate = (options: SimulationOptions) =>
       received,
       problems,
       backlog,
+      outbox,
       gatewayEnds: { running, stopped: stopped.openEnds.get(GATEWAY) ?? 0 },
       udpEndpointsAfterStop: stopped.udpEndpoints,
       datagramsLost: stopped.datagramsLost,

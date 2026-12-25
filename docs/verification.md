@@ -11,7 +11,7 @@ A gateway in a plant room runs for months without anyone watching it. The broker
 | Chaos and fuzzing | One part at a time against peers that misbehave: a broker that cuts off, a disk that fills up, bytes that no spec allows.                                                                   | `packages/*/test/chaos` | Every test run; the fuzzers longer every night                                                |
 | Soak              | The gateway as it ships, with a real broker, devices and disk faults, faster than real time; and in real time on a Raspberry Pi before a release that needs it.                             | `scripts/soak.sh`       | Before a release, every Sunday, and on a Pi ([Raspberry Pi testing](raspberry-pi-testing.md)) |
 
-A model looks at every order of events but only at the design. The simulation runs the real code but only the orders a seed happens to pick. A seed replays its run exactly, also on a busy machine, so a failure found at night comes back at a desk. Together, a rule holds in the design, and the code is caught when it breaks it.
+A model looks at every order of events but only at the design. The simulation runs the real code but only the orders a seed happens to pick. A seed replays its run exactly, also on a busy machine, so a failure found at night comes back at a desk. The gateway is not only stopped but also killed, in the middle of a call and without a goodbye. Every night the simulation also runs on code with bugs planted in it, one at a time, and must find each; and a week that never killed the gateway with values waiting, or never filled the disk, fails for having tested too little. Together, a rule holds in the design, and the code is caught when it breaks it.
 
 ## The models
 
@@ -114,6 +114,7 @@ test/tla/check.sh --quick     # every model without the deep configs, under a mi
 test/tla/check.sh             # every model, a few minutes
 pnpm test                     # the unit, chaos and corpus tests and three simulation seeds
 SIM_SEEDS=7,8 SIM_HOURS=168 pnpm --filter @ot-gateway/gateway sim   # a week for seeds 7 and 8
+pnpm --filter @ot-gateway/gateway sim:mutants   # planted bugs the simulation must find, a few minutes
 SOAK_SPEED=60 scripts/soak.sh 30m   # a day of outages in half an hour
 ```
 
