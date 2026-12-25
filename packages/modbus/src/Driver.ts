@@ -2,14 +2,18 @@
  * The Modbus TCP driver: a planned set of block reads over one client.
  *
  * Client failures become `DriverError`s by tag. A device that refuses one
- * block (a Modbus exception, usually a misconfigured address) costs only that
- * block's points, and the other blocks still publish. A refusal is counted
- * every time but logged only when a block starts being refused and when it
- * reads again, since a misconfigured address is refused on every cycle. A
- * transient refusal (busy) is retried a couple of times within the read, as
- * the link resends what was not answered (`resends`); a permanent one (illegal function, address or value) is not. The read
- * fails when every block is refused, or on any timeout or connection
- * problem, since the device is unreachable then.
+ * block (a Modbus exception) costs only that block's points, and the other
+ * blocks still publish; one refused for its addresses is halved until the
+ * refused ones stand alone, and costs only their points (`readPlanned`). A
+ * refusal is counted every time but logged only when a block starts being
+ * refused and when it reads again, since a misconfigured address is refused on
+ * every cycle; an address left out meanwhile counts as a point without a value
+ * (`ot_gateway_point_read_failures`), not as a refused request. A transient
+ * refusal (busy) is retried a couple of times within the read, as the link
+ * resends what was not answered (`resends`); a permanent one (illegal
+ * function, address or value) is not. The read fails when every block is
+ * refused, or on any timeout or connection problem, since the device is
+ * unreachable then.
  *
  * A 64-bit integer beyond ±(2^53 - 1) is not a reading: a JSON number cannot
  * hold it exactly, and its last digits would be published wrong without a
@@ -17,21 +21,22 @@
  * starts and when the point reads a value that fits again.
  */
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
-import { DriverError, driverRefusals, makeLogLimit, pointReadFailures } from "@ot-gateway/core"
+import { DriverError, driverRefusals, makeLogLimit, monotonicMillis, pointReadFailures } from "@ot-gateway/core"
 import type { Driver, ModbusDevice, ModbusPoint, Network, Reading, WriteValue } from "@ot-gateway/core"
 import { Clock, Duration, Effect, Metric, Schedule } from "effect"
 import { makeModbusClient, makeModbusLink } from "./Client.ts"
 import type { ModbusClient, ModbusClientError, ModbusLink } from "./Client.ts"
 import {
   encodeValue,
+  ExceptionCode,
   exceedsSafeInteger,
   exceptionName,
   FunctionCode,
   isGatewayException,
   isTransientException
 } from "./Frame.ts"
-import type { ModbusException, WriteRequest } from "./Frame.ts"
-import { planReads, valueFromBits, valueFromRegisters } from "./Plan.ts"
+import type { WriteRequest } from "./Frame.ts"
+import { halvesOf, joined, planReads, runsOf, valueFromBits, valueFromRegisters } from "./Plan.ts"
 import type { PlanOptions, ReadBlock } from "./Plan.ts"
 
 export interface ModbusDriverOptions extends PlanOptions {
@@ -125,6 +130,76 @@ const blockAnnotations = (block: ReadBlock) => ({
 /** A block's name for the limit on its log lines: with a space, which no point id has, so the two never share one. */
 const blockKey = (block: ReadBlock) => `${block.table} ${block.address}`
 
+/** How a block the device refused as a whole is read; changed in place as each answer comes, so an interrupt loses none. */
+interface Division {
+  /** The parts that answered once, asked at every read, also while the device refuses them (`missed`). */
+  answered: Array<ReadBlock>
+  /** The parts still to ask: the search goes on with them, over several reads if need be. */
+  pending: Array<ReadBlock>
+  /** Those of `answered` the device refuses now, with since when (monotonic ms) and for how many reads. */
+  readonly missed: Map<ReadBlock, { readonly since: number; readonly reads: number }>
+  /** The parts left out: down to one address, or with no room to halve them. */
+  refused: Array<ReadBlock>
+  /** Those of `refused` still to be asked again, once the finding is old. */
+  again: Array<ReadBlock>
+  reason: string
+  /** The search found nothing that answers: the block is asked as a whole at every read instead. */
+  gaveUp: boolean
+  /** Something answers that did not when the parts were last joined, so neighbours may answer as one read. */
+  join: boolean
+  /** Neighbours still to ask as one read, over several reads if need be. */
+  runs: Array<ReadonlyArray<ReadBlock>>
+  /** The parts refused or busy when `runs` was made: joined once they answer again. */
+  apart: ReadonlySet<ReadBlock>
+  /** When the block is asked as a whole, and what was refused again (monotonic ms). */
+  until: number
+  waitMs: number
+}
+
+/**
+ * How long a finding holds: short at first, since a device that is starting refuses addresses it has a moment later,
+ * then twice as long each time it is confirmed.
+ */
+const FIRST_WAIT_MS = 10_000
+const LONGEST_WAIT_MS = 600_000
+
+/** Requests one read may spend on searching, over all blocks: enough to find two wrong addresses among 125. */
+const SEARCH_REQUESTS = 32
+
+/**
+ * Parts all of a device's divided blocks may have together; what would need more is left out. Parts that answer again
+ * may go over it by one read's searches, until they are joined.
+ */
+const MAX_PARTS = 64
+
+/**
+ * How long a part that answered may be refused before it is halved in its turn: a device that is starting has it back
+ * soon, and as it was. Longer when the block's other parts are refused as well.
+ */
+const PATIENCE_MS = 60_000
+const LONG_PATIENCE_MS = 600_000
+const PATIENCE_READS = 3
+
+const without = (parts: ReadonlyArray<ReadBlock>, part: ReadBlock) => parts.filter((other) => other !== part)
+
+/** The most points one log line names. */
+const NAMED_POINTS = 20
+
+/** One read of the device, over its blocks. */
+interface Cycle {
+  /** Whether the device itself answered yet, a refusal included. */
+  heard: boolean
+  /** Whether a read stayed refused as busy through its retries. */
+  busy: boolean
+  requests: number
+  /** Requests left for searching. */
+  searches: number
+}
+
+/** Whether an exception is about the addresses asked, so that others of the block may still be readable. */
+const isAddressRefusal = (code: number) =>
+  code === ExceptionCode.IllegalDataAddress || code === ExceptionCode.IllegalDataValue
+
 /** A driver over an existing client. `makeModbusDriver` builds the client; tests can pass their own. */
 export const makeModbusDriverFromClient = (
   device: ModbusDevice,
@@ -142,30 +217,43 @@ export const makeModbusDriverFromClient = (
   /** A block or point that keeps changing back and forth writes a few lines an hour, not one a cycle. */
   const logLimit = makeLogLimit()
 
-  /** The blocks the device refuses right now, with the exception it gave. */
-  const refusedBlocks = new Map<ReadBlock, string>()
+  /** What the device refuses right now, per planned block; logged when it changes. */
+  const refusedNow = new Map<ReadBlock, string>()
 
-  const recordRefusal = Effect.fnUntraced(function* (block: ReadBlock, error: ModbusException) {
-    const reason = exceptionName(error.exceptionCode)
-    yield* Metric.update(Metric.withAttributes(driverRefusals, { exception: reason }), 1)
-    if (refusedBlocks.get(block) === reason) return reason
-    refusedBlocks.set(block, reason)
+  /** `refused`: the points without a value; none when the block only had to be read in smaller parts. */
+  const recordRefusal = Effect.fnUntraced(function* (
+    block: ReadBlock,
+    reason: string,
+    refused: ReadonlyArray<ModbusPoint>
+  ) {
+    const ids = refused.map((point) => point.id)
+    const state = `${reason} ${ids.join(",")}`
+    if (refusedNow.get(block) === state) return
+    refusedNow.set(block, state)
+    const more = ids.length - NAMED_POINTS
+    const points = `${ids.slice(0, NAMED_POINTS).join(",")}${more > 0 ? ` and ${more} more` : ""}`
     yield* logLimit.changed(
       blockKey(block),
-      Effect.logWarning("device refused a read; counting further refusals without logging them").pipe(
-        Effect.annotateLogs({ reason, ...blockAnnotations(block) })
-      )
+      (ids.length === 0
+        ? Effect.logInfo(
+            "device refused a read as a whole, but not in smaller parts; reading those (maxRegistersPerRead or maxBitsPerRead sets shorter reads)"
+          )
+        : Effect.logWarning("device refused a read; counting further refusals without logging them")
+      ).pipe(Effect.annotateLogs({ ...blockAnnotations(block), reason, ...(ids.length === 0 ? {} : { points }) }))
     )
-    return reason
   })
 
   const recordAnswer = (block: ReadBlock) =>
-    refusedBlocks.delete(block)
+    refusedNow.delete(block)
       ? logLimit.changed(
           blockKey(block),
           Effect.logInfo("device answers a block it refused before").pipe(Effect.annotateLogs(blockAnnotations(block)))
         )
       : Effect.void
+
+  /** How the blocks refused as a whole are read meanwhile. */
+  const divisions = new Map<ReadBlock, Division>()
+  let turn = 0
 
   /** The points whose last value was a 64-bit integer beyond what a number holds exactly. */
   const inexactPoints = new Set<string>()
@@ -206,33 +294,233 @@ export const makeModbusDriverFromClient = (
     }
   })
 
-  /** Read `wanted` blocks; a block is one request, so every point in it comes along. */
-  const readBlocks = (wanted: ReadonlyArray<ReadBlock>) =>
-    Effect.gen(function* () {
-      const readings: Array<Reading> = []
-      const refusals: Array<string> = []
-      for (const block of wanted) {
-        const read = yield* readBlock(client, block).pipe(
-          Effect.retry(transientRetry),
-          Effect.tap(() => recordAnswer(block)),
-          Effect.catchTag("ModbusException", (error) =>
-            recordRefusal(block, error).pipe(
-              Effect.flatMap((reason) => {
-                refusals.push(reason)
-                // The gateway said that the unit does not answer: its other blocks would only take the line again.
-                return isGatewayException(error.exceptionCode) && block === wanted[0]
-                  ? fail("protocol", `device refused every read (${reason})`)
-                  : Effect.succeed(undefined)
-              })
+  /** How many more parts the divided blocks may have. */
+  const room = () =>
+    [...divisions.values()].reduce((left, { answered, pending }) => left - answered.length - pending.length, MAX_PARTS)
+
+  /**
+   * Read one planned block. One refused for its addresses is halved until the refused ones stand alone, so one wrong
+   * address costs its own points only. What was found holds for `waitMs`: until then the refused addresses are left
+   * out, then the block is asked as a whole, and they are when it is refused again. A part that answered
+   * once is asked at every read, whatever the device says for a while. A block refused for its length ends as parts that
+   * all answer.
+   */
+  const readPlanned = Effect.fnUntraced(function* (block: ReadBlock, cycle: Cycle) {
+    /** The part's readings, or why the device refused it. */
+    const ask = (part: ReadBlock) =>
+      Effect.suspend(() => {
+        cycle.requests++
+        return readBlock(client, part)
+      }).pipe(
+        Effect.retry({
+          ...transientRetry,
+          // One part busy to the end is enough waiting: the others are asked once, or many parts would hold the read up.
+          while: (error) => transientRetry.while(error) && (part === block || !cycle.busy)
+        }),
+        Effect.tap((read) => reportInexact(part, read)),
+        Effect.map((read) => ({ readings: read.readings })),
+        Effect.catchTag("ModbusException", (error) => {
+          const reason = exceptionName(error.exceptionCode)
+          const refused = { reason, byAddress: isAddressRefusal(error.exceptionCode) }
+          if (transientRetry.while(error)) cycle.busy = true
+          return Metric.update(Metric.withAttributes(driverRefusals, { exception: reason }), 1).pipe(
+            Effect.andThen(
+              // The gateway said that the unit does not answer: its other blocks would only take the line again.
+              isGatewayException(error.exceptionCode) && !cycle.heard
+                ? fail("protocol", `device refused every read (${reason})`)
+                : Effect.succeed(refused)
             )
           )
-        )
-        if (read === undefined) continue
-        yield* reportInexact(block, read)
-        readings.push(...read.readings)
+        }),
+        Effect.tap(() => Effect.sync(() => (cycle.heard = true)))
+      )
+
+    const now = yield* monotonicMillis
+    let division = divisions.get(block)
+    const due = division === undefined || now >= division.until
+    if (division === undefined || due || division.gaveUp) {
+      const whole = yield* ask(block)
+      if ("readings" in whole) {
+        divisions.delete(block)
+        yield* recordAnswer(block)
+        return whole
+      }
+      const waitMs = division === undefined ? FIRST_WAIT_MS : Math.min(division.waitMs * 2, LONGEST_WAIT_MS)
+      const halves = halvesOf(block)
+      if (division !== undefined && !division.gaveUp) {
+        // What was found is kept, so asking for the rest again costs no value. Busy says nothing: due at the next read.
+        if (whole.byAddress) {
+          // Only once the last round is through: a device read seldom is due at every read, and would never get past it.
+          if (division.again.length === 0) {
+            division.again = division.refused.toSorted((a, b) => b.points.length - a.points.length)
+          }
+          division.waitMs = waitMs
+          division.until = now + waitMs
+        }
+      } else if (whole.byAddress && due && halves !== undefined && room() >= 2) {
+        division = {
+          answered: [],
+          missed: new Map(),
+          pending: [...halves],
+          refused: [],
+          again: [],
+          reason: whole.reason,
+          gaveUp: false,
+          join: true,
+          runs: [],
+          apart: new Set(),
+          until: now + waitMs,
+          waitMs
+        }
+        divisions.set(block, division)
+      } else {
+        yield* recordRefusal(block, whole.reason, block.points)
+        return whole
+      }
+    }
+
+    const found = division
+    const readings: Array<Reading> = []
+    /** The parts refused for another reason than their addresses: neither found nor given up, asked again at the next read. */
+    const busy = new Map<ReadBlock, string>()
+    const next = (parts: ReadonlyArray<ReadBlock>) =>
+      cycle.searches > 0 ? parts.find((part) => !busy.has(part)) : undefined
+
+    for (const part of found.answered) {
+      const answer = yield* ask(part)
+      if ("readings" in answer) {
+        readings.push(...answer.readings)
+        found.missed.delete(part)
+        if (found.apart.has(part)) found.join = true
+      } else if (answer.byAddress) {
+        const before = found.missed.get(part)
+        found.missed.set(part, { since: before?.since ?? now, reads: (before?.reads ?? 0) + 1 })
+      } else busy.set(part, answer.reason)
+    }
+    const patience = readings.length > 0 ? PATIENCE_MS : LONG_PATIENCE_MS
+    for (const [part, { since, reads }] of found.missed) {
+      if (reads < PATIENCE_READS || now - since < patience) continue
+      found.missed.delete(part)
+      found.answered = without(found.answered, part)
+      found.waitMs = FIRST_WAIT_MS
+      found.until = Math.min(found.until, now + FIRST_WAIT_MS)
+      const halves = halvesOf(part)
+      if (halves !== undefined && room() >= 2) found.pending.push(...halves)
+      else found.refused.push(part)
+    }
+
+    // Half the searches are for going on while there is something to find or join: read seldom, a device is due at every
+    // read, and asking again would take them all.
+    const mayAskAgain = () =>
+      room() > -SEARCH_REQUESTS &&
+      (cycle.searches > SEARCH_REQUESTS / 2 || (found.pending.length === 0 && !found.join && found.runs.length === 0))
+    for (let part = next(found.again); part !== undefined && mayAskAgain(); part = next(found.again)) {
+      cycle.searches--
+      const answer = yield* ask(part)
+      found.again = without(found.again, part)
+      // Refused for another reason now, it is asked again in the next round.
+      if (!("readings" in answer) && !answer.byAddress) continue
+      const halves = "readings" in answer ? undefined : halvesOf(part)
+      if ("readings" in answer) {
+        readings.push(...answer.readings)
+        found.join = true
+        found.waitMs = FIRST_WAIT_MS
+        found.until = Math.min(found.until, now + FIRST_WAIT_MS)
+        // Also with no room left: joined below, it makes room.
+        found.answered.push(part)
+      } else if (halves !== undefined && room() >= 2) found.pending.push(...halves)
+      else continue
+      found.refused = without(found.refused, part)
+    }
+
+    for (let part = next(found.pending); part !== undefined; part = next(found.pending)) {
+      cycle.searches--
+      const answer = yield* ask(part)
+      if (!("readings" in answer) && !answer.byAddress) {
+        busy.set(part, answer.reason)
+        continue
+      }
+      found.pending = without(found.pending, part)
+      if ("readings" in answer) {
+        readings.push(...answer.readings)
+        found.answered.push(part)
+        found.join = true
+        continue
+      }
+      const halves = halvesOf(part)
+      if (halves !== undefined && room() >= 2) found.pending.push(...halves)
+      else found.refused.push(part)
+    }
+
+    const [busyReason] = busy.values()
+    const isLeft = (part: ReadBlock) => !busy.has(part)
+    if (found.answered.length + found.pending.length + found.again.length === 0) {
+      Object.assign(found, { gaveUp: true, refused: [] })
+      yield* recordRefusal(block, found.reason, block.points)
+    } else if (!found.pending.some(isLeft) && (!found.again.some(isLeft) || room() < 1)) {
+      const isBusy = (part: ReadBlock) => busy.has(part) || found.missed.has(part)
+      const refused = [...found.refused, ...found.pending, ...found.answered.filter(isBusy)].flatMap(
+        (part) => part.points
+      )
+      yield* recordRefusal(block, busyReason ?? found.reason, refused)
+      // The parts have been read above, so a run that is refused as one read costs a request and no value.
+      const answered = found.answered.filter((part) => !isBusy(part))
+      if (found.join) {
+        found.runs = [...runsOf(answered, refused)]
+        found.apart = new Set(found.answered.filter(isBusy))
+      }
+      found.join = false
+      for (let run = found.runs[0]; run !== undefined && cycle.searches > 0; run = found.runs[0]) {
+        const parts = new Set(run)
+        // One of its parts was joined, halved or refused since: looked for afresh at the next read.
+        if (!run.every((part) => found.answered.includes(part) && !isBusy(part))) {
+          found.runs.shift()
+          found.join = true
+          continue
+        }
+        cycle.searches--
+        const one = joined(block, run)
+        const answer = yield* ask(one)
+        found.runs.shift()
+        if ("readings" in answer) {
+          found.answered = [...found.answered.filter((part) => !parts.has(part)), one]
+          // Longer now, it may go together with its neighbours.
+          found.join = true
+        } else {
+          const half = Math.ceil(run.length / 2)
+          // The two at the split as well, so that in the end every neighbour was asked with the next.
+          const across = run.length > 2 ? [run.slice(half - 1, half + 1)] : []
+          found.runs.push(...[run.slice(0, half), run.slice(half), ...across].filter((each) => each.length > 1))
+        }
+      }
+    }
+    return readings.length === 0 ? { reason: busyReason ?? found.reason } : { readings }
+  })
+
+  /** Read the wanted blocks; a block is read as a whole, so every point in it comes along. */
+  const readBlocks = (isWanted: (block: ReadBlock) => boolean) =>
+    Effect.gen(function* () {
+      const inOrder = blocks.filter(isWanted)
+      // While something is searched, each read starts at another block, so none takes the search's requests for good.
+      const first = divisions.size === 0 ? 0 : turn++ % Math.max(1, inOrder.length)
+      const wanted = [...inOrder.slice(first), ...inOrder.slice(0, first)]
+      const readings: Array<Reading> = []
+      const refusals: Array<string> = []
+      const cycle: Cycle = { heard: false, busy: false, requests: 0, searches: SEARCH_REQUESTS }
+      for (const block of wanted) {
+        const read = yield* readPlanned(block, cycle)
+        const got = "readings" in read ? read.readings : []
+        readings.push(...got)
+        if ("reason" in read) refusals.push(read.reason)
+        // A value that is there but unusable is a reading too, counted by `reportInexact`.
+        const missing = block.points.length - got.length
+        if (missing > 0) yield* Metric.update(Metric.withAttributes(pointReadFailures, { reason: "refused" }), missing)
       }
       yield* logLimit.settle
-      yield* Effect.annotateCurrentSpan({ "ot_gateway.requests": wanted.length, "ot_gateway.refused": refusals.length })
+      yield* Effect.annotateCurrentSpan({
+        "ot_gateway.requests": cycle.requests,
+        "ot_gateway.refused": refusals.length
+      })
       // Only every block refused is the device refusing: a few blocks due at this tick are counted and logged above.
       if (wanted.length === blocks.length && wanted.length > 0 && refusals.length === wanted.length) {
         return yield* new DriverError({
@@ -254,9 +542,8 @@ export const makeModbusDriverFromClient = (
     deviceId: device.id,
     points: device.points,
     retriesTimeouts: true,
-    readAll: readBlocks(blocks),
-    readPoints: (pointIds) =>
-      readBlocks(blocks.filter((block) => block.points.some((point) => pointIds.has(point.id)))),
+    readAll: readBlocks(() => true),
+    readPoints: (pointIds) => readBlocks((block) => block.points.some((point) => pointIds.has(point.id))),
     write: (pointId, value, notAfter) =>
       Effect.gen(function* () {
         const point = device.points.find((candidate) => candidate.id === pointId)

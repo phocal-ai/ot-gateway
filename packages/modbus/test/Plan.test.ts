@@ -1,6 +1,6 @@
 import type { ModbusPoint } from "@ot-gateway/core"
 import { describe, expect, it } from "@effect/vitest"
-import { planReads, valueFromBits, valueFromRegisters } from "../src/index.ts"
+import { halvesOf, planReads, valueFromBits, valueFromRegisters } from "../src/index.ts"
 
 const point = (
   id: string,
@@ -102,5 +102,46 @@ describe("value extraction", () => {
   it("picks each point out of its block", () => {
     expect(valueFromRegisters(point("t", "holding", 102, "float32"), 100, [0, 0, 0x41ac, 0x0000])).toBeCloseTo(21.5)
     expect(valueFromBits(point("c", "coil", 7, "bool"), 5, [false, false, true])).toBe(true)
+  })
+})
+
+const halves = (points: ReadonlyArray<ModbusPoint>, maxGap = 0) =>
+  planReads(points, { maxGap }).map((block) =>
+    halvesOf(block)?.map((half) => [half.address, half.quantity, half.points.map((each) => each.id).join(" ")])
+  )
+
+describe("halvesOf", () => {
+  it("splits between addresses and never through a value, and leaves a gap between the halves out", () => {
+    const words = [point("a", "holding", 0, "float32"), point("b", "holding", 2, "uint16")]
+    expect(halves([...words, point("c", "holding", 8, "uint32")], 10)).toEqual([
+      [
+        [0, 3, "a b"],
+        [8, 2, "c"]
+      ]
+    ])
+    expect(halves(words)).toEqual([
+      [
+        [0, 2, "a"],
+        [2, 1, "b"]
+      ]
+    ])
+    // The second point starts inside the first: each half still covers its own whole.
+    expect(halves([point("a", "holding", 0, "float32"), point("b", "holding", 1, "uint16")])).toEqual([
+      [
+        [0, 2, "a"],
+        [1, 1, "b"]
+      ]
+    ])
+  })
+
+  it("keeps the points of one address together, and does not split a single address", () => {
+    const bits = [0, 1].map((bit) => ({ ...point(`bit${bit}`, "holding", 5, "bool"), bit }))
+    expect(halves(bits)).toEqual([undefined])
+    expect(halves([...bits, point("next", "holding", 6, "uint16")])).toEqual([
+      [
+        [5, 1, "bit0 bit1"],
+        [6, 1, "next"]
+      ]
+    ])
   })
 })

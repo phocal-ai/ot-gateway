@@ -18,6 +18,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 - **BACnet integer, positive integer and large analog values take commands.** The gateway wrote every number as a REAL, which such an object refuses (`invalid-data-type`). It now writes a whole number or a double, as the object holds, and refuses a fraction for a whole-number object before sending it. `discover`, `points from-ede` and the page's device form list these three object types too. A whole number beyond ±(2^53 - 1) is not published any more, since it came out rounded: `up` and `upgrade` report such a point as missing a value.
 
+- **One wrong Modbus address no longer costs its neighbours.** Points next to each other are read in one request, and a device refuses the whole request when one of its addresses does not exist, so up to 125 points were without a value. The gateway now halves a refused range until the wrong address stands alone, reads the others and names the point in the log. It asks for the wrong one again after 10 seconds, then ever more seldom, up to every ten minutes. A device that refuses long reads is read in shorter parts as well; `maxRegistersPerRead` still saves it the refused ones.
+
 ## v0.43.0 (2026-12-23)
 
 A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:
