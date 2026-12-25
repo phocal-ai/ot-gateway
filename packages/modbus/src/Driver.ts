@@ -220,7 +220,7 @@ export const makeModbusDriverFromClient = (
               Effect.flatMap((reason) => {
                 refusals.push(reason)
                 // The gateway said that the unit does not answer: its other blocks would only take the line again.
-                return isGatewayException(error.exceptionCode) && readings.length === 0
+                return isGatewayException(error.exceptionCode) && block === wanted[0]
                   ? fail("protocol", `device refused every read (${reason})`)
                   : Effect.succeed(undefined)
               })

@@ -252,6 +252,8 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
   let lastEnded = Number.NEGATIVE_INFINITY
   let connection: Connection | undefined
   let transactionId = 0
+  /** Whether the request whose turn it is was written, rather than still dialing. */
+  let written = false
   const resends = options.resends ?? 0
   /** How long the last request to each unit held the link (ms). */
   const tookMillis = new Map<number, number>()
@@ -335,6 +337,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       // Dialing has its own timeout (the socket's openTimeout); the request timeout starts once connected.
       const conn = yield* connect
       transactionId = (transactionId + 1) & 0xffff
+      written = true
       const pending: Pending = {
         transactionId,
         response: yield* Deferred.make<Uint8Array, ModbusConnectionError | ModbusFrameError>(),
@@ -408,6 +411,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
     }).pipe(
       Effect.andThen(ready),
       Effect.andThen(monotonicMillis),
+      Effect.tap(() => Effect.sync(() => (written = false))),
       Effect.flatMap((sentAt) =>
         // Time from sending (connecting, if need be) to the answer: not the gap or the wait for the lock.
         timeRequest(send(unitId, quantity, encode, resend)).pipe(
@@ -424,10 +428,11 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
               tookMillis.set(unitId, now - sentAt)
               if (Exit.isSuccess(exit)) return silent.answered(unitId)
               const error = Cause.findErrorOption(exit.cause)
-              // Sent and cut off (a cycle's deadline) is no answer either. A write says nothing when it gets none.
-              if (Option.isNone(error) || isUnanswered(error.value)) {
+              // Sent and cut off (a cycle's deadline) is no answer either; cut off while dialing says nothing of the
+              // unit, nor does a write without an answer.
+              if (Option.isNone(error) ? written : isUnanswered(error.value)) {
                 if (resend) silent.unanswered(unitId)
-              } else if (error.value._tag === "ModbusException") silent.answered(unitId)
+              } else if (Option.isSome(error) && error.value._tag === "ModbusException") silent.answered(unitId)
             })
           )
         )

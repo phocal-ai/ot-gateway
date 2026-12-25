@@ -106,7 +106,7 @@ describe("chaos: refused blocks", () => {
     }).pipe(Effect.scoped, withMetricAttributes({ device: "busy" }))
   )
 
-  it.live("gives up on a busy block after two retries and counts the refusal", () =>
+  it.live("gives up on a unit its gateway cannot reach after two retries, without asking for its other blocks", () =>
     Effect.gen(function* () {
       const { port, stats } = yield* startRawDevice({
         onRequest: (socket, request) =>
@@ -119,7 +119,7 @@ describe("chaos: refused blocks", () => {
             )
           )
       })
-      const driver = yield* makeModbusDriver(deviceOn(port, [point("a", "holding", 0)]))
+      const driver = yield* makeModbusDriver(deviceOn(port, [point("a", "holding", 0), point("b", "input", 0)]))
       const error = yield* Effect.flip(driver.readAll)
 
       expect(error.message).toContain("gateway_target_failed_to_respond")

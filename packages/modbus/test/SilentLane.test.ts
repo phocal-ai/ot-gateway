@@ -63,18 +63,18 @@ describe("units that do not answer", () => {
       const off = new Set([1, 2, 3])
       const units = [
         { unitId: 1, intervalMs: 1000 },
-        { unitId: 2, intervalMs: 900_000 },
-        { unitId: 3, intervalMs: 3_600_000 },
-        ...every(5000, 4, 6)
+        { unitId: 2, intervalMs: 180_000 },
+        { unitId: 3, intervalMs: 720_000 },
+        ...every(5000, 4, 4)
       ]
       const { asked } = yield* line(units, off)
-      yield* TestClock.adjust("121 minutes")
+      yield* TestClock.adjust("25 minutes")
       off.delete(2)
       off.delete(3)
-      yield* TestClock.adjust("60 minutes")
+      yield* TestClock.adjust("13 minutes")
       // Unit 1 stays off and is asked at every turn there is; the others wait for one turn at most.
-      expect(asked(2).find((at) => at > 7_260_000)).toBeLessThan(8_100_000 + 11_000)
-      expect(asked(3).find((at) => at > 7_260_000)).toBeLessThan(10_800_000 + 11_000)
+      expect(asked(2).find((at) => at > 1_500_000)).toBeLessThan(1_620_000 + 11_000)
+      expect(asked(3).find((at) => at > 1_500_000)).toBeLessThan(2_160_000 + 11_000)
     }).pipe(Effect.scoped)
   )
 
