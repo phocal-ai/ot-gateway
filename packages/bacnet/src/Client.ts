@@ -27,6 +27,9 @@
  *   request that finds no free invoke ID within its whole timeout (every
  *   attempt) fails as a timeout instead of waiting without bound.
  *
+ * - Of the requests to devices behind one router, a few go out at once and the
+ *   others wait their turn (`RouterTurns.ts`), except writes.
+ *
  * If the socket fails while running, it is reopened every 5 s; requests in
  * the meantime time out. A datagram that cannot be handled is logged and
  * dropped, and never stops the receive loop.
@@ -97,6 +100,7 @@ import {
   type WhoIs,
   whoIsMatches
 } from "./Services.ts"
+import { makeRouterTurns, TURN_WITHIN } from "./RouterTurns.ts"
 import type { ScHubConnector } from "./ScHubConnector.ts"
 
 /**
@@ -866,6 +870,7 @@ const makeClient = <L extends LinkAddress>(
     // When the rests of every device were last tidied (monotonic ms).
     let tidied = 0
     // tla:invoke-id end
+    const routerTurns = makeRouterTurns()
 
     const clientScope = yield* Effect.scope
     const writer = link._tag === "ip" ? yield* link.socket.writer : undefined
@@ -1719,7 +1724,27 @@ const makeClient = <L extends LinkAddress>(
       )
 
     /** `request`, observed in debug mode (`observed`). */
-    const ask = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
+    const askNow = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
+
+    /** `askNow`, for a device behind a router when its network has a turn for it (`RouterTurns.ts`). */
+    const ask = <A>(...args: Parameters<typeof request<A>>): Effect.Effect<A, BacnetRequestError> => {
+      const [target] = args
+      if (target.network === undefined) return askNow(...args)
+      const { network, address } = target.network
+      const route = `${keyOf(target.address)} network ${network}`
+      return routerTurns.inTurn(
+        {
+          route,
+          station: address.join("."),
+          unanswered: (error) => error._tag === "BacnetTimeout",
+          noTurn: (): BacnetRequestError =>
+            new BacnetTimeout({
+              message: `too many requests wait for the router at ${route}: this one had no turn within ${waitText(Duration.toMillis(TURN_WITHIN))}`
+            })
+        },
+        askNow(...args)
+      )
+    }
 
     const client: BacnetClient<L> = {
       confirmed: (target, service, body) => ask(target, service, () => body, Result.succeed),
@@ -1802,8 +1827,9 @@ const makeClient = <L extends LinkAddress>(
             ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
           ).pipe(Effect.map(found.devices), observedDiscovery)
         }),
+      // A command does not wait behind the polls of a router's other devices.
       writeProperty: (target, writeRequest) =>
-        ask(
+        askNow(
           target,
           ConfirmedService.WriteProperty,
           () => encodeWriteProperty(writeRequest),

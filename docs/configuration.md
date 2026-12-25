@@ -287,6 +287,8 @@ ot-gateway config unset devices.vav-3-12.network    # reached directly again
 
 With the three set, reads, change of value and writes go through the router, and the device is asked which device it is like any other at a fixed address, so its points may be writable. Without `network` and `mac`, a routed device is still found by broadcast and read, but takes no commands.
 
+The gateway has at most four requests under way at once to each network behind a router, and the others wait their turn, because a serial trunk passes one message at a time. A command does not wait. With more devices than the trunk can answer in one `pollIntervalMs`, each is read less often: raise the interval.
+
 **On another IP subnet.** A BACnet broadcast stops at an IP router. Three ways around it, the first that fits:
 
 - Give each device its `address`. Requests to a fixed address need no broadcast, and nothing else has to be set up.
