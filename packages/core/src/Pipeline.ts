@@ -45,6 +45,7 @@ import {
 } from "./Publish.ts"
 import { Publisher } from "./Publisher.ts"
 import { delayToNextTick } from "./Tick.ts"
+import { makeTurnWait, TurnWait, turnWaitMillis } from "./TurnWait.ts"
 import {
   deviceLastSuccess,
   makeValueCounters,
@@ -657,18 +658,45 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     "pushed-value": "pushed value",
     "publish-window": "closing a window"
   } as const
+  const pastDeadline = (stage: PipelineTimeout["stage"]) =>
+    Effect.suspend(() =>
+      Effect.fail(
+        new PipelineTimeout({
+          device: driver.deviceId,
+          stage,
+          timeoutMs: deadlineMs,
+          message: `${stageNames[stage]} did not finish within ${deadlineMs} ms`
+        })
+      )
+    )
   const deadline = (stage: PipelineTimeout["stage"]) =>
-    Effect.timeoutOrElse({
-      duration: deadlineMs,
-      orElse: () =>
-        Effect.fail(
-          new PipelineTimeout({
-            device: driver.deviceId,
-            stage,
-            timeoutMs: deadlineMs,
-            message: `${stageNames[stage]} did not finish within ${deadlineMs} ms`
+    Effect.timeoutOrElse({ duration: deadlineMs, orElse: () => pastDeadline(stage) })
+
+  /** The cycle's deadline, which leaves out the time the cycle waited for a turn (`TurnWait.ts`). */
+  const cycleDeadline = <A, E, R>(cycle: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const wait = makeTurnWait()
+      const startedAt = yield* monotonicMillis
+      const past = Effect.gen(function* () {
+        while (true) {
+          const now = yield* monotonicMillis
+          const left = startedAt + deadlineMs + turnWaitMillis(wait, now) - now
+          if (left <= 0) return yield* pastDeadline("poll-cycle")
+          yield* Effect.sleep(left)
+        }
+      })
+      return yield* cycle.pipe(
+        Effect.provideService(TurnWait, wait),
+        Effect.raceFirst(past),
+        Effect.ensuring(
+          Effect.flatMap(monotonicMillis, (now) => {
+            const waited = turnWaitMillis(wait, now)
+            return waited === 0
+              ? Effect.void
+              : Effect.annotateCurrentSpan("ot_gateway.turn_wait_seconds", waited / 1000)
           })
         )
+      )
     })
 
   const pollCycle = (tickAt: number | undefined) =>
@@ -730,7 +758,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       if (failedPublish !== undefined) return yield* failedPublish
       yield* countCycle("ok")
     }).pipe(
-      deadline("poll-cycle"),
+      cycleDeadline,
       Effect.catchTags({
         DriverError: (error) =>
           Effect.all([

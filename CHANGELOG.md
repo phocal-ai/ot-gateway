@@ -10,6 +10,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 - **A device with many points gets its interval values out over a slow connection.** Values sent once per interval (`sample` and `aggregate`) went out one at a time, each waiting for the broker's acknowledgement, and those not sent before the device's deadline were skipped: at 400 ms per acknowledgement, a device polled every 10 seconds lost all after about its first 100 points, every interval. They now go out up to 16 at a time, and fewer when many devices send at once.
 
+- **Many BACnet devices behind one router are all read.** Every device's poll went to the router at the same moment. On a slow network behind it (MS/TP) the requests queued until they timed out and were sent again, and with some 60 devices most reads failed. The gateway now has at most four requests under way at once to each network behind a router, and fewer when the network is slow; devices that do not answer are asked one at a time beside them. Waiting for a turn does not count against the device's `cycleTimeoutMs`. Devices that are off hold the others up only when they stop answering, not in every cycle, and commands do not wait.
+
 ## v0.43.0 (2026-12-23)
 
 A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:
