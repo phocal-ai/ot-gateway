@@ -75,7 +75,7 @@ describe("a block refused for an address in it", () => {
 
       const second = yield* read
       expect(second.ids).toEqual(idsWithout(100, missing))
-      expect(second.requests).toBeLessThanOrEqual(13)
+      expect(second.requests).toBe(3)
       expect(asked).not.toContain("7+1")
       expect(asked).not.toContain("0+100")
     })
@@ -184,7 +184,30 @@ describe("a block refused for an address in it", () => {
       for (let i = 0; i < 10; i++) yield* read
       const reads = yield* Effect.forEach(Array.from({ length: 6 }), () => read)
       for (const { ids } of reads) expect(ids).toEqual(idsWithout(100, missing))
-      expect(Math.min(...reads.map(({ requests }) => requests))).toBe(7)
+      expect(Math.min(...reads.map(({ requests }) => requests))).toBe(2)
+    })
+  )
+
+  it.effect("loses no other value while refusals come and go, in five blocks with little room left", () =>
+    Effect.gen(function* () {
+      const wrong = Array.from({ length: 13 }, (_, index) => 25 + 50 * index)
+      const missing = new Set(wrong)
+      const { read } = setup(625, missing)
+      for (let i = 0; i < 60; i++) yield* read
+      expect((yield* read).ids).toEqual(idsWithout(625, missing))
+      // One address appears for good.
+      missing.delete(25)
+      yield* TestClock.adjust("10 minutes")
+      for (let i = 0; i < 3; i++) expect((yield* read).ids).toEqual(idsWithout(625, missing))
+      // Ten more are refused for one read, as while the device starts.
+      const more = Array.from({ length: 10 }, (_, index) => 10 + 60 * index)
+      for (const address of more) missing.add(address)
+      yield* read
+      for (const address of more) missing.delete(address)
+      for (let i = 0; i < 3; i++) yield* read
+      const reads = yield* Effect.forEach(Array.from({ length: 200 }), () => read)
+      for (const { ids } of reads) expect(ids).toEqual(idsWithout(625, missing))
+      expect(Math.min(...reads.map(({ requests }) => requests))).toBeLessThanOrEqual(5 + 12)
     })
   )
 
@@ -220,7 +243,7 @@ describe("a block refused for an address in it", () => {
       const { read, busy } = setup(100, missing)
       yield* read
       busy.add(60)
-      expect((yield* read).ids).toEqual(idsWithout(100, new Set([7, ...Array.from({ length: 50 }, (_, i) => 50 + i)])))
+      expect((yield* read).ids).toEqual(idsWithout(7, new Set()))
       busy.clear()
       expect((yield* read).ids).toEqual(idsWithout(100, missing))
     })

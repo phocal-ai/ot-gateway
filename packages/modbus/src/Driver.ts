@@ -36,7 +36,7 @@ import {
   isTransientException
 } from "./Frame.ts"
 import type { WriteRequest } from "./Frame.ts"
-import { halvesOf, planReads, readAcross, valueFromBits, valueFromRegisters } from "./Plan.ts"
+import { halvesOf, joinsOf, planReads, readAcross, valueFromBits, valueFromRegisters } from "./Plan.ts"
 import type { PlanOptions, ReadBlock } from "./Plan.ts"
 
 export interface ModbusDriverOptions extends PlanOptions {
@@ -147,8 +147,8 @@ interface Division {
   gaveUp: boolean
   /** The first search came to its end. */
   settled: boolean
-  /** Something refused answers again: the parts no longer fit the device, so the next read searches from scratch. */
-  stale: boolean
+  /** Something answers that did not when the parts were last joined, so neighbours may answer as one read. */
+  join: boolean
   longestAnswered: number
   shortestRefused: number
   /** When the block is asked as a whole, and what was refused again (monotonic ms). */
@@ -334,7 +334,7 @@ export const makeModbusDriverFromClient = (
 
     const now = yield* monotonicMillis
     let division = divisions.get(block)
-    const due = division === undefined || division.stale || now >= division.until
+    const due = division === undefined || now >= division.until
     if (division === undefined || due || division.gaveUp) {
       const whole = yield* ask(block)
       if ("readings" in whole) {
@@ -342,10 +342,9 @@ export const makeModbusDriverFromClient = (
         yield* recordAnswer(block)
         return whole
       }
-      const waitMs =
-        division === undefined || division.stale ? FIRST_WAIT_MS : Math.min(division.waitMs * 2, LONGEST_WAIT_MS)
+      const waitMs = division === undefined ? FIRST_WAIT_MS : Math.min(division.waitMs * 2, LONGEST_WAIT_MS)
       const halves = halvesOf(block)
-      if (division !== undefined && division.answered.length > 0 && !(division.stale && whole.byAddress)) {
+      if (division !== undefined && division.answered.length > 0) {
         // What answers is kept, so asking for the rest again costs no value. Busy says nothing: due at the next read.
         if (whole.byAddress && due) {
           if (division.again.length === 0) division.again = [...division.refused]
@@ -362,7 +361,7 @@ export const makeModbusDriverFromClient = (
           fruitless: 0,
           gaveUp: false,
           settled: false,
-          stale: false,
+          join: true,
           longestAnswered: 0,
           shortestRefused: block.quantity,
           until: now + waitMs,
@@ -402,7 +401,9 @@ export const makeModbusDriverFromClient = (
       const halves = "readings" in answer ? undefined : halvesOf(part)
       if ("readings" in answer) {
         readings.push(...answer.readings)
-        found.stale = true
+        found.join = true
+        found.waitMs = FIRST_WAIT_MS
+        found.until = Math.min(found.until, now + FIRST_WAIT_MS)
         if (room() < 1) continue
         found.answered.push(part)
       } else if (halves !== undefined && room() >= 2) found.pending.push(...halves)
@@ -458,11 +459,17 @@ export const makeModbusDriverFromClient = (
       // No longer than a part that answered: refused, there is a boundary that no read may cross.
       else if (across !== undefined && "readings" in (yield* ask(across))) yield* shorten(block, found.longestAnswered)
       else {
-        yield* recordRefusal(
-          block,
-          found.reason,
-          found.refused.flatMap((part) => part.points)
-        )
+        const refused = found.refused.flatMap((part) => part.points)
+        yield* recordRefusal(block, found.reason, refused)
+        const joins = found.join && refused.length > 0 ? joinsOf(block, found.answered, refused) : []
+        const more = joins.length > cycle.searches
+        // The parts have been read above, so a join that is refused costs a request and no value.
+        for (const { run, joined } of joins.slice(0, cycle.searches)) {
+          cycle.searches--
+          if (!("readings" in (yield* ask(joined)))) continue
+          found.answered = [...found.answered.filter((part) => !run.includes(part)), joined]
+        }
+        found.join = more
       }
     }
     return readings.length === 0 ? { reason: busy?.reason ?? found.reason } : { readings }
