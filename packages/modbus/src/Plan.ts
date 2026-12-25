@@ -127,11 +127,18 @@ export const readAcross = (block: ReadBlock, boundary: number, quantity: number)
   return below && points.some((point) => point.address >= boundary) ? partOf(block, points) : undefined
 }
 
-/**
- * The reads that would each replace several of `parts`: neighbours with none of the `refused` points between them, as
- * one part, with the parts it is made of.
- */
-export const joinsOf = (block: ReadBlock, parts: ReadonlyArray<ReadBlock>, refused: ReadonlyArray<ModbusPoint>) => {
+/** Neighbouring `parts` as one read. */
+export const joined = (block: ReadBlock, parts: ReadonlyArray<ReadBlock>): ReadBlock =>
+  partOf(
+    block,
+    parts.flatMap((part) => part.points)
+  )
+
+/** The parts that could be one read: runs of two or more neighbours with none of the `refused` points between them. */
+export const runsOf = (
+  parts: ReadonlyArray<ReadBlock>,
+  refused: ReadonlyArray<ModbusPoint>
+): ReadonlyArray<ReadonlyArray<ReadBlock>> => {
   const runs: Array<Array<ReadBlock>> = []
   for (const part of parts.toSorted((a, b) => a.address - b.address)) {
     const run = runs.at(-1)
@@ -142,15 +149,7 @@ export const joinsOf = (block: ReadBlock, parts: ReadonlyArray<ReadBlock>, refus
     if (run === undefined || apart) runs.push([part])
     else run.push(part)
   }
-  return runs
-    .filter((run) => run.length > 1)
-    .map((run) => ({
-      run,
-      joined: partOf(
-        block,
-        run.flatMap((part) => part.points)
-      )
-    }))
+  return runs.filter((run) => run.length > 1)
 }
 
 /** The value of `point` inside a register block read starting at `blockAddress`. */

@@ -59,6 +59,15 @@ const setup = (
   return { driver, read, asked, busy }
 }
 
+/** Whole numbers below a limit, the same for the same seed. */
+const numbersFrom = (seed: number) => {
+  let state = seed
+  return (below: number) => {
+    state = (state * 48_271) % 2_147_483_647
+    return state % below
+  }
+}
+
 const idsWithout = (count: number, missing: ReadonlySet<number>) =>
   Array.from({ length: count }, (_, address) => address)
     .filter((address) => !missing.has(address))
@@ -211,6 +220,23 @@ describe("a block refused for an address in it", () => {
     })
   )
 
+  it.effect("has every value at the first read a minute after a moment that refused part of every block", () =>
+    Effect.gen(function* () {
+      for (const reach of [1, 30, 60]) {
+        const wrong = Array.from({ length: 10 }, (_, index) => 60 + 125 * index)
+        const missing = new Set(wrong)
+        const { read } = setup(1250, missing, 125, [], "1 minute")
+        for (let i = 0; i < 20; i++) yield* read
+        expect(yield* read).toMatchObject({ ids: idsWithout(1250, missing) })
+        for (const address of wrong) for (let i = -reach; i <= reach; i++) missing.add(address + i)
+        yield* read
+        missing.clear()
+        for (const address of wrong) missing.add(address)
+        for (let i = 0; i < 20; i++) expect((yield* read).ids).toEqual(idsWithout(1250, missing))
+      }
+    })
+  )
+
   it.effect("leaves a later block its search when the device is read seldom", () =>
     Effect.gen(function* () {
       const missing = new Set([200, ...Array.from({ length: 34 }, (_, index) => index * 3)])
@@ -259,6 +285,43 @@ describe("a block refused for an address in it", () => {
       yield* read
       expect(asked).not.toContain("0+100")
       expect((yield* read).ids).toEqual(idsWithout(100, missing))
+    })
+  )
+
+  it.effect("ends with every readable value, whatever the device refuses and when", () =>
+    Effect.gen(function* () {
+      for (let seed = 1; seed <= 8; seed++) {
+        const random = numbersFrom(seed)
+        const count = [100, 250, 625][random(3)] ?? 100
+        const wrong = Array.from({ length: random(8) }, () => random(count))
+        const boundaries = Array.from({ length: random(3) }, () => random(count))
+        const missing = new Set(wrong)
+        const { read } = setup(
+          count,
+          missing,
+          [125, 125, 60, 20][random(4)],
+          boundaries,
+          random(2) === 0 ? "5 seconds" : "1 minute"
+        )
+        const bound = 3 * Math.ceil(count / 125) + 32 + 64
+        for (let i = 0; i < 60; i++) {
+          // Some addresses are refused for a few reads now and then.
+          if (i < 30 && random(4) === 0) {
+            const from = random(count)
+            for (let address = from; address < from + random(60); address++) missing.add(address)
+          }
+          if (i === 30 || random(3) === 0) {
+            missing.clear()
+            for (const address of wrong) missing.add(address)
+          }
+          const { ids, requests } = yield* read
+          expect(new Set(ids).size).toBe(ids.length)
+          expect(requests, `seed ${seed}`).toBeLessThanOrEqual(bound)
+        }
+        yield* TestClock.adjust("10 minutes")
+        for (let i = 0; i < 4; i++) yield* read
+        for (let i = 0; i < 4; i++) expect((yield* read).ids, `seed ${seed}`).toEqual(idsWithout(count, missing))
+      }
     })
   )
 })
