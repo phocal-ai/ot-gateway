@@ -1,7 +1,7 @@
 /** Blocks a device refuses for an address in them: halved until the refused addresses stand alone, under the test clock. */
 import { describe, expect, it } from "@effect/vitest"
 import type { ModbusDevice } from "@ot-gateway/core"
-import { Effect, Fiber } from "effect"
+import { type Duration, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import { ExceptionCode, makeModbusDriverFromClient, ModbusException } from "../src/index.ts"
 import type { ModbusClient } from "../src/index.ts"
@@ -10,7 +10,14 @@ import { deviceOn, point } from "./chaos/RawDevice.ts"
 const byNumber = (a: string, b: string) => Number(a.slice(1)) - Number(b.slice(1))
 
 /** A driver for `count` registers from 0, over a client that refuses a read with a `missing` address in it. */
-const setup = (count: number, missing: Set<number>, longest = 125) => {
+const setup = (
+  count: number,
+  missing: Set<number>,
+  longest = 125,
+  /** No read may go from below one of these addresses to it or above. */
+  boundaries: ReadonlyArray<number> = [],
+  pause: Duration.Input = "5 seconds"
+) => {
   const asked: Array<string> = []
   /** Addresses the device is too busy to read. */
   const busy = new Set<number>()
@@ -23,7 +30,8 @@ const setup = (count: number, missing: Set<number>, longest = 125) => {
         if (addresses.some((each) => busy.has(each))) {
           return Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.ServerDeviceBusy }))
         }
-        return quantity > longest || addresses.some((each) => missing.has(each))
+        const crosses = boundaries.some((each) => address < each && each < address + quantity)
+        return crosses || quantity > longest || addresses.some((each) => missing.has(each))
           ? Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.IllegalDataAddress }))
           : Effect.sleep("10 millis").pipe(Effect.as(addresses))
       }),
@@ -40,7 +48,7 @@ const setup = (count: number, missing: Set<number>, longest = 125) => {
   const read = Effect.gen(function* () {
     asked.length = 0
     const fiber = yield* Effect.forkChild(Effect.result(driver.readAll))
-    yield* TestClock.adjust("5 seconds")
+    yield* TestClock.adjust(pause)
     const result = yield* Fiber.join(fiber)
     const ids =
       result._tag === "Success"
@@ -148,6 +156,45 @@ describe("a block refused for an address in it", () => {
         expect(ids).toEqual(idsWithout(500, missing))
         expect(requests).toBeLessThanOrEqual(4 + 32 + 64)
       }
+    })
+  )
+
+  it.effect("reads each side of a boundary no read may cross, without shorter reads elsewhere", () =>
+    Effect.gen(function* () {
+      // Both in the middle of their block.
+      const { read } = setup(375, new Set(), 125, [63, 188])
+      yield* read
+      yield* read
+      const reads = yield* Effect.forEach(Array.from({ length: 100 }), () => read)
+      for (const { ids } of reads) expect(ids).toEqual(idsWithout(375, new Set()))
+      expect(reads.filter(({ requests }) => requests === 5).length).toBeGreaterThan(80)
+    })
+  )
+
+  it.effect("is read as before once a longer refusal is over, in as few requests", () =>
+    Effect.gen(function* () {
+      const missing = new Set([7])
+      const { read } = setup(100, missing)
+      for (let i = 0; i < 400; i++) yield* read
+      for (let address = 50; address < 100; address++) missing.add(address)
+      for (let i = 0; i < 8; i++) yield* read
+      missing.clear()
+      missing.add(7)
+      // Refused for 40 s, and asked again no later than that after it.
+      for (let i = 0; i < 10; i++) yield* read
+      const reads = yield* Effect.forEach(Array.from({ length: 6 }), () => read)
+      for (const { ids } of reads) expect(ids).toEqual(idsWithout(100, missing))
+      expect(Math.min(...reads.map(({ requests }) => requests))).toBe(7)
+    })
+  )
+
+  it.effect("leaves a later block its search when the device is read seldom", () =>
+    Effect.gen(function* () {
+      const missing = new Set([200, ...Array.from({ length: 34 }, (_, index) => index * 3)])
+      const { read } = setup(250, missing, 125, [], "10 minutes")
+      for (let i = 0; i < 6; i++) yield* read
+      const { ids } = yield* read
+      for (const address of [125, 199, 201, 249]) expect(ids).toContain(`p${address}`)
     })
   )
 

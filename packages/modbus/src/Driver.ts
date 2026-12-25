@@ -36,7 +36,7 @@ import {
   isTransientException
 } from "./Frame.ts"
 import type { WriteRequest } from "./Frame.ts"
-import { halvesOf, planReads, valueFromBits, valueFromRegisters } from "./Plan.ts"
+import { halvesOf, planReads, readAcross, valueFromBits, valueFromRegisters } from "./Plan.ts"
 import type { PlanOptions, ReadBlock } from "./Plan.ts"
 
 export interface ModbusDriverOptions extends PlanOptions {
@@ -147,6 +147,8 @@ interface Division {
   gaveUp: boolean
   /** The first search came to its end. */
   settled: boolean
+  /** Something refused answers again: the parts no longer fit the device, so the next read searches from scratch. */
+  stale: boolean
   longestAnswered: number
   shortestRefused: number
   /** When the block is asked as a whole, and what was refused again (monotonic ms). */
@@ -166,6 +168,9 @@ const SEARCH_REQUESTS = 32
 
 /** Parts all of a device's divided blocks may have together; what would need more is left out. */
 const MAX_PARTS = 64
+
+/** A length limit below this is left to the config: a wrong guess would cost many short reads. */
+const SHORTEST_FOUND = 8
 
 /** Halves, quarters, eighths and sixteenths of a block, and none answered: the device refuses all of it. */
 const MAX_FRUITLESS = 30
@@ -240,6 +245,7 @@ export const makeModbusDriverFromClient = (
 
   /** How the blocks refused as a whole are read meanwhile. */
   const divisions = new Map<ReadBlock, Division>()
+  let turn = 0
 
   /** The points whose last value was a 64-bit integer beyond what a number holds exactly. */
   const inexactPoints = new Set<string>()
@@ -328,7 +334,7 @@ export const makeModbusDriverFromClient = (
 
     const now = yield* monotonicMillis
     let division = divisions.get(block)
-    const due = division === undefined || now >= division.until
+    const due = division === undefined || division.stale || now >= division.until
     if (division === undefined || due || division.gaveUp) {
       const whole = yield* ask(block)
       if ("readings" in whole) {
@@ -336,12 +342,13 @@ export const makeModbusDriverFromClient = (
         yield* recordAnswer(block)
         return whole
       }
-      const waitMs = division === undefined ? FIRST_WAIT_MS : Math.min(division.waitMs * 2, LONGEST_WAIT_MS)
+      const waitMs =
+        division === undefined || division.stale ? FIRST_WAIT_MS : Math.min(division.waitMs * 2, LONGEST_WAIT_MS)
       const halves = halvesOf(block)
-      if (division !== undefined && division.answered.length > 0) {
+      if (division !== undefined && division.answered.length > 0 && !(division.stale && whole.byAddress)) {
         // What answers is kept, so asking for the rest again costs no value. Busy says nothing: due at the next read.
         if (whole.byAddress && due) {
-          division.again = [...division.refused]
+          if (division.again.length === 0) division.again = [...division.refused]
           division.waitMs = waitMs
           division.until = now + waitMs
         }
@@ -355,6 +362,7 @@ export const makeModbusDriverFromClient = (
           fruitless: 0,
           gaveUp: false,
           settled: false,
+          stale: false,
           longestAnswered: 0,
           shortestRefused: block.quantity,
           until: now + waitMs,
@@ -394,6 +402,7 @@ export const makeModbusDriverFromClient = (
       const halves = "readings" in answer ? undefined : halvesOf(part)
       if ("readings" in answer) {
         readings.push(...answer.readings)
+        found.stale = true
         if (room() < 1) continue
         found.answered.push(part)
       } else if (halves !== undefined && room() >= 2) found.pending.push(...halves)
@@ -432,12 +441,22 @@ export const makeModbusDriverFromClient = (
       Object.assign(found, { gaveUp: true, pending: [], refused: [], again: [] })
       yield* recordRefusal(block, found.reason, block.points)
     } else if (found.pending.length === 0 && found.again.length === 0) {
-      const lengthOnly = !found.settled && found.refused.length === 0 && found.shortestRefused > found.longestAnswered
+      const lengthOnly =
+        !found.settled &&
+        found.refused.length === 0 &&
+        found.shortestRefused > found.longestAnswered &&
+        found.longestAnswered >= SHORTEST_FOUND
       found.settled = true
       // Asked once more: a device that has just started may answer the whole block by now.
       const whole = lengthOnly ? yield* ask(block) : undefined
+      const middle = halvesOf(block)?.[1].address ?? block.address
+      const across =
+        whole !== undefined && "byAddress" in whole && whole.byAddress
+          ? readAcross(block, middle, found.longestAnswered)
+          : undefined
       if (whole !== undefined && "readings" in whole) divisions.delete(block)
-      else if (whole?.byAddress === true) yield* shorten(block, found.longestAnswered)
+      // No longer than a part that answered: refused, there is a boundary that no read may cross.
+      else if (across !== undefined && "readings" in (yield* ask(across))) yield* shorten(block, found.longestAnswered)
       else {
         yield* recordRefusal(
           block,
@@ -458,7 +477,10 @@ export const makeModbusDriverFromClient = (
         refusedNow.clear()
         replan = false
       }
-      const wanted = blocks.filter(isWanted)
+      const inOrder = blocks.filter(isWanted)
+      // While something is searched, each read starts at another block, so none takes the search's requests for good.
+      const first = divisions.size === 0 ? 0 : turn++ % Math.max(1, inOrder.length)
+      const wanted = [...inOrder.slice(first), ...inOrder.slice(0, first)]
       const readings: Array<Reading> = []
       const refusals: Array<string> = []
       const cycle: Cycle = { heard: false, requests: 0, searches: SEARCH_REQUESTS }

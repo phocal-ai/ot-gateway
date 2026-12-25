@@ -94,6 +94,13 @@ export const planReads = (points: ReadonlyArray<ModbusPoint>, options: PlanOptio
   return blocks
 }
 
+/** The read for `points`, which are some of `block`'s. */
+const partOf = (block: ReadBlock, points: ReadonlyArray<ModbusPoint>): ReadBlock => {
+  const address = Math.min(...points.map((point) => point.address))
+  const quantity = Math.max(...points.map((point) => point.address + pointWidth(point))) - address
+  return { ...block, address, quantity, points }
+}
+
 /**
  * The two halves of a block, or undefined when all its points start at one address: that is as small as a read gets.
  * Points sharing an address stay together.
@@ -102,15 +109,22 @@ export const halvesOf = (block: ReadBlock): readonly [ReadBlock, ReadBlock] | un
   const addresses = [...new Set(block.points.map((point) => point.address))].toSorted((a, b) => a - b)
   const middle = addresses[Math.ceil(addresses.length / 2)]
   if (middle === undefined) return undefined
-  const part = (points: ReadonlyArray<ModbusPoint>): ReadBlock => {
-    const address = Math.min(...points.map((point) => point.address))
-    const quantity = Math.max(...points.map((point) => point.address + pointWidth(point))) - address
-    return { ...block, address, quantity, points }
-  }
-  return [
-    part(block.points.filter((point) => point.address < middle)),
-    part(block.points.filter((point) => point.address >= middle))
-  ]
+  const lower = block.points.filter((point) => point.address < middle)
+  const upper = block.points.filter((point) => point.address >= middle)
+  return [partOf(block, lower), partOf(block, upper)]
+}
+
+/**
+ * A read of at most `quantity` addresses of `block` with points on both sides of `boundary`, or undefined when there
+ * is none.
+ */
+export const readAcross = (block: ReadBlock, boundary: number, quantity: number): ReadBlock | undefined => {
+  const from = boundary - Math.floor(quantity / 2)
+  const points = block.points.filter(
+    (point) => point.address >= from && point.address + pointWidth(point) <= from + quantity
+  )
+  const below = points.some((point) => point.address < boundary)
+  return below && points.some((point) => point.address >= boundary) ? partOf(block, points) : undefined
 }
 
 /** The value of `point` inside a register block read starting at `blockAddress`. */
