@@ -31,7 +31,7 @@ Any device that speaks Modbus TCP as a server works, whatever it is: an energy m
 
 Limits worth knowing:
 
-- A 64-bit integer is exact up to 2^53. Above that the published number loses precision.
+- A whole number beyond ±(2^53 - 1), from a 64-bit integer, is not published, since it would come out rounded.
 - A register holds numbers only. The gateway does not read text from registers.
 - There is no Modbus over TLS and no Modbus RTU over TCP framing.
 
