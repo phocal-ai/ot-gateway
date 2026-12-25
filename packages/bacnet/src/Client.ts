@@ -284,7 +284,10 @@ export interface DiscoverOptions {
    * empty list) sends no Who-Is and only listens: for the I-Am broadcasts that answer Who-Is sent from other sockets.
    */
   readonly broadcastAddresses?: ReadonlyArray<NetAddress.InetAddress>
-  /** How long to collect I-Am answers (default: the request timeout). */
+  /**
+   * How long to collect I-Am answers (default: the request timeout). Who-Is goes out at the start and once more
+   * halfway: it is a datagram nobody acknowledges, and Wi-Fi sends a broadcast once, however weak the signal.
+   */
   readonly within?: Duration.Input
   /**
    * After `within`, keep listening while answers still come, until none came for this long: a large site's I-Am
@@ -1688,12 +1691,13 @@ const makeClient = <L extends LinkAddress>(
     /**
      * Who-Is to `target`, or broadcast to each of `broadcasts` (the client's `broadcastAddress` when there are none).
      * One network that refuses the send (no route to its broadcast now) does not keep the others from being asked:
-     * it is logged, and the send fails only when every one failed.
+     * it is logged (not when `repeated`), and the send fails only when every one failed.
      */
     const sendWhoIsToAll = (
       whoIs: WhoIs,
       target: DeviceAddress | undefined,
-      broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
+      broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined,
+      repeated: boolean
     ): Effect.Effect<void, BacnetSocketError> => {
       if (target !== undefined) return sendWhoIs(whoIs, target)
       // BACnet/SC has one broadcast, the hub's: IP broadcast addresses mean nothing there.
@@ -1712,6 +1716,7 @@ const makeClient = <L extends LinkAddress>(
         const [first] = failures
         if (first === undefined) return
         if (failures.length === sent.length) return yield* first.error
+        if (repeated) return
         yield* Effect.forEach(
           failures,
           ({ error, to }) =>
@@ -1827,6 +1832,17 @@ const makeClient = <L extends LinkAddress>(
               )
             })
           const behind = target !== undefined && discoverOptions.everyNetworkBehind === true
+          const askAll = (repeated: boolean) =>
+            behind
+              ? send(
+                  frameFor(
+                    { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+                    { destination: GLOBAL_BROADCAST }
+                  ),
+                  target.address
+                )
+              : sendWhoIsToAll(whoIs, target, discoverOptions.broadcastAddresses, repeated)
+          const halfway = Effect.sleep(Duration.millis(within / 2))
           return listening(
             (device) => {
               // Asked one address: an I-Am from anywhere else answers someone else's Who-Is.
@@ -1836,16 +1852,13 @@ const makeClient = <L extends LinkAddress>(
               }
               if (whoIsMatches(whoIs, device.instance)) found.add(device)
             },
-            (behind
-              ? send(
-                  frameFor(
-                    { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
-                    { destination: GLOBAL_BROADCAST }
-                  ),
-                  target.address
-                )
-              : sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses)
-            ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
+            askAll(false).pipe(
+              Effect.andThen(halfway),
+              // The first one went out, so a send that fails now does not end the search.
+              Effect.andThen(Effect.ignore(askAll(true))),
+              Effect.andThen(halfway),
+              Effect.andThen(settle(within))
+            )
           ).pipe(Effect.map(found.devices), observedDiscovery)
         }),
       // A command does not wait behind the polls of a router's other devices.

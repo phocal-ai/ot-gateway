@@ -14,6 +14,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 - **A Modbus device that is off no longer slows the others on its line.** Devices behind one Modbus gateway take turns on one connection, and each request to a device that is off held it for 2 seconds, up to five times in every cycle: with three of 20 meters off, the others were read about a third as often as configured. Devices that do not answer are now asked one after another, once each, and together take a fifth of the connection's time while others answer. This also covers gateways that answer for the device with exception 0A or 0B. When one comes back, the next is asked right away. A read that is not answered is now sent again on its own, up to twice, where the whole device was read again before, up to four times.
 
+- **The BACnet search asks twice.** A device was missed when the one Who-Is, or its answer, was lost on the way, as happens on Wi-Fi. `discover`, `doctor network`, `discover sc` and the page's "Find BACnet devices" now ask again halfway through the time they listen. They take as long as before.
+
 ## v0.43.0 (2026-12-23)
 
 A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:
