@@ -373,11 +373,10 @@ describe("a foreign device registration with a BBMD", () => {
     Effect.gen(function* () {
       const { foreignDevices, discover } = yield* withBbmd({})
       expect(yield* discover).toEqual([5001, 5002])
-      // The BBMD lost its table: the next broadcast gets a NAK, and the one after that goes through.
+      // The BBMD lost its table: the search's first Who-Is gets a NAK, and its second goes through.
       foreignDevices.clear()
-      expect(yield* discover).toEqual([])
-      expect(foreignDevices.size).toBe(1)
       expect(yield* discover).toEqual([5001, 5002])
+      expect(foreignDevices.size).toBe(1)
     }).pipe(Effect.scoped)
   )
 

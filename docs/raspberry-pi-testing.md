@@ -69,7 +69,7 @@ On the Pi, in the gateway's folder (`~/ot-gateway`):
 3. Back to a release: the command from `main` (the install line in [raspberry-pi-install.md](raspberry-pi-install.md)), the release's tag in `compose.yaml`, then pull and restart. Remove the preview image to free the space.
 
    ```bash
-   sed -i '/^ *image:/s/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-v0.43.0/' compose.yaml && docker compose pull && docker compose up -d && docker image rm ghcr.io/phocal-ai/ot-gateway:dev
+   sed -i '/^ *image:/s/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-v0.44.0/' compose.yaml && docker compose pull && docker compose up -d && docker image rm ghcr.io/phocal-ai/ot-gateway:dev
    ```
 
 ## The tests, in order
@@ -81,7 +81,7 @@ Stop at the first one that fails, fix it, and start that test again.
 Install with Compose as in [raspberry-pi-install.md](raspberry-pi-install.md) (the tag in `compose.yaml`, or `image:` set to `ot-gateway:test`), with your config and real devices. Without hardware, use `examples/gateway.json` and run the bench on the Pi next to the gateway, from the same image: it serves a test broker and simulated Modbus and BACnet devices, on `localhost` only. Start it before the gateway, so the gateway finds its broker at once:
 
 ```bash
-IMAGE=ghcr.io/phocal-ai/ot-gateway:v0.43.0      # or ot-gateway:test
+IMAGE=ghcr.io/phocal-ai/ot-gateway:v0.44.0      # or ot-gateway:test
 docker run -d --name ot-gateway-bench --network host --log-driver local --restart unless-stopped \
   --entrypoint node $IMAGE apps/gateway/src/bench.ts examples/gateway.json
 ```
@@ -94,7 +94,7 @@ On the status page:
 
 - every device `ok`, values moving;
 - the header shows the version you installed, and no notice about the machine sits above the cards (`/api/status` has the temperature and `throttled.now` is empty);
-- `docker logs ot-gateway` has no warnings.
+- `docker compose logs gateway`, in the gateway's folder, has no warnings.
 
 ### 2. Accelerated soak on the Pi, 1 hour
 
@@ -139,7 +139,7 @@ Read `docker logs soak` and `/var/tmp/soak-12h/summary.txt` at the end, then `do
 Pull the plug (or switch the smart plug) while the gateway is writing its outbox: stop the broker first so values are being buffered, wait a minute, cut power, wait ten seconds, restore it. Repeat 20 times, some during boot. After each:
 
 - the gateway is back within 60 seconds of boot, every device `ok` within two poll intervals;
-- `docker logs ot-gateway` shows no crash loop. A `corrupt` outbox moved aside is acceptable but should be rare; a gateway that does not start is not;
+- `docker compose logs gateway` shows no crash loop. A `corrupt` outbox moved aside is acceptable but should be rare; a gateway that does not start is not;
 - once the broker is back, the outbox drains.
 
 ### 6. Network and clock

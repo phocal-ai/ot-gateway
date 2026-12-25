@@ -27,9 +27,11 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync
 } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
@@ -50,7 +52,9 @@ import {
   type LockRecord,
   lockSignOfLife,
   observe,
+  freeName,
   releaseOf,
+  renameCompose,
   up,
   upgrade,
   upgradeLockName,
@@ -59,7 +63,7 @@ import {
   withComposeTag
 } from "../src/Deploy.ts"
 import { DEPLOY_FILE, DeployRecord } from "../src/DeployRecord.ts"
-import { composeTemplatePath } from "../src/Folder.ts"
+import { composeTemplatePath, withComposeName } from "../src/Folder.ts"
 import { GatewayUnreachable } from "../src/StatusReport.ts"
 import { stepUntil } from "./support/VirtualTime.ts"
 
@@ -104,7 +108,14 @@ const folder = (options: { readonly compose?: false | string; readonly name?: st
 const ok = (stdout = ""): DockerResult => ({ exitCode: 0, stdout, stderr: "" })
 const failed = (stderr: string): DockerResult => ({ exitCode: 1, stdout: "", stderr })
 
-/** A `docker` that records its calls and answers with `respond` (a `DeployFailed`: the call fails, as a timeout). */
+/** The two calls that look whose gateway has the folder's name, before anything changes. */
+const isLookup = (args: ReadonlyArray<string>) =>
+  args[0] === "ps" || args[0] === "volume" || (args.includes("ps") && args.includes("-aq"))
+
+/**
+ * A `docker` that records its calls and answers with `respond` (a `DeployFailed`: the call fails, as a timeout). The
+ * lookups are answered too, and not recorded: they change nothing.
+ */
 const scriptedDocker = (respond: (args: ReadonlyArray<string>) => DockerResult | DeployFailed = () => ok()) => {
   const calls: Array<string> = []
   const layer = Layer.succeed(
@@ -112,7 +123,7 @@ const scriptedDocker = (respond: (args: ReadonlyArray<string>) => DockerResult |
     Docker.of({
       run: (args) =>
         Effect.suspend(() => {
-          calls.push(args.join(" "))
+          if (!isLookup(args)) calls.push(args.join(" "))
           const answer = respond(args)
           return answer instanceof DeployFailed ? Effect.fail(answer) : Effect.succeed(answer)
         })
@@ -455,7 +466,7 @@ describe("up", () => {
         recreate: false,
         fetchSnapshot: scriptedStatus([snapshot()])
       }).pipe(Effect.provide(docker.layer))
-      expect(readFileSync(join(directory, "compose.yaml"), "utf8")).toBe(composeText)
+      expect(readFileSync(join(directory, "compose.yaml"), "utf8")).toBe(withComposeName(composeText, "ot-gateway-s-b"))
       expect(docker.calls).toEqual([`compose -f ${directory}/compose.yaml --project-directory ${directory} up -d`])
       expect(report).toMatchObject({
         ok: true,
@@ -685,6 +696,182 @@ describe("down", () => {
         Effect.flip
       )
       expect(error).toMatchObject({ code: "no-compose" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})
+
+const upOnly = (directory: string) => ({ ...context, cwd: directory, recreate: false, wait: false })
+
+describe("the folder's name in Docker", () => {
+  interface Container {
+    readonly id: string
+    readonly project: string
+    readonly folder: string
+    readonly state?: string
+    readonly oneOff?: boolean
+  }
+  /** A `docker` with these containers, where Compose takes `project` for the folder's. */
+  const dockerWith = (project: string, containers: ReadonlyArray<Container>) =>
+    scriptedDocker((args) =>
+      args[0] === "ps"
+        ? ok(
+            containers
+              .map((each) =>
+                [
+                  each.id,
+                  each.project,
+                  each.state ?? "running",
+                  each.project,
+                  "gateway",
+                  each.oneOff === true ? "True" : "False",
+                  each.folder
+                ].join("\t")
+              )
+              .join("\n")
+          )
+        : isLookup(args)
+          ? ok(
+              containers
+                .filter((each) => each.project === project)
+                .map((each) => each.id)
+                .join("\n")
+            )
+          : ok()
+    )
+
+  it.effect("stops up, restart, upgrade and down before they touch another folder's gateway", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      const before = readFileSync(join(directory, "compose.yaml"), "utf8")
+      const docker = dockerWith("ot-gateway", [{ id: "a1", project: "ot-gateway", folder: "/srv/other" }])
+      const refusals = yield* Effect.all([
+        Effect.flip(up(directory, upOnly(directory))),
+        Effect.flip(up(directory, { ...upOnly(directory), recreate: true })),
+        Effect.flip(upgrade(directory, { ...context, cwd: directory, check: false, latest, envTag: undefined })),
+        Effect.flip(down(directory, { cli: "ot-gateway", cwd: directory }))
+      ]).pipe(Effect.provide(docker.layer))
+      for (const refusal of refusals) {
+        expect(refusal).toMatchObject({ code: "compose-name-taken", next: "ls -la /srv/other" })
+      }
+      expect(docker.calls).toEqual([])
+      expect(readFileSync(join(directory, "compose.yaml"), "utf8")).toBe(before)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("prints the command that gives the folder a name of its own", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const docker = dockerWith("ot-gateway", [{ id: "a1", project: "ot-gateway", folder: "/srv/other" }])
+      const error = yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer), Effect.flip)
+      const sed = /sed -i .*compose\.yaml/.exec(error._tag === "DeployFailed" ? (error.hint ?? "") : "")?.[0] ?? ""
+      // GNU sed's -i, as on the Linux machines this runs on.
+      if (process.platform === "linux") {
+        execFileSync("sh", ["-c", sed])
+        const text = readFileSync(join(directory, "compose.yaml"), "utf8")
+        const name = /^name: (.*)$/m.exec(text)?.[1] ?? ""
+        expect(name).toMatch(/^ot-gateway-deploy-[a-z0-9-]+$/)
+        expect(/^ *container_name: (.*)$/m.exec(text)?.[1]).toBe(name)
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves an installed gateway its name, through a link to its folder too", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const link = `${directory}-link`
+      symlinkSync(directory, link)
+      directories.push(link)
+      const docker = dockerWith("ot-gateway", [
+        { id: "a1", project: "ot-gateway", folder: link },
+        { id: "b2", project: "ot-gateway-s-c", folder: "/srv/other" }
+      ])
+      yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer))
+      expect(docker.calls).toHaveLength(1)
+      expect(readFileSync(join(directory, "compose.yaml"), "utf8")).toBe(composeText)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("writes a compose.yaml moved aside again under the name its container has", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: false })
+      const docker = dockerWith("ot-gateway", [{ id: "a1", project: "ot-gateway", folder: directory, state: "exited" }])
+      yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer))
+      expect(readFileSync(join(directory, "compose.yaml"), "utf8")).toBe(composeText)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("takes the name from a compose.yaml moved aside once the container is gone too", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: false })
+      writeFileSync(join(directory, "compose.yaml.old"), composeText)
+      const docker = dockerWith("ot-gateway", [])
+      yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer))
+      expect(readFileSync(join(directory, "compose.yaml"), "utf8")).toBe(composeText)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("lets the owner of a name go on beside another folder's test run in its project", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const docker = dockerWith("ot-gateway", [
+        { id: "a1", project: "ot-gateway", folder: directory },
+        { id: "b2", project: "ot-gateway", folder: "/srv/copy", oneOff: true }
+      ])
+      yield* down(directory, { cli: "ot-gateway", cwd: directory }).pipe(Effect.provide(docker.layer))
+      yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer))
+      expect(docker.calls).toHaveLength(2)
+      // Without a gateway of its own here, up would share the test run's volume.
+      const newcomer = dockerWith("ot-gateway", [
+        { id: "b2", project: "ot-gateway", folder: "/srv/copy", oneOff: true }
+      ])
+      const error = yield* up(directory, upOnly(directory)).pipe(Effect.provide(newcomer.layer), Effect.flip)
+      expect(error).toMatchObject({ code: "compose-name-taken" })
+      expect(newcomer.calls).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it("offers no name that a container, the wrapper or the setup guide has", () => {
+    expect(freeName("/srv/Halle 2", [])).toBe("ot-gateway-halle-2")
+    expect(freeName("/srv/ot-gateway-test", [])).toBe("ot-gateway-test-2")
+    expect(freeName("/srv/b", ["ot-gateway-b", "ot-gateway-b-2"])).toBe("ot-gateway-b-3")
+  })
+
+  it("renames whatever container name the gateway has, and no other service's", () => {
+    if (process.platform !== "linux") return
+    const directory = folder()
+    const path = join(directory, "compose.yaml")
+    const text = [
+      "services:",
+      "  broker:",
+      "    container_name: ot-gateway-broker",
+      "  gateway:",
+      '    container_name: "ot-gateway" # ours\r',
+      ""
+    ].join("\n")
+    writeFileSync(path, text)
+    execFileSync("sh", ["-c", renameCompose(path, text, "ot-gateway-b")])
+    expect(readFileSync(path, "utf8")).toBe(
+      "name: ot-gateway-b\nservices:\n  broker:\n    container_name: ot-gateway-broker\n  gateway:\n    container_name: ot-gateway-b\n"
+    )
+  })
+
+  it("leaves another service's container name alone when the gateway has none", () => {
+    const text = "services:\n  gateway:\n    image: x\n\n  sidecar:\n    container_name: side\n"
+    expect(renameCompose("compose.yaml", text, "ot-gateway-b")).not.toContain("side")
+  })
+
+  it.effect("starts no second gateway beside the folder's own when compose.yaml's name was changed", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const container = { id: "a1", project: "old-name", folder: directory }
+      const docker = dockerWith("ot-gateway", [container])
+      const error = yield* up(directory, upOnly(directory)).pipe(Effect.provide(docker.layer), Effect.flip)
+      expect(error).toMatchObject({ code: "compose-renamed" })
+      expect(docker.calls).toEqual([])
+      // A stopped one does not run beside it.
+      const stopped = dockerWith("ot-gateway", [{ ...container, state: "exited" }])
+      yield* up(directory, upOnly(directory)).pipe(Effect.provide(stopped.layer))
+      expect(stopped.calls).toHaveLength(1)
     }).pipe(Effect.provide(NodeServices.layer))
   )
 })

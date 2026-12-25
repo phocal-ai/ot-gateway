@@ -8,7 +8,14 @@ import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
 import { join } from "node:path"
 import { envSource, isRefusedFromFile, loadEnvFile, missingFromEnv } from "../src/EnvFile.ts"
-import { composeTemplatePath, dockerDesktopReason, envFileText, writeFolderFiles } from "../src/Folder.ts"
+import {
+  composeNameFor,
+  composeTemplatePath,
+  dockerDesktopReason,
+  envFileText,
+  withComposeName,
+  writeFolderFiles
+} from "../src/Folder.ts"
 import { initConfig, nextSteps } from "../src/Init.ts"
 
 const answers = { site: "site-1", building: "building-a", brokerUrl: "mqtt://broker.lan:1883" }
@@ -22,7 +29,13 @@ describe("writeFolderFiles", () => {
       const folder = yield* fs.makeTempDirectoryScoped()
       const files = yield* writeFolderFiles(join(folder, "config", "ot-gateway.json"), yield* config(withLogin))
       expect(files.written).toEqual([join(folder, "compose.yaml"), join(folder, "config", "ot-gateway.env")])
-      expect(yield* fs.readFileString(join(folder, "compose.yaml"))).toBe(yield* fs.readFileString(composeTemplatePath))
+      const compose = yield* fs.readFileString(join(folder, "compose.yaml"))
+      expect(compose).toBe(
+        withComposeName(yield* fs.readFileString(composeTemplatePath), "ot-gateway-site-1-building-a")
+      )
+      expect(compose).toMatch(/^name: ot-gateway-site-1-building-a$/m)
+      expect(compose).toMatch(/^ {4}container_name: ot-gateway-site-1-building-a$/m)
+      expect(compose).toContain("`ot-gateway-site-1-building-a_data`")
       expect(yield* fs.readFileString(join(folder, "config", "ot-gateway.env"))).toBe(envFileText("MQTT_PASSWORD"))
       expect((yield* fs.stat(join(folder, "config", "ot-gateway.env"))).mode & 0o777).toBe(0o600)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
@@ -91,6 +104,15 @@ describe("writeFolderFiles", () => {
       expect(yield* fs.exists(join(folder, "compose.yaml"))).toBe(false)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
+})
+
+describe("composeNameFor", () => {
+  it("tells sites, buildings and the gateways of one building apart", () => {
+    const gateway = { site: "site-1", building: "a", id: "main" }
+    expect(composeNameFor(gateway)).toBe("ot-gateway-site-1-a")
+    expect(composeNameFor({ ...gateway, building: "b" })).toBe("ot-gateway-site-1-b")
+    expect(composeNameFor({ ...gateway, id: "second" })).toBe("ot-gateway-site-1-a-second")
+  })
 })
 
 describe("nextSteps with a folder", () => {

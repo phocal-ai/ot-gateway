@@ -644,8 +644,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: ["doctor", "the status page"],
     meaning:
-      "The device is not failing, but no read arrived for three poll intervals: a polling cycle is stuck. It becomes cycle-timeout at its deadline.",
-    fix: "The gateway's warnings say which request hangs. Check the machine too: host.eventLoopLagMs and host.cpuPercent in ot-gateway status --json.",
+      "The device is not failing, but no read arrived for three poll intervals: a polling cycle is stuck, or waits its turn on a network behind a BACnet router that has more devices than it can answer in an interval. A stuck one becomes cycle-timeout at its deadline.",
+    fix: "Behind a BACnet router, raise the devices' pollIntervalMs. Otherwise the gateway's warnings say which request hangs. Check the machine too: host.eventLoopLagMs and host.cpuPercent in ot-gateway status --json.",
     next: "ot-gateway logs --level warn --since 10m"
   },
   {
@@ -825,6 +825,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "up --debug writes --debug into the gateway's command in compose.yaml, and this compose.yaml has no command: [...] on one line to write it into.",
     fix: 'Add --debug, --debug-hours and the hours ("72") to the command by hand, or start from the release\'s compose.yaml (move yours aside, then up writes one).'
+  },
+  {
+    code: "compose-name-taken",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade", "down"],
+    meaning:
+      "The gateway of another folder on this machine has the Docker name that this folder's compose.yaml names, so the command would replace or stop that gateway: a copied folder, or two folders made by v0.43.0 or earlier. Nothing was changed.",
+    fix: "Give this folder a name of its own in compose.yaml, at name: and container_name: (the message has the command); it then starts with an empty outbox and history. For a folder that was moved, remove the old container instead (docker rm -f and its name), which keeps both.",
+    next: "docker ps"
+  },
+  {
+    code: "compose-renamed",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade", "down"],
+    meaning:
+      "This folder's gateway runs under another Docker name than its compose.yaml has now, so the command would leave it running and start a second one with the same config. Nothing was changed.",
+    fix: "Put the old name back at name: and container_name: in compose.yaml, which keeps the outbox and history, or remove the old container first (docker rm -f and its name).",
+    next: "docker ps"
   },
   {
     code: "tag-overridden",

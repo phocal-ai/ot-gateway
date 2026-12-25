@@ -236,7 +236,7 @@
       "sources": [
         {
           "file": "packages/bacnet/src/Client.ts",
-          "sourcesHash": "983f2e173593d32184ac1a5e899a10f65bda1000357d2ea212acd9fb1be22210"
+          "sourcesHash": "16b2c1f27fe1785560e832e6ad0a07c0ef9eafa76d43694edb81421756bbee0a"
         }
       ],
       "invariants": [
@@ -323,6 +323,50 @@
           "name": "Paced",
           "rule": "After a connection that ended within a heartbeat timeout of its start, the next round waits the reconnect time, so a hub that drops the gateway at once (two gateways with one device UUID) is not asked again in a loop.",
           "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+        }
+      ]
+    },
+    {
+      "name": "router-turns",
+      "folder": "test/tla/router-turns",
+      "spec": "RouterTurns.tla",
+      "guarantee": "Only a few requests are under way at once to each network behind a BACnet router, devices that do not answer take none of the others' turns, and every turn comes back, however a request ends and while the number of turns changes.",
+      "sources": [
+        {
+          "file": "packages/bacnet/src/RouterTurns.ts",
+          "sourcesHash": "3d499f03e3593d93934173a84c3b81b4526aff364a2469c230ea2906155758f6"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "AtMostMax",
+          "rule": "At most four requests to devices that answered last time are under way to one network behind a router; a request keeps its turn until it ends, resends included.",
+          "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
+        },
+        {
+          "name": "OneSilentTurn",
+          "rule": "At most one request at a time holds the turn that the devices of a network that did not answer share.",
+          "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
+        },
+        {
+          "name": "SilentAside",
+          "rule": "A request to a device that did not answer its last one waits for the shared turn, never for one of the others.",
+          "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
+        },
+        {
+          "name": "TurnsReturned",
+          "rule": "Every turn is given back when its request ends: answered, unanswered, not sent or interrupted.",
+          "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
+        },
+        {
+          "name": "SilentWasAsked",
+          "rule": "A device counts as not answering only when its last request was sent and not answered, not when it had no turn, was not sent or was interrupted.",
+          "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
+        },
+        {
+          "name": "TurnsLeft",
+          "rule": "A network behind a router always has at least one turn, and never more than four.",
+          "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
         }
       ]
     }

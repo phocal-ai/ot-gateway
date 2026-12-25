@@ -95,6 +95,8 @@ describe("describeDevice", () => {
                 },
                 // No BACnetEngineeringUnits for it here: the object has no units property.
                 { id: "flow", name: "Flow", unit: "unit:M3-PER-HR", objectType: "analog-input", instance: 2 },
+                { id: "energy", name: "Energy", unit: "unit:KiloW-HR", objectType: "large-analog-value", instance: 1 },
+                { id: "starts", name: "Starts", objectType: "positive-integer-value", instance: 1 },
                 { id: "running", name: "Running", objectType: "binary-input", instance: 1 }
               ]
             }
@@ -117,6 +119,8 @@ describe("describeDevice", () => {
       expect(described.objects).toEqual([
         { objectType: "analog-input", instance: 1, name: "Heat pump flow temperature", unit: "unit:DEG_C" },
         { objectType: "analog-input", instance: 2, name: "Flow" },
+        { objectType: "large-analog-value", instance: 1, name: "Energy", unit: "unit:KiloW-HR" },
+        { objectType: "positive-integer-value", instance: 1, name: "Starts" },
         { objectType: "binary-input", instance: 1, name: "Running" }
       ])
     }).pipe(Effect.scoped)

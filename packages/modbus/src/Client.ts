@@ -15,8 +15,10 @@
  * timeout it is dropped only when no unit on it has answered since its own
  * last request: one dead device on a serial bus does not reset the connection
  * the others are using, but a connection that has gone silent for every unit
- * is replaced. Backoff between failing requests comes from the caller (the
- * pipeline's retry policy and poll interval).
+ * is replaced. A read that is not answered is sent again (`resends`), and a
+ * unit that stays silent is asked in a lane of its own while others answer
+ * (`SilentLane.ts`). Backoff between other failing requests comes from the
+ * caller (the pipeline's retry policy and poll interval).
  *
  * A reader fiber per connection consumes everything the device sends, so:
  * - a response is paired with its request by the MBAP transaction id
@@ -36,7 +38,7 @@ import {
   timeRequest,
   WriteExpired
 } from "@ot-gateway/core"
-import { Deferred, Duration, Effect, Exit, Metric, Schema, Scope, Semaphore } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Metric, Option, Schedule, Schema, Scope, Semaphore } from "effect"
 import type * as Socket from "effect/socket/Socket"
 import {
   appendChunks,
@@ -49,10 +51,12 @@ import {
   encodeWriteRequest,
   frameTransactionId,
   FunctionCode,
+  isGatewayException,
   ModbusFrameError,
   takeFrame
 } from "./Frame.ts"
 import type { BitReadCode, DeviceIdentification, ModbusException, RegisterReadCode, WriteRequest } from "./Frame.ts"
+import { makeSilentLane } from "./SilentLane.ts"
 
 /** No complete response arrived within the request timeout. */
 export class ModbusTimeout extends Schema.TaggedError<ModbusTimeout>()("ModbusTimeout", {
@@ -74,9 +78,21 @@ export interface ModbusLinkOptions {
    * Slow gateways and serial bridges drop requests sent back to back.
    */
   readonly requestGap?: Duration.Input
+  /**
+   * How often a read is sent again when its unit did not answer (default never), and with it whether a unit that
+   * stays silent is asked in a lane of its own (`SilentLane.ts`). A scan asks once.
+   */
+  readonly resends?: number
   /** Where the link dials, `host:port`, so a timeout says who did not answer. */
   readonly endpoint?: string
 }
+
+/** Whether a unit left a request unanswered: nothing came, or its gateway said so for it. */
+const isUnanswered = (error: ModbusClientError) =>
+  error._tag === "ModbusTimeout" || (error._tag === "ModbusException" && isGatewayException(error.exceptionCode))
+
+/** Between a read and its resend. */
+const resendSchedule = Schedule.exponential("100 millis").pipe(Schedule.jittered)
 
 /** `3 s`, `2.5 s` or `500 ms`: a request timeout as a person reads it. */
 const timeoutText = (timeout: Duration.Input) => {
@@ -236,6 +252,12 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
   let lastEnded = Number.NEGATIVE_INFINITY
   let connection: Connection | undefined
   let transactionId = 0
+  /** Whether the request whose turn it is was written, rather than still dialing. */
+  let written = false
+  const resends = options.resends ?? 0
+  /** How long the last request to each unit held the link (ms). */
+  const tookMillis = new Map<number, number>()
+  const silent = makeSilentLane(resends + 1, (unitId) => tookMillis.get(unitId) ?? 0)
 
   const disconnect = Effect.suspend(() => {
     const current = connection
@@ -315,6 +337,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       // Dialing has its own timeout (the socket's openTimeout); the request timeout starts once connected.
       const conn = yield* connect
       transactionId = (transactionId + 1) & 0xffff
+      written = true
       const pending: Pending = {
         transactionId,
         response: yield* Deferred.make<Uint8Array, ModbusConnectionError | ModbusFrameError>(),
@@ -372,7 +395,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       )
     )
 
-  const requestWhen = <A, E>(
+  const sendWhen = <A, E>(
     unitId: number,
     quantity: number,
     encode: (transactionId: number) => Uint8Array,
@@ -387,7 +410,9 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
       if (wait > 0) yield* Effect.sleep(Duration.millis(wait))
     }).pipe(
       Effect.andThen(ready),
-      Effect.andThen(
+      Effect.andThen(monotonicMillis),
+      Effect.tap(() => Effect.sync(() => (written = false))),
+      Effect.flatMap((sentAt) =>
         // Time from sending (connecting, if need be) to the answer: not the gap or the wait for the lock.
         timeRequest(send(unitId, quantity, encode, resend)).pipe(
           Effect.flatMap(decode),
@@ -397,20 +422,52 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
             ModbusTimeout: (error) => timedOut(unitId).pipe(Effect.andThen(Effect.fail(error))),
             ModbusConnectionError: (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error))),
             ModbusFrameError: (error) => reset("invalid_response").pipe(Effect.andThen(Effect.fail(error)))
-          })
+          }),
+          Effect.onExit((exit) =>
+            Effect.map(monotonicMillis, (now) => {
+              tookMillis.set(unitId, now - sentAt)
+              if (Exit.isSuccess(exit)) return silent.answered(unitId)
+              const error = Cause.findErrorOption(exit.cause)
+              // Sent and cut off (a cycle's deadline) is no answer either; cut off while dialing says nothing of the
+              // unit, nor does a write without an answer.
+              if (Option.isNone(error) ? written : isUnanswered(error.value)) {
+                if (resend) silent.unanswered(unitId)
+              } else if (Option.isSome(error) && error.value._tag === "ModbusException") silent.answered(unitId)
+            })
+          )
         )
       ),
       Effect.ensuring(Effect.flatMap(monotonicMillis, (now) => Effect.sync(() => (lastEnded = now)))),
       Semaphore.withPermit(lock)
     )
 
-  /** A read: sent whenever its turn comes, and once more when a reused connection turns out to be closed. */
+  /**
+   * A read: sent whenever its turn comes, and once more when a reused connection turns out to be closed. Not
+   * answered, it is sent again up to `resends` times; to a unit that was silent already it goes once. The attempts
+   * count per unit, not per read, so reads that a cycle's deadline cuts short add up.
+   */
   const request = <A>(
     unitId: number,
     quantity: number,
     encode: (transactionId: number) => Uint8Array,
     decode: (frame: Uint8Array) => Effect.Effect<A, ModbusFrameError | ModbusException>
-  ) => requestWhen(unitId, quantity, encode, decode, true, Effect.void)
+  ): Effect.Effect<A, ModbusClientError> =>
+    Effect.suspend(() => {
+      const once = sendWhen(unitId, quantity, encode, decode, true, Effect.void)
+      if (resends === 0) return once
+      if (silent.takes(unitId)) {
+        return silent.inLane(
+          unitId,
+          once,
+          () => new ModbusTimeout({ message: `unit ${unitId} was not asked: too many others do not answer either` })
+        )
+      }
+      return Effect.retry(once, {
+        schedule: resendSchedule,
+        times: resends,
+        while: (error) => isUnanswered(error) && !silent.isSilent(unitId)
+      })
+    })
 
   const unit = (unitId: number): ModbusClient => ({
     readRegisters: (functionCode, address, quantity) =>
@@ -429,7 +486,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
         (frame) => Effect.map(decodeBitResponse(frame, { unitId, functionCode, quantity }), (response) => response.bits)
       ),
     write: (writeRequest, notAfter) =>
-      requestWhen(
+      sendWhen(
         unitId,
         writeRequest.functionCode === FunctionCode.WriteMultipleRegisters ? writeRequest.values.length : 1,
         (id) => encodeWriteRequest(id, unitId, writeRequest),

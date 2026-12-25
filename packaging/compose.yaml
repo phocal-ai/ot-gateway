@@ -17,11 +17,14 @@
 #   sed -i '/^ *image:/s/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-<new tag>/' compose.yaml && docker compose up -d
 # The file keeps the tag, so a later `docker compose up -d` (a config change) does not go back to the old one.
 # docs/operations.md has the rest of the install and upgrades; docs/check-a-gateway.md what to watch and docs/logs-and-reports.md the logs.
+# This gateway's name in Docker: the container's below, and its volume's (`<name>_data`). Every gateway on one machine
+# needs its own, or starting the second replaces the first; `ot-gateway init` and `up` write one from the site and the
+# building. Keep it once the gateway has run: under another name it starts with an empty outbox and history.
 name: ot-gateway
 services:
   gateway:
     # A release tag, not latest: an upgrade is a decision, and going back is setting the old tag again.
-    image: ghcr.io/phocal-ai/ot-gateway:${OT_GATEWAY_TAG:-v0.43.0}
+    image: ghcr.io/phocal-ai/ot-gateway:${OT_GATEWAY_TAG:-v0.44.0}
     container_name: ot-gateway
     # BACnet discovery and change-of-value need the building network's broadcasts, which a bridge network drops.
     network_mode: host

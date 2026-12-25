@@ -55,6 +55,9 @@ const setup = Effect.gen(function* () {
   // The demo server's objects vary between releases: use the ones it has.
   const input = yield* firstInstance(client, target, ObjectType["analog-input"])
   const output = yield* firstInstance(client, target, ObjectType["analog-output"])
+  const whole = yield* firstInstance(client, target, ObjectType["integer-value"])
+  const count = yield* firstInstance(client, target, ObjectType["positive-integer-value"])
+  const writable = { writable: true, limits: { min: -100, max: 100 }, priority: 8 }
   const config = yield* parseConfig(
     JSON.stringify({
       ...settings,
@@ -74,7 +77,9 @@ const setup = Effect.gen(function* () {
               writable: true,
               limits: { min: 0, max: 100 },
               priority: 8
-            }
+            },
+            { id: "whole", name: "Whole", objectType: "integer-value", instance: whole, ...writable },
+            { id: "count", name: "Count", objectType: "positive-integer-value", instance: count, ...writable }
           ]
         }
       ]
@@ -102,6 +107,20 @@ describe.runIf(enabled)("interop: BACnet/IP against the BACnet Stack demo server
         expect(valueOf(yield* driver.readAll, "output")).toBe(42.5)
         yield* driver.write("output", null)
         expect(valueOf(yield* driver.readAll, "output")).not.toBe(42.5)
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000
+  )
+
+  it.live(
+    "writes the integer objects as Signed and Unsigned, which a REAL is refused for",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* setup
+        yield* driver.readAll
+        yield* driver.write("whole", -42)
+        yield* driver.write("count", 42)
+        const readings = yield* driver.readAll
+        expect([valueOf(readings, "whole"), valueOf(readings, "count")]).toEqual([-42, 42])
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000
   )

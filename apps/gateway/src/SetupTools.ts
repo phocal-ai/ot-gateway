@@ -44,7 +44,7 @@ import {
   type Network,
   type Reading
 } from "@ot-gateway/core"
-import { endpointOf, endpointText, makeModbusClient, makeModbusDriverFromClient } from "@ot-gateway/modbus"
+import { endpointOf, endpointText, makeModbusClient, makeModbusDriverFromClient, RESENDS } from "@ot-gateway/modbus"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import {
   Config,
@@ -263,7 +263,8 @@ export const testModbus = Effect.fnUntraced(function* (
     unitId: device.unitId,
     endpoint: endpointText(device),
     requestGap: Duration.millis(device.requestGapMs),
-    requestTimeout: MODBUS_REQUEST_TIMEOUT
+    requestTimeout: MODBUS_REQUEST_TIMEOUT,
+    resends: RESENDS
   })
   return yield* readPoints(
     device.points,

@@ -207,7 +207,7 @@ describe("status", () => {
     }
     expect(formatStatus(late).split("\n").slice(3, 5)).toEqual([
       "  1 device, 1 late",
-      "    ventilation-1  late     simulator, 0 points every 2 s, no read for 40 s, though not failing: a polling cycle is stuck"
+      "    ventilation-1  late     simulator, 0 points every 2 s, no read for 40 s, though not failing: a polling cycle is stuck or waits its turn"
     ])
     expect(unhealthySummary(late)).toBe("1 of 1 device late")
   })

@@ -109,6 +109,8 @@ interface ResolvedPoint {
   readonly binary: boolean
   /** A multi-state object's present value: an Unsigned state index from 1 (clause 12.18-12.20). */
   readonly multiState: boolean
+  /** How its present value is written as a number (`numberTypes`); any other object or property takes a REAL. */
+  readonly number: "real" | "double" | "signed" | "unsigned"
 }
 
 const binaryTypes = new Set<number>([
@@ -123,11 +125,18 @@ const multiStateTypes = new Set<number>([
   ObjectType["multi-state-value"]
 ])
 
+/** The objects whose present value is a number other than a REAL: they refuse any other type. */
+const numberTypes = new Map<number, "double" | "signed" | "unsigned">([
+  [ObjectType["large-analog-value"], "double"],
+  [ObjectType["integer-value"], "signed"],
+  [ObjectType["positive-integer-value"], "unsigned"]
+])
+
 /**
  * The BACnet value that writes `value` to a point, or why it cannot: a
  * binary object takes the enumerations inactive (0) and active (1), a
- * multi-state one an Unsigned state from 1, anything else a REAL, and Null
- * relinquishes the gateway's priority slot.
+ * multi-state one an Unsigned state from 1, an integer or large analog value its
+ * own type, anything else a REAL, and Null relinquishes the gateway's priority slot.
  */
 export const writeValueFor = (resolved: ResolvedPoint, value: WriteValue): BacnetValue | string => {
   if (value === null) return { type: "null" }
@@ -142,7 +151,19 @@ export const writeValueFor = (resolved: ResolvedPoint, value: WriteValue): Bacne
       ? { type: "unsigned", value }
       : "a multi-state point takes a whole number from 1 (its state)"
   }
-  return { type: "real", value }
+  switch (resolved.number) {
+    case "signed":
+      return Number.isInteger(value) && value >= -0x8000_0000 && value <= 0x7fff_ffff
+        ? { type: "signed", value }
+        : "an integer value takes a whole number from -2147483648 to 2147483647"
+    case "unsigned":
+      return Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff
+        ? { type: "unsigned", value }
+        : "a positive integer value takes a whole number from 0 to 4294967295"
+    case "double":
+    case "real":
+      return { type: resolved.number, value }
+  }
 }
 
 /** Resolve the point's names to numbers, or say what is wrong with it. */
@@ -159,7 +180,8 @@ export const resolvePoint = (point: BacnetPoint): Result.Result<ResolvedPoint, s
     object: { objectType, instance: point.instance },
     property,
     binary: binaryTypes.has(objectType) && property === PropertyId["present-value"],
-    multiState: multiStateTypes.has(objectType) && property === PropertyId["present-value"]
+    multiState: multiStateTypes.has(objectType) && property === PropertyId["present-value"],
+    number: (property === PropertyId["present-value"] ? numberTypes.get(objectType) : undefined) ?? "real"
   })
 }
 
@@ -222,7 +244,10 @@ export const toPointValue = (
         : Result.fail(`not a finite number (${value.value})`)
     case "unsigned":
     case "signed":
-      return Result.succeed(value.value)
+      // 64-bit counters exist; past 2^53 a number holds only some of them, and a rounded one would be a wrong value.
+      return Number.isSafeInteger(value.value)
+        ? Result.succeed(value.value)
+        : Result.fail("a whole number beyond what a number holds exactly (2^53)")
     case "enumerated":
       return Result.succeed(resolved.binary ? value.value !== 0 : value.value)
     case "boolean":

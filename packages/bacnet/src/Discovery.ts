@@ -23,7 +23,10 @@ export const POINT_TYPES = [
   "binary-value",
   "multi-state-input",
   "multi-state-output",
-  "multi-state-value"
+  "multi-state-value",
+  "integer-value",
+  "large-analog-value",
+  "positive-integer-value"
 ] as const
 type PointType = (typeof POINT_TYPES)[number]
 
@@ -83,7 +86,7 @@ export interface DescribedObject {
   readonly name: string
   /** Its Description (property 28), when it has one: optional in ASHRAE 135, many devices leave it empty. */
   readonly description?: string
-  /** QUDT, for an analog object whose units are known here. */
+  /** QUDT, for a numeric object whose units are known here. */
   readonly unit?: string
 }
 
@@ -165,12 +168,13 @@ const readDevice = Effect.fn("Bacnet.describeDevice")(function* (
               })
           })
         )
-        const units = objectType.startsWith("analog-")
-          ? yield* read(id, PropertyId.units).pipe(
-              Effect.map(([value]) => (value?.type === "enumerated" ? (qudtUnits.get(value.value) ?? "") : "")),
-              Effect.catchTag("BacnetDeviceError", () => Effect.succeed(""))
-            )
-          : ""
+        const units =
+          !objectType.startsWith("binary-") && !objectType.startsWith("multi-state-")
+            ? yield* read(id, PropertyId.units).pipe(
+                Effect.map(([value]) => (value?.type === "enumerated" ? (qudtUnits.get(value.value) ?? "") : "")),
+                Effect.catchTag("BacnetDeviceError", () => Effect.succeed(""))
+              )
+            : ""
         const object: DescribedObject = {
           objectType,
           instance: id.instance,

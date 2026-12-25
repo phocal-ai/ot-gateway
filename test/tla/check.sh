@@ -92,6 +92,13 @@ foreign-device ForeignDevice foreign-device -
 foreign-device ForeignDevice foreign-device-mutation-renew-at-expiry ClaimedIsHeld
 foreign-device ForeignDevice foreign-device-mutation-wait-long ClaimedIsHeld
 foreign-device ForeignDevice foreign-device-mutation-keep-claim RestartNoticed
+router-turns RouterTurns router-turns -
+router-turns RouterTurns router-turns-mutation-early-return AtMostMax
+router-turns RouterTurns router-turns-mutation-silent-turn-kept OneSilentTurn
+router-turns RouterTurns router-turns-mutation-one-queue SilentAside
+router-turns RouterTurns router-turns-mutation-lost-on-interrupt TurnsReturned
+router-turns RouterTurns router-turns-mutation-unsent-is-silent SilentWasAsked
+router-turns RouterTurns router-turns-mutation-shrink-to-none TurnsLeft
 '
 
 quick=false

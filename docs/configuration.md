@@ -211,24 +211,24 @@ The files are read once when the gateway starts: a renewed certificate is taken 
 
 `"protocol": "modbus-tcp"`.
 
-| Key                   | Type          | Default    | Meaning                                                                                                                                                          |
-| --------------------- | ------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `protocol`            | `modbus-tcp`  | required   |                                                                                                                                                                  |
-| `id`                  | slug          | required   | Third topic level.                                                                                                                                               |
-| `host`                | string        | required   | IP address or host name.                                                                                                                                         |
-| `port`                | 1–65535       | 502        |                                                                                                                                                                  |
-| `unitId`              | 0–255         | 1          | MBAP unit identifier: 1 or 255 for a plain TCP device, the slave id behind a Modbus gateway.                                                                     |
-| `pollIntervalMs`      | 100–86400000  | 5000       | How often the device is read, on the clock: [reads on the clock](#reads-on-the-clock).                                                                           |
-| `cycleTimeoutMs`      | 1000–86400000 | see below  | How long one cycle (read with retries, then publish) may take before it is abandoned as hung.                                                                    |
-| `publish`             | object        | every read | How the device's points are sent: [publish](#publish). A point's own `publish` or `deadband` overrides it.                                                       |
-| `requestGapMs`        | 0–10000       | 0          | Minimum pause after each request before the next one. Slow Modbus gateways and serial bridges drop requests sent back to back; 50–200 ms helps.                  |
-| `maxRegistersPerRead` | 1–125         | 125        | Most registers in one read. Lower it for a device that refuses long reads (`illegal_data_value` or `illegal_data_address` on a range that reads fine in pieces). |
-| `maxBitsPerRead`      | 1–2000        | 2000       | Most coils or discrete inputs in one read.                                                                                                                       |
-| `semantics`           | object        | none       | What the device is when it is one piece of equipment (a heat pump, a meter): [semantics](#semantics), on each point's `$meta` as `equip`.                        |
-| `equipment`           | array         | none       | The pieces of [equipment](#equipment) the device runs, when it runs several; then every point names one in `equip`.                                              |
-| `points`              | array         | required   | [Modbus points](#modbus-points), at least one, ids unique.                                                                                                       |
+| Key                   | Type          | Default    | Meaning                                                                                                                                                                                                                                                           |
+| --------------------- | ------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol`            | `modbus-tcp`  | required   |                                                                                                                                                                                                                                                                   |
+| `id`                  | slug          | required   | Third topic level.                                                                                                                                                                                                                                                |
+| `host`                | string        | required   | IP address or host name.                                                                                                                                                                                                                                          |
+| `port`                | 1–65535       | 502        |                                                                                                                                                                                                                                                                   |
+| `unitId`              | 0–255         | 1          | MBAP unit identifier: 1 or 255 for a plain TCP device, the slave id behind a Modbus gateway.                                                                                                                                                                      |
+| `pollIntervalMs`      | 100–86400000  | 5000       | How often the device is read, on the clock: [reads on the clock](#reads-on-the-clock).                                                                                                                                                                            |
+| `cycleTimeoutMs`      | 1000–86400000 | see below  | How long one cycle (read with retries, then publish) may take before it is abandoned as hung.                                                                                                                                                                     |
+| `publish`             | object        | every read | How the device's points are sent: [publish](#publish). A point's own `publish` or `deadband` overrides it.                                                                                                                                                        |
+| `requestGapMs`        | 0–10000       | 0          | Minimum pause after each request before the next one. Slow Modbus gateways and serial bridges drop requests sent back to back; 50–200 ms helps.                                                                                                                   |
+| `maxRegistersPerRead` | 1–125         | 125        | Most registers in one read. Lower it for a device that refuses long reads (`illegal_data_value` or `illegal_data_address` on a range that reads fine in pieces). Without it the gateway reads such a range in parts it finds by halving, up to 64 for the device. |
+| `maxBitsPerRead`      | 1–2000        | 2000       | Most coils or discrete inputs in one read.                                                                                                                                                                                                                        |
+| `semantics`           | object        | none       | What the device is when it is one piece of equipment (a heat pump, a meter): [semantics](#semantics), on each point's `$meta` as `equip`.                                                                                                                         |
+| `equipment`           | array         | none       | The pieces of [equipment](#equipment) the device runs, when it runs several; then every point names one in `equip`.                                                                                                                                               |
+| `points`              | array         | required   | [Modbus points](#modbus-points), at least one, ids unique.                                                                                                                                                                                                        |
 
-`cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s.
+`cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s. Time spent waiting for a turn on a [network behind a BACnet router](#bacnetip-devices), or among the devices that do not answer on a [shared Modbus connection](#modbus-tcp-devices), does not count.
 
 ### Reads on the clock
 
@@ -236,7 +236,7 @@ Every device, whatever its protocol, is read on the clock, as cron runs: `pollIn
 
 **Meters are read when they are sent.** A point sent as its value once per interval (`sample` with `intervalMs`, a meter's reading at the minute) is read only at the tick that closes its window, when that interval is a whole number of `pollIntervalMs`, and at the first read: a meter sent once a minute from a device read every 10 s is read once a minute, not six times, and sends the same messages. A read on its tick that fails leaves that window without a value, as a failing device does, and is tried again at the next tick. A device whose points are all such meters is read only as often as their windows close (every minute for meters sent once a minute and once in 15 minutes), and the status page and `status` show that interval. Points sent on every read, on change or as an aggregate are read on every tick.
 
-**Several devices behind one Modbus gateway** (RS-485 meters behind an RTU-to-TCP converter, say) are configured as one device each, with the gateway's `host` and `port` and each meter's own `unitId`. Devices with the same `host` and `port` share one TCP connection, since many gateways accept only one or two, and their requests take turns, as the serial bus needs anyway. The largest `requestGapMs` among them applies to all of them. A meter that stops answering delays the others by up to the request timeout (2 s) per cycle, but does not cost them the connection; the gateway reconnects only when none of them answers.
+**Several devices behind one Modbus gateway** (RS-485 meters behind an RTU-to-TCP converter, say) are configured as one device each, with the gateway's `host` and `port` and each meter's own `unitId`. Devices with the same `host` and `port` share one TCP connection, since many gateways accept only one or two, and their requests take turns, as the serial bus needs anyway. The largest `requestGapMs` among them applies to all of them. A meter that stops answering does not cost the others the connection: the gateway reconnects only when none of them answers. Each request to it holds the line until it times out (2 s). So once it left three requests in a row unanswered (a read is sent again twice), and while others answer, it is asked once at a time, in turn with the others that are off, and the line then belongs to the ones that answer for four times as long: one meter that is off is asked about every 10 seconds, six of them about once a minute each. A command to it does not wait. When the gateway itself says that a meter does not answer (exceptions 0A and 0B) to the first request of a read, the rest of that read is not asked.
 
 ## BACnet/IP devices
 
@@ -286,6 +286,8 @@ ot-gateway config unset devices.vav-3-12.network    # reached directly again
 ```
 
 With the three set, reads, change of value and writes go through the router, and the device is asked which device it is like any other at a fixed address, so its points may be writable. Without `network` and `mac`, a routed device is still found by broadcast and read, but takes no commands.
+
+The gateway has at most four requests under way at once to each network behind a router, fewer when the answers take long, and the others wait their turn, because a serial trunk passes one message at a time. Devices that do not answer are asked one at a time beside them, and a command does not wait. When devices go off, the others wait once while those are asked with all their resends: about 2 seconds for each that is off, more on a slow network. With more devices than the trunk can answer in one `pollIntervalMs`, each is read less often: raise the interval.
 
 **On another IP subnet.** A BACnet broadcast stops at an IP router. Three ways around it, the first that fits:
 
@@ -369,12 +371,14 @@ A 64-bit integer (`int64`, `uint64`) is published exactly up to ±(2^53 - 1), 9,
 
 ## BACnet points
 
-| Key          | Type           | Default         | Meaning                                                                                         |
-| ------------ | -------------- | --------------- | ----------------------------------------------------------------------------------------------- |
-| `objectType` | name or number | required        | `analog-input`, `binary-output`, `multi-state-value`, …, or a number for proprietary types.     |
-| `instance`   | 0–4194302      | required        |                                                                                                 |
-| `property`   | name or number | `present-value` | The property read (and written).                                                                |
-| `priority`   | 1–16, not 6    | 8               | The priority-array slot writes use (8 is manual operator); `null` as a command relinquishes it. |
+| Key          | Type           | Default         | Meaning                                                                                                      |
+| ------------ | -------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `objectType` | name or number | required        | `analog-input`, `binary-output`, `multi-state-value`, `integer-value`, …, or a number for proprietary types. |
+| `instance`   | 0–4194302      | required        |                                                                                                              |
+| `property`   | name or number | `present-value` | The property read (and written).                                                                             |
+| `priority`   | 1–16, not 6    | 8               | The priority-array slot writes use (8 is manual operator); `null` as a command relinquishes it.              |
+
+A number is written as the object holds it: an `integer-value` and a `positive-integer-value` take whole numbers of 32 bits, after `scaling` is taken out, and a command with a fraction fails (`configuration`) without reaching the device. A whole number beyond ±(2^53 - 1) that a 64-bit counter reads is not published, as on [Modbus](#modbus-points), so `up` and `upgrade` report such a point as missing a value.
 
 A binary object's present value is published as `true` or `false`; a multi-state one as its state number (from 1), with the state's name as the device gives it in the message's `text` (`{"value": 2, "text": "Auto"}`). A property that holds a character string (a `characterstring-value` object's present value, any object's `object-name` or `description`) is published as text. Text is not scaled and cannot be aggregated or written: give such a point publish mode `change`, so it is sent when it changes.
 

@@ -1,6 +1,6 @@
 {
-  "$comment": "Ceilings for what ships (scripts/size.sh, RULES.md R10.4). Raise one only in a pull request that says what the size buys. Sizes in bytes. The bundle is about 4.5 MB (December 2026, simulate sc added about 8 KiB: the BACnet/SC hub, the room on it and the demo certificates; automatic Brick and Haystack tagging, points match and the simulated heat pump plant about 55 KiB, 14 KiB gzipped; the fixes from the December 2026 security review, limits and checks across the gateway and the CLI, about 45 KiB, 14 KiB gzipped; the same review's checks on the files, variables and lists the commands read and write, about 16 KiB, 5 KiB gzipped). Both images are about 100 MB as docker image inspect reports them (imageBytes).",
-  "bundleBytes": 4740000,
-  "bundleGzipBytes": 1090000,
+  "$comment": "Ceilings for what ships (scripts/size.sh, RULES.md R10.4). Raise one only in a pull request that says what the size buys. Sizes in bytes. The bundle is about 4.5 MB (December 2026, simulate sc added about 8 KiB: the BACnet/SC hub, the room on it and the demo certificates; automatic Brick and Haystack tagging, points match and the simulated heat pump plant about 55 KiB, 14 KiB gzipped; the fixes from the December 2026 security review, limits and checks across the gateway and the CLI, about 45 KiB, 14 KiB gzipped; the same review's checks on the files, variables and lists the commands read and write, about 16 KiB, 5 KiB gzipped). esbuild's --minify-syntax then took 258 KiB off, 25 KiB gzipped, and the ceilings came down with it. Both images are about 100 MB as docker image inspect reports them (imageBytes).",
+  "bundleBytes": 4500000,
+  "bundleGzipBytes": 1070000,
   "imageBytes": 120000000
 }

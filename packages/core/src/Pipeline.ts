@@ -7,6 +7,7 @@
  */
 import {
   Clock,
+  Context,
   Deferred,
   Duration,
   Effect,
@@ -44,6 +45,7 @@ import {
 } from "./Publish.ts"
 import { Publisher } from "./Publisher.ts"
 import { delayToNextTick } from "./Tick.ts"
+import { makeTurnWait, TurnWait, turnWaitMillis } from "./TurnWait.ts"
 import {
   deviceLastSuccess,
   makeValueCounters,
@@ -148,11 +150,21 @@ interface Outgoing {
 const nothing: Outgoing | undefined = undefined
 
 /**
- * How many of a cycle's values are published at once. QoS 1 waits for the broker's acknowledgement, so one at a time
- * costs a round trip per point; the outbox drains with the same number, and the MQTT client's Receive Maximum bounds
- * it further. Values of one point never overtake each other.
+ * How many values of a cycle, or of the windows one boundary closes, are published at once. QoS 1 waits for the
+ * broker's acknowledgement, so one at a time costs a round trip per point; the outbox drains with the same number, and
+ * the MQTT client's Receive Maximum bounds it further. Values of one point never overtake each other.
  */
 const PUBLISH_CONCURRENCY = 16
+
+/**
+ * Turns for window values that all devices share. Windows are aligned to the clock, so every device's close at the
+ * same instant, while the MQTT client counts a publish's wait for the broker's Receive Maximum against its publish
+ * timeout: with `PUBLISH_CONCURRENCY` each, many devices would queue until publishes fail. A device always sends one
+ * value at a time and more only on a shared turn, so what waits at the client stays small.
+ */
+const WindowTurns = Context.Reference<Semaphore.Semaphore>("@ot-gateway/core/WindowTurns", {
+  defaultValue: () => Semaphore.makeUnsafe(2 * PUBLISH_CONCURRENCY)
+})
 
 /** Retry transient driver failures with jittered exponential backoff, capped at 5 attempts per cycle. */
 const retryPolicy = {
@@ -530,6 +542,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * waiting up to the publish timeout, so the cycle's later points are recorded but not offered to it again.
    */
   let unavailable: PublishError | undefined
+  const windowTurns = yield* WindowTurns
 
   /** Publishes one point's message; false when the broker refused it (counted and logged once per topic). */
   const send = Effect.fnUntraced(function* (pointId: string, message: object) {
@@ -564,22 +577,22 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * device is fine: then its value held unchanged (a quiet change-of-value point); otherwise nothing is known.
    *
    * Every window of the interval closes, whether or not the broker takes its message, so no window stays open
-   * across an outage and later reports it as one interval. After the first broker failure the rest are not offered
-   * to it (a broker that is down would make each wait for the publish timeout), and the failure is reported once,
-   * after the loop. A sample point whose latest value was not sent keeps it fresh, so the next boundary offers it.
+   * across an outage and later reports it as one interval. Then the messages go out up to `PUBLISH_CONCURRENCY` at
+   * a time, as far as `WindowTurns` has turns free: a device's windows all close together, and one at a time over a
+   * slow uplink a large device would not be done before the deadline. After the first broker failure no new publish
+   * starts (a broker that is down would make each wait for the publish timeout), and the failure is reported once,
+   * after all of them. A sample point whose latest value was not sent keeps it fresh, so the next boundary offers it.
    */
   /** Closes the `intervalMs` windows labelled to `endMs`, at `atMono`, the monotonic instant of their closing tick. */
   const closeWindows = Effect.fnUntraced(function* (intervalMs: number, endMs: number, atMono: number) {
-    let failed: PublishError | undefined
+    const outgoing: Array<{ readonly pointId: string; readonly message: object; readonly onHandled?: () => void }> = []
     for (const point of driver.points) {
       const policy = policyOf(point.id)
       if (windowIntervalMs(policy) !== intervalMs) continue
       if (policy.mode === "sample") {
         const message = latest.get(point.id)
-        if (message === undefined || !fresh.has(point.id) || failed !== undefined) continue
-        const sent = yield* Effect.result(send(point.id, message))
-        if (Result.isFailure(sent)) failed = sent.failure
-        else fresh.delete(point.id)
+        if (message === undefined || !fresh.has(point.id)) continue
+        outgoing.push({ pointId: point.id, message, onHandled: () => fresh.delete(point.id) })
         continue
       }
       const window = windows.get(point.id)
@@ -592,10 +605,40 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
         continue
       }
       if (closed.message === undefined || (closed.message.count === 0 && deviceProblem !== undefined)) continue
-      if (failed !== undefined) continue
-      const sent = yield* Effect.result(send(point.id, closed.message))
-      if (Result.isFailure(sent)) failed = sent.failure
+      outgoing.push({ pointId: point.id, message: closed.message })
     }
+    let failed: PublishError | undefined
+    let next = 0
+    const unsent = () => failed === undefined && next < outgoing.length
+    const publishNext = Effect.suspend(() => {
+      const closed = unsent() ? outgoing[next++] : undefined
+      if (closed === undefined) return Effect.succeed(false)
+      return Effect.result(send(closed.pointId, closed.message)).pipe(
+        Effect.map((sent) => {
+          if (Result.isFailure(sent)) failed ??= sent.failure
+          else closed.onHandled?.()
+          return true
+        })
+      )
+    })
+    // The device's own turn never waits for another device's turn, so shared turns that are all taken hold no device up.
+    // After each of its values the others look again for a free shared turn.
+    const ownSent = yield* Latch.make(false)
+    const onOwnTurn = Effect.gen(function* () {
+      while (yield* publishNext) yield* ownSent.release
+      // Open from here on: one that only now starts to wait must not wait for a value that will not come.
+      yield* ownSent.open
+    })
+    const onSharedTurn = Effect.gen(function* () {
+      while (unsent()) {
+        const more = yield* windowTurns.withPermitsIfAvailable(1)(publishNext)
+        if (Option.isNone(more)) yield* ownSent.await
+      }
+    })
+    yield* Effect.all([onOwnTurn, ...Array.from({ length: PUBLISH_CONCURRENCY - 1 }, () => onSharedTurn)], {
+      concurrency: "unbounded",
+      discard: true
+    })
     if (failed !== undefined) return yield* failed
   })
 
@@ -615,18 +658,45 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     "pushed-value": "pushed value",
     "publish-window": "closing a window"
   } as const
+  const pastDeadline = (stage: PipelineTimeout["stage"]) =>
+    Effect.suspend(() =>
+      Effect.fail(
+        new PipelineTimeout({
+          device: driver.deviceId,
+          stage,
+          timeoutMs: deadlineMs,
+          message: `${stageNames[stage]} did not finish within ${deadlineMs} ms`
+        })
+      )
+    )
   const deadline = (stage: PipelineTimeout["stage"]) =>
-    Effect.timeoutOrElse({
-      duration: deadlineMs,
-      orElse: () =>
-        Effect.fail(
-          new PipelineTimeout({
-            device: driver.deviceId,
-            stage,
-            timeoutMs: deadlineMs,
-            message: `${stageNames[stage]} did not finish within ${deadlineMs} ms`
+    Effect.timeoutOrElse({ duration: deadlineMs, orElse: () => pastDeadline(stage) })
+
+  /** The cycle's deadline, which leaves out the time the cycle waited for a turn (`TurnWait.ts`). */
+  const cycleDeadline = <A, E, R>(cycle: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const wait = makeTurnWait()
+      const startedAt = yield* monotonicMillis
+      const past = Effect.gen(function* () {
+        while (true) {
+          const now = yield* monotonicMillis
+          const left = startedAt + deadlineMs + turnWaitMillis(wait, now) - now
+          if (left <= 0) return yield* pastDeadline("poll-cycle")
+          yield* Effect.sleep(left)
+        }
+      })
+      return yield* cycle.pipe(
+        Effect.provideService(TurnWait, wait),
+        Effect.raceFirst(past),
+        Effect.ensuring(
+          Effect.flatMap(monotonicMillis, (now) => {
+            const waited = turnWaitMillis(wait, now)
+            return waited === 0
+              ? Effect.void
+              : Effect.annotateCurrentSpan("ot_gateway.turn_wait_seconds", waited / 1000)
           })
         )
+      )
     })
 
   const pollCycle = (tickAt: number | undefined) =>
@@ -688,7 +758,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       if (failedPublish !== undefined) return yield* failedPublish
       yield* countCycle("ok")
     }).pipe(
-      deadline("poll-cycle"),
+      cycleDeadline,
       Effect.catchTags({
         DriverError: (error) =>
           Effect.all([

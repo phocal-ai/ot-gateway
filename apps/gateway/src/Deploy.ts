@@ -52,12 +52,14 @@ import { DEPLOY_FILE, type DeployRecord, writeDeployRecord } from "./DeployRecor
 import { envFileName } from "./EnvFile.ts"
 import {
   composeFolderOf,
+  composeNameFor,
   composeTemplatePath,
   configFolderName,
   folderConfigName,
   folderConfigPath,
   isComposeConfig,
-  moveIntoConfigFolder
+  moveIntoConfigFolder,
+  withComposeName
 } from "./Folder.ts"
 import { compareReleases, gatewayVersionOf, parseRelease, type Release, versionName } from "./GatewayRelease.ts"
 import { type ExpectedGateway, gatewayName, statusUrlOf } from "./GatewayTarget.ts"
@@ -92,6 +94,8 @@ export const DeployCode = Schema.Literals([
   "no-status-page",
   "compose-no-tag",
   "compose-no-command",
+  "compose-name-taken",
+  "compose-renamed",
   "tag-overridden",
   "release-lookup-failed",
   "pull-failed",
@@ -695,7 +699,7 @@ export const waitFailure = (last: Observation, options: WaitOptions): DeployFail
         message: `the gateway runs, but ${count(last.withValue)} of ${plural(last.total, "point")} with a value ${within}; none yet for ${listed(last.missing)}`,
         hint:
           last.late.length > 0
-            ? `${listed(last.late.map((device) => device.id))} answer slowly: a polling cycle is stuck, or its interval is long`
+            ? `${listed(last.late.map((device) => device.id))} answer slowly: a polling cycle is stuck or waits its turn, or its interval is long`
             : "A point may not exist on its device, its device answers slowly, or it reads something that is not published (the log names it, such as a 64-bit value beyond 2^53): status shows each device",
         next: `${options.cli} status`
       })
@@ -842,11 +846,220 @@ const checkedConfig = Effect.fn("checkedConfig")(function* (paths: DeployPaths, 
   return config
 })
 
-/** compose.yaml from the release's template when the folder has none (never replaced: it may be edited). */
-const ensureCompose = Effect.fn("ensureCompose")(function* (paths: DeployPaths) {
+/** A container on this machine, as `docker ps` lists it. */
+interface Container {
+  readonly id: string
+  readonly name: string
+  readonly running: boolean
+  /** Its Compose project; empty for one that `docker run` made. */
+  readonly project: string
+  /** Made by `docker compose run` (the setup guide's test run): `up` does not replace it, but it has the volume. */
+  readonly oneOff: boolean
+  readonly service: string
+  /** The folder its compose.yaml was in when `up` made it. */
+  readonly folder: string
+}
+
+/** A label Compose puts on its containers, for `docker ps --format`. */
+const composeLabel = (name: string) => `{{.Label "com.docker.compose.${name}"}}`
+
+/** Every container on this machine, stopped ones too. */
+const allContainers = Effect.fn("allContainers")(function* () {
+  const docker = yield* Docker
+  const fields = ["{{.ID}}", "{{.Names}}", "{{.State}}", ...["project", "service", "oneoff"].map(composeLabel)]
+  // The folder last: a path is the only one of these that may hold a tab.
+  const format = [...fields, composeLabel("project.working_dir")].join("\t")
+  const result = yield* docker.run(["ps", "-a", "--no-trunc", "--format", format], { timeout: "20 seconds" })
+  if (result.exitCode !== 0) return yield* dockerFailure(result, "compose-failed", "docker ps failed", "docker ps")
+  return result.stdout.split("\n").flatMap((line): ReadonlyArray<Container> => {
+    const [id = "", name = "", state = "", project = "", service = "", oneOff = "", ...folder] = line.split("\t")
+    if (id === "") return []
+    const running = state !== "exited" && state !== "created" && state !== "dead"
+    return [{ id, name, running, project, oneOff: oneOff === "True", service, folder: folder.join("\t") }]
+  })
+})
+
+/**
+ * Whether two paths are one folder, through links too. In the Docker wrapper's container only the current folder is
+ * there to look at, so the wrapper says which other paths lead to it (`OT_GATEWAY_SAME_FOLDER`, one a line).
+ */
+const sameFolder = Effect.fnUntraced(function* (one: string, folder: string) {
+  if (one === folder) return true
+  if (resolve(process.cwd()) === folder && (process.env["OT_GATEWAY_SAME_FOLDER"] ?? "").split("\n").includes(one)) {
+    return true
+  }
+  const fs = yield* FileSystem.FileSystem
+  const real = (path: string) => fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
+  return (yield* real(one)) === (yield* real(folder))
+})
+
+/** The `container_name` of the `gateway` service in compose.yaml, as it is written there. */
+const containerNameIn = (text: string) =>
+  /^ +container_name:[ \t]*(\S+)/m.exec(
+    // The service's own lines: the deeper ones, blank ones and comments, up to the next service.
+    /^( +)gateway:[^\n]*\n((?:\1 +[^\n]*\n|[ \t]*(?:#[^\n]*)?\r?\n)*)/m.exec(`${text}\n`)?.[2] ?? ""
+  )?.[1]
+
+/** The `sed` that gives compose.yaml (`text`) the project name `to`, and the gateway's container too. */
+export const renameCompose = (compose: string, text: string, to: string) => {
+  const container = containerNameIn(text)
+  return [
+    "sed -i",
+    /^name:/m.test(text) ? `-e 's/^name:.*/name: ${to}/'` : `-e '1i name: ${to}'`,
+    ...(container !== undefined && /^[\w."-]+$/.test(container)
+      ? [`-e 's/^\\( *container_name: *\\)${container.replaceAll(".", "\\.")}\\([[:space:]].*\\)*$/\\1${to}/'`]
+      : []),
+    shellArgument(compose)
+  ].join(" ")
+}
+
+/** Container names of the wrapper (packaging/ot-gateway), the setup guide's test run and the Pi test bench. */
+const reservedNames = ["demo", "run", "watch", "simulate", "simulate-modbus", "simulate-sc", "test", "bench"].map(
+  (name) => `ot-gateway-${name}`
+)
+
+/** A name from the folder's own that nothing in `taken` has, for a folder that shares its name with another. */
+export const freeName = (folder: string, taken: Iterable<string>) => {
+  const used = new Set([...reservedNames, ...taken])
+  const slug = basename(folder)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+  const name = slug === "" ? "ot-gateway" : slug.startsWith("ot-gateway") ? slug : `ot-gateway-${slug}`
+  let free = name
+  for (let n = 2; used.has(free); n += 1) free = `${name}-${n}`
+  return free
+}
+
+/** The name every folder's gateway had in Docker until v0.43.0, and the template still has. */
+const oldName = "ot-gateway"
+
+/**
+ * The name for a compose.yaml written where a config was already: the one the folder's container has, else the one
+ * in a compose file moved aside in the folder (the newest), so the gateway keeps its outbox and history. Else a new
+ * name, with a warning when a volume under the old name may be this folder's.
+ */
+const composeNameOf = Effect.fn("composeNameOf")(function* (paths: DeployPaths, config: GatewayConfig) {
+  const fs = yield* FileSystem.FileSystem
+  const docker = yield* Docker
+  const containers = yield* allContainers()
+  const before = yield* Effect.filter(containers, (container) =>
+    container.project !== "" && !container.oneOff && container.service === "gateway" && container.folder !== ""
+      ? sameFolder(container.folder, paths.folder)
+      : Effect.succeed(false)
+  )
+  const made = before.find((container) => container.running) ?? before[0]
+  if (made !== undefined) return made.project
+  const files = (yield* fs.readDirectory(paths.folder)).filter((file) => /\.ya?ml/i.test(file) || /compose/i.test(file))
+  const aside = yield* Effect.forEach(files, (file) =>
+    Effect.gen(function* () {
+      const path = join(paths.folder, file)
+      const info = yield* fs.stat(path)
+      if (info.type !== "File" || info.size > 1_000_000) return []
+      const text = yield* fs.readFileString(path)
+      const name = /^name:[ \t]*["']?([a-z0-9][a-z0-9_-]*)["']?[ \t]*(?:#.*)?$/m.exec(text)?.[1]
+      if (name === undefined || !/^ *image:.*ot-gateway/m.test(text)) return []
+      return [{ file, name, at: Option.match(info.mtime, { onNone: () => 0, onSome: (time) => time.getTime() }) }]
+    }).pipe(Effect.orElseSucceed(() => []))
+  )
+  const newest = aside.flat().toSorted((one, other) => other.at - one.at)[0]
+  if (newest !== undefined) {
+    yield* Console.log(`✓ kept the Docker name ${newest.name} from ${newest.file}, and with it the outbox and history`)
+    return newest.name
+  }
+  const name = composeNameFor(config)
+  if (!containers.some((container) => container.project === oldName)) {
+    const volume = yield* docker.run(["volume", "ls", "-q", "--filter", `name=^${oldName}_data$`], {
+      timeout: "20 seconds"
+    })
+    if (volume.exitCode === 0 && volume.stdout.trim() !== "") {
+      yield* Console.log(
+        `! this gateway starts with an empty outbox and history, as ${name}. The volume ${oldName}_data of an earlier gateway is on this machine: if that was this folder's, run down, write ${oldName} at name: and container_name: in ${paths.compose}, then up`
+      )
+    }
+  }
+  return name
+})
+
+/**
+ * Stops a command before Compose touches a gateway that is not this folder's. Compose knows a gateway by the name in
+ * compose.yaml alone, so in a folder whose name another folder's gateway has (a copied folder, or two made by
+ * v0.43.0 or earlier, which all have the name `ot-gateway`), `up` would replace that gateway and `down` remove it.
+ * And a folder whose name was changed while its gateway runs would get a second one with the same config beside it.
+ */
+const ownGateway = Effect.fn("ownGateway")(function* (
+  paths: DeployPaths,
+  options: Pick<DeployOptions, "cli" | "cwd">,
+  command: "start" | "down"
+) {
+  const docker = yield* Docker
+  // Compose says which project this is: the name in the file, or COMPOSE_PROJECT_NAME.
+  const inProject = yield* docker.run(composeArgs(paths, "ps", "-aq", "--no-trunc"), { timeout: "20 seconds" })
+  if (inProject.exitCode !== 0) {
+    return yield* dockerFailure(inProject, "compose-failed", "docker compose ps failed", "docker ps")
+  }
+  const ours = new Set(inProject.stdout.split(/\s+/).filter((id) => id !== ""))
+  const containers = yield* allContainers()
+  const foreignRuns: Array<Container> = []
+  let hasOwn = false
+  for (const container of containers) {
+    if (container.project === "" || container.folder === "") continue
+    if (container.oneOff) {
+      foreignRuns.push(container)
+      continue
+    }
+    const here = yield* sameFolder(container.folder, paths.folder)
+    if (ours.has(container.id) && here) hasOwn = true
+    if (ours.has(container.id) && !here) {
+      const text = yield* (yield* FileSystem.FileSystem).readFileString(paths.compose)
+      const name = freeName(
+        paths.folder,
+        containers.flatMap((each) => [each.name, each.project])
+      )
+      return yield* new DeployFailed({
+        code: "compose-name-taken",
+        message: `the gateway of ${container.folder} has the Docker name ${container.project}, which ${paths.compose} names too: nothing was changed, as this would replace or stop that gateway`,
+        hint: `Give this folder a name of its own: ${renameCompose(paths.compose, text, name)} (it then starts with an empty outbox and history). If this folder was moved here from ${container.folder}, remove the old container instead, which keeps both: docker rm -f ${container.name}. If both paths are one folder, run the command from ${container.folder}`,
+        next: `ls -la ${shellArgument(container.folder)}`
+      })
+    }
+    if (!ours.has(container.id) && here && container.service === "gateway" && container.running) {
+      return yield* new DeployFailed({
+        code: "compose-renamed",
+        message: `the gateway of ${paths.folder} runs as ${container.project}, and ${paths.compose} has another name now: nothing was changed, as two gateways would run with one config`,
+        hint: `Put the name back to keep its outbox and history. To change the name, stop the old one first (docker rm -f ${container.name}), then ${options.cli} up${resolve(options.cwd) === paths.folder ? "" : ` ${shellArgument(paths.config)}`}: the new one starts with an empty outbox and history`,
+        next: `docker ps --filter name=${container.name}`
+      })
+    }
+  }
+  // A test run in another folder with this name has the volume open: the owner goes on beside it, a newcomer does not.
+  if (command === "down" || hasOwn) return
+  for (const run of foreignRuns) {
+    if (!run.running || !ours.has(run.id) || (yield* sameFolder(run.folder, paths.folder))) continue
+    const text = yield* (yield* FileSystem.FileSystem).readFileString(paths.compose)
+    const name = freeName(
+      paths.folder,
+      containers.flatMap((each) => [each.name, each.project])
+    )
+    return yield* new DeployFailed({
+      code: "compose-name-taken",
+      message: `a test run of ${run.folder} (${run.name}) has the Docker name ${run.project}, which ${paths.compose} names too: nothing was changed, as both would use one outbox`,
+      hint: `If the name is this folder's, stop the test run first: docker stop ${run.name}. Else give this folder a name of its own: ${renameCompose(paths.compose, text, name)} (it then starts with an empty outbox and history)`,
+      next: `ls -la ${shellArgument(run.folder)}`
+    })
+  }
+})
+
+/**
+ * compose.yaml from the release's template when the folder has none (never replaced: it may be edited), under the
+ * name the folder's gateway had before (`composeNameOf`).
+ */
+const ensureCompose = Effect.fn("ensureCompose")(function* (paths: DeployPaths, config: GatewayConfig) {
   const fs = yield* FileSystem.FileSystem
   if (yield* fs.exists(paths.compose)) return false
-  yield* fs.writeFileString(paths.compose, yield* fs.readFileString(composeTemplatePath), { flag: "wx", mode: 0o644 })
+  const name = yield* composeNameOf(paths, config)
+  const text = withComposeName(yield* fs.readFileString(composeTemplatePath), name)
+  yield* fs.writeFileString(paths.compose, text, { flag: "wx", mode: 0o644 })
   yield* Console.log(`✓ wrote ${paths.compose}`)
   return true
 })
@@ -1014,7 +1227,8 @@ export interface UpOptions extends DeployOptions {
 export const up = Effect.fn("up")(function* (target: string, options: UpOptions) {
   const paths = yield* deployPaths(target)
   const config = yield* checkedConfig(paths, options)
-  const composeWritten = yield* ensureCompose(paths)
+  const composeWritten = yield* ensureCompose(paths, config)
+  yield* ownGateway(paths, options, "start")
   return yield* Effect.scoped(
     Effect.gen(function* () {
       // An upgrade changing this folder makes up wait; one stopped halfway is put right first.
@@ -1085,6 +1299,7 @@ export const down = Effect.fn("down")(function* (target: string, options: Pick<D
       next: "docker ps"
     })
   }
+  yield* ownGateway(paths, options, "down")
   const docker = yield* Docker
   const result = yield* docker.run(composeArgs(paths, "down"), { timeout: "2 minutes" })
   if (result.exitCode !== 0)
@@ -1668,6 +1883,8 @@ export const upgrade = Effect.fn("upgrade")(function* (target: string, options: 
     } satisfies UpgradeCheckReport
   }
   if (options.check) return yield* upgradeLocked(paths, options, Option.none())
+  // Without a compose.yaml the upgrade says so itself.
+  if (yield* (yield* FileSystem.FileSystem).exists(paths.compose)) yield* ownGateway(paths, options, "start")
   // tla:upgrade begin (Lock, RecoverWrite, RecoverUp: the lock for the whole upgrade, a stopped one put right first)
   const report = yield* Effect.scoped(
     Effect.gen(function* () {

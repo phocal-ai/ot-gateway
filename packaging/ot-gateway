@@ -4,9 +4,11 @@
 #
 #   mkdir -p ~/.local/bin && curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/phocal-ai/ot-gateway/main/packaging/ot-gateway -o ~/.local/bin/ot-gateway && chmod +x ~/.local/bin/ot-gateway && . ~/.profile
 #
-# The image tag follows the gateway: OT_GATEWAY_TAG when set, else the tag of the running `ot-gateway` container,
-# else the default in the compose.yaml of the current folder or of ~/ot-gateway (OT_GATEWAY_HOME), else the
-# release this file came with. So the command and the gateway are the same version, and upgrade together.
+# The image tag follows the gateway: OT_GATEWAY_TAG when set, else the tag of the running container that the
+# compose.yaml of the current folder names (`ot-gateway` in a folder without one), else the default in the
+# compose.yaml of the current folder or of ~/ot-gateway (OT_GATEWAY_HOME), else the one release that every
+# gateway running under Compose here has, else the release this file came with.
+# So the command and the gateway are the same version, and upgrade together.
 #
 # A terminal gets -t (colors, prompts); a pipe or an agent does not, so `ot-gateway points template > points.csv`
 # writes plain lines. Files outside the current folder are not visible to the command.
@@ -14,12 +16,12 @@
 # The first run pulls the image (retried, its progress kept off stdout, which carries --json output); the moving tags
 # dev and latest are checked for a newer image on every run. The long-running
 # commands get a fixed container name, so `docker stop ot-gateway-demo` (-run, -watch, -simulate, -simulate-modbus) stops one started in the
-# background; only one of each runs at a time. The Compose service's container is `ot-gateway`.
+# background; only one of each runs at a time. The Compose service's container has the name in the folder's compose.yaml.
 set -eu
 
 image=${OT_GATEWAY_IMAGE:-ghcr.io/phocal-ai/ot-gateway}
 # Moved by each release with the other pins (CONTRIBUTING.md, "Branches").
-release=v0.43.0
+release=v0.44.0
 
 tag_of() {
   [ -f "$1" ] && sed -n 's/.*ot-gateway:\${OT_GATEWAY_TAG:-\([^}]*\)}.*/\1/p' "$1" | head -n 1
@@ -32,12 +34,25 @@ command -v docker >/dev/null 2>&1 || {
 
 tag=${OT_GATEWAY_TAG:-}
 if [ -z "$tag" ]; then
-  running=$(docker inspect --format '{{.Config.Image}}' ot-gateway 2>/dev/null) || running=
-  # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.43.0@sha256:…).
+  # The gateway of this folder, by the container name in its compose.yaml: another one on the machine may run
+  # another release.
+  container=ot-gateway
+  if [ -f ./compose.yaml ]; then
+    container=$(sed -n 's/^ *container_name: *\([A-Za-z0-9][A-Za-z0-9_.-]*\).*/\1/p' ./compose.yaml | head -n 1)
+  fi
+  running=
+  [ -z "$container" ] || running=$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null) || running=
+  # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.44.0@sha256:…).
   case $running in "$image":*) tag=${running#"$image":} ;; esac
 fi
 [ -n "$tag" ] || tag=$(tag_of ./compose.yaml) || true
 [ -n "$tag" ] || tag=$(tag_of "${OT_GATEWAY_HOME:-$HOME/ot-gateway}/compose.yaml") || true
+# Elsewhere on the machine: the release its gateways run, when they all run the same one.
+if [ -z "$tag" ]; then
+  running=$(docker ps --filter label=com.docker.compose.service=gateway --format '{{.Image}}' 2>/dev/null | grep -F "$image:" | sort -u) || running=
+  case $running in *"
+"*) ;; "$image":*) tag=${running#"$image":} ;; esac
+fi
 [ -n "$tag" ] || tag=$release
 
 # Docker that cannot be reached is not a missing image: say what to do instead of pulling 460 MB that is there.
@@ -146,6 +161,14 @@ case ${1:-} in up | down | restart | upgrade)
     echo "ot-gateway: $1 needs Docker's socket, and $socket is not there: is Docker running? sudo systemctl enable --now docker" >&2
     exit 1
   fi
+  # The other paths that lead to this folder (links), among those that containers were started from: the command
+  # sees this folder alone, and must know its own gateway from another folder's.
+  here=$(pwd -P)
+  OT_GATEWAY_SAME_FOLDER=$(docker ps -a --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u |
+    while IFS= read -r dir; do
+      case $dir in /*) [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$here" ] || printf '%s\n' "$dir" ;; esac
+    done) || OT_GATEWAY_SAME_FOLDER=
+  export OT_GATEWAY_SAME_FOLDER
   deploy=1
   ;;
 esac
@@ -196,7 +219,7 @@ fi
 # folder under /work, as the CLI does without Docker, not against the image's data volume, which --rm would discard.
 if [ -n "$deploy" ]; then
   set -- -v "$docker_bin:/usr/local/bin/docker:ro" -v "$compose_bin:/usr/local/lib/docker/cli-plugins/docker-compose:ro" \
-    -v "$socket:/var/run/docker.sock" --group-add "$(stat -L -c %g "$socket")" -e HOME=/tmp -e OT_GATEWAY_TAG \
+    -v "$socket:/var/run/docker.sock" --group-add "$(stat -L -c %g "$socket")" -e HOME=/tmp -e OT_GATEWAY_TAG -e OT_GATEWAY_SAME_FOLDER \
     -v "$PWD:$PWD" -w "$PWD" "$@"
 else
   set -- -v "$PWD:/work" -w /work "$@"
