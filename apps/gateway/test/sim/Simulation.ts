@@ -46,6 +46,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runGateway } from "../../src/Gateway.ts"
 import { makeGatewayProcess, type OutboxCounts, outboxCounts, rowsIn, type Strike } from "./GatewayProcess.ts"
+import { seeded } from "./Seeded.ts"
 
 export const GATEWAY = "10.0.0.1"
 export const BROKER = "10.0.0.2"
@@ -74,18 +75,6 @@ export interface SimulationOptions {
 
 /** Rows of an outbox that an outage of some minutes overflows; the gateway's default takes days to fill. */
 const SMALL_OUTBOX = 300
-
-/** A small, fast, seedable generator (mulberry32), so a schedule is the same for a seed on every machine. */
-export const seeded = (seed: number) => {
-  let state = seed >>> 0
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0
-    let t = state
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
-  }
-}
 
 export type FaultKind =
   | "broker-crash"

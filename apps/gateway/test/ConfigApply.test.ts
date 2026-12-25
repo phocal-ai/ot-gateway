@@ -12,6 +12,7 @@ import { BacnetSettings, makeMemoryNetwork, parseConfig } from "@ot-gateway/core
 import { type BrokerControl, makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Clock, Effect, Exit, Fiber, FileSystem, Schema, Scope } from "effect"
 import { createServer } from "node:net"
+import { etagOf } from "../src/ConfigStore.ts"
 import { runGateway } from "../src/Gateway.ts"
 import { configFileSource } from "../src/LoadConfig.ts"
 import { settle, whileTimePasses } from "./support/VirtualTime.ts"
@@ -108,6 +109,10 @@ const startGateway = (options: {
   readonly brokerUp: boolean
   readonly bacnet?: Record<string, unknown>
   readonly passwordEnv?: string
+  /** A page save of this very config was cut off, and the start could not take it back: its `.pending` is there. */
+  readonly cutOffSave?: boolean
+  /** Another program on the machine holds the BACnet/IP port. */
+  readonly bacnetPortTaken?: boolean
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -121,6 +126,10 @@ const startGateway = (options: {
         ...(options.passwordEnv === undefined ? {} : { passwordEnv: options.passwordEnv })
       })
     )
+    if (options.cutOffSave === true) {
+      const etag = etagOf(yield* fs.readFileString(path))
+      yield* fs.writeFileString(`${path}.pending`, JSON.stringify({ etag, previous: "the config before" }))
+    }
     const network = makeMemoryNetwork()
     const control = makeBrokerControl()
     const startBroker = Effect.gen(function* () {
@@ -128,6 +137,10 @@ const startGateway = (options: {
       yield* serveMqtt(server, control).pipe(Effect.forkScoped)
     })
     if (options.brokerUp) yield* startBroker
+    if (options.bacnetPortTaken === true) {
+      const other = yield* network.host("10.0.0.1").udp({ address: "0.0.0.0", port: decodeBacnetSettings({}).port })
+      yield* other.reader
+    }
     const source = yield* configFileSource(path)
     const config = source.resolve(yield* parseConfig(yield* fs.readFileString(path)))
     const running = yield* runGateway(config, { network: network.host("10.0.0.1"), configFile: source }).pipe(
@@ -155,6 +168,36 @@ const PASSWORD_VARIABLE = "OT_GATEWAY_TEST_PAGE_PASSWORD"
 
 const saveWithPassword = (port: number, text: string, etag: unknown, password: string) =>
   call(port, "PUT", "/api/config/file", { body: { text, etag, password }, headers: pageHeaders(port) })
+
+describe("a page save that was cut off, and that a start on a full disk could not take back", () => {
+  it.effect("is taken back by a later start until the broker has taken the connection, then not any more", () =>
+    Effect.gen(function* () {
+      const { fs, path, startBroker, running } = yield* startGateway({ brokerUp: false, cutOffSave: true })
+      // It runs, but an apply would have failed: the next start still has to find what to go back to.
+      yield* settle(60)
+      expect(yield* fs.exists(`${path}.pending`)).toBe(true)
+      yield* startBroker
+      yield* settle(60)
+      expect(yield* fs.exists(`${path}.pending`)).toBe(false)
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("is still taken back while the BACnet/IP port does not open", () =>
+    Effect.gen(function* () {
+      const { fs, path, control, running } = yield* startGateway({
+        brokerUp: true,
+        cutOffSave: true,
+        bacnet: {},
+        bacnetPortTaken: true
+      })
+      yield* settle(60)
+      expect(control.connects.length).toBeGreaterThan(0)
+      expect(yield* fs.exists(`${path}.pending`)).toBe(true)
+      yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
 
 describe("the broker password set from the status page", () => {
   it.effect("starts without it, says so, and connects once the page sets it", () =>

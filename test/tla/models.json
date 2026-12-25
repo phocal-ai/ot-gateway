@@ -96,15 +96,15 @@
       "sources": [
         {
           "file": "apps/gateway/src/ConfigStore.ts",
-          "sourcesHash": "f724c989df064286c8788a5ccb22b9764eeafc6825e3aa5a1d9979d122238275"
+          "sourcesHash": "ad21d66db5d8d109e7c505321576893b66c454161e78b1e4a921c1c89854b1a3"
         },
         {
           "file": "apps/gateway/src/ConfigEditor.ts",
-          "sourcesHash": "6c0534f56a3095825e3452cf47048f257994d9a4d7780f9c80023c520cb6211b"
+          "sourcesHash": "d89de343d430e65f6494ee6cce3a8635f52c1428382dfee66c804bcb6306ebd7"
         },
         {
           "file": "apps/gateway/src/Gateway.ts",
-          "sourcesHash": "de9752d1ead43d9834f7ca993bbbb51d28f5f47666effccc4f92d0a67d1892c5"
+          "sourcesHash": "599569c6d12e4d10b287560eff35ee22fc860343a0e4de3495cfe9c795a1e756"
         },
         {
           "file": "apps/gateway/src/ConfigFileEdit.ts",
@@ -131,32 +131,44 @@
         {
           "name": "FileIsWhole",
           "rule": "The config file holds one config's text, never part of two, also after a power cut.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigStore.test.ts"]
         },
         {
           "name": "NoSilentOverwrite",
           "rule": "An edit its writer was told is saved is never replaced by a writer that had not read it, between the page and the CLI too.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigStore.test.ts"]
         },
         {
           "name": "PreviousInBak",
           "rule": "Right after a save, .bak holds the text that save replaced, so config undo brings it back.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigApply.test.ts"]
+          "checkedInCode": [
+            "apps/gateway/test/sim/ConfigSaves.ts",
+            "apps/gateway/test/ConfigStore.test.ts",
+            "apps/gateway/test/ConfigApply.test.ts"
+          ]
         },
         {
           "name": "RolledBackKeepsBak",
           "rule": "A page save that is rolled back, because its config did not start or the process ended while it applied, or that a power cut ended at any step of the save or the rollback, leaves .bak as it was before it, so undo still goes back one change.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigPrevious.test.ts"]
+          "checkedInCode": [
+            "apps/gateway/test/sim/ConfigSaves.ts",
+            "apps/gateway/test/ConfigStore.test.ts",
+            "apps/gateway/test/ConfigPrevious.test.ts"
+          ]
         },
         {
           "name": "FileSaysWhatRuns",
           "rule": "When no page save is in progress, the gateway runs what the file says, unless the file holds a CLI edit that waits for a restart.",
-          "checkedInCode": ["apps/gateway/test/ConfigApply.test.ts", "apps/gateway/test/ConfigEditor.test.ts"]
+          "checkedInCode": [
+            "apps/gateway/test/sim/ConfigSaves.ts",
+            "apps/gateway/test/ConfigApply.test.ts",
+            "apps/gateway/test/ConfigEditor.test.ts"
+          ]
         },
         {
           "name": "OneApplyAtATime",
           "rule": "Two saved configs are never applied at once.",
-          "checkedInCode": ["apps/gateway/test/ConfigEditor.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigEditor.test.ts"]
         },
         {
           "name": "PreviousRunsAgain",
@@ -166,7 +178,7 @@
         {
           "name": "StartsAfterRestart",
           "rule": "A gateway that ended while it applied a saved config starts again with the previous one, never stuck on a config that did not start.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigStore.test.ts"]
         }
       ]
     },

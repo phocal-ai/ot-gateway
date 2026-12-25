@@ -285,18 +285,27 @@ export const makeFileLock = Effect.fnUntraced(function* (path: string) {
       return true
     })
 
+  /** When `file` was last written, in milliseconds; none when it is gone or cannot be read. */
+  const modifiedAt = (file: string) =>
+    fs.stat(file).pipe(
+      Effect.map((info) => Option.map(info.mtime, (date) => date.getTime())),
+      Effect.orElseSucceed(() => Option.none<number>())
+    )
+
   /**
    * A stale lock set aside under a name of this save's own, then removed, but only when it is still the one judged
    * stale: when another save broke it first and took a new one, that one is put back (link fails if the name is
-   * taken again meanwhile).
+   * taken again meanwhile). The text alone does not tell: a process that ended before it wrote its lock leaves an
+   * empty one, and so does every new lock until its text is written. When it was written does.
    */
-  const breakStale = (held: string, token: string) =>
+  const breakStale = (held: string, modified: number, token: string) =>
     Effect.gen(function* () {
       const aside = `${lockPath}.${token}.broken`
       const moved = yield* Effect.result(fs.rename(lockPath, aside))
       if (Result.isFailure(moved)) return
       const text = yield* fs.readFileString(aside).pipe(Effect.orElseSucceed(() => held))
-      if (text === held) {
+      const written = Option.getOrElse(yield* modifiedAt(aside), () => modified)
+      if (text === held && written === modified) {
         yield* Effect.logWarning("broke a config lock left by a process that ended").pipe(
           Effect.annotateLogs({ path: lockPath })
         )
@@ -335,14 +344,11 @@ export const makeFileLock = Effect.fnUntraced(function* (path: string) {
           while (!(yield* tryLock(mine))) {
             const now = yield* Clock.currentTimeMillis
             const held = yield* fs.readFileString(lockPath).pipe(Effect.option)
-            const modified = yield* fs.stat(lockPath).pipe(
-              Effect.map((info) => Option.map(info.mtime, (date) => date.getTime())),
-              Effect.orElseSucceed(() => Option.none<number>())
-            )
+            const modified = yield* modifiedAt(lockPath)
             // Broken once at most: a stale lock that does not go is waited for like any other, up to the limit.
             if (!broke && Option.isSome(held) && Option.isSome(modified) && isStale(held.value, modified.value, now)) {
               broke = true
-              yield* breakStale(held.value, token)
+              yield* breakStale(held.value, modified.value, token)
               continue
             }
             // One that cannot be read counts as held: only a try that takes it says it is free.
@@ -507,6 +513,9 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     yield* replaceFile(path, text, mode).pipe(
       Effect.tapError(() => Effect.andThen(restoreBackup(current.text, backupBefore), forget))
     )
+    // The file is this save's now: a .pending still there is from a page save that was cut off, and the start would
+    // take the same text saved here (config undo after a page's Undo that was cut off) for that one and put it back.
+    if (!pending) yield* removeQuietly(pendingPath)
     return {
       etag: etagOf(text),
       previous: current.text,
