@@ -62,6 +62,7 @@ Use macOS or Windows only to try it. Docker Desktop there reaches no device on t
 Put the building's devices in a network or VLAN of their own, and give the gateway's machine two interfaces: one in that network (a second port, or a VLAN interface such as `eth0.20`) and one uplink toward the broker and to you. The gateway reads on one and publishes on the other, and does not route between them.
 
 - **Outbound only.** The gateway dials out to the broker, and commands come back on that connection. The site's firewall needs no inbound rule. [Security](security.md#what-it-opens-on-the-network) lists every port.
+- **Internet access.** The machine needs it to keep the right time and to install and upgrade. Short outages are fine, but a site that never has internet is [not supported today](faq.md#can-i-run-it-at-a-site-that-never-has-internet), even with the broker on site.
 - **Fixed BACnet addresses.** `ot-gateway discover` saves each device with its `address`, so the gateway reads it whichever network it is on. A device that takes commands needs one.
 - **Remote access over a VPN.** Reach the machine with SSH over your VPN, and run the CLI there: a broadcast does not cross a VPN, so `discover` from your laptop finds nothing. [A gateway on two networks](operations.md#a-gateway-on-two-networks-operated-over-a-vpn) has the commands.
 
