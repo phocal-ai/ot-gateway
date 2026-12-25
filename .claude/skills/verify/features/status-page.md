@@ -36,5 +36,5 @@ Preconditions: the baseline (the page shows every `$meta` as soon as every devic
 
 - The page is a static export of `apps/web` served by the gateway. Launch builds it through turbo every time (a cache hit when nothing changed), so the page is never older than the checkout.
 - The bench's breaker raises and clears an alarm every 30 s, so the Alarms badge reads `1 alarm active` or `No alarm active, 1 raised in the last 15 min` depending on the moment; the drive checks the badge and its dialog, not the count.
-- Recent events has no "Show all" until the first incident (the breaker's first alarm, within 30 s of launch, or a fault). A drive right after launch waits for it, up to 35 s, so it takes up to half a minute longer than its budget.
+- Recent events has no "Show all" until the first incident (the breaker's first alarm, within 42 s of launch: it trips within 30 s and is read every 10 s; or a fault). A drive right after launch waits for it, up to 45 s, so it takes up to that much longer than its budget.
 - The Machine card says `starting` for its first minute.

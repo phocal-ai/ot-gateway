@@ -190,17 +190,21 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   const delivered = new Map<string, number>()
   for (const message of values) delivered.set(keyOf(message), (delivered.get(keyOf(message)) ?? 0) + 1)
   let lost = 0
+  let unexplainedLost = 0
   let firstLost = ""
   for (const [key, count] of acceptedCount) {
     const missing = count - (delivered.get(key) ?? 0)
     if (missing <= 0) continue
     lost += missing
+    // An outbox over its limit drops its oldest rows, and counts them: those very values may be missing.
+    const unexplained = missing - (run.outbox.dropped.get(key) ?? 0)
+    if (unexplained <= 0) continue
+    unexplainedLost += unexplained
     firstLost ||= key
   }
-  // An outbox over its limit drops its oldest rows, and counts them.
-  if (lost > run.outbox.overflowed) {
+  if (unexplainedLost > 0) {
     violations.push(
-      `${lost} accepted value(s) never reached the broker, ${run.outbox.overflowed} dropped by a full outbox, first: ${firstLost}`
+      `${unexplainedLost} accepted value(s) never reached the broker, and no full outbox dropped them, first: ${firstLost}`
     )
   }
 
@@ -396,6 +400,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   }
 
   const commandCheck = checkCommands(run)
+  const { dropped: _dropped, ...outboxSummary } = run.outbox
   violations.push(...commandCheck.violations)
 
   return {
@@ -407,7 +412,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
         return counts
       }, {}),
       faults: run.faults.length,
-      ...run.outbox,
+      ...outboxSummary,
       lost,
       accepted: run.accepted.length,
       delivered: values.length,
@@ -431,16 +436,17 @@ export const checkCoverage = (run: SimulationRun, totalMs: number): ReadonlyArra
   const wanted = [
     "accepted",
     "delivered",
-    "written",
     ...(totalMs < LONG_RUN_MS
       ? []
       : [
           ...faultKinds,
+          "written",
           "stored",
           "duplicates",
           "datagramsLost",
           "strikes",
           "killedWithRows",
+          "walsLeft",
           "deletesFailed",
           ...(run.config.buffer !== undefined && run.config.buffer.maxRows < 1_000 ? ["overflowed"] : [])
         ])

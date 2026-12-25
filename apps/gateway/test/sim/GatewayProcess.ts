@@ -33,21 +33,27 @@ export interface Strike {
  */
 export interface OutboxCounts {
   stored: number
-  /** Rows deleted because the outbox was over its limit: the only values the gateway may lose. */
+  /** Rows deleted because the outbox was over its limit. */
   overflowed: number
+  /** How often each value (`valueKey`) was among them: the only values the gateway may lose. */
+  readonly dropped: Map<string, number>
   /** Deletes that failed on a full disk. */
   deletesFailed: number
   /** Kills that struck at a call, not at the deadline, and those that left rows behind for the next life. */
   strikes: number
   killedWithRows: number
+  /** Of those, the ones whose WAL the next life had to recover. */
+  walsLeft: number
 }
 
 export const outboxCounts = (): OutboxCounts => ({
   stored: 0,
   overflowed: 0,
+  dropped: new Map(),
   deletesFailed: 0,
   strikes: 0,
-  killedWithRows: 0
+  killedWithRows: 0,
+  walsLeft: 0
 })
 
 /** A gateway that asks nothing of the outside world that often within this time is killed where it stands. */
@@ -67,7 +73,11 @@ const diskGone = () => sqliteError("disk I/O error", 10)
 /** The outbox's files: SQLite's database and its write-ahead log. */
 const filesOf = (path: string) => [path, `${path}-wal`]
 
-/** The rows an outbox nobody has open holds. */
+/** A value as the outbox and the broker both know it. */
+export const valueKey = (message: { readonly topic: string; readonly payload: string }) =>
+  `${message.topic} ${message.payload}`
+
+/** The rows an outbox nobody has open holds. Opening and closing it folds its WAL in. */
 export const rowsIn = (path: string) => {
   const database = new DatabaseSync(path)
   try {
@@ -173,9 +183,18 @@ export const makeGatewayProcess = (
           }),
           remove: (ids) => deletion(write(outbox.remove)(ids)),
           removeThrough: (id) => deletion(write(outbox.removeThrough)(id)),
-          dropOldest: write(outbox.dropOldest, (dropped) => {
-            counts.overflowed += dropped
-          }),
+          // Read first which rows the limit takes: one more than that deleted is a value lost.
+          dropOldest: write((count: number, after: number) =>
+            Effect.gen(function* () {
+              const { rows } = yield* outbox.oldest(count, after)
+              const dropped = yield* outbox.dropOldest(count, after)
+              counts.overflowed += dropped
+              for (const row of rows) {
+                counts.dropped.set(valueKey(row), (counts.dropped.get(valueKey(row)) ?? 0) + 1)
+              }
+              return dropped
+            })
+          ),
           oldest: read(outbox.oldest),
           count: read(outbox.count),
           vacuum: write(() => outbox.vacuum)()
@@ -202,7 +221,15 @@ export const makeGatewayProcess = (
         if (bytes === undefined) fs.rmSync(path, { force: true })
         else fs.writeFileSync(path, bytes)
       }
-      if (rowsIn(bufferPath) > 0) counts.killedWithRows++
+      // Counted on a copy: the next gateway has to find the WAL as the dead one left it.
+      const copy = `${bufferPath}-copy`
+      for (const [index, path] of filesOf(bufferPath).entries()) {
+        if (fs.existsSync(path)) fs.copyFileSync(path, filesOf(copy)[index] ?? copy)
+      }
+      const rows = rowsIn(copy)
+      for (const path of filesOf(copy)) fs.rmSync(path, { force: true })
+      if (rows > 0) counts.killedWithRows++
+      if (rows > 0 && fs.existsSync(`${bufferPath}-wal`)) counts.walsLeft++
     }
   }
 }
