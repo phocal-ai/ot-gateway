@@ -94,7 +94,7 @@ describe("a block refused for an address in it", () => {
       const { read } = setup(100, missing)
       const reads = yield* Effect.forEach(Array.from({ length: 720 }), () => read)
       for (const { ids } of reads) expect(ids).toContain("illegal_data_address")
-      expect(Math.max(...reads.map(({ requests }) => requests))).toBe(15)
+      expect(Math.max(...reads.map(({ requests }) => requests))).toBe(31)
       // An hour at 5 s: searched at 0, 10, 30, 70, 150, 310 and 630 s, then every ten minutes.
       expect(reads.filter(({ requests }) => requests > 1).length).toBeLessThanOrEqual(12)
       // It has started: the next read has everything.
@@ -115,21 +115,55 @@ describe("a block refused for an address in it", () => {
     })
   )
 
-  it.effect("never takes more than 65 requests a read, wherever the wrong addresses are", () =>
+  it.effect("never takes more than 97 requests a read, wherever the wrong addresses are", () =>
     Effect.gen(function* () {
       for (const every of [2, 9, 17, 30, 45]) {
         const missing = new Set(Array.from({ length: 125 }, (_, address) => address).filter((a) => a % every === 1))
         const { read } = setup(125, missing)
-        for (let i = 0; i < 40; i++) expect((yield* read).requests).toBeLessThanOrEqual(65)
+        for (let i = 0; i < 40; i++) expect((yield* read).requests).toBeLessThanOrEqual(1 + 32 + 64)
       }
     })
   )
 
-  it.effect("is read in parts when only its length is refused", () =>
+  it.effect("makes every read shorter when only the length is refused, for all blocks at once", () =>
     Effect.gen(function* () {
-      const { read } = setup(100, new Set(), 30)
-      expect((yield* read).ids).toEqual(idsWithout(100, new Set()))
-      expect(yield* read).toEqual({ ids: idsWithout(100, new Set()), requests: 4 })
+      for (const longest of [60, 16, 8]) {
+        const { read, asked } = setup(625, new Set(), longest)
+        yield* read
+        const { ids, requests } = yield* read
+        expect(ids).toEqual(idsWithout(625, new Set()))
+        expect(requests).toBeLessThanOrEqual(Math.ceil(625 / longest) * 2)
+        expect(asked.every((each) => Number(each.split("+")[1]) <= longest)).toBe(true)
+      }
+    })
+  )
+
+  it.effect("costs no other value once found, in several blocks, however often the finding is checked", () =>
+    Effect.gen(function* () {
+      const missing = new Set([7, 60, 90, 200, 300, 450])
+      const { read } = setup(500, missing)
+      for (let i = 0; i < 4; i++) yield* read
+      for (let i = 0; i < 360; i++) {
+        const { ids, requests } = yield* read
+        expect(ids).toEqual(idsWithout(500, missing))
+        expect(requests).toBeLessThanOrEqual(4 + 32 + 64)
+      }
+    })
+  )
+
+  it.effect("is back within seconds after a restart that refused more for a moment, however old the finding is", () =>
+    Effect.gen(function* () {
+      for (const more of [3, 50, 99]) {
+        const missing = new Set([7])
+        const { read } = setup(100, missing)
+        for (let i = 0; i < 400; i++) yield* read
+        for (let i = 0; i < more; i++) missing.add(99 - i)
+        yield* read
+        missing.clear()
+        missing.add(7)
+        for (let i = 0; i < 5; i++) yield* read
+        expect((yield* read).ids).toEqual(idsWithout(100, missing))
+      }
     })
   )
 
