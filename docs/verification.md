@@ -11,7 +11,7 @@ A gateway in a plant room runs for months without anyone watching it. The broker
 | Chaos and fuzzing | One part at a time against peers that misbehave: a broker that cuts off, a disk that fills up, bytes that no spec allows.                                                                   | `packages/*/test/chaos` | Every test run; the fuzzers longer every night                                                |
 | Soak              | The gateway as it ships, with a real broker, devices and disk faults, faster than real time; and in real time on a Raspberry Pi before a release that needs it.                             | `scripts/soak.sh`       | Before a release, every Sunday, and on a Pi ([Raspberry Pi testing](raspberry-pi-testing.md)) |
 
-A model looks at every order of events but only at the design. The simulation runs the real code but only the orders a seed happens to pick. Together, a rule holds in the design, and the code is caught when it breaks it.
+A model looks at every order of events but only at the design. The simulation runs the real code but only the orders a seed happens to pick. A seed replays its run exactly, also on a busy machine, so a failure found at night comes back at a desk. Together, a rule holds in the design, and the code is caught when it breaks it.
 
 ## The models
 

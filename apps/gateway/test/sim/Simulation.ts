@@ -5,7 +5,9 @@
  * clock. A seeded schedule crashes and partitions the broker, the devices and
  * the gateway's own host, loses datagrams, restarts the gateway, fills the
  * outbox's disk and steps the gateway's wall clock; a day of that takes
- * seconds, and a seed replays the same faults.
+ * seconds, and a seed replays the same run, value for value, however busy the
+ * machine is (`Simulation.replay.test.ts`): nothing in it waits on real time
+ * (`Files.ts`).
  *
  * At the end, after a quiet spell, the run checks what must hold whatever
  * happened (see `checkInvariants`).
@@ -37,30 +39,16 @@ import {
   type SimulatorControl
 } from "@ot-gateway/modbus"
 import { type BrokerControl, makeBrokerControl, publishToSubscribers, serveMqtt } from "@ot-gateway/mqtt"
-import {
-  ByteSize,
-  Clock,
-  Effect,
-  Exit,
-  Fiber,
-  FileSystem,
-  Logger,
-  Option,
-  PlatformError,
-  Random,
-  Schedule,
-  Scope
-} from "effect"
+import { Clock, Effect, Exit, Fiber, FileSystem, Logger, Random, Schedule, Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
-import type { BigIntStats } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { openDatabase } from "@ot-gateway/buffer"
 import { classifySqliteError, SqlError } from "effect/sql/SqlError"
 import { runGateway } from "../../src/Gateway.ts"
-import { RUN_FILE } from "../../src/PreviousRun.ts"
+import { synchronousFiles } from "./Files.ts"
 
 export const GATEWAY = "10.0.0.1"
 export const BROKER = "10.0.0.2"
@@ -435,131 +423,11 @@ const steppedClock = (clock: Clock.Clock, offset: () => number): Clock.Clock => 
   sleep: (duration) => clock.sleep(duration)
 })
 
-/** The run file and the file it is written to before the rename over it (`PreviousRun.ts`). */
-const ours = (path: string) => basename(path) === RUN_FILE || basename(path) === `${RUN_FILE}.tmp`
-
-/** The file type of a stat, as the real file system names it (`stat` follows links, so never a link). */
-const typeOf = (stat: BigIntStats): FileSystem.File.Type =>
-  stat.isFile()
-    ? "File"
-    : stat.isDirectory()
-      ? "Directory"
-      : stat.isFIFO()
-        ? "FIFO"
-        : stat.isSocket()
-          ? "Socket"
-          : stat.isBlockDevice()
-            ? "BlockDevice"
-            : stat.isCharacterDevice()
-              ? "CharacterDevice"
-              : "Unknown"
-
-/** The real file system's `stat`, read synchronously: the full info from a bigint stat, and a typed failure. */
-const statNow = (path: string) =>
-  Effect.try({
-    try: () => statSync(path, { bigint: true, throwIfNoEntry: false }),
-    catch: (error) =>
-      PlatformError.systemError({
-        _tag: error instanceof Error && "code" in error && error.code === "EACCES" ? "PermissionDenied" : "Unknown",
-        module: "FileSystem",
-        method: "stat",
-        pathOrDescriptor: path,
-        cause: error
-      })
-  }).pipe(
-    Effect.flatMap((stat) =>
-      stat === undefined
-        ? Effect.fail(
-            PlatformError.systemError({
-              _tag: "NotFound",
-              module: "FileSystem",
-              method: "stat",
-              pathOrDescriptor: path
-            })
-          )
-        : Effect.succeed<FileSystem.File.Info>({
-            type: typeOf(stat),
-            mtime: Option.some(stat.mtime),
-            atime: Option.some(stat.atime),
-            birthtime: Option.some(stat.birthtime),
-            dev: stat.dev,
-            ino: Option.some(stat.ino),
-            mode: Number(stat.mode),
-            nlink: Option.some(stat.nlink),
-            uid: Option.some(Number(stat.uid)),
-            gid: Option.some(Number(stat.gid)),
-            rdev: Option.some(stat.rdev),
-            size: ByteSize.bytes(stat.size),
-            blksize: Option.some(ByteSize.bytes(stat.blksize)),
-            blocks: Option.some(stat.blocks)
-          })
-    )
-  )
-
-/**
- * The real file system, except that the gateway's run file (`PreviousRun.ts`) lives in `files`, which outlives the
- * gateway's restarts, and `stat` answers at once. Real asynchronous file I/O takes real time, and while the gateway
- * waits on it virtual time runs on: a read and a write at every start and stop cost a restart anywhere from nothing
- * to half an hour of virtual time, depending on the machine, and made runs of the same seed differ (#193). The
- * outbox's periodic check stats its file holding the buffer's bookkeeping permit, so an asynchronous stat that
- * outlasted the harness's real tick (once per virtual minute) held back every store and command result behind it
- * for up to a minute of virtual time: values went quiet and commands expired on a healthy path (#193).
- */
-const runFileInMemory =
-  (files: Map<string, string>) =>
-  (fs: FileSystem.FileSystem): FileSystem.FileSystem => {
-    return {
-      ...fs,
-      // The run file lives in `files`; stat it as before (nothing in the gateway does).
-      stat: (path) => (ours(path) ? fs.stat(path) : statNow(path)),
-      readFileString: (path, encoding) => {
-        if (!ours(path)) return fs.readFileString(path, encoding)
-        const data = files.get(path)
-        return data === undefined
-          ? Effect.fail(
-              PlatformError.systemError({
-                _tag: "NotFound",
-                module: "FileSystem",
-                method: "readFileString",
-                pathOrDescriptor: path
-              })
-            )
-          : Effect.succeed(data)
-      },
-      writeFileString: (path, data, options) =>
-        ours(path) ? Effect.sync(() => void files.set(path, data)) : fs.writeFileString(path, data, options),
-      // The run file's temporary is removed before each write: in `files` too, never on the real disk.
-      remove: (path, options) => (ours(path) ? Effect.sync(() => void files.delete(path)) : fs.remove(path, options)),
-      rename: (from, to) => {
-        if (!ours(from)) return fs.rename(from, to)
-        const data = files.get(from)
-        if (data === undefined) {
-          return Effect.fail(
-            PlatformError.systemError({
-              _tag: "NotFound",
-              module: "FileSystem",
-              method: "rename",
-              pathOrDescriptor: from
-            })
-          )
-        }
-        return Effect.sync(() => {
-          files.delete(from)
-          files.set(to, data)
-        })
-      }
-    }
-  }
-
-/** Let real I/O (the outbox's file checks) finish between steps of virtual time. */
-const realTick = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
-
 /** Advance virtual time until `fiber` is done (a shutdown waiting on its own timeouts). */
 const advanceUntilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.gen(function* () {
     for (let second = 0; second < 600 && fiber.pollUnsafe() === undefined; second++) {
       yield* TestClock.adjust("1 second")
-      yield* realTick
     }
     return yield* Fiber.join(fiber)
   })
@@ -578,7 +446,6 @@ export const simulate = (options: SimulationOptions) =>
     const network = makeMemoryNetwork(random)
     const clock = yield* Clock.clockWith(Effect.succeed)
     const disk = { full: false }
-    const runFiles = new Map<string, string>()
     let wallOffset = WALL_CLOCK_START
     const world = yield* Scope.make()
     yield* Effect.addFinalizer(() => Scope.close(world, Exit.void))
@@ -589,7 +456,9 @@ export const simulate = (options: SimulationOptions) =>
     const logger = Logger.layer([
       Logger.make(({ logLevel, message }) => {
         if (logLevel !== "Warn" && logLevel !== "Error" && logLevel !== "Fatal") return
-        problems.push(`${logLevel}: ${(Array.isArray(message) ? message : [message]).join(" ")}`)
+        // The run's own temporary directory has a new name each time; without it, two runs of a seed log the same lines.
+        const text = (Array.isArray(message) ? message : [message]).join(" ").replaceAll(directory, "<dir>")
+        problems.push(`${logLevel}: ${text}`)
       })
     ])
     const start = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -651,7 +520,7 @@ export const simulate = (options: SimulationOptions) =>
           }
         }
       }).pipe(
-        Effect.updateService(FileSystem.FileSystem, runFileInMemory(runFiles)),
+        Effect.provideService(FileSystem.FileSystem, synchronousFiles()),
         Effect.provide(NodeServices.layer),
         Effect.provideService(
           Clock.Clock,
@@ -748,7 +617,6 @@ export const simulate = (options: SimulationOptions) =>
 
     for (let elapsed = 0; elapsed < totalMs; elapsed += 1000) {
       yield* TestClock.adjust("1 second")
-      if (elapsed % 60_000 === 0) yield* realTick
     }
 
     const running = network.stats().openEnds.get(GATEWAY) ?? 0
