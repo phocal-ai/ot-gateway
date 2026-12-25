@@ -36,7 +36,7 @@ import {
   isTransientException
 } from "./Frame.ts"
 import type { WriteRequest } from "./Frame.ts"
-import { halvesOf, joined, planReads, readAcross, runsOf, valueFromBits, valueFromRegisters } from "./Plan.ts"
+import { halvesOf, joined, planReads, runsOf, valueFromBits, valueFromRegisters } from "./Plan.ts"
 import type { PlanOptions, ReadBlock } from "./Plan.ts"
 
 export interface ModbusDriverOptions extends PlanOptions {
@@ -143,16 +143,12 @@ interface Division {
   /** Those of `refused` still to be asked again, once the finding is old. */
   again: Array<ReadBlock>
   reason: string
-  /** Refusals in a row, no part answering. */
-  fruitless: number
   /** The search found nothing that answers: the block is asked as a whole at every read instead. */
   gaveUp: boolean
-  /** The first search came to its end. */
-  settled: boolean
   /** Something answers that did not when the parts were last joined, so neighbours may answer as one read. */
   join: boolean
-  longestAnswered: number
-  shortestRefused: number
+  /** Neighbours still to ask as one read, over several reads if need be. */
+  runs: Array<ReadonlyArray<ReadBlock>>
   /** When the block is asked as a whole, and what was refused again (monotonic ms). */
   until: number
   waitMs: number
@@ -173,12 +169,6 @@ const SEARCH_REQUESTS = 32
  * may go over it by one read's searches, until they are joined.
  */
 const MAX_PARTS = 64
-
-/** A length limit below this is left to the config: a wrong guess would cost many short reads. */
-const SHORTEST_FOUND = 8
-
-/** Halves, quarters, eighths and sixteenths of a block, and none answered: the device refuses all of it. */
-const MAX_FRUITLESS = 30
 
 /**
  * How long a part that answered may be refused before it is halved in its turn: a device that is starting has it back
@@ -212,12 +202,11 @@ export const makeModbusDriverFromClient = (
   client: ModbusClient,
   options: PlanOptions = {}
 ): Driver => {
-  /** The longest reads the device takes, as configured or, once it refused one for its length, as found. */
-  const longest = { registers: device.maxRegistersPerRead, bits: device.maxBitsPerRead }
-  const plan = () => planReads(device.points, { maxRegisters: longest.registers, maxBits: longest.bits, ...options })
-  let blocks = plan()
-  /** `longest` changed since `blocks` were planned. */
-  let replan = false
+  const blocks = planReads(device.points, {
+    maxRegisters: device.maxRegistersPerRead,
+    maxBits: device.maxBitsPerRead,
+    ...options
+  })
   const fail = (reason: DriverError["reason"], message: string) =>
     Effect.fail(new DriverError({ device: device.id, reason, message }))
 
@@ -242,7 +231,9 @@ export const makeModbusDriverFromClient = (
     yield* logLimit.changed(
       blockKey(block),
       (ids.length === 0
-        ? Effect.logInfo("device refused a read as a whole, but not in smaller parts; reading those")
+        ? Effect.logInfo(
+            "device refused a read as a whole, but not in smaller parts; reading those (maxRegistersPerRead or maxBitsPerRead sets shorter reads)"
+          )
         : Effect.logWarning("device refused a read; counting further refusals without logging them")
       ).pipe(Effect.annotateLogs({ ...blockAnnotations(block), reason, ...(ids.length === 0 ? {} : { points }) }))
     )
@@ -303,23 +294,12 @@ export const makeModbusDriverFromClient = (
   const room = () =>
     [...divisions.values()].reduce((left, { answered, pending }) => left - answered.length - pending.length, MAX_PARTS)
 
-  /** Every part of `block` answers, and nothing longer: the device limits the length of a read. */
-  const shorten = Effect.fnUntraced(function* (block: ReadBlock, quantity: number) {
-    const kind = block.table === "coil" || block.table === "discrete" ? "bits" : "registers"
-    if ((longest[kind] ?? Number.POSITIVE_INFINITY) <= quantity) return
-    longest[kind] = quantity
-    replan = true
-    yield* Effect.logWarning(
-      `device refuses reads this long; reading at most ${quantity} ${kind} at once from now on (${kind === "bits" ? "maxBitsPerRead" : "maxRegistersPerRead"} sets it)`
-    ).pipe(Effect.annotateLogs({ table: block.table, address: block.address, quantity: block.quantity }))
-  })
-
   /**
    * Read one planned block. One refused for its addresses is halved until the refused ones stand alone, so one wrong
    * address costs its own points only. What was found holds for `waitMs`: until then the refused addresses are left
    * out, then the block is asked as a whole, and they are when it is refused again. A part that answered
-   * once is asked at every read, whatever the device says for a while. A block refused only for its length shortens
-   * every later read instead (`shorten`).
+   * once is asked at every read, whatever the device says for a while. A block refused for its length ends as parts that
+   * all answer.
    */
   const readPlanned = Effect.fnUntraced(function* (block: ReadBlock, cycle: Cycle) {
     /** The part's readings, or why the device refused it. */
@@ -375,12 +355,9 @@ export const makeModbusDriverFromClient = (
           refused: [],
           again: [],
           reason: whole.reason,
-          fruitless: 0,
           gaveUp: false,
-          settled: false,
           join: true,
-          longestAnswered: 0,
-          shortestRefused: block.quantity,
+          runs: [],
           until: now + waitMs,
           waitMs
         }
@@ -393,7 +370,10 @@ export const makeModbusDriverFromClient = (
 
     const found = division
     const readings: Array<Reading> = []
-    let busy: { readonly reason: string; readonly points: ReadonlyArray<ModbusPoint> } | undefined
+    /** The parts refused for another reason than their addresses: neither found nor given up, asked again at the next read. */
+    const busy = new Map<ReadBlock, string>()
+    const next = (parts: ReadonlyArray<ReadBlock>) =>
+      cycle.searches > 0 ? parts.find((part) => !busy.has(part)) : undefined
 
     for (const part of found.answered) {
       const answer = yield* ask(part)
@@ -403,7 +383,7 @@ export const makeModbusDriverFromClient = (
       } else if (answer.byAddress) {
         const before = found.missed.get(part)
         found.missed.set(part, { since: before?.since ?? now, reads: (before?.reads ?? 0) + 1 })
-      } else busy = { reason: answer.reason, points: part.points }
+      } else busy.set(part, answer.reason)
     }
     const patience = readings.length > 0 ? PATIENCE_MS : LONG_PATIENCE_MS
     for (const [part, { since, reads }] of found.missed) {
@@ -417,18 +397,15 @@ export const makeModbusDriverFromClient = (
       else found.refused.push(part)
     }
 
-    for (
-      let part = found.again[0];
-      part !== undefined && cycle.searches > 0 && room() > -SEARCH_REQUESTS;
-      part = found.again[0]
-    ) {
+    const mayAskAgain = () => room() > -SEARCH_REQUESTS
+    for (let part = next(found.again); part !== undefined && mayAskAgain(); part = next(found.again)) {
       cycle.searches--
       const answer = yield* ask(part)
       if (!("readings" in answer) && !answer.byAddress) {
-        busy = { reason: answer.reason, points: part.points }
-        break
+        busy.set(part, answer.reason)
+        continue
       }
-      found.again.shift()
+      found.again = without(found.again, part)
       const halves = "readings" in answer ? undefined : halvesOf(part)
       if ("readings" in answer) {
         readings.push(...answer.readings)
@@ -437,103 +414,73 @@ export const makeModbusDriverFromClient = (
         found.until = Math.min(found.until, now + FIRST_WAIT_MS)
         // Also with no room left: joined below, it makes room.
         found.answered.push(part)
-        found.fruitless = 0
       } else if (halves !== undefined && room() >= 2) found.pending.push(...halves)
       else continue
       found.refused = without(found.refused, part)
     }
 
-    const hopeless = () => found.answered.length === 0 && found.fruitless >= MAX_FRUITLESS
-    for (
-      let part = found.pending[0];
-      part !== undefined && cycle.searches > 0 && !hopeless();
-      part = found.pending[0]
-    ) {
+    for (let part = next(found.pending); part !== undefined; part = next(found.pending)) {
       cycle.searches--
       const answer = yield* ask(part)
       if (!("readings" in answer) && !answer.byAddress) {
-        busy = { reason: answer.reason, points: part.points }
-        break
+        busy.set(part, answer.reason)
+        continue
       }
-      found.pending.shift()
+      found.pending = without(found.pending, part)
       if ("readings" in answer) {
         readings.push(...answer.readings)
         found.answered.push(part)
-        found.fruitless = 0
         found.join = true
-        found.longestAnswered = Math.max(found.longestAnswered, part.quantity)
         continue
       }
-      found.fruitless++
-      found.shortestRefused = Math.min(found.shortestRefused, part.quantity)
       const halves = halvesOf(part)
       if (halves !== undefined && room() >= 2) found.pending.push(...halves)
       else found.refused.push(part)
     }
 
-    if (busy !== undefined) yield* recordRefusal(block, busy.reason, busy.points)
-    else if (hopeless() || found.answered.length + found.pending.length === 0) {
-      Object.assign(found, { gaveUp: true, pending: [], refused: [], again: [] })
+    const [busyReason] = busy.values()
+    const isLeft = (part: ReadBlock) => !busy.has(part)
+    if (found.answered.length + found.pending.length + found.again.length === 0) {
+      Object.assign(found, { gaveUp: true, refused: [] })
       yield* recordRefusal(block, found.reason, block.points)
-    } else if (found.pending.length === 0 && (found.again.length === 0 || room() < 1)) {
-      const lengthOnly =
-        !found.settled &&
-        found.refused.length + found.missed.size === 0 &&
-        found.shortestRefused > found.longestAnswered &&
-        found.longestAnswered >= SHORTEST_FOUND
-      found.settled = true
-      // Asked once more: a device that has just started may answer the whole block by now.
-      const whole = lengthOnly ? yield* ask(block) : undefined
-      const middle = halvesOf(block)?.[1].address ?? block.address
-      const across =
-        whole !== undefined && "byAddress" in whole && whole.byAddress
-          ? readAcross(block, middle, found.longestAnswered)
-          : undefined
-      if (whole !== undefined && "readings" in whole) divisions.delete(block)
-      // No longer than a part that answered: refused, there is a boundary that no read may cross.
-      else if (across !== undefined && "readings" in (yield* ask(across))) yield* shorten(block, found.longestAnswered)
-      else {
-        const refused = [...found.refused, ...found.missed.keys()].flatMap((part) => part.points)
-        yield* recordRefusal(block, found.reason, refused)
-        // The parts have been read above, so a run that is refused as one read costs a request and no value.
-        const runs =
-          found.join && refused.length > 0
-            ? [
-                ...runsOf(
-                  found.answered.filter((part) => !found.missed.has(part)),
-                  refused
-                )
-              ]
-            : []
-        let progress = cycle.searches === 0
-        for (let run = runs.shift(); run !== undefined && cycle.searches > 0; run = runs.shift()) {
-          cycle.searches--
-          const parts = new Set(run)
-          const one = joined(block, run)
-          if ("readings" in (yield* ask(one))) {
-            found.answered = [...found.answered.filter((part) => !parts.has(part)), one]
-            progress = true
-          } else {
-            const half = Math.ceil(run.length / 2)
-            runs.push(...[run.slice(0, half), run.slice(half)].filter((each) => each.length > 1))
-          }
+    } else if (!found.pending.some(isLeft) && (!found.again.some(isLeft) || room() < 1)) {
+      const isBusy = (part: ReadBlock) => busy.has(part) || found.missed.has(part)
+      const refused = [...found.refused, ...found.pending, ...found.answered.filter(isBusy)].flatMap(
+        (part) => part.points
+      )
+      yield* recordRefusal(block, busyReason ?? found.reason, refused)
+      // The parts have been read above, so a run that is refused as one read costs a request and no value.
+      const answered = found.answered.filter((part) => !isBusy(part))
+      if (found.join) found.runs = [...runsOf(answered, refused)]
+      found.join = false
+      for (let run = found.runs[0]; run !== undefined && cycle.searches > 0; run = found.runs[0]) {
+        const parts = new Set(run)
+        // One of its parts was joined, halved or refused since: looked for afresh at the next read.
+        if (!run.every((part) => found.answered.includes(part) && !isBusy(part))) {
+          found.runs = []
+          found.join = true
+          break
         }
-        // On at the next read when the requests ran out, unless they were all in vain.
-        found.join = progress && cycle.searches === 0
+        cycle.searches--
+        const one = joined(block, run)
+        const answer = yield* ask(one)
+        found.runs.shift()
+        if ("readings" in answer) {
+          found.answered = [...found.answered.filter((part) => !parts.has(part)), one]
+          // Longer now, it may go together with its neighbours.
+          found.join = true
+        } else {
+          const half = Math.ceil(run.length / 2)
+          found.runs.push(...[run.slice(0, half), run.slice(half)].filter((each) => each.length > 1))
+        }
       }
     }
-    return readings.length === 0 ? { reason: busy?.reason ?? found.reason } : { readings }
+    return readings.length === 0 ? { reason: busyReason ?? found.reason } : { readings }
   })
 
   /** Read the wanted blocks; a block is read as a whole, so every point in it comes along. */
   const readBlocks = (isWanted: (block: ReadBlock) => boolean) =>
     Effect.gen(function* () {
-      if (replan) {
-        blocks = plan()
-        divisions.clear()
-        refusedNow.clear()
-        replan = false
-      }
       const inOrder = blocks.filter(isWanted)
       // While something is searched, each read starts at another block, so none takes the search's requests for good.
       const first = divisions.size === 0 ? 0 : turn++ % Math.max(1, inOrder.length)

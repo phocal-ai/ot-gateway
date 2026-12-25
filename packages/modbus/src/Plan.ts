@@ -114,19 +114,6 @@ export const halvesOf = (block: ReadBlock): readonly [ReadBlock, ReadBlock] | un
   return [partOf(block, lower), partOf(block, upper)]
 }
 
-/**
- * A read of at most `quantity` addresses of `block` with points on both sides of `boundary`, or undefined when there
- * is none.
- */
-export const readAcross = (block: ReadBlock, boundary: number, quantity: number): ReadBlock | undefined => {
-  const from = boundary - Math.floor(quantity / 2)
-  const points = block.points.filter(
-    (point) => point.address >= from && point.address + pointWidth(point) <= from + quantity
-  )
-  const below = points.some((point) => point.address < boundary)
-  return below && points.some((point) => point.address >= boundary) ? partOf(block, points) : undefined
-}
-
 /** Neighbouring `parts` as one read. */
 export const joined = (block: ReadBlock, parts: ReadonlyArray<ReadBlock>): ReadBlock =>
   partOf(

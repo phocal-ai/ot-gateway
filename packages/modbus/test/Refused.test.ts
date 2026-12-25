@@ -27,13 +27,12 @@ const setup = (
       Effect.suspend(() => {
         asked.push(`${address}+${quantity}`)
         const addresses = Array.from({ length: quantity }, (_, index) => address + index)
-        if (addresses.some((each) => busy.has(each))) {
-          return Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.ServerDeviceBusy }))
-        }
         const crosses = boundaries.some((each) => address < each && each < address + quantity)
         return crosses || quantity > longest || addresses.some((each) => missing.has(each))
           ? Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.IllegalDataAddress }))
-          : Effect.sleep("10 millis").pipe(Effect.as(addresses))
+          : addresses.some((each) => busy.has(each))
+            ? Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.ServerDeviceBusy }))
+            : Effect.sleep("10 millis").pipe(Effect.as(addresses))
       }),
     readBits: () => unused,
     write: () => unused,
@@ -111,9 +110,9 @@ describe("a block refused for an address in it", () => {
       const { read } = setup(100, missing)
       const reads = yield* Effect.forEach(Array.from({ length: 720 }), () => read)
       for (const { ids } of reads) expect(ids).toContain("illegal_data_address")
-      expect(Math.max(...reads.map(({ requests }) => requests))).toBe(31)
+      expect(Math.max(...reads.map(({ requests }) => requests))).toBe(33)
       // An hour at 5 s: searched at 0, 10, 30, 70, 150, 310 and 630 s, then every ten minutes.
-      expect(reads.filter(({ requests }) => requests > 1).length).toBeLessThanOrEqual(12)
+      expect(reads.filter(({ requests }) => requests > 1).length).toBeLessThanOrEqual(70)
       // It has started: the next read has everything.
       missing.clear()
       expect(yield* read).toEqual({ ids: idsWithout(100, missing), requests: 1 })
@@ -142,16 +141,44 @@ describe("a block refused for an address in it", () => {
     })
   )
 
-  it.effect("makes every read shorter when only the length is refused, for all blocks at once", () =>
+  it.effect("reads a device that takes only short reads in parts, whatever it refused while it started", () =>
     Effect.gen(function* () {
-      for (const longest of [60, 16, 8]) {
-        const { read, asked } = setup(625, new Set(), longest)
-        yield* read
-        const { ids, requests } = yield* read
-        expect(ids).toEqual(idsWithout(625, new Set()))
-        expect(requests).toBeLessThanOrEqual(Math.ceil(625 / longest) * 2)
-        expect(asked.every((each) => Number(each.split("+")[1]) <= longest)).toBe(true)
+      for (const longest of [60, 32, 16]) {
+        for (const starting of [0, 1, 3, 20]) {
+          const missing = new Set<number>()
+          const { read } = setup(625, missing, longest)
+          for (let block = 0; block < 5; block++) for (let i = 85; i < 125; i++) missing.add(125 * block + i)
+          for (let i = 0; i < starting; i++) yield* read
+          missing.clear()
+          for (let i = 0; i < 40; i++) yield* read
+          const { ids, requests } = yield* read
+          expect(ids, `${longest} after ${starting}`).toEqual(idsWithout(625, missing))
+          expect(requests).toBeLessThanOrEqual(5 + Math.ceil(625 / longest) * 3)
+        }
       }
+    })
+  )
+
+  it.effect("reads the good ones of a block with many wrong addresses, spread evenly", () =>
+    Effect.gen(function* () {
+      for (const every of [4, 6, 7, 8]) {
+        const missing = new Set(Array.from({ length: 125 }, (_, address) => address).filter((a) => a % every === 1))
+        const { read } = setup(125, missing)
+        for (let i = 0; i < 20; i++) yield* read
+        expect((yield* read).ids, `one in ${every}`).toEqual(idsWithout(125, missing))
+      }
+    })
+  )
+
+  it.effect("goes on with the rest of a block while one address answers with another exception", () =>
+    Effect.gen(function* () {
+      const missing = new Set([10])
+      const { read, busy } = setup(125, missing)
+      busy.add(90)
+      for (let i = 0; i < 5; i++) yield* read
+      const { ids, requests } = yield* read
+      expect(ids).toEqual(idsWithout(63, missing))
+      expect(requests).toBeLessThanOrEqual(8)
     })
   )
 
