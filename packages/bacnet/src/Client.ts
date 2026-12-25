@@ -101,7 +101,7 @@ import {
   type WhoIs,
   whoIsMatches
 } from "./Services.ts"
-import { makeRouterTurns } from "./RouterTurns.ts"
+import { makeRouterTurns, TURN_WITHIN } from "./RouterTurns.ts"
 import type { ScHubConnector } from "./ScHubConnector.ts"
 
 /**
@@ -1732,32 +1732,48 @@ const makeClient = <L extends LinkAddress>(
       const [target] = args
       if (target.network === undefined) return askNow(...args)
       const { network, address } = target.network
-      const route = `${keyOf(target.address)} network ${network}`
-      return routerTurns.inTurn(
-        {
-          route,
-          station: address.join("."),
-          firstAttempt: requestTimeout,
-          heard: (error) => {
-            switch (error._tag) {
-              case "BacnetDeviceError":
-              case "BacnetCodecError":
-                return "answered"
-              case "BacnetTimeout":
-                // Without a `peer` it had no invoke ID in time, and was never sent.
-                return error.peer === undefined ? "unknown" : "silent"
-              case "BacnetSocketError":
-              case "BacnetEncodeError":
-                return "unknown"
-            }
-          },
-          stillSilent: (): BacnetRequestError =>
-            new BacnetTimeout({
-              message: `no reply from ${route} address ${address.join(".")} to the last request, and other devices there that do not answer are asked first`
-            })
+      const peer = keyOf(target.address)
+      const route = `${peer} network ${network}`
+      const noReply = () => {
+        const within = waitText(requestTimeoutMillis)
+        return new BacnetTimeout({ message: `no reply from ${peer} within ${within}`, peer, within })
+      }
+      return routerTurns.inTurn({
+        route,
+        station: address.join("."),
+        attemptMillis: requestTimeoutMillis,
+        request: (once) =>
+          once
+            ? observed(
+                args[1],
+                target,
+                request(...args).pipe(
+                  Effect.timeoutOrElse({
+                    duration: requestTimeout,
+                    orElse: () => Effect.andThen(countRequest("timeout"), Effect.fail(noReply()))
+                  })
+                )
+              )
+            : askNow(...args),
+        heard: (error) => {
+          switch (error._tag) {
+            case "BacnetDeviceError":
+            case "BacnetCodecError":
+              return "answered"
+            case "BacnetTimeout":
+              // Without a `peer` it had no invoke ID in time, and was never sent. A device may leave a subscription
+              // unanswered and still answer reads.
+              return error.peer === undefined || args[1] === ConfirmedService.SubscribeCov ? "unknown" : "silent"
+            case "BacnetSocketError":
+            case "BacnetEncodeError":
+              return "unknown"
+          }
         },
-        askNow(...args)
-      )
+        noTurn: (): BacnetRequestError =>
+          new BacnetTimeout({
+            message: `not asked: the requests to other devices on ${route} took more than ${Duration.toMinutes(TURN_WITHIN)} min`
+          })
+      })
     }
 
     const client: BacnetClient<L> = {

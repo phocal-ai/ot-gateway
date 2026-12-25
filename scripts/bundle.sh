@@ -14,7 +14,8 @@
 # Folder.ts, Profile.ts) are relative to that folder. The target is the oldest
 # Node the package supports; main.ts's shebang (with --max-semi-space-size)
 # stays at the top. --minify-syntax writes the same code shorter (about 260 KB, 25 KB gzipped) and keeps the
-# names, so a stack trace from a site still reads; the other --minify flags do not.
+# names in the code (it drops those of function expressions that nothing refers to), so a stack trace from a site
+# still reads; the other --minify flags do not.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?usage: scripts/bundle.sh <outfile>}

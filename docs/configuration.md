@@ -228,7 +228,7 @@ The files are read once when the gateway starts: a renewed certificate is taken 
 | `equipment`           | array         | none       | The pieces of [equipment](#equipment) the device runs, when it runs several; then every point names one in `equip`.                                              |
 | `points`              | array         | required   | [Modbus points](#modbus-points), at least one, ids unique.                                                                                                       |
 
-`cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s.
+`cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s. Time spent waiting for a turn on a [network behind a BACnet router](#bacnetip-devices) does not count.
 
 ### Reads on the clock
 
@@ -287,7 +287,7 @@ ot-gateway config unset devices.vav-3-12.network    # reached directly again
 
 With the three set, reads, change of value and writes go through the router, and the device is asked which device it is like any other at a fixed address, so its points may be writable. Without `network` and `mac`, a routed device is still found by broadcast and read, but takes no commands.
 
-The gateway has at most four requests under way at once to each network behind a router, and the others wait their turn, because a serial trunk passes one message at a time. Devices that do not answer are asked one at a time beside those four, and a command does not wait. With more devices than the trunk can answer in one `pollIntervalMs`, each is read less often: raise the interval.
+The gateway has at most four requests under way at once to each network behind a router, fewer when the answers take long, and the others wait their turn, because a serial trunk passes one message at a time. Devices that do not answer are asked one at a time beside them, and a command does not wait. When many devices go off at once, the others may wait a minute or two, once, while those are asked their last time. With more devices than the trunk can answer in one `pollIntervalMs`, each is read less often: raise the interval.
 
 **On another IP subnet.** A BACnet broadcast stops at an IP router. Three ways around it, the first that fits:
 
