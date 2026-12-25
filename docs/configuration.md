@@ -371,12 +371,12 @@ A 64-bit integer (`int64`, `uint64`) is published exactly up to ±(2^53 - 1), 9,
 
 ## BACnet points
 
-| Key          | Type           | Default         | Meaning                                                                                         |
-| ------------ | -------------- | --------------- | ----------------------------------------------------------------------------------------------- |
-| `objectType` | name or number | required        | `analog-input`, `binary-output`, `multi-state-value`, …, or a number for proprietary types.     |
-| `instance`   | 0–4194302      | required        |                                                                                                 |
-| `property`   | name or number | `present-value` | The property read (and written).                                                                |
-| `priority`   | 1–16, not 6    | 8               | The priority-array slot writes use (8 is manual operator); `null` as a command relinquishes it. |
+| Key          | Type           | Default         | Meaning                                                                                                      |
+| ------------ | -------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `objectType` | name or number | required        | `analog-input`, `binary-output`, `multi-state-value`, `integer-value`, …, or a number for proprietary types. |
+| `instance`   | 0–4194302      | required        |                                                                                                              |
+| `property`   | name or number | `present-value` | The property read (and written).                                                                             |
+| `priority`   | 1–16, not 6    | 8               | The priority-array slot writes use (8 is manual operator); `null` as a command relinquishes it.              |
 
 A binary object's present value is published as `true` or `false`; a multi-state one as its state number (from 1), with the state's name as the device gives it in the message's `text` (`{"value": 2, "text": "Auto"}`). A property that holds a character string (a `characterstring-value` object's present value, any object's `object-name` or `description`) is published as text. Text is not scaled and cannot be aggregated or written: give such a point publish mode `change`, so it is sent when it changes.
 

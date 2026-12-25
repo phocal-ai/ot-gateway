@@ -145,6 +145,10 @@ describe("point values", () => {
     expect(toPointValue({ binary: false }, [{ type: "double", value: Number.POSITIVE_INFINITY }])).toEqual(
       Result.fail("not a finite number (Infinity)")
     )
+    expect(toPointValue({ binary: false }, [{ type: "unsigned", value: 2 ** 53 - 1 }])).toEqual(
+      Result.succeed(2 ** 53 - 1)
+    )
+    expect(Result.isFailure(toPointValue({ binary: false }, [{ type: "unsigned", value: 2 ** 53 }]))).toBe(true)
   })
 
   it("parses device addresses with the BACnet port as default", () => {

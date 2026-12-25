@@ -522,12 +522,13 @@ const writeOne = (
   const binary = objectTypeName?.startsWith("binary-") === true
   const multiState = objectTypeName?.startsWith("multi-state-") === true
   const { value } = request
-  // As a strict device checks it: binary takes BACnetBinaryPV, multi-state an Unsigned state from 1, analog a REAL.
+  // As a strict device checks it: binary takes BACnetBinaryPV, multi-state an Unsigned state from 1, the integer and
+  // large analog values their own type, analog a REAL.
   const typeMatches = binary
     ? value.type === "enumerated" && (value.value === 0 || value.value === 1)
     : multiState
       ? value.type === "unsigned" && value.value >= 1
-      : value.type === "real"
+      : value.type === (numberTypes.get(objectTypeName ?? "") ?? "real")
   const priorities = properties.get(PropertyId["priority-array"])
   if (priorities === undefined) {
     if (!typeMatches) return { errorClass: ErrorClass.property, errorCode: ErrorCode["invalid-data-type"] }
@@ -549,6 +550,13 @@ const writeOne = (
   if (presented !== undefined) setProperty(device, request.object, PropertyId["present-value"], presented)
   return undefined
 }
+
+/** The present value's type of the numeric objects that hold no REAL. */
+const numberTypes = new Map<string, "double" | "signed" | "unsigned">([
+  ["large-analog-value", "double"],
+  ["integer-value", "signed"],
+  ["positive-integer-value", "unsigned"]
+])
 
 const binaryObjectTypes = new Set<string>(["binary-input", "binary-output", "binary-value"])
 const multiStateObjectTypes = new Set<string>(["multi-state-input", "multi-state-output", "multi-state-value"])
@@ -576,7 +584,7 @@ export const simulatedDeviceFor = (device: BacnetDevice): SimulatedDevice => {
         ? { type: "enumerated", value: 0 }
         : multiStateObjectTypes.has(objectType)
           ? { type: "unsigned", value: 1 }
-          : { type: "real", value: 0 },
+          : { type: numberTypes.get(objectType) ?? "real", value: 0 },
       ...(units === undefined ? {} : { units })
     })
   }
