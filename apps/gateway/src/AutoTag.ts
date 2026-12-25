@@ -297,9 +297,9 @@ const typeOf = (
   return table === undefined ? { binary: bit, kind: undefined } : { binary: bit, kind, word: `${table} register` }
 }
 
-/** A BACnet analog object or a Modbus register read as a number: never a state. */
+/** A BACnet object that holds a number (analog, large analog, integer) or a Modbus register read as a number: never a state. */
 const analogType = (input: TagInput) =>
-  input.objectType?.toLowerCase().startsWith("analog") === true ||
+  /^(analog|large-analog|integer|positive-integer)-/.test(input.objectType?.toLowerCase() ?? "") ||
   (input.table !== undefined && input.dataType !== undefined && input.dataType.toLowerCase() !== "bool")
 
 const electrical: ReadonlySet<Quantity> = new Set(["power", "energy", "volt", "current", "freq"])

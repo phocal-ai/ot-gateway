@@ -16,6 +16,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 - **The BACnet search asks twice.** A device was missed when the one Who-Is, or its answer, was lost on the way, as happens on Wi-Fi. `discover`, `doctor network`, `discover sc` and the page's "Find BACnet devices" now ask again halfway through the time they listen. They take as long as before.
 
+- **BACnet integer, positive integer and large analog values take commands.** The gateway wrote every number as a REAL, which such an object refuses (`invalid-data-type`). It now writes a whole number or a double, as the object holds, and refuses a fraction for a whole-number object before sending it. `discover`, `points from-ede` and the page's device form list these three object types too. A whole number beyond ±(2^53 - 1) is not published any more, since it came out rounded: `up` and `upgrade` report such a point as missing a value.
+
 ## v0.43.0 (2026-12-23)
 
 A security release: update gateways whose status page is open to the network, or that sit behind a reverse proxy, first. The MQTT contract (2.2) does not change, and a config of your own keeps working. What an existing setup may notice, each explained below:

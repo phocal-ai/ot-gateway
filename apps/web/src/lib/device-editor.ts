@@ -585,7 +585,10 @@ export const objectTypes = [
   "binary-value",
   "multi-state-input",
   "multi-state-output",
-  "multi-state-value"
+  "multi-state-value",
+  "integer-value",
+  "large-analog-value",
+  "positive-integer-value"
 ] as const
 
 export const publishModes: ReadonlyArray<{ readonly value: PublishMode; readonly label: string }> = [

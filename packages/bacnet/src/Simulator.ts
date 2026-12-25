@@ -522,12 +522,13 @@ const writeOne = (
   const binary = objectTypeName?.startsWith("binary-") === true
   const multiState = objectTypeName?.startsWith("multi-state-") === true
   const { value } = request
-  // As a strict device checks it: binary takes BACnetBinaryPV, multi-state an Unsigned state from 1, analog a REAL.
+  // As a strict device checks it: binary takes BACnetBinaryPV, multi-state an Unsigned state from 1, the integer and
+  // large analog values their own type, analog a REAL.
   const typeMatches = binary
     ? value.type === "enumerated" && (value.value === 0 || value.value === 1)
     : multiState
       ? value.type === "unsigned" && value.value >= 1
-      : value.type === "real"
+      : value.type === (numberTypes.get(objectTypeName ?? "") ?? "real")
   const priorities = properties.get(PropertyId["priority-array"])
   if (priorities === undefined) {
     if (!typeMatches) return { errorClass: ErrorClass.property, errorCode: ErrorCode["invalid-data-type"] }
@@ -550,6 +551,13 @@ const writeOne = (
   return undefined
 }
 
+/** The present value's type of the numeric objects that hold no REAL. */
+const numberTypes = new Map<string, "double" | "signed" | "unsigned">([
+  ["large-analog-value", "double"],
+  ["integer-value", "signed"],
+  ["positive-integer-value", "unsigned"]
+])
+
 const binaryObjectTypes = new Set<string>(["binary-input", "binary-output", "binary-value"])
 const multiStateObjectTypes = new Set<string>(["multi-state-input", "multi-state-output", "multi-state-value"])
 
@@ -558,15 +566,16 @@ const isObjectTypeName = (name: string): name is ObjectTypeName => Object.hasOwn
 /**
  * A simulated device with an object for every point of `device` (named
  * object types only; proprietary numeric ones are left out). Binary objects
- * start `inactive`, multi-state ones in state 1, everything else at 0. Analog
- * objects carry the point's unit as BACnetEngineeringUnits when there is one.
+ * start `inactive`, multi-state ones in state 1, everything else at 0. Analog,
+ * large analog and integer objects carry the point's unit as BACnetEngineeringUnits when there is one.
  */
 export const simulatedDeviceFor = (device: BacnetDevice): SimulatedDevice => {
   const objects = new Map<string, SimulatedObjectConfig>()
   for (const point of device.points) {
     const objectType = point.objectType
     if (!isObjectTypeName(objectType)) continue
-    const units = objectType.startsWith("analog-") && point.unit !== undefined ? bacnetUnits.get(point.unit) : undefined
+    const holdsNumber = objectType.startsWith("analog-") || numberTypes.has(objectType)
+    const units = holdsNumber && point.unit !== undefined ? bacnetUnits.get(point.unit) : undefined
     objects.set(`${objectType}:${point.instance}`, {
       objectType,
       instance: point.instance,
@@ -576,7 +585,7 @@ export const simulatedDeviceFor = (device: BacnetDevice): SimulatedDevice => {
         ? { type: "enumerated", value: 0 }
         : multiStateObjectTypes.has(objectType)
           ? { type: "unsigned", value: 1 }
-          : { type: "real", value: 0 },
+          : { type: numberTypes.get(objectType) ?? "real", value: 0 },
       ...(units === undefined ? {} : { units })
     })
   }

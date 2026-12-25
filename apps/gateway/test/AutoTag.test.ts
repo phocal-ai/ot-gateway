@@ -261,6 +261,9 @@ describe("suggestSemantics", () => {
     ).toBeUndefined()
     // Hours as discovery writes them; ppm without CO2 in the name; a district heating network is no electricity.
     expect(suggestSemantics({ name: "Pumpe Betrieb", unit: "unit:HR", objectType: "analog-value" })).toBeUndefined()
+    for (const objectType of ["analog-value", "large-analog-value", "integer-value", "positive-integer-value"]) {
+      expect(suggestSemantics({ name: "Pumpe Betrieb", objectType })).toBeUndefined()
+    }
     expect(suggestSemantics({ name: "Luftqualität VOC", unit: "unit:PPM", objectType: "analog-input" })).toBeUndefined()
     expect(
       suggestSemantics({ name: "Fernwärmenetz Leistung", unit: "unit:KiloW", objectType: "analog-input" })

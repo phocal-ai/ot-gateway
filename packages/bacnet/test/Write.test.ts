@@ -103,6 +103,37 @@ describe("BACnet writes", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect(
+    "writes the integer and large analog values as their own type, and refuses a fraction for a whole one",
+    () =>
+      Effect.gen(function* () {
+        const { driver, simulated } = yield* setup([
+          point("offset", "integer-value"),
+          point("count", "positive-integer-value"),
+          point("energy", "large-analog-value")
+        ])
+        yield* driver.write("offset", -300)
+        yield* driver.write("count", 70_000)
+        yield* driver.write("energy", 1234567.891)
+        expect(simulated.writes.map((write) => write.value)).toEqual([
+          { type: "signed", value: -300 },
+          { type: "unsigned", value: 70_000 },
+          { type: "double", value: 1234567.891 }
+        ])
+        const readings = yield* driver.readAll
+        expect(["offset", "count", "energy"].map((id) => valueOf(readings, id))).toEqual([-300, 70_000, 1234567.891])
+
+        for (const [id, value] of [
+          ["offset", 1.5],
+          ["offset", 2 ** 31],
+          ["count", -1]
+        ] as const) {
+          expect(yield* Effect.flip(driver.write(id, value))).toMatchObject({ reason: "configuration" })
+        }
+        expect(simulated.writes.length).toBe(3)
+      }).pipe(Effect.scoped)
+  )
+
   it.effect("refuses a value of the wrong type before sending it, and reports what the device refuses", () =>
     Effect.gen(function* () {
       const { driver, simulated } = yield* setup([point("valve", "analog-output"), point("temp", "analog-input")])
