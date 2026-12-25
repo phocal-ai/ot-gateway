@@ -7,15 +7,22 @@ import { ExceptionCode, makeModbusDriverFromClient, ModbusException } from "../s
 import type { ModbusClient } from "../src/index.ts"
 import { deviceOn, point } from "./chaos/RawDevice.ts"
 
+const byNumber = (a: string, b: string) => Number(a.slice(1)) - Number(b.slice(1))
+
 /** A driver for `count` registers from 0, over a client that refuses a read with a `missing` address in it. */
 const setup = (count: number, missing: Set<number>, longest = 125) => {
   const asked: Array<string> = []
+  /** Addresses the device is too busy to read. */
+  const busy = new Set<number>()
   const unused = Effect.die(new Error("not used here"))
   const client: ModbusClient = {
     readRegisters: (functionCode, address, quantity) =>
       Effect.suspend(() => {
         asked.push(`${address}+${quantity}`)
         const addresses = Array.from({ length: quantity }, (_, index) => address + index)
+        if (addresses.some((each) => busy.has(each))) {
+          return Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.ServerDeviceBusy }))
+        }
         return quantity > longest || addresses.some((each) => missing.has(each))
           ? Effect.fail(new ModbusException({ functionCode, exceptionCode: ExceptionCode.IllegalDataAddress }))
           : Effect.sleep("10 millis").pipe(Effect.as(addresses))
@@ -35,10 +42,13 @@ const setup = (count: number, missing: Set<number>, longest = 125) => {
     const fiber = yield* Effect.forkChild(Effect.result(driver.readAll))
     yield* TestClock.adjust("5 seconds")
     const result = yield* Fiber.join(fiber)
-    const ids = result._tag === "Success" ? result.success.map((reading) => reading.pointId) : result.failure.message
+    const ids =
+      result._tag === "Success"
+        ? result.success.map((reading) => reading.pointId).toSorted(byNumber)
+        : result.failure.message
     return { ids, requests: asked.length }
   })
-  return { driver, read, asked }
+  return { driver, read, asked, busy }
 }
 
 const idsWithout = (count: number, missing: ReadonlySet<number>) =>
@@ -63,11 +73,14 @@ describe("a block refused for an address in it", () => {
     })
   )
 
-  it.effect("is read whole again once the device has the address", () =>
+  it.effect("is read whole again within ten minutes of the device having the address", () =>
     Effect.gen(function* () {
       const missing = new Set([7])
       const { read, asked } = setup(100, missing)
-      yield* read
+      for (let hour = 0; hour < 12; hour++) {
+        yield* read
+        yield* TestClock.adjust("5 minutes")
+      }
       missing.clear()
       yield* TestClock.adjust("10 minutes")
       expect((yield* read).ids).toEqual(idsWithout(100, missing))
@@ -75,18 +88,40 @@ describe("a block refused for an address in it", () => {
     })
   )
 
-  it.effect("is asked whole, once a read, when every address is refused, and reads as soon as they answer", () =>
+  it.effect("is asked whole at every read when every address is refused, and searched ever more seldom", () =>
     Effect.gen(function* () {
       const missing = new Set(Array.from({ length: 100 }, (_, address) => address))
       const { read } = setup(100, missing)
-      const reads = yield* Effect.forEach(Array.from({ length: 12 }), () => read)
-      for (const { ids, requests } of reads) {
-        expect(ids).toContain("illegal_data_address")
-        expect(requests).toBeLessThanOrEqual(1 + 2 * 16 + 100)
-      }
-      expect(reads.at(-1)?.requests).toBe(1)
+      const reads = yield* Effect.forEach(Array.from({ length: 720 }), () => read)
+      for (const { ids } of reads) expect(ids).toContain("illegal_data_address")
+      expect(Math.max(...reads.map(({ requests }) => requests))).toBe(15)
+      // An hour at 5 s: searched at 0, 10, 30, 70, 150, 310 and 630 s, then every ten minutes.
+      expect(reads.filter(({ requests }) => requests > 1).length).toBeLessThanOrEqual(12)
+      // It has started: the next read has everything.
       missing.clear()
-      expect((yield* read).ids).toEqual(idsWithout(100, missing))
+      expect(yield* read).toEqual({ ids: idsWithout(100, missing), requests: 1 })
+    })
+  )
+
+  it.effect("has every value within seconds when only part of the addresses was refused while the device started", () =>
+    Effect.gen(function* () {
+      const missing = new Set(Array.from({ length: 50 }, (_, index) => 50 + index))
+      const { read } = setup(100, missing)
+      yield* read
+      missing.clear()
+      yield* read
+      yield* read
+      expect(yield* read).toEqual({ ids: idsWithout(100, missing), requests: 1 })
+    })
+  )
+
+  it.effect("never takes more than 65 requests a read, wherever the wrong addresses are", () =>
+    Effect.gen(function* () {
+      for (const every of [2, 9, 17, 30, 45]) {
+        const missing = new Set(Array.from({ length: 125 }, (_, address) => address).filter((a) => a % every === 1))
+        const { read } = setup(125, missing)
+        for (let i = 0; i < 40; i++) expect((yield* read).requests).toBeLessThanOrEqual(65)
+      }
     })
   )
 
@@ -95,6 +130,18 @@ describe("a block refused for an address in it", () => {
       const { read } = setup(100, new Set(), 30)
       expect((yield* read).ids).toEqual(idsWithout(100, new Set()))
       expect(yield* read).toEqual({ ids: idsWithout(100, new Set()), requests: 4 })
+    })
+  )
+
+  it.effect("keeps the parts it found while the device is busy with one of them", () =>
+    Effect.gen(function* () {
+      const missing = new Set([7])
+      const { read, busy } = setup(100, missing)
+      yield* read
+      busy.add(60)
+      expect((yield* read).ids).toEqual(idsWithout(100, new Set([7, ...Array.from({ length: 50 }, (_, i) => 50 + i)])))
+      busy.clear()
+      expect((yield* read).ids).toEqual(idsWithout(100, missing))
     })
   )
 
