@@ -53,7 +53,10 @@ const tags: Readonly<Record<string, PlatformError.SystemErrorTag>> = {
   EACCES: "PermissionDenied",
   EPERM: "PermissionDenied",
   EBUSY: "Busy",
-  ENOTEMPTY: "DirectoryNotEmpty"
+  ENOTEMPTY: "DirectoryNotEmpty",
+  EISDIR: "BadResource",
+  ENOTDIR: "BadResource",
+  ELOOP: "BadResource"
 }
 
 const failure = (method: string, path: string) => (cause: unknown) =>
@@ -77,7 +80,7 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
   const call = <A>(method: string, path: string, run: () => A) =>
     Effect.andThen(gate(method, path), Effect.try({ try: run, catch: failure(method, path) }))
 
-  const fileAt = (path: string, descriptor: number): FileSystem.File => {
+  const fileAt = (path: string, descriptor: number, appends: boolean): FileSystem.File => {
     let position = 0n
     const read = (buffer: Uint8Array, options?: FileSystem.File.ReadOptions) =>
       call("read", path, () => {
@@ -85,7 +88,13 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
         if (options?.position === undefined) position += BigInt(count)
         return count
       })
-    const write = (buffer: Uint8Array) => call("write", path, () => fs.writeSync(descriptor, buffer))
+    /** At the handle's own position, which reads and seeks move too; a file opened to append takes it at its end. */
+    const write = (buffer: Uint8Array) =>
+      call("write", path, () => {
+        const count = fs.writeSync(descriptor, buffer, 0, buffer.length, appends ? null : Number(position))
+        if (!appends) position += BigInt(count)
+        return count
+      })
     return {
       [FileSystem.FileTypeId]: FileSystem.FileTypeId,
       stat: call("stat", path, () => infoOf(fs.fstatSync(descriptor, { bigint: true }))),
@@ -105,7 +114,11 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
         }),
       truncate: (length) => call("truncate", path, () => fs.ftruncateSync(descriptor, length)),
       write,
-      writeAll: (buffer) => call("write", path, () => fs.writeFileSync(descriptor, buffer))
+      writeAll: (buffer) =>
+        Effect.flatMap(write(buffer), (count) =>
+          // A regular file takes everything or fails; the real one writes on, which nothing here needs.
+          count === buffer.length ? Effect.void : Effect.die(new Error(`a short write to ${path}`))
+        )
     }
   }
 
@@ -121,7 +134,7 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
         call("open", path, () => fs.openSync(path, options?.flag ?? "r", options?.mode)),
         // Closing goes past the gate: the descriptor is this process's, whatever the simulation does to the disk.
         (descriptor) => Effect.sync(() => fs.closeSync(descriptor))
-      ).pipe(Effect.map((descriptor) => fileAt(path, descriptor))),
+      ).pipe(Effect.map((descriptor) => fileAt(path, descriptor, (options?.flag ?? "r").startsWith("a")))),
     readDirectory: (path) => call("readDirectory", path, () => fs.readdirSync(path)),
     readFile: (path) => call("readFile", path, () => new Uint8Array(fs.readFileSync(path))),
     realPath: (path) => call("realPath", path, () => fs.realpathSync(path)),
