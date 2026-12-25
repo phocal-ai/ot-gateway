@@ -119,6 +119,11 @@ export interface MemoryNetwork {
   readonly listen: (ip: string, port: number) => Effect.Effect<SocketServer.SocketServer["Service"], never, Scope.Scope>
   /** Cut a host off (or reconnect it). */
   readonly partition: (ip: string, partitioned: boolean) => void
+  /**
+   * The process on `ip` dies: its connections close, its UDP ports are free, and nothing it still tries to send
+   * leaves the host. What it sent before is still delivered, as the kernel of a real host does.
+   */
+  readonly kill: (ip: string) => void
   /** The share of datagrams to or from `ip` that is lost, 0 to 1. */
   readonly setLoss: (ip: string, loss: number) => void
   readonly stats: () => MemoryNetworkStats
@@ -353,7 +358,8 @@ export const makeMemoryNetwork = (random: () => number = Math.random): MemoryNet
           latch.openUnsafe()
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
-              bindings.delete(key)
+              // After a kill the port may already be another process's.
+              if (bindings.get(key) === binding) bindings.delete(key)
               binding.inbox.reset(datagramClosed)
               current = undefined
               latch.closeUnsafe()
@@ -371,6 +377,7 @@ export const makeMemoryNetwork = (random: () => number = Math.random): MemoryNet
             const from = current
             const target = datagram.address
             if (from === undefined || target === undefined) return
+            if (![...bindings.values()].includes(from)) return
             deliver(from, NetAddress.isInetAddress(target) ? target : target.address, bytesOf(datagram.payload))
           })
         const write = (datagram: DatagramSocket.OutgoingDatagram): Effect.Effect<void> =>
@@ -394,6 +401,16 @@ export const makeMemoryNetwork = (random: () => number = Math.random): MemoryNet
       }
       partitioned.delete(ip)
       for (const connection of connections) flush(connection)
+    },
+    kill: (ip) => {
+      for (const connection of connections) {
+        for (const side of [connection.client, connection.server]) if (side.host === ip) close(connection, side)
+      }
+      for (const [key, binding] of bindings) {
+        if (binding.host !== ip) continue
+        bindings.delete(key)
+        binding.inbox.reset(datagramClosed)
+      }
     },
     setLoss: (ip, share) => {
       loss.set(ip, share)

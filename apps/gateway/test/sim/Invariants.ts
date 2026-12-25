@@ -5,13 +5,19 @@
 import { storeBackoffMillis } from "@ot-gateway/buffer"
 import { contractMessageOf, decodeContractMessage, healthTopic, topicPrefixOf } from "@ot-gateway/core"
 import { Cause, Exit, Schema } from "effect"
-import { type CommandKind, RESPONSES, type SimulationRun } from "./Simulation.ts"
+import { type CommandKind, faultKinds, RESPONSES, type SimulationRun } from "./Simulation.ts"
 
 /** Messages the drainer may have in flight when a connection breaks (`BufferedPublisher.ts`). */
 const IN_FLIGHT = 16
 
 /** Faults after which values in flight may be sent again: anything that breaks the broker connection. */
-const reconnectingFaults = new Set(["broker-crash", "broker-partition", "gateway-partition", "gateway-restart"])
+const reconnectingFaults = new Set([
+  "broker-crash",
+  "broker-partition",
+  "gateway-partition",
+  "gateway-restart",
+  "gateway-kill"
+])
 
 /** Warnings and errors allowed per fault (a device or a connection failing and recovering) and for a quiet run. */
 const PROBLEMS_PER_FAULT = 12
@@ -184,14 +190,23 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   const delivered = new Map<string, number>()
   for (const message of values) delivered.set(keyOf(message), (delivered.get(keyOf(message)) ?? 0) + 1)
   let lost = 0
+  let unexplainedLost = 0
   let firstLost = ""
   for (const [key, count] of acceptedCount) {
     const missing = count - (delivered.get(key) ?? 0)
     if (missing <= 0) continue
     lost += missing
+    // An outbox over its limit drops its oldest rows, and counts them: those very values may be missing.
+    const unexplained = missing - (run.outbox.dropped.get(key) ?? 0)
+    if (unexplained <= 0) continue
+    unexplainedLost += unexplained
     firstLost ||= key
   }
-  if (lost > 0) violations.push(`${lost} accepted value(s) never reached the broker, first: ${firstLost}`)
+  if (unexplainedLost > 0) {
+    violations.push(
+      `${unexplainedLost} accepted value(s) never reached the broker, and no full outbox dropped them, first: ${firstLost}`
+    )
+  }
 
   // 2. Per topic, values first arrive in the order they were accepted (resends may repeat older ones later).
   // A value accepted while the disk was full skips the outbox by design (BufferedPublisher.ts: publishing it
@@ -256,7 +271,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   // restart (each restart in one full disk can replay them again). A restart after the disk has room again
   // gets no allowance: the buffer deletes those rows on its way out.
   const replayable = run.faults
-    .filter((fault) => fault.kind === "gateway-restart")
+    .filter((fault) => fault.kind === "gateway-restart" || fault.kind === "gateway-kill")
     .flatMap((restart) =>
       diskFull
         .filter((fault) => fault.at <= restart.at && restart.at <= fault.at + fault.durationMs)
@@ -308,7 +323,8 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
         fault.kind === "broker-crash" ||
         fault.kind === "broker-partition" ||
         fault.kind === "gateway-partition" ||
-        fault.kind === "gateway-restart"
+        fault.kind === "gateway-restart" ||
+        fault.kind === "gateway-kill"
     )
   for (const device of run.config.devices) {
     const prefix = `${topicPrefixOf(run.config)}/${device.id}/`
@@ -384,6 +400,7 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
   }
 
   const commandCheck = checkCommands(run)
+  const { dropped: _dropped, ...outboxSummary } = run.outbox
   violations.push(...commandCheck.violations)
 
   return {
@@ -395,6 +412,8 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
         return counts
       }, {}),
       faults: run.faults.length,
+      ...outboxSummary,
+      lost,
       accepted: run.accepted.length,
       delivered: values.length,
       duplicates,
@@ -402,4 +421,37 @@ export const checkInvariants = (run: SimulationRun, totalMs: number): Verdict =>
       datagramsLost: run.datagramsLost
     }
   }
+}
+
+/** A run this long gets everywhere, whatever its seed. The nightly runs last a week. */
+const LONG_RUN_MS = 3 * 86_400_000
+
+/**
+ * What this run never got to, as sentences. No violation says little when no fault struck, no row waited in the
+ * outbox or no command was written. A short run may miss some of it by chance, so only one of three days or more is
+ * held to all of it.
+ */
+export const checkCoverage = (run: SimulationRun, totalMs: number): ReadonlyArray<string> => {
+  const { summary } = checkInvariants(run, totalMs)
+  const wanted = [
+    "accepted",
+    "delivered",
+    ...(totalMs < LONG_RUN_MS
+      ? []
+      : [
+          ...faultKinds,
+          "written",
+          "stored",
+          "duplicates",
+          "datagramsLost",
+          "strikes",
+          "killedWithRows",
+          "walsLeft",
+          "deletesFailed",
+          ...(run.config.buffer !== undefined && run.config.buffer.maxRows < 1_000 ? ["overflowed"] : [])
+        ])
+  ]
+  const missing = wanted.filter((what) => (summary[what] ?? 0) === 0).map((what) => `the run never got to: ${what}`)
+  const refused = Object.keys(expectedReason).filter((kind) => !run.commands.some((command) => command.kind === kind))
+  return totalMs < LONG_RUN_MS ? missing : [...missing, ...refused.map((kind) => `the run sent no ${kind} command`)]
 }
