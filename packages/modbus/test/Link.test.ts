@@ -56,7 +56,7 @@ const startGateway = Effect.gen(function* () {
   return { port: portOf(server), control }
 })
 
-const linkTo = (port: number, options: { readonly requestGap?: Duration.Input } = {}) =>
+const linkTo = (port: number, options: { readonly requestGap?: Duration.Input; readonly resends?: number } = {}) =>
   Effect.flatMap(NodeSocket.makeNet({ host: "127.0.0.1", port, openTimeout: "1 second" }), (socket) =>
     makeModbusLink(socket, { requestTimeout: "200 millis", ...options })
   )
@@ -135,6 +135,48 @@ describe("a link shared by several units", () => {
       while (control.open > 0) yield* Effect.sleep("10 millis")
       expect(yield* readPower(alive)).toBe(202)
       expect(control.accepted).toBe(2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("sends a read again when it was not answered, and a write goes ahead of a unit's place in the lane", () =>
+    Effect.gen(function* () {
+      const { port, control } = yield* startGateway
+      const link = yield* linkTo(port, { resends: 2 })
+      const [dead, alive] = [link.unit(1), link.unit(2)]
+      expect(yield* readPower(dead)).toBe(101)
+      expect(yield* readPower(alive)).toBe(202)
+      control.silentUnits.add(1)
+      const back = yield* Effect.forkChild(readPower(dead), { startImmediately: true })
+      while (control.requests < 3) yield* Effect.sleep("5 millis")
+      control.silentUnits.clear()
+      expect(yield* Fiber.join(back)).toBe(101)
+
+      control.silentUnits.add(1)
+      expect((yield* Effect.flip(readPower(dead)))._tag).toBe("ModbusTimeout")
+      // Asked once in the lane, which then rests for 800 ms; the next read of the unit waits for that.
+      expect((yield* Effect.flip(readPower(dead)))._tag).toBe("ModbusTimeout")
+      const waiting = yield* Effect.forkChild(readPower(dead), { startImmediately: true })
+      control.silentUnits.clear()
+      yield* dead.write({ functionCode: FunctionCode.WriteSingleRegister, address: 0, value: 7 })
+      expect(yield* readPower(alive)).toBe(202)
+      // The write's answer says that the unit is back, so a new read does not wait.
+      expect(yield* readPower(dead)).toBe(7)
+      expect(waiting.pollUnsafe()).toBeUndefined()
+      expect(yield* Fiber.join(waiting)).toBe(7)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("finds a unit silent also when each read is cut short before its last attempt", () =>
+    Effect.gen(function* () {
+      const { port, control } = yield* startGateway
+      const link = yield* linkTo(port, { resends: 2 })
+      const [dead, alive] = [link.unit(1), link.unit(2)]
+      control.silentUnits.add(1)
+      expect(yield* readPower(alive)).toBe(202)
+      for (let cycle = 0; cycle < 3; cycle++) yield* Effect.timeoutOption(readPower(dead), "100 millis")
+      const before = control.requests
+      expect((yield* Effect.flip(readPower(dead)))._tag).toBe("ModbusTimeout")
+      expect(control.requests - before).toBe(1)
     }).pipe(Effect.scoped)
   )
 

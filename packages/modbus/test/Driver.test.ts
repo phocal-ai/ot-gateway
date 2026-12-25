@@ -267,9 +267,9 @@ describe("Modbus driver over TCP", () => {
       control.silent = false
       const readings = yield* driver.readAll
       expect(readings.map((r) => r.value)).toEqual([-5])
-      // The timed-out connection was dropped, so the second read dialed again.
-      expect(yield* countOf(driverConnects, "silent", "ok")).toBe(2)
-      expect(yield* countOf(driverRequests, "silent", "timeout")).toBe(1)
+      // Each of the read's three attempts dropped its connection, so the second read dialed again.
+      expect(yield* countOf(driverConnects, "silent", "ok")).toBe(4)
+      expect(yield* countOf(driverRequests, "silent", "timeout")).toBe(3)
     }).pipe(withMetricAttributes({ device: "silent" }))
   )
 

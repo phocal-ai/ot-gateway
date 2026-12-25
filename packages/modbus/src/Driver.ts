@@ -6,8 +6,8 @@
  * block's points, and the other blocks still publish. A refusal is counted
  * every time but logged only when a block starts being refused and when it
  * reads again, since a misconfigured address is refused on every cycle. A
- * transient refusal (busy, gateway) is retried a couple of times within the
- * read; a permanent one (illegal function, address or value) is not. The read
+ * transient refusal (busy) is retried a couple of times within the read, as
+ * the link resends what was not answered (`resends`); a permanent one (illegal function, address or value) is not. The read
  * fails when every block is refused, or on any timeout or connection
  * problem, since the device is unreachable then.
  *
@@ -22,7 +22,14 @@ import type { Driver, ModbusDevice, ModbusPoint, Network, Reading, WriteValue } 
 import { Clock, Duration, Effect, Metric, Schedule } from "effect"
 import { makeModbusClient, makeModbusLink } from "./Client.ts"
 import type { ModbusClient, ModbusClientError, ModbusLink } from "./Client.ts"
-import { encodeValue, exceedsSafeInteger, exceptionName, FunctionCode, isTransientException } from "./Frame.ts"
+import {
+  encodeValue,
+  exceedsSafeInteger,
+  exceptionName,
+  FunctionCode,
+  isGatewayException,
+  isTransientException
+} from "./Frame.ts"
 import type { ModbusException, WriteRequest } from "./Frame.ts"
 import { planReads, valueFromBits, valueFromRegisters } from "./Plan.ts"
 import type { PlanOptions, ReadBlock } from "./Plan.ts"
@@ -36,14 +43,20 @@ export interface ModbusDriverOptions extends PlanOptions {
   readonly network?: Pick<Network, "tcp">
 }
 
+/** How often a read is sent again when its unit does not answer: a noisy serial line loses one now and then. */
+export const RESENDS = 2
+
 /**
- * Retry a block the device is busy with, or that a gateway could not reach,
- * within the same read. Other failures are left to the pipeline's retry.
+ * Retry a block the device is busy with within the same read. The link resends what was not answered, and other
+ * failures are left to the pipeline's retry.
  */
 const transientRetry = {
   schedule: Schedule.exponential("100 millis").pipe(Schedule.jittered),
   times: 2,
-  while: (error: ModbusClientError) => error._tag === "ModbusException" && isTransientException(error.exceptionCode)
+  while: (error: ModbusClientError) =>
+    error._tag === "ModbusException" &&
+    isTransientException(error.exceptionCode) &&
+    !isGatewayException(error.exceptionCode)
 }
 
 /** A point whose registers hold a 64-bit integer no number holds exactly, with that integer. */
@@ -204,9 +217,12 @@ export const makeModbusDriverFromClient = (
           Effect.tap(() => recordAnswer(block)),
           Effect.catchTag("ModbusException", (error) =>
             recordRefusal(block, error).pipe(
-              Effect.map((reason) => {
+              Effect.flatMap((reason) => {
                 refusals.push(reason)
-                return undefined
+                // The gateway said that the unit does not answer: its other blocks would only take the line again.
+                return isGatewayException(error.exceptionCode) && block === wanted[0]
+                  ? fail("protocol", `device refused every read (${reason})`)
+                  : Effect.succeed(undefined)
               })
             )
           )
@@ -237,6 +253,7 @@ export const makeModbusDriverFromClient = (
   return {
     deviceId: device.id,
     points: device.points,
+    retriesTimeouts: true,
     readAll: readBlocks(blocks),
     readPoints: (pointIds) =>
       readBlocks(blocks.filter((block) => block.points.some((point) => pointIds.has(point.id)))),
@@ -318,6 +335,7 @@ export const makeModbusDriver = Effect.fn("makeModbusDriver")(function* (
     unitId: device.unitId,
     endpoint: endpointText(device),
     requestGap: Duration.millis(device.requestGapMs),
+    resends: RESENDS,
     ...(options.requestTimeout === undefined ? {} : { requestTimeout: options.requestTimeout })
   })
   return makeModbusDriverFromClient(device, client, options)
@@ -361,6 +379,7 @@ export const makeModbusLinks = Effect.fn("makeModbusLinks")(function* (
       yield* makeModbusLink(socket, {
         endpoint: endpointText(first),
         requestGap: Duration.millis(gap),
+        resends: RESENDS,
         ...(options.requestTimeout === undefined ? {} : { requestTimeout: options.requestTimeout })
       })
     )
