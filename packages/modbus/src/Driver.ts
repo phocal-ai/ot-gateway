@@ -187,6 +187,8 @@ const NAMED_POINTS = 20
 interface Cycle {
   /** Whether the device itself answered yet, a refusal included. */
   heard: boolean
+  /** Whether a read stayed refused as busy through its retries. */
+  busy: boolean
   requests: number
   /** Requests left for searching. */
   searches: number
@@ -308,12 +310,17 @@ export const makeModbusDriverFromClient = (
         cycle.requests++
         return readBlock(client, part)
       }).pipe(
-        Effect.retry(transientRetry),
+        Effect.retry({
+          ...transientRetry,
+          // One part busy to the end is enough waiting: the others are asked once, or many parts would hold the read up.
+          while: (error) => transientRetry.while(error) && (part === block || !cycle.busy)
+        }),
         Effect.tap((read) => reportInexact(part, read)),
         Effect.map((read) => ({ readings: read.readings })),
         Effect.catchTag("ModbusException", (error) => {
           const reason = exceptionName(error.exceptionCode)
           const refused = { reason, byAddress: isAddressRefusal(error.exceptionCode) }
+          if (transientRetry.while(error)) cycle.busy = true
           return Metric.update(Metric.withAttributes(driverRefusals, { exception: reason }), 1).pipe(
             Effect.andThen(
               // The gateway said that the unit does not answer: its other blocks would only take the line again.
@@ -341,9 +348,8 @@ export const makeModbusDriverFromClient = (
       if (division !== undefined && !division.gaveUp) {
         // What was found is kept, so asking for the rest again costs no value. Busy says nothing: due at the next read.
         if (whole.byAddress) {
-          if (division.again.length === 0) {
-            division.again = division.refused.toSorted((a, b) => b.points.length - a.points.length)
-          }
+          // All of them, also when one from last time is still to be asked: it may stay busy for good.
+          division.again = division.refused.toSorted((a, b) => b.points.length - a.points.length)
           division.waitMs = waitMs
           division.until = now + waitMs
         }
@@ -457,9 +463,9 @@ export const makeModbusDriverFromClient = (
         const parts = new Set(run)
         // One of its parts was joined, halved or refused since: looked for afresh at the next read.
         if (!run.every((part) => found.answered.includes(part) && !isBusy(part))) {
-          found.runs = []
+          found.runs.shift()
           found.join = true
-          break
+          continue
         }
         cycle.searches--
         const one = joined(block, run)
@@ -471,7 +477,9 @@ export const makeModbusDriverFromClient = (
           found.join = true
         } else {
           const half = Math.ceil(run.length / 2)
-          found.runs.push(...[run.slice(0, half), run.slice(half)].filter((each) => each.length > 1))
+          // The two at the split as well, so that in the end every neighbour was asked with the next.
+          const across = run.length > 2 ? [run.slice(half - 1, half + 1)] : []
+          found.runs.push(...[run.slice(0, half), run.slice(half), ...across].filter((each) => each.length > 1))
         }
       }
     }
@@ -487,7 +495,7 @@ export const makeModbusDriverFromClient = (
       const wanted = [...inOrder.slice(first), ...inOrder.slice(0, first)]
       const readings: Array<Reading> = []
       const refusals: Array<string> = []
-      const cycle: Cycle = { heard: false, requests: 0, searches: SEARCH_REQUESTS }
+      const cycle: Cycle = { heard: false, busy: false, requests: 0, searches: SEARCH_REQUESTS }
       for (const block of wanted) {
         const read = yield* readPlanned(block, cycle)
         const got = "readings" in read ? read.readings : []

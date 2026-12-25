@@ -331,6 +331,32 @@ describe("a block refused for an address in it", () => {
     })
   )
 
+  it.effect("asks the other refused addresses again while one of them answers with another exception", () =>
+    Effect.gen(function* () {
+      const missing = new Set([7, 60])
+      const { read, busy } = setup(100, missing)
+      for (let i = 0; i < 20; i++) yield* read
+      missing.delete(7)
+      busy.add(7)
+      for (let i = 0; i < 20; i++) yield* read
+      for (let address = 80; address < 100; address++) missing.add(address)
+      for (let i = 0; i < 24; i++) yield* read
+      for (let address = 80; address < 100; address++) missing.delete(address)
+      for (let i = 0; i < 130; i++) yield* read
+      expect((yield* read).ids).toEqual(idsWithout(100, new Set([7, 60])))
+    })
+  )
+
+  it.effect("waits once, not at every part, for a device that is busy", () =>
+    Effect.gen(function* () {
+      const { read, busy } = setup(625, new Set(), 16)
+      for (let i = 0; i < 20; i++) yield* read
+      const { requests } = yield* read
+      for (let address = 0; address < 625; address++) busy.add(address)
+      expect((yield* read).requests).toBeLessThanOrEqual(requests + 10)
+    })
+  )
+
   it.effect("goes on from where a read cut short stopped", () =>
     Effect.gen(function* () {
       const missing = new Set([99])
