@@ -988,7 +988,7 @@ describe("runDevice closing aggregate windows", () => {
           const fibers = yield* Effect.forEach(
             Array.from({ length: devices }, (_, index) => `device-${index}`),
             (id) =>
-              runDevice({ site: "s", building: "b", pollIntervalMs: 5000 }, constantDriver(id, points)).pipe(
+              runDevice({ site: "s", building: "b", pollIntervalMs: 20_000 }, constantDriver(id, points)).pipe(
                 Effect.provide(limited),
                 Effect.forkChild
               )
