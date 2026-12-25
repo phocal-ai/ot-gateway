@@ -10,6 +10,9 @@
  * tries every order of its steps, this tries many orders of the code's own steps, with the faults the model leaves
  * out (a full disk, a lock from an earlier boot or from the future, half a file after a power cut).
  *
+ * Not tried: three savers at once (a gateway and one CLI run at most), and a rename or a removal that a power cut
+ * undoes (only a file's content is lost).
+ *
  * A run takes milliseconds, so thousands of seeds run where the whole gateway's simulation runs one.
  */
 import * as NodePath from "@effect/platform-node/NodePath"
@@ -141,6 +144,8 @@ interface PageWrite {
   readonly backupWanted: string | null
   /** Which save it was, counted from the first: another number since means another writer. */
   readonly savedAs: number
+  /** A CLI's edit was waiting for a restart then: it waits again when this save is rolled back. */
+  readonly waited: boolean
   /** `open` until the page is told how it went: until then the text it replaced may come back, and for one
    * cut off, or whose rollback a full disk stopped (`stuck`), when the gateway starts again. */
   state: "open" | "stuck" | "settled"
@@ -150,6 +155,8 @@ interface Running {
   readonly process: Process
   readonly editor: ConfigEditor
   text: string | undefined
+  /** The config it started with has done what an apply asks. */
+  readonly proven: boolean
 }
 
 const change: ConfigChange = { summary: "site", changes: ["site"], restartNeeded: [] }
@@ -160,20 +167,24 @@ const device = {
   points: [{ id: "p", name: "P", waveform: "sine", min: 0, max: 1, periodSeconds: 60 }]
 }
 
-/** A config text no other edit has: its site is a number. One whose building says so does not start. */
-const textOf = (site: number, starts: boolean) =>
-  configText({
-    site: `s${site}`,
-    building: starts ? "b" : "does-not-start",
-    mqtt: { url: "mqtt://127.0.0.1:1883" },
-    devices: [device]
-  })
+/**
+ * What a config does: it runs; it does not start; or the gateway starts with it, which asks less, but it would not be
+ * applied (its broker does not answer, its BACnet port is taken).
+ */
+type Kind = "runs" | "does-not-start" | "only-boots"
 
-const startsWith = (text: string) => !text.includes("does-not-start")
+/** A config text no other edit has: its site is a number. Its building says its kind. */
+const textOf = (site: number, kind: Kind) =>
+  configText({ site: `s${site}`, building: kind, mqtt: { url: "mqtt://127.0.0.1:1883" }, devices: [device] })
+
+const runs = (text: string) => text.includes('"runs"')
+const boots = (text: string) => !text.includes('"does-not-start"')
+const markOf = (text: string) => (runs(text) ? "" : boots(text) ? "?" : "!")
+
 const nameOf = (text: string | null | undefined) =>
   text === null || text === undefined
     ? "nothing"
-    : `${/"site": "(s\d+)"/.exec(text)?.[1] ?? `${text.length} bytes that are no config`}${startsWith(text) ? "" : "!"}`
+    : `${/"site": "(s\d+)"/.exec(text)?.[1] ?? `${text.length} bytes that are no config`}${markOf(text)}`
 
 /** What `file` holds; null when it is not there. */
 const contentOf = (file: string) => {
@@ -186,6 +197,9 @@ const contentOf = (file: string) => {
 
 const eventLoopTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
 
+/** A file time after this (2001) is the machine's: a simulation starts at 0. */
+const REAL_TIME_MS = 1e12
+
 const ACTIVE_MS = 90_000
 /** After the faults, long enough for a stale lock (10 s), the recovery's wait (12 s) and every retry. */
 const QUIET_MS = 60_000
@@ -195,6 +209,7 @@ export const simulateConfigSaves = (seed: number) =>
     const random = seeded(seed)
     const between = (low: number, high: number) => Math.round(low + random() * (high - low))
     const chance = (share: number) => random() < share
+    const kindOf = (good: number): Kind => (chance(good) ? "runs" : chance(0.5) ? "does-not-start" : "only-boots")
 
     const folder = fs.mkdtempSync(join(tmpdir(), "ot-gateway-saves-"))
     const path = join(folder, "ot-gateway.json")
@@ -210,7 +225,7 @@ export const simulateConfigSaves = (seed: number) =>
       violations.push(`at ${now()} ms: ${what}`)
     }
     // --- What the folder should hold -----------------------------------------------------------------------------
-    const first = textOf(0, true)
+    const first = textOf(0, "runs")
     fs.writeFileSync(path, first)
     let sites = 0
     /** Every text a writer made, and for each the texts its writer had read: only those may it replace. */
@@ -227,9 +242,18 @@ export const simulateConfigSaves = (seed: number) =>
     let waitsForRestart = false
     /** A rollback could not write the file: it says something else than what runs, and the page was told. */
     let rollbackFailed = false
+    /** The gateway started with this page's config, which would not be applied, on a full disk: a later start takes it back. */
+    let mustGoBack: string | undefined
+    /** Those that someone saved a change on top of first: that save, when it is cut off, goes back to what they saw. */
+    const builtOn = new Set<string>()
     /** Texts a CLI wrote: the CLI checks a config but cannot know whether it starts. */
     const fromCli = new Set<string>()
     const written = new Set<string>([first])
+
+    const savedOnTop = () => {
+      if (mustGoBack !== undefined) builtOn.add(mustGoBack)
+      mustGoBack = undefined
+    }
 
     /** A process puts `next` in the place of the config file. */
     const replaced = (process: Process, next: string | null) => {
@@ -238,12 +262,14 @@ export const simulateConfigSaves = (seed: number) =>
       if (next === null || !basesOf.has(next)) return violated(`the config file gets ${nameOf(next)}`)
       if (before === null) return violated("the config file was gone")
       written.add(next)
+      savedOnTop()
       const save = pageWrites.get(before)
       const mayGoBack = save?.state === "open" || (save?.state === "stuck" && gateway === undefined)
       if (process.role === "gateway" && mayGoBack && save.previous === next) {
         backupWanted = save.backupWanted
         // Someone saved over it and went back since: what .bak holds is theirs.
         if (save.savedAs !== saves) backupUnknown = true
+        waitsForRestart ||= save.waited
         save.state = "settled"
         return
       }
@@ -254,9 +280,10 @@ export const simulateConfigSaves = (seed: number) =>
       if (contentOf(`${path}.bak`) !== before) {
         violated(`${nameOf(next)} replaced ${nameOf(before)}, but .bak holds ${nameOf(contentOf(`${path}.bak`))}`)
       }
-      if (process.role === "gateway")
-        pageWrites.set(next, { previous: before, backupWanted, savedAs: saves, state: "open" })
-      else {
+      if (process.role === "gateway") {
+        pageWrites.set(next, { previous: before, backupWanted, savedAs: saves, waited: waitsForRestart, state: "open" })
+        waitsForRestart = false
+      } else {
         fromCli.add(next)
         waitsForRestart = true
       }
@@ -264,7 +291,8 @@ export const simulateConfigSaves = (seed: number) =>
     }
 
     // --- Processes and the disk ----------------------------------------------------------------------------------
-    let diskFull = false
+    /** Until when nothing can be written. */
+    let diskFullUntil = 0
     let over = false
     const isDone = () => over
     const processes = new Set<Process>()
@@ -282,7 +310,11 @@ export const simulateConfigSaves = (seed: number) =>
       else for (const write of pageWrites.values()) if (write.state === "open") write.state = "stuck"
       const lock = contentOf(`${path}.lock`)
       if (lock !== null) counts.diedHoldingLock++
-      if (process.role === "gateway" && contentOf(`${path}.pending`) !== null) counts.diedWithPending++
+      if (process.role === "gateway" && contentOf(`${path}.pending`) !== null) {
+        counts.diedWithPending++
+        // The next start then often finds the disk full, which chance alone hardly ever makes meet.
+        if (now() < ACTIVE_MS && chance(0.3)) diskFullUntil = now() + between(5_000, 20_000)
+      }
       Deferred.doneUnsafe(process.died, Effect.void)
     }
 
@@ -323,7 +355,9 @@ export const simulateConfigSaves = (seed: number) =>
             const dead = Effect.andThen(Deferred.await(ended), processOver)
             if (!process.alive || over) return yield* dead
             // Most take a moment; now and then the SD card is busy with something else.
-            yield* Effect.sleep(chance(0.03) ? between(100, 400) : between(1, 15))
+            // Around the lock more often, where two processes that both wait for it get in each other's way.
+            const slow = chance(file.includes(".lock") ? 0.15 : 0.03)
+            yield* Effect.sleep(slow ? between(30, 400) : between(1, 15))
             if (!process.alive || over) return yield* dead
             const hits =
               strike !== undefined &&
@@ -340,7 +374,7 @@ export const simulateConfigSaves = (seed: number) =>
               }
               return yield* dead
             }
-            if (diskFull && method === "write") {
+            if (now() < diskFullUntil && method === "write") {
               counts.writesRefused++
               note(`${role} finds the disk full writing ${file.slice(path.length).replace(/[0-9a-f]{12}/, "*")}`)
               backupUnknown = true
@@ -355,11 +389,16 @@ export const simulateConfigSaves = (seed: number) =>
       return process
     }
 
-    /** The lock's age is told by its file's time, which has to be the simulation's. */
-    const stamp = (file: string) =>
-      Effect.sync(() => {
-        if (fs.existsSync(file)) fs.utimesSync(file, now() / 1000, now() / 1000)
-      })
+    /**
+     * The lock's age is told by its file's time, which has to be the simulation's. Another process may have set the
+     * lock aside under another name just now, so every file that still has this machine's time gets it.
+     */
+    const stamp = Effect.sync(() => {
+      for (const name of fs.readdirSync(folder)) {
+        const file = join(folder, name)
+        if (fs.statSync(file).mtimeMs > REAL_TIME_MS) fs.utimesSync(file, now() / 1000, now() / 1000)
+      }
+    })
 
     const filesOf = (process: Process): FileSystem.FileSystem => {
       const files = synchronousFiles(process.step)
@@ -367,10 +406,10 @@ export const simulateConfigSaves = (seed: number) =>
         ...files,
         open: (file, options) =>
           Effect.map(
-            Effect.tap(files.open(file, options), () => stamp(file)),
+            Effect.tap(files.open(file, options), () => stamp),
             (handle) => ({
               ...handle,
-              writeAll: (bytes) => Effect.andThen(handle.writeAll(bytes), stamp(file))
+              writeAll: (bytes) => Effect.andThen(handle.writeAll(bytes), stamp)
             })
           ),
         rename: (from, to) =>
@@ -379,6 +418,8 @@ export const simulateConfigSaves = (seed: number) =>
             Effect.try({
               try: () => {
                 if (to === path) replaced(process, contentOf(from))
+                // There is one .pending: that of the save which begins here, whatever it was for before.
+                if (to === `${path}.pending`) savedOnTop()
                 if (to.endsWith(".broken")) counts.staleLocksBroken++
                 fs.renameSync(from, to)
                 if (unsynced.delete(from)) unsynced.add(to)
@@ -426,7 +467,7 @@ export const simulateConfigSaves = (seed: number) =>
           yield* Effect.sleep(between(0, 3_000))
           state.applying--
           if (!process.alive) return yield* Effect.never
-          if (startsWith(text)) {
+          if (runs(text)) {
             state.text = text
             return change
           }
@@ -453,18 +494,24 @@ export const simulateConfigSaves = (seed: number) =>
         const config = yield* parseConfig(text)
         note(`gateway starts with ${nameOf(text)}`)
         // Without a full disk, everything a page saved that did not start is out of the file by now.
-        if (!startsWith(text)) {
+        if (!runs(text)) {
           // Nor when a CLI run was killed while it held the lock: the start waits for it, but not twice.
           const locked = contentOf(`${path}.lock`) !== null
-          if (!fromCli.has(text) && !rollbackFailed && !locked && counts.writesRefused === refusedBefore) {
-            violated(`the gateway starts with ${nameOf(text)}, a page's config that does not start`)
+          if (
+            !fromCli.has(text) &&
+            !builtOn.has(text) &&
+            !rollbackFailed &&
+            !locked &&
+            counts.writesRefused === refusedBefore
+          ) {
+            violated(`the gateway starts with ${nameOf(text)}, a page's config that was not to run`)
           }
-          die(process, "ends: its config does not start")
-          return
         }
+        if (!boots(text)) return die(process, "ends: its config does not start")
+        const pending = contentOf(`${path}.pending`)?.includes(etagOf(text)) === true
         waitsForRestart = false
         rollbackFailed = false
-        const state = { text: text as string | undefined, applying: 0 }
+        const state = { text: text as string | undefined, applying: 0, proven: false }
         const editor = yield* makeConfigEditor({
           file: { path, resolve: (each) => each },
           bindAddress: "127.0.0.1",
@@ -477,7 +524,21 @@ export const simulateConfigSaves = (seed: number) =>
           }
         })
         gateway = Object.assign(state, { process, editor })
-        for (const write of pageWrites.values()) write.state = "settled"
+        if (!pending) for (const write of pageWrites.values()) write.state = "settled"
+        mustGoBack = pending && !runs(text) ? text : undefined
+        if (!runs(text)) return
+        // Gateway.ts's `proven`: the broker answers and the BACnet port opens, some time after the start.
+        yield* Effect.forkDetach(
+          Effect.gen(function* () {
+            yield* Effect.sleep(between(0, 8_000))
+            if (!process.alive) return
+            yield* editor.forgetCutOffSave
+            if (!process.alive) return
+            state.proven = true
+            const write = pageWrites.get(text)
+            if (write?.state === "stuck") write.state = "settled"
+          })
+        )
       })
 
     /** Docker's restart policy: a gateway that ended is started again. */
@@ -528,7 +589,7 @@ export const simulateConfigSaves = (seed: number) =>
         )
         if (Option.isSome(read) && Exit.isSuccess(read.value) && read.value.value !== undefined) {
           const { etag, text: seen } = read.value.value
-          const text = undo ? seen : textOf(++sites, chance(0.7))
+          const text = undo ? seen : textOf(++sites, kindOf(0.7))
           // An undo names the file it was read beside by its ETag alone.
           const base = undo ? [...basesOf.keys()].find((each) => etagOf(each) === etag) : seen
           if (base !== undefined) declare(text, base)
@@ -580,7 +641,7 @@ export const simulateConfigSaves = (seed: number) =>
                   again: "again",
                   refused: "refused",
                   change: (raw) => {
-                    made = textOf(++sites, chance(0.95))
+                    made = textOf(++sites, kindOf(0.95))
                     declare(made, configText(raw))
                     return { raw: JSON.parse(made), report: () => undefined }
                   }
@@ -615,9 +676,7 @@ export const simulateConfigSaves = (seed: number) =>
         yield* Effect.sleep(between(500, 12_000))
         const roll = random()
         if (roll < 0.2) {
-          diskFull = true
-          yield* Effect.sleep(between(200, 4_000))
-          diskFull = false
+          diskFullUntil = now() + between(200, 4_000)
         } else {
           // One in four waits for a lock that is made and not written yet, which chance alone hardly ever hits.
           const lock = chance(0.25)
@@ -626,6 +685,7 @@ export const simulateConfigSaves = (seed: number) =>
         }
       }
       strike = undefined
+      diskFullUntil = 0
     })
 
     // --- What must hold whenever nothing is in progress ----------------------------------------------------------
@@ -647,7 +707,9 @@ export const simulateConfigSaves = (seed: number) =>
       if (!waitsForRestart && !rollbackFailed && file !== gateway.text) {
         violated(`the gateway runs ${nameOf(gateway.text)}, but the file holds ${nameOf(file)}`)
       }
-      if (!rollbackFailed && pending !== null && pending.includes(etagOf(file ?? ""))) {
+      const names = pending?.includes(etagOf(file ?? "")) === true
+      if (mustGoBack !== undefined && !names) violated(`nothing takes ${nameOf(mustGoBack)} back any more`)
+      if (!rollbackFailed && gateway.proven && names) {
         violated(`a .pending is left behind that takes ${nameOf(file)}, which runs, back at the next start`)
       }
     }
@@ -660,7 +722,10 @@ export const simulateConfigSaves = (seed: number) =>
       yield* Effect.forkDetach(faults)
     ]
 
-    /** From one sleep's end to the next, everything that follows from it done in between. */
+    /**
+     * From one sleep's end to the next, everything that follows from it done in between. A few turns are enough, and
+     * the same on any machine, since nothing here waits for real I/O: the files answer at once.
+     */
     const settle = Effect.promise(async () => {
       await eventLoopTurn()
       await eventLoopTurn()
@@ -692,7 +757,7 @@ export const simulateConfigSaves = (seed: number) =>
             again: "again",
             refused: "refused",
             change: (raw) => {
-              const text = textOf(++sites, true)
+              const text = textOf(++sites, "runs")
               declare(text, configText(raw))
               return { raw: JSON.parse(text), report: () => undefined }
             }
@@ -710,7 +775,7 @@ export const simulateConfigSaves = (seed: number) =>
     const before = running()
     if (before !== undefined) die(before.process, "is restarted")
     yield* runUntil(ACTIVE_MS + 3 * QUIET_MS)
-    if (running()?.text !== textOf(sites, true)) {
+    if (running()?.text !== textOf(sites, "runs")) {
       violated(`after the last edit and a restart the gateway runs ${nameOf(running()?.text)}`)
     }
     if (contentOf(`${path}.lock`) !== null) violated("a lock is left behind")

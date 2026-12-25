@@ -139,7 +139,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
     edits: [
       { file: store, find: "if (Option.isSome(found) && found.value.etag === now.etag) {", replace: "if (false) {" }
     ],
-    breaks: "a page's config that does not start",
+    breaks: "a page's config that was not to run",
     simulation: "config-saves"
   },
   "keep-the-backup": {
@@ -150,17 +150,30 @@ const mutants: Readonly<Record<string, Mutant>> = {
     breaks: "which the last save replaced",
     simulation: "config-saves"
   },
-  // The three this simulation found when it was new.
+  // The three this simulation found when it was new, and the first fix of one, which went too far.
   "keep-an-old-pending": {
     bug: "a save the start could not take back is taken back by a later one, although its config runs",
     edits: [
       {
         file: "apps/gateway/src/ConfigEditor.ts",
-        find: "Effect.flatMap(({ text }) => store.clearPending(text)),",
-        replace: ""
+        find: "onSome: ({ text }) => store.clearPending(text)",
+        replace: "onSome: () => Effect.void"
       }
     ],
     breaks: "a .pending is left behind",
+    simulation: "config-saves"
+  },
+  "forget-too-early": {
+    bug: "a save the start could not take back is forgotten before its config is known to run",
+    edits: [
+      {
+        file: "apps/gateway/src/ConfigEditor.ts",
+        find: "const startedWith = yield* Effect.option(store.read)",
+        replace:
+          "const startedWith = yield* Effect.option(store.read)\n  if (Option.isSome(startedWith)) yield* store.clearPending(startedWith.value.text)"
+      }
+    ],
+    breaks: "back any more",
     simulation: "config-saves"
   },
   "take-back-another-save": {

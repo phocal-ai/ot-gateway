@@ -8,7 +8,7 @@ import { ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Fiber, Queue } from "effect"
 import { TestClock } from "effect/testing"
-import { etagOf, makeConfigStore } from "../src/ConfigStore.ts"
+import { etagOf } from "../src/ConfigStore.ts"
 import { makeConfigEditor, pageIssues } from "../src/ConfigEditor.ts"
 import { makePageSecrets } from "../src/PageSecrets.ts"
 
@@ -83,30 +83,6 @@ const untilFileHolds = (read: Effect.Effect<string, unknown>, expected: string) 
     if (yield* until(Effect.map(read, (text) => text === expected))) return
     expect(yield* read).toBe(expected)
   })
-
-describe("ConfigEditor", () => {
-  it.effect("forgets a cut off save the start could not take back, once its config runs", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped()
-      const path = `${directory}/ot-gateway.json`
-      // A full disk kept the start from putting the old text back, so the gateway runs the new one.
-      yield* fs.writeFileString(path, newText)
-      yield* fs.writeFileString(`${path}.pending`, JSON.stringify({ etag: etagOf(newText), previous: oldText }))
-      const runningConfig = yield* parseConfig(newText)
-      yield* makeConfigEditor({
-        file: { path, resolve: (config) => config },
-        bindAddress: "127.0.0.1",
-        running: () => runningConfig,
-        secrets: yield* makePageSecrets({ configPath: path }),
-        apply: () => Effect.succeed(change)
-      })
-      // The next restart leaves it alone.
-      yield* (yield* makeConfigStore(path)).recoverPending
-      expect(yield* fs.readFileString(path)).toBe(newText)
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
-  )
-})
 
 describe("ConfigEditor.save", () => {
   it.effect("puts the previous text back when a slow apply fails after the request gave up", () =>

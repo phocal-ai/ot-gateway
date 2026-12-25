@@ -160,6 +160,11 @@ export interface ConfigEditor {
   /** Runs `effect` with no save applying, or not at all (none) while one does. */
   readonly betweenSaves: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E, R>
   readonly status: Effect.Effect<EditStatus>
+  /**
+   * For the gateway to run once the config it started with has done what an apply would have asked of it: a page
+   * save of that config which was cut off, and which the start could not take back, is not taken back any more.
+   */
+  readonly forgetCutOffSave: Effect.Effect<void>
   readonly file: Effect.Effect<ConfigFile, ConfigUnreadable>
   /** The config from before the last save and what going back to it changes; the page's Undo saves its text. */
   readonly previous: Effect.Effect<ConfigPrevious, ConfigUnreadable>
@@ -219,13 +224,14 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   // A save outlives the request that started it: the gateway's scope owns it, so a timeout or a closed tab cannot
   // stop it between the write and the restore.
   const scope = yield* Effect.scope
-  // The gateway runs what the file says by now. A .pending still there is from a save cut off before it ended, which
-  // the start could not put right (recoverPending: a full disk): left behind, a later restart would take this config,
-  // which runs, for one that never did, and put the text from before it back.
-  yield* store.read.pipe(
-    Effect.flatMap(({ text }) => store.clearPending(text)),
-    Effect.catchTag("ConfigUnreadable", () => Effect.void)
-  )
+  // A .pending still there names a save cut off before it ended, which the start could not take back
+  // (recoverPending: a full disk), so the gateway starts with it. Left behind once that config is known to run, a
+  // later restart would take it for one that never did, and put the text from before it back.
+  const startedWith = yield* Effect.option(store.read)
+  const forgetCutOffSave = Option.match(startedWith, {
+    onNone: () => Effect.void,
+    onSome: ({ text }) => store.clearPending(text)
+  })
   // tla:config-save end
 
   /** The variable `mqtt.passwordEnv` names and whether it is set; never its value. */
@@ -431,6 +437,7 @@ export const makeConfigEditor = Effect.fn("makeConfigEditor")(function* (deps: {
   return {
     access,
     betweenSaves,
+    forgetCutOffSave,
     token,
     status,
     file: store.read,
