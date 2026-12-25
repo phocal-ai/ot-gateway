@@ -11,7 +11,7 @@ const line = Effect.fnUntraced(function* (
   off: ReadonlySet<number>
 ) {
   const link = yield* Semaphore.make(1)
-  const lane = makeSilentLane(() => 2000)
+  const lane = makeSilentLane(1, () => 2000)
   const asked = new Map<number, Array<number>>(units.map(({ unitId }) => [unitId, []]))
   const seen = { silentMillis: 0 }
   const send = (unitId: number) =>

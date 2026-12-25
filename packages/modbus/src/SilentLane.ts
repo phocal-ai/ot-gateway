@@ -21,36 +21,38 @@ const REST = 4
 const LANE_WITHIN = Duration.hours(1)
 
 export interface SilentLane {
-  /** Whether `unitId` did not answer its last request while another unit did: it is asked in the lane. */
+  /** Whether `unitId` is silent while another unit answers: it is asked in the lane. */
   readonly takes: (unitId: number) => boolean
-  /** Whether `unitId` did not answer its last request, resends included. */
+  /** Whether `unitId` left its last `attempts` unanswered. */
   readonly isSilent: (unitId: number) => boolean
+  /** How one attempt ended. */
   readonly answered: (unitId: number) => void
   readonly unanswered: (unitId: number) => void
   /** Run `request` when the lane is free, or fail with `noTurn` after `LANE_WITHIN`. */
   readonly inLane: <A, E>(unitId: number, request: Effect.Effect<A, E>, noTurn: () => E) => Effect.Effect<A, E>
 }
 
-/** `tookMillis` says how long the last request to a unit held the link. */
-export const makeSilentLane = (tookMillis: (unitId: number) => number): SilentLane => {
+/**
+ * A unit is silent after `attempts` in a row without an answer. `tookMillis` says how long the last request to it held
+ * the link.
+ */
+export const makeSilentLane = (attempts: number, tookMillis: (unitId: number) => number): SilentLane => {
   const lane = Semaphore.makeUnsafe(1)
-  /** The units that answered their last request, and those that did not. */
-  const answering = new Set<number>()
-  const silent = new Set<number>()
+  /** Attempts without an answer in a row, per unit asked. */
+  const unanswered = new Map<number, number>()
+  const isSilent = (unitId: number) => (unanswered.get(unitId) ?? 0) >= attempts
   /** Until when the link is left to the units that answer (monotonic ms). */
   let restUntil = Number.NEGATIVE_INFINITY
 
   return {
-    isSilent: (unitId) => silent.has(unitId),
+    isSilent,
     // With no unit answering there is nobody to spare: the gateway or the whole line may be what is off.
-    takes: (unitId) => silent.has(unitId) && answering.size > 0,
+    takes: (unitId) => isSilent(unitId) && [...unanswered.values()].includes(0),
     answered: (unitId) => {
-      silent.delete(unitId)
-      answering.add(unitId)
+      unanswered.set(unitId, 0)
     },
     unanswered: (unitId) => {
-      answering.delete(unitId)
-      silent.add(unitId)
+      unanswered.set(unitId, (unanswered.get(unitId) ?? 0) + 1)
     },
     inLane: (unitId, request, noTurn) =>
       Effect.scoped(
@@ -66,7 +68,7 @@ export const makeSilentLane = (tookMillis: (unitId: number) => number): SilentLa
           return yield* request.pipe(
             Effect.onExit((exit) =>
               Effect.map(monotonicMillis, (now) => {
-                restUntil = Exit.isFailure(exit) && silent.has(unitId) ? now + REST * tookMillis(unitId) : now
+                restUntil = Exit.isFailure(exit) && isSilent(unitId) ? now + REST * tookMillis(unitId) : now
               })
             )
           )

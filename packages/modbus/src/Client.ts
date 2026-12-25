@@ -38,7 +38,7 @@ import {
   timeRequest,
   WriteExpired
 } from "@ot-gateway/core"
-import { Deferred, Duration, Effect, Exit, Metric, Schedule, Schema, Scope, Semaphore } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Metric, Option, Schedule, Schema, Scope, Semaphore } from "effect"
 import type * as Socket from "effect/socket/Socket"
 import {
   appendChunks,
@@ -255,7 +255,7 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
   const resends = options.resends ?? 0
   /** How long the last request to each unit held the link (ms). */
   const tookMillis = new Map<number, number>()
-  const silent = makeSilentLane((unitId) => tookMillis.get(unitId) ?? 0)
+  const silent = makeSilentLane(resends + 1, (unitId) => tookMillis.get(unitId) ?? 0)
 
   const disconnect = Effect.suspend(() => {
     const current = connection
@@ -419,17 +419,27 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
             ModbusConnectionError: (error) => reset("connection").pipe(Effect.andThen(Effect.fail(error))),
             ModbusFrameError: (error) => reset("invalid_response").pipe(Effect.andThen(Effect.fail(error)))
           }),
-          Effect.ensuring(Effect.map(monotonicMillis, (now) => tookMillis.set(unitId, now - sentAt)))
+          Effect.onExit((exit) =>
+            Effect.map(monotonicMillis, (now) => {
+              tookMillis.set(unitId, now - sentAt)
+              if (Exit.isSuccess(exit)) return silent.answered(unitId)
+              const error = Cause.findErrorOption(exit.cause)
+              // Sent and cut off (a cycle's deadline) is no answer either. A write says nothing when it gets none.
+              if (Option.isNone(error) || isUnanswered(error.value)) {
+                if (resend) silent.unanswered(unitId)
+              } else if (error.value._tag === "ModbusException") silent.answered(unitId)
+            })
+          )
         )
       ),
       Effect.ensuring(Effect.flatMap(monotonicMillis, (now) => Effect.sync(() => (lastEnded = now)))),
-      Semaphore.withPermit(lock),
-      Effect.tap(() => Effect.sync(() => silent.answered(unitId)))
+      Semaphore.withPermit(lock)
     )
 
   /**
    * A read: sent whenever its turn comes, and once more when a reused connection turns out to be closed. Not
-   * answered, it is sent again up to `resends` times; to a unit that was silent already it goes once.
+   * answered, it is sent again up to `resends` times; to a unit that was silent already it goes once. The attempts
+   * count per unit, not per read, so reads that a cycle's deadline cuts short add up.
    */
   const request = <A>(
     unitId: number,
@@ -438,30 +448,20 @@ export const makeModbusLink = Effect.fn("makeModbusLink")(function* (
     decode: (frame: Uint8Array) => Effect.Effect<A, ModbusFrameError | ModbusException>
   ): Effect.Effect<A, ModbusClientError> =>
     Effect.suspend(() => {
-      const once = sendWhen(unitId, quantity, encode, decode, true, Effect.void).pipe(
-        Effect.tapError((error) =>
-          Effect.sync(() => {
-            if (error._tag === "ModbusException" && !isUnanswered(error)) silent.answered(unitId)
-          })
-        )
-      )
+      const once = sendWhen(unitId, quantity, encode, decode, true, Effect.void)
       if (resends === 0) return once
-      const asked: Effect.Effect<A, ModbusClientError> = silent.takes(unitId)
-        ? silent.inLane(
-            unitId,
-            once,
-            () => new ModbusTimeout({ message: `unit ${unitId} was not asked: too many others do not answer either` })
-          )
-        : Effect.retry(once, {
-            schedule: resendSchedule,
-            times: silent.isSilent(unitId) ? 0 : resends,
-            while: isUnanswered
-          })
-      return Effect.tapError(asked, (error) =>
-        Effect.sync(() => {
-          if (isUnanswered(error)) silent.unanswered(unitId)
-        })
-      )
+      if (silent.takes(unitId)) {
+        return silent.inLane(
+          unitId,
+          once,
+          () => new ModbusTimeout({ message: `unit ${unitId} was not asked: too many others do not answer either` })
+        )
+      }
+      return Effect.retry(once, {
+        schedule: resendSchedule,
+        times: resends,
+        while: (error) => isUnanswered(error) && !silent.isSilent(unitId)
+      })
     })
 
   const unit = (unitId: number): ModbusClient => ({

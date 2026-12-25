@@ -44,7 +44,7 @@ export interface ModbusDriverOptions extends PlanOptions {
 }
 
 /** How often a read is sent again when its unit does not answer: a noisy serial line loses one now and then. */
-const RESENDS = 2
+export const RESENDS = 2
 
 /**
  * Retry a block the device is busy with within the same read. The link resends what was not answered, and other
@@ -217,9 +217,12 @@ export const makeModbusDriverFromClient = (
           Effect.tap(() => recordAnswer(block)),
           Effect.catchTag("ModbusException", (error) =>
             recordRefusal(block, error).pipe(
-              Effect.map((reason) => {
+              Effect.flatMap((reason) => {
                 refusals.push(reason)
-                return undefined
+                // The gateway said that the unit does not answer: its other blocks would only take the line again.
+                return isGatewayException(error.exceptionCode) && readings.length === 0
+                  ? fail("protocol", `device refused every read (${reason})`)
+                  : Effect.succeed(undefined)
               })
             )
           )

@@ -228,7 +228,7 @@ The files are read once when the gateway starts: a renewed certificate is taken 
 | `equipment`           | array         | none       | The pieces of [equipment](#equipment) the device runs, when it runs several; then every point names one in `equip`.                                              |
 | `points`              | array         | required   | [Modbus points](#modbus-points), at least one, ids unique.                                                                                                       |
 
-`cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s. Time spent waiting for a turn on a [network behind a BACnet router](#bacnetip-devices) does not count.
+`cycleTimeoutMs` defaults to twice `pollIntervalMs`, and at least `pollIntervalMs` plus 30 s. Time spent waiting for a turn on a [network behind a BACnet router](#bacnetip-devices), or among the devices that do not answer on a [shared Modbus connection](#modbus-tcp-devices), does not count.
 
 ### Reads on the clock
 
