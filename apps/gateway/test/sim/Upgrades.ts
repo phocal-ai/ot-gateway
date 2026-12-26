@@ -443,6 +443,8 @@ export const simulateUpgrades = (seed: number) =>
           const line = words.join(" ")
           if (line.includes("is back in compose.yaml")) counts.recovered++
           if (line.includes("could not go back")) command.started = "failed"
+          // Seen now: a Ctrl-C before the report no longer goes back.
+          if (what === "upgrade" && line.startsWith("✓ values flow")) proven.add(inFile())
           if (/^[!✗✓]|could not/.test(line)) note(`${command.name}: ${line.replaceAll(folder, "")}`)
         }
         const silent = Object.assign(Object.create(console), { log: say, error: say })
