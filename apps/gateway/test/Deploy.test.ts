@@ -5,19 +5,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import type { DeviceStatus } from "@ot-gateway/api"
-import {
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  FileSystem,
-  Fiber,
-  Layer,
-  Option,
-  PlatformError,
-  Schema,
-  Scope
-} from "effect"
+import { Deferred, Duration, Effect, Exit, FileSystem, Fiber, Layer, Option, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import {
   existsSync,
@@ -31,10 +19,11 @@ import {
   utimesSync,
   writeFileSync
 } from "node:fs"
+import type * as FilePromises from "node:fs/promises"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach } from "vitest"
+import { basename, join } from "node:path"
+import { afterEach, vi } from "vitest"
 import {
   acquireUpgradeLock,
   composeDebugHours,
@@ -88,8 +77,27 @@ const config = {
 const composeText = readFileSync(composeTemplatePath, "utf8")
 const pinned = composeTag(composeText) ?? "missing"
 
+/** How many more files can be made before the disk is full, for what is written through node:fs/promises. */
+const disk = vi.hoisted(() => ({ fullAfter: Number.POSITIVE_INFINITY, synced: new Array<string>() }))
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof FilePromises>()
+  const open = async (...args: Parameters<typeof real.open>) => {
+    if (disk.fullAfter-- <= 0) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })
+    const file = await real.open(...args)
+    const sync = file.sync.bind(file)
+    file.sync = () => {
+      disk.synced.push(String(args[0]))
+      return sync()
+    }
+    return file
+  }
+  return { ...real, default: { ...real, open }, open }
+})
+
 const directories: Array<string> = []
 afterEach(() => {
+  disk.fullAfter = Number.POSITIVE_INFINITY
+  disk.synced = []
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
@@ -1218,6 +1226,102 @@ describe("upgrade", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("finds what a command killed while it took a stale lock over had set aside", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      // The lock of the upgrade that was stopped, under the name the takeover gives it; its own was never made.
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      const aside = `${lockPath(directory)}.aside-0123456789ab`
+      renameSync(lockPath(directory), aside)
+      const docker = dockerNotingStarts(directory)
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: "v0.15.0" })
+      expect(docker.started).toEqual(["v0.15.0", "v0.15.0"])
+      expect(existsSync(aside)).toBe(false)
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("still knows the release to put back when stopped (Ctrl-C) as it takes a stale lock over", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      const options = { ...context, cwd: directory, recreate: false, wait: false }
+      const looking = yield* Deferred.make<void>()
+      const held = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fs) =>
+          FileSystem.FileSystem.of({
+            ...fs,
+            readDirectory: () => Effect.andThen(Deferred.succeed(looking, undefined), Effect.never)
+          })
+        )
+      ).pipe(Layer.provide(NodeServices.layer))
+      const docker = dockerNotingStarts(directory)
+      const stopped = yield* up(directory, options).pipe(
+        Effect.provide(Layer.merge(docker.layer, held)),
+        Effect.forkChild
+      )
+      yield* Deferred.await(looking)
+      yield* Fiber.interrupt(stopped)
+      expect(docker.started).toEqual([])
+      const report = yield* up(directory, options).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ recovered: "v0.15.0" })
+      expect(docker.started).toEqual(["v0.15.0", "v0.15.0"])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("puts the release back at the next try when Docker did not run at the first, without a wait", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      const options = { ...context, cwd: directory, recreate: false, wait: false }
+      const off = scriptedDocker((args) =>
+        args.join(" ").endsWith(" up -d") ? failed("Cannot connect to the Docker daemon") : ok()
+      )
+      const error = yield* up(directory, options).pipe(Effect.provide(off.layer), Effect.flip)
+      expect(error).toMatchObject({ code: "docker-not-running" })
+      const docker = dockerNotingStarts(directory)
+      const report = yield* up(directory, options).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ recovered: "v0.15.0" })
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves alone what a takeover by an earlier release left behind", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      writeLock(directory, { beat: 0, from: "v0.14.0", to: "v0.15.0" })
+      renameSync(lockPath(directory), `${lockPath(directory)}.stale-4243-0`)
+      const docker = dockerNotingStarts(directory)
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: null })
+      expect(docker.started).toEqual(["v0.15.0"])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("has the release to put back on the disk before it changes anything", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      const docker = scriptedDocker()
+      yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
+      }).pipe(Effect.provide(docker.layer))
+      const files = disk.synced.map((path) => basename(path).replace(/\.[0-9a-f]{12}\.tmp$/, ""))
+      // The lock as it is made, then with its tags, then compose.yaml.
+      expect(files).toEqual([upgradeLockName, upgradeLockName, "compose.yaml"])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("does nothing when the folder runs the newest release", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.16.0" })
@@ -1229,60 +1333,39 @@ describe("upgrade", () => {
   )
 })
 
+/** Says each time a file's time is set, on the real file system. */
+const touches = (state: { touched: Deferred.Deferred<void> }) =>
+  Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fs) =>
+      FileSystem.FileSystem.of({
+        ...fs,
+        utimes: (path, atime, mtime) =>
+          fs.utimes(path, atime, mtime).pipe(Effect.tap(() => Deferred.succeed(state.touched, undefined)))
+      })
+    )
+  ).pipe(Layer.provide(NodeServices.layer))
+
 describe("upgrade lock on a full disk", () => {
   const BEAT = Duration.seconds(5)
-  /** The real file system, but with no space left for new files once `full` is set. */
-  interface DiskState {
-    full: boolean
-    /** Fills the disk after this many more writes. */
-    fullAfter?: number
-    touched: Deferred.Deferred<void>
-  }
-  const fills = (state: DiskState) => {
-    if (state.fullAfter !== undefined && state.fullAfter-- <= 0) state.full = true
-    return state.full
-  }
-  const fullDisk = (state: DiskState) =>
-    Layer.effect(
-      FileSystem.FileSystem,
-      Effect.map(FileSystem.FileSystem, (fs) =>
-        FileSystem.FileSystem.of({
-          ...fs,
-          writeFileString: (path, data, options) =>
-            fills(state)
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "Unknown",
-                    module: "FileSystem",
-                    method: "writeFileString",
-                    pathOrDescriptor: path,
-                    description: "ENOSPC: no space left on device"
-                  })
-                )
-              : fs.writeFileString(path, data, options),
-          utimes: (path, atime, mtime) =>
-            fs.utimes(path, atime, mtime).pipe(Effect.tap(() => Deferred.succeed(state.touched, undefined)))
-        })
-      )
-    ).pipe(Layer.provide(NodeServices.layer))
-
   it.effect("keeps a live holder's lock from going stale while its record cannot be written", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
-      const state: DiskState = { full: false, touched: yield* Deferred.make<void>() }
+      const state = { touched: yield* Deferred.make<void>() }
       const scope = yield* Scope.make()
       yield* acquireUpgradeLock(directory, { command: "upgrade", cli: "ot-gateway" }).pipe(
         Scope.provide(scope),
-        Effect.provide(fullDisk(state))
+        Effect.provide(touches(state))
       )
       // The disk fills: no beat's record lands, only the file's time, for longer than a lock takes to go stale.
-      state.full = true
+      disk.fullAfter = 0
       for (let beat = 1; beat <= 8; beat++) {
         yield* TestClock.adjust(BEAT)
         yield* Deferred.await(state.touched)
         state.touched = yield* Deferred.make<void>()
         expect(statSync(lockPath(directory)).mtimeMs).toBe(beat * 5_000)
       }
+      disk.fullAfter = Number.POSITIVE_INFINITY
       // 40 s since the record last beat, 0 s since the file's time.
       expect(JSON.parse(readFileSync(lockPath(directory), "utf8"))).toMatchObject({ beat: 0, beatAt: 0 })
       const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(
@@ -1303,12 +1386,10 @@ describe("upgrade lock on a full disk", () => {
       utimesSync(lockPath(directory), 0, 0)
       yield* TestClock.adjust("31 seconds")
       // The disk fills between the first attempt to create a lock and the takeover's.
-      const state: DiskState = { full: false, fullAfter: 1, touched: yield* Deferred.make<void>() }
+      disk.fullAfter = 1
       const docker = scriptedDocker()
-      const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(
-        Effect.provide(Layer.merge(docker.layer, fullDisk(state))),
-        Effect.flip
-      )
+      const error = yield* upgrade(directory, upgradeOptions(directory)).pipe(Effect.provide(docker.layer), Effect.flip)
+      disk.fullAfter = Number.POSITIVE_INFINITY
       expect(error).toMatchObject({ code: "upgrade-lock-failed" })
       expect(docker.calls).toEqual([])
       // What it recorded is still there to put back, once there is space again.
@@ -1318,6 +1399,36 @@ describe("upgrade lock on a full disk", () => {
         fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
       }).pipe(Effect.provide(docker.layer))
       expect(report).toMatchObject({ action: "upgrade", recovered: "v0.15.0" })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps the lock when compose.yaml could not be written back, so the next command does", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      // Full once compose.yaml names the new release, which then brings nothing.
+      const docker = dockerNotingStarts(directory, (args) => {
+        if (args.join(" ").endsWith(" up -d")) disk.fullAfter = 0
+        return ok()
+      })
+      const fiber = yield* upgrade(directory, {
+        ...upgradeOptions(directory),
+        fetchSnapshot: scriptedStatus([snapshot(), "down"])
+      }).pipe(Effect.provide(docker.layer), Effect.flip, Effect.forkChild)
+      const error = yield* driveClock(fiber)
+      expect(error).toMatchObject({ code: "rollback-failed" })
+      expect(composeTag(readFileSync(join(directory, "compose.yaml"), "utf8"))).toBe("v0.16.0")
+      expect(JSON.parse(readFileSync(lockPath(directory), "utf8"))).toMatchObject({ from: "v0.15.0", to: "v0.16.0" })
+      // Space again: up does not start the release that failed, it puts the old one back.
+      disk.fullAfter = Number.POSITIVE_INFINITY
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      const again = dockerNotingStarts(directory)
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(again.layer)
+      )
+      expect(report).toMatchObject({ recovered: "v0.15.0" })
+      expect(again.started).toEqual(["v0.15.0", "v0.15.0"])
+      expect(existsSync(lockPath(directory))).toBe(false)
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

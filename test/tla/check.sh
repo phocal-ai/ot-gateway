@@ -43,6 +43,9 @@ upgrade Upgrade upgrade-mutation-no-lock WritesOverOwn
 upgrade Upgrade upgrade-mutation-no-recovery FileNamesWhatRuns
 upgrade Upgrade upgrade-mutation-beat-only WritesOverOwn
 upgrade Upgrade upgrade-mutation-lose-on-full FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-forget-aside FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-let-go NoUncheckedRelease
+upgrade Upgrade upgrade-mutation-no-sync FileNamesWhatRuns
 config-save ConfigSave config-save -
 config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
 config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite

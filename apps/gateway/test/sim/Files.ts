@@ -146,6 +146,14 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
     rename: (from, to) => call("rename", to, () => fs.renameSync(from, to)),
     stat: (path) => call("stat", path, () => infoOf(fs.statSync(path, { bigint: true }))),
     truncate: (path, length) => call("truncate", path, () => fs.truncateSync(path, length)),
+    utimes: (path, accessed, modified) =>
+      call("utimes", path, () =>
+        fs.utimesSync(
+          path,
+          accessed instanceof Date ? accessed : new Date(accessed),
+          modified instanceof Date ? modified : new Date(modified)
+        )
+      ),
     writeFile: (path, data, options) =>
       call("writeFile", path, () => fs.writeFileSync(path, data, { flag: options?.flag, mode: options?.mode })),
     chown: unsupported("chown"),
@@ -157,7 +165,6 @@ export const synchronousFiles = (gate: FileGate = open): FileSystem.FileSystem =
     readDirectoryEntries: unsupported("readDirectoryEntries"),
     readLink: unsupported("readLink"),
     symlink: unsupported("symlink"),
-    utimes: unsupported("utimes"),
     watch: () => Stream.die(new Error("the simulated file system has no watch yet"))
   })
 }

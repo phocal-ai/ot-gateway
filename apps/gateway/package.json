@@ -13,7 +13,7 @@
     "bench": "node src/bench.ts ../../examples/gateway.json",
     "sim": "vitest run test/Simulation --silent=false",
     "sim:mutants": "vitest run --config test/sim/mutants.config.ts --silent=false",
-    "sim:small": "vitest run test/ConfigSaves.test.ts --silent=false",
+    "sim:small": "vitest run test/ConfigSaves.test.ts test/Upgrades.test.ts --silent=false",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
   },

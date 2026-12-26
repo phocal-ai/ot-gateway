@@ -18,23 +18,9 @@
 import * as NodePath from "@effect/platform-node/NodePath"
 import { ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { type GatewayConfig, parseConfig } from "@ot-gateway/core"
-import {
-  ConfigProvider,
-  Context,
-  Deferred,
-  Effect,
-  Exit,
-  Fiber,
-  FileSystem,
-  Layer,
-  Logger,
-  Option,
-  type PlatformError,
-  Scope
-} from "effect"
+import { ConfigProvider, Deferred, Effect, Exit, Layer, Logger, Option, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import * as fs from "node:fs"
-import type * as FilePromises from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { vi } from "vitest"
@@ -42,62 +28,13 @@ import { undoConfig } from "../../src/ConfigEdit.ts"
 import { type ConfigEditor, makeConfigEditor } from "../../src/ConfigEditor.ts"
 import { configText, editConfigFile } from "../../src/ConfigFileEdit.ts"
 import { etagOf, makeConfigStore } from "../../src/ConfigStore.ts"
-import { asPlatformError } from "../../src/SafeFile.ts"
-import { synchronousFiles } from "./Files.ts"
+import { contentOf, makeMachine, type Process as MachineProcess, stableName } from "./Machine.ts"
 import { seeded } from "./Seeded.ts"
 
-/** One process: its file operations go through `step`, until it dies. */
-interface Process {
-  readonly role: "gateway" | "cli"
-  alive: boolean
-  readonly died: Deferred.Deferred<void>
-  /** Takes the operation's time, and never returns once the process is dead. */
-  readonly step: (method: string, path: string) => Effect.Effect<void, PlatformError.PlatformError>
-  /** A file's bytes are written but not synced: a power cut may leave none of them. */
-  readonly unsynced: (path: string, waiting: boolean) => void
-}
+// TempFile.ts writes through node:fs/promises.
+vi.mock("node:fs/promises", async (original) => (await import("./ProcessFiles.ts")).processFiles(await original()))
 
-/** The process a fiber belongs to, for the calls that go to node:fs/promises rather than Effect's FileSystem. */
-const CurrentProcess = Context.Reference<Process | undefined>("@ot-gateway/gateway/test/CurrentProcess", {
-  defaultValue: () => undefined
-})
-
-// TempFile.ts writes through node:fs/promises. For a simulated process its handle is answered at once, after the
-// operation's simulated time; for anyone else it is the real one.
-vi.mock("node:fs/promises", async (original) => {
-  const real = await original<typeof FilePromises>()
-  const open = async (...[path, flags, mode]: Parameters<typeof real.open>): Promise<unknown> => {
-    const fiber = Fiber.getCurrent()
-    const process = fiber === undefined ? undefined : Context.get(fiber.context, CurrentProcess)
-    if (fiber === undefined || process === undefined) return real.open(path, flags, mode)
-    const name = String(path)
-    const step = (method: string) =>
-      Effect.runPromiseWith(fiber.context)(
-        // The code under test reads node's own error, as the real handle throws it.
-        process.step(method, name).pipe(Effect.mapError((error) => error.reason.cause))
-      )
-    await step("open")
-    const descriptor = fs.openSync(name, flags ?? "r", mode)
-    const handle = {
-      chmod: async (bits: number) => fs.fchmodSync(descriptor, bits),
-      writeFile: async (text: string) => {
-        process.unsynced(name, true)
-        // Half of it first: a process that dies in the middle of a write leaves that.
-        const half = Math.floor(text.length / 2)
-        fs.writeSync(descriptor, text.slice(0, half))
-        await step("write")
-        fs.writeSync(descriptor, text.slice(half))
-      },
-      sync: async () => {
-        await step("sync")
-        process.unsynced(name, false)
-      },
-      close: async () => fs.closeSync(descriptor)
-    }
-    return handle
-  }
-  return { ...real, default: { ...real, open }, open }
-})
+type Process = MachineProcess<"gateway" | "cli">
 
 /** What a run came across, so a set of runs can say that it tried what it is for. */
 export const emptyCounts = () => ({
@@ -186,19 +123,7 @@ const nameOf = (text: string | null | undefined) =>
     ? "nothing"
     : `${/"site": "(s\d+)"/.exec(text)?.[1] ?? `${text.length} bytes that are no config`}${markOf(text)}`
 
-/** What `file` holds; null when it is not there. */
-const contentOf = (file: string) => {
-  try {
-    return fs.readFileSync(file, "utf8")
-  } catch {
-    return null
-  }
-}
-
 const eventLoopTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
-
-/** A file time after this (2001) is the machine's: a simulation starts at 0. */
-const REAL_TIME_MS = 1e12
 
 const ACTIVE_MS = 90_000
 /** After the faults, long enough for a stale lock (10 s), the recovery's wait (12 s) and every retry. */
@@ -211,7 +136,7 @@ export const simulateConfigSaves = (seed: number) =>
     const chance = (share: number) => random() < share
     const kindOf = (good: number): Kind => (chance(good) ? "runs" : chance(0.5) ? "does-not-start" : "only-boots")
 
-    const folder = fs.mkdtempSync(join(tmpdir(), "ot-gateway-saves-"))
+    const folder = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ot-gateway-saves-")))
     const path = join(folder, "ot-gateway.json")
     const testClock = yield* TestClock.testClockWith(Effect.succeed)
     const now = () => testClock.currentTimeMillisUnsafe()
@@ -251,6 +176,8 @@ export const simulateConfigSaves = (seed: number) =>
     const written = new Set<string>([first])
 
     const savedOnTop = () => {
+      // Told that the file holds a config that does not run and could not be taken out, someone saves all the same.
+      if (rollbackFailed) builtOn.add(contentOf(path) ?? "")
       if (mustGoBack !== undefined) builtOn.add(mustGoBack)
       mustGoBack = undefined
     }
@@ -291,165 +218,55 @@ export const simulateConfigSaves = (seed: number) =>
     }
 
     // --- Processes and the disk ----------------------------------------------------------------------------------
-    /** Until when nothing can be written. */
-    let diskFullUntil = 0
     let over = false
     const isDone = () => over
-    const processes = new Set<Process>()
-    const unsynced = new Set<string>()
-    /** The next fault that waits for a file operation: which process, after how many of them, and whether all go. */
-    let strike: { readonly role: Process["role"] | "power"; readonly lock: boolean; operations: number } | undefined
 
-    const die = (process: Process, why: string) => {
-      if (!process.alive) return
-      process.alive = false
-      processes.delete(process)
-      note(`${process.role} ${why}`)
-      if (process.role === "cli") backupUnknown = true
-      // What it was applying is for the next start to take back, and for nobody else.
-      else for (const write of pageWrites.values()) if (write.state === "open") write.state = "stuck"
-      const lock = contentOf(`${path}.lock`)
-      if (lock !== null) counts.diedHoldingLock++
-      if (process.role === "gateway" && contentOf(`${path}.pending`) !== null) {
-        counts.diedWithPending++
-        // The next start then often finds the disk full, which chance alone hardly ever makes meet.
-        if (now() < ACTIVE_MS && chance(0.3)) diskFullUntil = now() + between(5_000, 20_000)
-      }
-      Deferred.doneUnsafe(process.died, Effect.void)
-    }
-
-    const cutPower = () => {
-      counts.powerCuts++
-      for (const process of processes) die(process, "loses its power")
-      for (const file of unsynced) {
-        if (!fs.existsSync(file)) continue
-        counts.tornFiles++
-        fs.truncateSync(file, 0)
-      }
-      unsynced.clear()
-      // The lock of an earlier boot: named by its boot, or written in what is the future for a clock that went back.
-      const lock = `${path}.lock`
-      const held = contentOf(lock)
-      if (held === null) return
-      const kind = between(0, 2)
-      if (kind === 1) fs.writeFileSync(lock, held.replace(/^\S+/, "an-earlier-boot"))
-      const at = now() / 1000 + (kind === 2 ? 3_600 : 0)
-      fs.utimesSync(lock, at, at)
-    }
-
-    const processOver = Effect.fail(asPlatformError("open", path)(new Error("the run is over")))
-    const ended = yield* Deferred.make<void>()
-
-    const startProcess = (role: Process["role"]) => {
-      const process: Process = {
-        role,
-        alive: true,
-        died: Deferred.makeUnsafe(),
-        unsynced: (file, waiting) => {
-          if (waiting) unsynced.add(file)
-          else unsynced.delete(file)
-        },
-        step: (method, file) =>
-          Effect.gen(function* () {
-            // A dead process does nothing more; once the run is over its fibers may unwind.
-            const dead = Effect.andThen(Deferred.await(ended), processOver)
-            if (!process.alive || over) return yield* dead
-            // Most take a moment; now and then the SD card is busy with something else.
-            // Around the lock more often, where two processes that both wait for it get in each other's way.
-            const slow = chance(file.includes(".lock") ? 0.15 : 0.03)
-            yield* Effect.sleep(slow ? between(30, 400) : between(1, 15))
-            if (!process.alive || over) return yield* dead
-            const hits =
-              strike !== undefined &&
-              (strike.role === "power" || strike.role === role) &&
-              (!strike.lock || (method === "write" && file.endsWith(".lock"))) &&
-              strike.operations-- <= 0
-            if (strike !== undefined && hits) {
-              const { role: hit } = strike
-              strike = undefined
-              if (hit === "power") cutPower()
-              else {
-                counts[hit === "gateway" ? "gatewayKills" : "cliKills"]++
-                die(process, `is killed before ${method} ${file.slice(path.length).replace(/[0-9a-f]{12}/, "*")}`)
-              }
-              return yield* dead
-            }
-            if (now() < diskFullUntil && method === "write") {
-              counts.writesRefused++
-              note(`${role} finds the disk full writing ${file.slice(path.length).replace(/[0-9a-f]{12}/, "*")}`)
-              backupUnknown = true
-              return yield* asPlatformError(
-                method,
-                file
-              )(Object.assign(new Error("ENOSPC: no space left"), { code: "ENOSPC" }))
-            }
-          })
-      }
-      processes.add(process)
-      return process
-    }
-
-    /**
-     * The lock's age is told by its file's time, which has to be the simulation's. Another process may have set the
-     * lock aside under another name just now, so every file that still has this machine's time gets it.
-     */
-    const stamp = Effect.sync(() => {
-      for (const name of fs.readdirSync(folder)) {
-        const file = join(folder, name)
-        if (fs.statSync(file).mtimeMs > REAL_TIME_MS) fs.utimesSync(file, now() / 1000, now() / 1000)
+    const machine = yield* makeMachine<Process["role"]>({
+      folder,
+      random,
+      now,
+      // Around the lock more often, where two processes that both wait for it get in each other's way.
+      slowShare: (file) => (file.includes(".lock") ? 0.15 : 0.03),
+      onRename: (process, from, to) => {
+        if (to === path) replaced(process, contentOf(from))
+        // There is one .pending: that of the save which begins here, whatever it was for before.
+        if (to === `${path}.pending`) savedOnTop()
+        if (to.endsWith(".broken")) counts.staleLocksBroken++
+      },
+      onDeath: (process, why) => {
+        note(`${process.role} ${why}`)
+        if (process.role === "cli") backupUnknown = true
+        // What it was applying is for the next start to take back, and for nobody else.
+        else for (const write of pageWrites.values()) if (write.state === "open") write.state = "stuck"
+        if (contentOf(`${path}.lock`) !== null) counts.diedHoldingLock++
+        if (process.role === "gateway" && contentOf(`${path}.pending`) !== null) {
+          counts.diedWithPending++
+          // The next start then often finds the disk full, which chance alone hardly ever makes meet.
+          if (now() < ACTIVE_MS && chance(0.3)) machine.fillDisk(now() + between(5_000, 20_000))
+        }
+      },
+      onStrike: (process, power) => {
+        if (power) counts.powerCuts++
+        else counts[process.role === "gateway" ? "gatewayKills" : "cliKills"]++
+      },
+      onFullDisk: (process, file) => {
+        counts.writesRefused++
+        note(`${process.role} finds the disk full writing ${stableName(file.slice(path.length))}`)
+        backupUnknown = true
+      },
+      onPowerCut: (torn) => {
+        counts.tornFiles += torn
+        // The lock of an earlier boot: named by its boot, or written in what is the future for a clock that went back.
+        const lock = `${path}.lock`
+        const held = contentOf(lock)
+        if (held === null) return
+        const kind = between(0, 2)
+        if (kind === 1) fs.writeFileSync(lock, held.replace(/^\S+/, "an-earlier-boot"))
+        const at = now() / 1000 + (kind === 2 ? 3_600 : 0)
+        fs.utimesSync(lock, at, at)
       }
     })
-
-    const filesOf = (process: Process): FileSystem.FileSystem => {
-      const files = synchronousFiles(process.step)
-      return {
-        ...files,
-        open: (file, options) =>
-          Effect.map(
-            Effect.tap(files.open(file, options), () => stamp),
-            (handle) => ({
-              ...handle,
-              writeAll: (bytes) => Effect.andThen(handle.writeAll(bytes), stamp)
-            })
-          ),
-        rename: (from, to) =>
-          Effect.andThen(
-            process.step("rename", to),
-            Effect.try({
-              try: () => {
-                if (to === path) replaced(process, contentOf(from))
-                // There is one .pending: that of the save which begins here, whatever it was for before.
-                if (to === `${path}.pending`) savedOnTop()
-                if (to.endsWith(".broken")) counts.staleLocksBroken++
-                fs.renameSync(from, to)
-                if (unsynced.delete(from)) unsynced.add(to)
-              },
-              catch: asPlatformError("rename", to)
-            })
-          )
-      }
-    }
-
-    /** `body` as code of `process`: on its files, with nothing of this machine's environment. */
-    const as =
-      (process: Process) =>
-      <A, E, R>(body: Effect.Effect<A, E, R>) =>
-        body.pipe(
-          Effect.provideService(CurrentProcess, process),
-          Effect.provideService(FileSystem.FileSystem, filesOf(process)),
-          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({}))
-        )
-
-    /** What `body` comes to, or none when its process dies first: whoever waited for it is told nothing. */
-    const unlessItDies = <A, E, R>(process: Process, body: Effect.Effect<A, E, R>) =>
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkDetach(as(process)(body))
-        const outcome = yield* Effect.raceFirst(
-          Effect.map(Fiber.await(fiber), Option.some),
-          Effect.as(Deferred.await(process.died), Option.none<Exit.Exit<A, E>>())
-        )
-        return process.alive ? outcome : Option.none<Exit.Exit<A, E>>()
-      })
+    const { as, die, startProcess, unlessItDies } = machine
 
     // --- The gateway ---------------------------------------------------------------------------------------------
     let gateway: Running | undefined
@@ -665,8 +482,7 @@ export const simulateConfigSaves = (seed: number) =>
             violated(`the CLI said ${nameOf(made)} is written`)
           }
         }
-        process.alive = false
-        processes.delete(process)
+        machine.leave(process)
         busy--
       }
     })
@@ -676,16 +492,20 @@ export const simulateConfigSaves = (seed: number) =>
         yield* Effect.sleep(between(500, 12_000))
         const roll = random()
         if (roll < 0.2) {
-          diskFullUntil = now() + between(200, 4_000)
+          machine.fillDisk(now() + between(200, 4_000))
         } else {
           // One in four waits for a lock that is made and not written yet, which chance alone hardly ever hits.
           const lock = chance(0.25)
           const role = roll < 0.6 ? "gateway" : roll < 0.8 ? "cli" : "power"
-          strike = { role, lock, operations: lock ? 0 : between(0, 30) }
+          machine.strikeAt({
+            role,
+            only: lock ? (method, file) => method === "write" && file.endsWith(".lock") : undefined,
+            operations: lock ? 0 : between(0, 30)
+          })
         }
       }
-      strike = undefined
-      diskFullUntil = 0
+      machine.strikeAt(undefined)
+      machine.fillDisk(0)
     })
 
     // --- What must hold whenever nothing is in progress ----------------------------------------------------------
@@ -780,10 +600,9 @@ export const simulateConfigSaves = (seed: number) =>
     }
     if (contentOf(`${path}.lock`) !== null) violated("a lock is left behind")
 
-    // From here on the dead processes' fibers unwind, which nobody is told of.
     const run: ConfigSavesRun = { violations: [...violations], counts: { ...counts }, trace: [...trace] }
     over = true
-    yield* Deferred.succeed(ended, undefined)
+    yield* machine.end
     yield* settle
     fs.rmSync(folder, { recursive: true, force: true })
     return run
