@@ -6,6 +6,10 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+## v0.44.1 (2026-12-26)
+
+Fixes for rare failures: a crash or a power cut in the middle of a config save or an upgrade, and a BACnet/SC hub that hangs. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change.
+
 - **A config saved while the gateway was killed no longer comes back by surprise.** Three rare cases after a crash or a power cut in the middle of a save, found by a new simulation: a start on a full disk ran the new config, and a later restart put the old one back; an undo from the CLI was reverted by the next start when the page's own undo had been cut off just before; and two saves at the same moment could both write when the dead process left an empty lock file.
 - **An upgrade cut off at a bad moment no longer leaves a release that nobody saw working.** `upgrade` keeps a note of the release to put back, and the next `up`, `restart` or `upgrade` does so when one was stopped halfway. A new simulation found three rare ways to lose that note: a power cut that left the note's file empty; a command killed while it took over from the stopped one; and a full disk that kept `compose.yaml` from being written back, after which `up` started the release that had just failed.
 - **A BACnet/SC hub that hangs no longer keeps the gateway from the failover hub.** A hub that took the connection but none of the bytes sent to it could hold the gateway for ever. It now gives up after 10 seconds, as on a hub that does not answer, and tries the next one. A lost hub is also no longer shown as connected while its connection closes, which took up to 5 seconds with such a hub.

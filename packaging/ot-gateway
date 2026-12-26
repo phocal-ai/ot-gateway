@@ -21,7 +21,7 @@ set -eu
 
 image=${OT_GATEWAY_IMAGE:-ghcr.io/phocal-ai/ot-gateway}
 # Moved by each release with the other pins (CONTRIBUTING.md, "Branches").
-release=v0.44.0
+release=v0.44.1
 
 tag_of() {
   [ -f "$1" ] && sed -n 's/.*ot-gateway:\${OT_GATEWAY_TAG:-\([^}]*\)}.*/\1/p' "$1" | head -n 1
@@ -42,7 +42,7 @@ if [ -z "$tag" ]; then
   fi
   running=
   [ -z "$container" ] || running=$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null) || running=
-  # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.44.0@sha256:…).
+  # The whole reference after the image's name: a tag, or a tag and the digest upgrade pinned (v0.44.1@sha256:…).
   case $running in "$image":*) tag=${running#"$image":} ;; esac
 fi
 [ -n "$tag" ] || tag=$(tag_of ./compose.yaml) || true
