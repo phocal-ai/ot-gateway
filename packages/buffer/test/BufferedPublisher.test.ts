@@ -72,8 +72,11 @@ const tempDatabase = Effect.gen(function* () {
   return `${directory}/nested/buffer.sqlite`
 }).pipe(Effect.provide(NodeServices.layer))
 
-/** The check looks at the real file, which `TestClock.adjust` does not wait for: keep it out of a test's virtual time. */
-const noCheck = { checkInterval: "1 day" } as const
+/**
+ * For a test on virtual time. The check looks at the real file, which `TestClock.adjust` does not wait for. And the
+ * drainer retries as seldom as the gateway's: 50 times a second, a virtual minute is 3,000 real queries.
+ */
+const virtualTime = { checkInterval: "1 day", retryDelay: "5 seconds" } as const
 
 /** Poll until `condition` holds, failing the test after `timeoutMs`. */
 const eventually = (condition: () => boolean, timeoutMs = 3000) =>
@@ -337,7 +340,7 @@ describe("BufferedPublisher", () => {
       })
       const broker = makeBroker()
       const publisher = yield* openBuffer(link, broker, yield* Effect.scope, 1000, {
-        ...noCheck,
+        ...virtualTime,
         openDatabase: (file, options) =>
           openDatabase(file, options).pipe(
             Effect.provideService(FileSystem.FileSystem, disk),
@@ -372,8 +375,9 @@ describe("BufferedPublisher", () => {
 
       // Delivered rows leave the disk as well, so a power cut after the outage sends none of them again.
       broker.state.up = true
-      yield* TestClock.adjust("10 seconds")
+      yield* TestClock.adjust("5 seconds")
       expect(broker.state.delivered).toEqual(["through", "1", "2"])
+      yield* TestClock.adjust("5 seconds")
       yield* Queue.take(flushed)
       expect(yield* survivors).toEqual([])
     }).pipe(Effect.provide(NodeServices.layer))
@@ -394,7 +398,7 @@ describe("BufferedPublisher", () => {
       const broker = makeBroker()
       broker.state.up = false
       const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 1000, {
-        ...noCheck,
+        ...virtualTime,
         openDatabase: (path, options) => Effect.map(openDatabase(path, options), (database) => ({ ...database, flush }))
       })
       yield* publisher.publish("t", "1")
@@ -439,7 +443,7 @@ describe("BufferedPublisher", () => {
         flushes++
       })
       yield* openBuffer(path, broker, yield* Effect.scope, 1000, {
-        ...noCheck,
+        ...virtualTime,
         openDatabase: (file, options) => Effect.map(openDatabase(file, options), (database) => ({ ...database, flush }))
       })
       yield* TestClock.adjust("5 seconds")
