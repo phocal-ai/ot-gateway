@@ -72,6 +72,9 @@ const tempDatabase = Effect.gen(function* () {
   return `${directory}/nested/buffer.sqlite`
 }).pipe(Effect.provide(NodeServices.layer))
 
+/** The check looks at the real file, which `TestClock.adjust` does not wait for: keep it out of a test's virtual time. */
+const noCheck = { checkInterval: "1 day" } as const
+
 /** Poll until `condition` holds, failing the test after `timeoutMs`. */
 const eventually = (condition: () => boolean, timeoutMs = 3000) =>
   Effect.gen(function* () {
@@ -198,20 +201,25 @@ describe("BufferedPublisher", () => {
     }).pipe(withMetricAttributes({ test: "poison" }))
   )
 
-  it.live("drops the oldest rows past maxRows", () =>
-    Effect.gen(function* () {
+  it.live("drops the oldest rows past maxRows, and says so once", () => {
+    const lines: Array<string> = []
+    return Effect.gen(function* () {
       const broker = makeBroker()
       const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 3)
 
       broker.state.up = false
       yield* Effect.forEach(["1", "2", "3", "4", "5"], (value) => publisher.publish("t", value), { discard: true })
       expect(yield* counter(bufferDropped, { test: "overflow", reason: "overflow" })).toBe(2)
+      expect(lines.filter((line) => line.includes("buffer is full"))).toHaveLength(1)
 
       broker.state.up = true
       yield* eventually(() => broker.state.delivered.length === 3)
       expect(broker.state.delivered).toEqual(["3", "4", "5"])
-    }).pipe(withMetricAttributes({ test: "overflow" }))
-  )
+    }).pipe(
+      withMetricAttributes({ test: "overflow" }),
+      Effect.provide(Logger.layer([Logger.make(({ message }) => lines.push(String(message)))]))
+    )
+  })
 
   // test/tla/outbox OverflowSparesInFlight: overflow while a batch is out drops newer rows, never the batch's.
   it.live("spares the rows being delivered when the outbox overflows during a drain", () =>
@@ -306,6 +314,11 @@ describe("BufferedPublisher", () => {
       const real = yield* FileSystem.FileSystem
       const path = yield* tempDatabase
       const kept = `${path}.after-power-cut`
+      // Reached through a symlink: SQLite keeps the WAL beside the file itself.
+      const link = `${path}.link`
+      yield* real.makeDirectory(path.slice(0, path.lastIndexOf("/")))
+      yield* real.writeFile(path, new Uint8Array())
+      yield* real.symlink(path, link)
       let started = 0
       const flushed = yield* Queue.unbounded<void>()
       // What the disk keeps when the power goes: the files as they were when the WAL was last flushed.
@@ -321,11 +334,12 @@ describe("BufferedPublisher", () => {
         ...real,
         open: (file, options) =>
           Effect.map(real.open(file, options), (handle) =>
-            file === `${path}-wal` ? { ...handle, sync: flush(handle.sync) } : handle
+            file.endsWith("-wal") ? { ...handle, sync: flush(handle.sync) } : handle
           )
       })
       const broker = makeBroker()
-      const publisher = yield* openBuffer(path, broker, yield* Effect.scope, 1000, {
+      const publisher = yield* openBuffer(link, broker, yield* Effect.scope, 1000, {
+        ...noCheck,
         openDatabase: (file, options) =>
           openDatabase(file, options).pipe(Effect.provideService(FileSystem.FileSystem, disk))
       })
@@ -337,6 +351,7 @@ describe("BufferedPublisher", () => {
       )
 
       yield* publisher.publish("t", "through")
+      yield* TestClock.adjust("10 seconds")
       broker.state.up = false
       yield* publisher.publish("t", "1")
       yield* publisher.publish("t", "2")
@@ -374,6 +389,7 @@ describe("BufferedPublisher", () => {
       const broker = makeBroker()
       broker.state.up = false
       const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 1000, {
+        ...noCheck,
         openDatabase: (path, options) => Effect.map(openDatabase(path, options), (database) => ({ ...database, flush }))
       })
       yield* publisher.publish("t", "1")
@@ -403,6 +419,28 @@ describe("BufferedPublisher", () => {
       Effect.provide(Logger.layer([Logger.make(({ message }) => lines.push(String(message)))]))
     )
   })
+
+  it.effect("flushes rows a killed gateway left behind, though nothing new comes in", () =>
+    Effect.gen(function* () {
+      const path = yield* tempDatabase
+      const broker = makeBroker()
+      broker.state.up = false
+      const before = yield* Scope.make()
+      yield* (yield* openBuffer(path, broker, before)).publish("t", "1")
+      yield* Scope.close(before, Exit.void)
+
+      let flushes = 0
+      const flush = Effect.sync(() => {
+        flushes++
+      })
+      yield* openBuffer(path, broker, yield* Effect.scope, 1000, {
+        ...noCheck,
+        openDatabase: (file, options) => Effect.map(openDatabase(file, options), (database) => ({ ...database, flush }))
+      })
+      yield* TestClock.adjust("5 seconds")
+      expect(flushes).toBe(1)
+    })
+  )
 
   it.live("exports no span for its SQL statements, so the trace sampler is not bypassed", () => {
     const names: Array<string> = []

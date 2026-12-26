@@ -203,6 +203,8 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
     yield* setGauge(bufferDisabled, 0)
     yield* setPending(target, target.pending)
     if (target.pending > 0) {
+      // A gateway that was killed, or a file just restored, may have left them short of the disk.
+      yield* Latch.open(unflushed)
       yield* Effect.logInfo("buffered messages waiting from a previous run").pipe(
         Effect.annotateLogs({ rows: target.pending })
       )
@@ -270,6 +272,8 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   // Storing
 
   let storeRetryAt = 0
+  /** Rows were dropped past `maxRows` since the outbox was last empty: said once per backlog. */
+  let overflowing = false
 
   /** Append a message; false when it could not be stored (counted and logged here). */
   /**
@@ -313,6 +317,12 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
         )
       yield* setPending(target, target.pending - dropped)
       yield* Metric.update(Metric.withAttributes(bufferDropped, { reason: "overflow" }), dropped)
+      if (dropped > 0 && !overflowing) {
+        overflowing = true
+        yield* Effect.logWarning("buffer is full, dropping the oldest messages for new ones").pipe(
+          Effect.annotateLogs({ maxRows: settings.maxRows })
+        )
+      }
     }
     return true
   }, Semaphore.withPermit(bookkeeping))
@@ -514,6 +524,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* Effect.logInfo("buffer drained")
+            overflowing = false
             if (options.onDrained !== undefined) yield* options.onDrained
             // Give the space back to the SD card: the file can be large after a long outage.
             yield* target.database.outbox.vacuum.pipe(

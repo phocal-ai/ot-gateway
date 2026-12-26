@@ -70,7 +70,7 @@ export interface OutboxDatabase {
   /**
    * Wait until everything committed so far is on the disk, where a power cut cannot take it: an fsync of the WAL
    * file, on Node's thread pool, so a slow card holds up neither the event loop nor SQLite. A checkpoint would do both.
-   * After a power cut SQLite reads the WAL up to its last whole commit. A deleted file has nothing to flush.
+   * After a power cut SQLite reads the WAL up to its last whole commit.
    */
   readonly flush: Effect.Effect<void, PlatformError.PlatformError>
   /** Device and inode of the file when it was opened; `undefined` if they could not be read. */
@@ -158,9 +158,10 @@ const openOnce = (
 ): Effect.Effect<
   OutboxDatabase,
   BufferLocked | BufferUnusable | BufferNotForBroker | BufferOpenFailed,
-  FileSystem.FileSystem
+  FileSystem.FileSystem | Path.Path
 > =>
   Effect.gen(function* () {
+    const paths = yield* Path.Path
     const scope = yield* Scope.make()
     const opened = Effect.gen(function* () {
       yield* keepDatabasePrivate(path)
@@ -200,19 +201,23 @@ const openOnce = (
     )
     const sql = yield* opened
     const fs = yield* FileSystem.FileSystem
+    // SQLite keeps the WAL beside the file a symlink points to.
+    const wal = `${yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path))}-wal`
+    const syncFile = (file: string, flag: "r" | "r+") =>
+      Effect.scoped(Effect.flatMap(fs.open(file, { flag }), (handle) => handle.sync))
+    let entrySynced = false
     return {
       outbox: makeOutbox(sql),
       backup: (destination: string) => Effect.asVoid(sql.backup(destination)).pipe(withoutSpans),
       // Another handle on the same file flushes it as well. "r+": Windows flushes only a handle that may write.
-      flush: fs.open(`${path}-wal`, { flag: "r+" }).pipe(
-        Effect.flatMap((wal) => wal.sync),
-        Effect.scoped,
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.void
-        ),
-        withoutSpans
-      ),
+      flush: Effect.gen(function* () {
+        yield* syncFile(wal, "r+")
+        if (entrySynced) return
+        // SQLite makes a new WAL at each open, and some file systems keep a new file's name only once its folder is
+        // synced. Windows cannot sync a folder and does not need to, so a refusal is no failure.
+        yield* Effect.ignore(syncFile(paths.dirname(wal), "r"))
+        entrySynced = true
+      }).pipe(withoutSpans),
       identity: yield* fileIdentity(path),
       close: Scope.close(scope, Exit.void)
     }
