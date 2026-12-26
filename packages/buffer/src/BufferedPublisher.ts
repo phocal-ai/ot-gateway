@@ -34,6 +34,9 @@
  *   be deleted are remembered and skipped, and a value that cannot be stored
  *   is published directly if the broker takes it. Each failure is counted;
  *   it is logged once when it starts and once when it ends.
+ * - What changed in the file is flushed to the disk within `flushInterval`, so a
+ *   power cut loses at most the values stored since then, and sends again at
+ *   most the ones delivered since then. An idle outbox flushes nothing.
  * - An unusable file is moved aside (see `Database.ts`). If no file can be
  *   opened, the gateway runs unbuffered, says so loudly and in
  *   `ot_gateway_buffer_disabled`, and tries again every `checkInterval`. The same
@@ -53,7 +56,7 @@ import {
   Publisher,
   PublishError
 } from "@ot-gateway/core"
-import { Clock, type Duration, Effect, Latch, Layer, Metric, Result, Schedule, Semaphore } from "effect"
+import { Clock, type Duration, Effect, Fiber, Latch, Layer, Metric, Option, Result, Schedule, Semaphore } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { fileIdentity, isCorrupt, openDatabase } from "./Database.ts"
 import type { OutboxDatabase } from "./Database.ts"
@@ -70,6 +73,11 @@ export interface BufferedPublisherOptions {
    * again (default 30 s).
    */
   readonly checkInterval?: Duration.Input
+  /**
+   * How long a change to the file may wait to be flushed to the disk (default 5 s): the most a power cut takes from
+   * the outbox. One flush per interval, so an SD card is not worn by one per value.
+   */
+  readonly flushInterval?: Duration.Input
   /**
    * Opens the outbox file (default `openDatabase`). A simulation wraps the
    * real one to make the disk fill up or lock under a running gateway.
@@ -94,8 +102,11 @@ const maxStrikes = 3
 /** After a failed insert, values skip the outbox this long, so a locked file does not slow every publish. */
 export const storeBackoffMillis = 1_000
 
+/** A flush that takes longer than this is reported; there is never a second one beside it. */
+const slowFlush = "30 seconds"
+
 type DropReason = Exclude<BufferDropReason, "overflow">
-type Operation = "insert" | "delete" | "read" | "open"
+type Operation = "insert" | "delete" | "read" | "open" | "flush"
 
 /** One open outbox and what the drainer knows about it. Replaced as a whole when the file is reopened. */
 interface Store {
@@ -131,6 +142,8 @@ const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(n
 const cannotOpen =
   "buffer file cannot be opened: running WITHOUT store-and-forward, values are lost while the broker is down"
 
+const cannotFlush = "buffer cannot flush its file to the disk: a power cut now can lose the newest waiting values"
+
 const makeBufferedPublisher = Effect.fnUntraced(function* (
   settings: BufferSettings,
   options: BufferedPublisherOptions
@@ -145,6 +158,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   const batchSize = options.batchSize ?? 100
   const retryDelay = options.retryDelay ?? "5 seconds"
   const checkInterval = options.checkInterval ?? "30 seconds"
+  const flushInterval = options.flushInterval ?? "5 seconds"
   const open = options.openDatabase ?? openDatabase
 
   // Every change to the table, to `current` and to its counters happens under
@@ -152,7 +166,11 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   // re-read from the table whenever the drainer sees the end of it.
   const bookkeeping = yield* Semaphore.make(1)
   const hasRows = yield* Latch.make(false)
+  /** Open while the file holds a change that a power cut could take back. */
+  const unflushed = yield* Latch.make(false)
   let current: Store | undefined
+  /** Rows were dropped past `maxRows` since the outbox was last empty: said once per backlog. */
+  let overflowing = false
 
   // Failures are counted every time, and logged when they start and when they end.
   const failing = new Set<Operation>()
@@ -184,9 +202,12 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
     }
     const target = makeStore(database, yield* database.outbox.count())
     current = target
+    overflowing = false
     yield* setGauge(bufferDisabled, 0)
     yield* setPending(target, target.pending)
     if (target.pending > 0) {
+      // A gateway that was killed, or a file just restored, may have left them short of the disk.
+      yield* Latch.open(unflushed)
       yield* Effect.logInfo("buffered messages waiting from a previous run").pipe(
         Effect.annotateLogs({ rows: target.pending })
       )
@@ -207,6 +228,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
     let count = ids.length
     if (Result.isSuccess(removed)) {
       count = removed.success
+      yield* Latch.open(unflushed)
       yield* recovered("delete", "buffer deletes rows again")
     } else {
       for (const id of ids) target.stale.add(id)
@@ -236,6 +258,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
     }
     target.floorDirty = false
     target.stale.clear()
+    yield* Latch.open(unflushed)
     yield* recovered("delete", "buffer deletes rows again")
   })
 
@@ -279,6 +302,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
       return false
     }
     yield* recovered("insert", "buffer stores messages again")
+    yield* Latch.open(unflushed)
     yield* Metric.update(bufferWritten, 1)
     yield* setPending(target, target.pending + 1)
     if (target.pending > settings.maxRows) {
@@ -294,6 +318,12 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
         )
       yield* setPending(target, target.pending - dropped)
       yield* Metric.update(Metric.withAttributes(bufferDropped, { reason: "overflow" }), dropped)
+      if (dropped > 0 && !overflowing) {
+        overflowing = true
+        yield* Effect.logWarning("buffer is full, dropping the oldest messages for new ones").pipe(
+          Effect.annotateLogs({ maxRows: settings.maxRows })
+        )
+      }
     }
     return true
   }, Semaphore.withPermit(bookkeeping))
@@ -495,6 +525,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* Effect.logInfo("buffer drained")
+            overflowing = false
             if (options.onDrained !== undefined) yield* options.onDrained
             // Give the space back to the SD card: the file can be large after a long outage.
             yield* target.database.outbox.vacuum.pipe(
@@ -507,6 +538,33 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
             )
           })
         )
+      }
+    }
+  })
+
+  /**
+   * Flush the file `flushInterval` after it changed. Outside `bookkeeping`: values are stored and delivered while the
+   * card takes its time. A flush cannot be cancelled, so a hung one is reported and waited for rather than given up,
+   * which would tie up one more thread of Node's pool every time.
+   */
+  const flusher = Effect.gen(function* () {
+    while (true) {
+      yield* unflushed.await
+      yield* Effect.sleep(flushInterval)
+      // Closed first: a change made while the flush runs may miss it, and waits for the next.
+      yield* Latch.close(unflushed)
+      const target = current
+      if (target === undefined) continue
+      const flushing = yield* Effect.forkChild(Effect.result(target.database.flush))
+      if (Option.isNone(yield* Fiber.await(flushing).pipe(Effect.timeoutOption(slowFlush)))) {
+        yield* failed("flush", cannotFlush, "the disk did not answer within 30 seconds")
+      }
+      const flushed = yield* Fiber.join(flushing)
+      if (Result.isSuccess(flushed)) {
+        yield* recovered("flush", "buffer flushes its file to the disk again")
+      } else {
+        yield* failed("flush", cannotFlush, flushed.failure.message)
+        yield* Latch.open(unflushed)
       }
     }
   })
@@ -535,6 +593,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
     }).pipe(Effect.ensuring(target.database.close))
   yield* Effect.addFinalizer(() => Effect.suspend(() => (current === undefined ? Effect.void : shutdown(current))))
   yield* Effect.forkScoped(drainer)
+  yield* Effect.forkScoped(flusher)
   yield* Effect.forkScoped(Effect.repeat(Effect.delay(check, checkInterval), Schedule.forever))
 
   // ---------------------------------------------------------------------------

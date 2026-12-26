@@ -6,6 +6,8 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **A power cut during a broker outage loses at most about the last 5 seconds.** Values waiting for the broker were written to the outbox at once, but it was left to the operating system when they reached the disk, so there was no limit on how many a power cut could take. The gateway now makes sure of it 5 seconds after the outbox changed, and only then, to spare the SD card. A disk that does not take it is logged and counted in `ot_gateway_buffer_failures` (`operation="flush"`), and the log now also says when the outbox is full and drops the oldest values. The new page [What the gateway guarantees](docs/guarantees.md) says what survives a crash, a power cut, a broker outage and a full disk, what can arrive twice and what is lost.
+
 ## v0.44.1 (2026-12-26)
 
 Fixes for rare failures: a crash or a power cut in the middle of a config save or an upgrade, and a BACnet/SC hub that hangs. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change.
