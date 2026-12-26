@@ -339,7 +339,20 @@ const mutants: Readonly<Record<string, Mutant>> = {
     breaks: "connected and does not send",
     simulation: "hub-connection"
   },
-  // The one this simulation found when it was new.
+  // The two this simulation found when it was new.
+  "ask-without-a-deadline": {
+    bug: "a hub that takes no bytes holds the connector for ever, away from the failover",
+    edits: [
+      {
+        file: "packages/bacnet/src/WebSocket.ts",
+        find: "    Effect.andThen(readHead(pull, decodeUpgradeResponse)),\n    handshakeWithin(",
+        replace:
+          "    (asked) => Effect.andThen(asked, readHead(pull, decodeUpgradeResponse).pipe(handshakeWithin(options.handshakeTimeout, ''))),\n    ((_: unknown, __: string) => <A>(self: A) => self)("
+      }
+    ],
+    breaks: "and the gateway is on none",
+    simulation: "hub-connection"
+  },
   "say-connected-too-long": {
     bug: "a hub that was lost still counts as connected until its socket is closed",
     edits: [
@@ -347,6 +360,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
         file: hub,
         find: 'status = { _tag: "Connecting", ...(why === "" ? {} : { lastFailure: why }) }',
         replace: ""
+      },
+      {
+        file: hub,
+        find: 'yield* lost(running, why ?? "", flapping)\n',
+        replace: 'yield* lost(running, why ?? "", flapping)\n          status = { _tag: "Connecting" }\n'
       }
     ],
     breaks: "connected and does not send",

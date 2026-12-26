@@ -43,6 +43,8 @@ export const emptyCounts = () => ({
   waits: 0,
   hubsDown: 0,
   hubsSilent: 0,
+  /** Of those, the ones that no longer read either. */
+  hubsStuck: 0,
   hubsRefusing: 0,
   /** The hub let the gateway go: it closed the socket, or said Disconnect-Request. */
   dropped: 0,
@@ -99,6 +101,8 @@ interface Hub {
   control: ScHubControl
   scope: Scope.Closeable | undefined
   cutOff: boolean
+  /** Silent, and it no longer reads what it is sent either. */
+  stuck: boolean
   /** Drops the gateway each time it has taken it, until then. */
   flapsUntil: number
   fitSince: number
@@ -113,6 +117,7 @@ const newHub = (role: ScHubRole): Hub => ({
   control: makeScHubControl(),
   scope: undefined,
   cutOff: false,
+  stuck: false,
   flapsUntil: 0,
   fitSince: 0,
   heldAt: 0,
@@ -141,22 +146,29 @@ export const simulateHubConnection = (seed: number) =>
     let gatewayCutOff = false
     const latency = Effect.suspend(() => Effect.sleep(chance(0.05) ? between(100, 900) : between(1, 30)))
 
-    /** Each way takes its time, in order. */
-    const slow = (socket: Socket.Socket) =>
+    const taken = <A, E>(role: ScHubRole, write: Effect.Effect<A, E>) =>
+      Effect.gen(function* () {
+        yield* latency
+        while (hubs[role].stuck) yield* Effect.sleep(between(200, 1_000))
+        return yield* write
+      })
+
+    /** Each way takes its time, and a hub that no longer reads takes nothing. */
+    const slow = (socket: Socket.Socket, role: ScHubRole) =>
       Socket.make({
         reader: Effect.map(Effect.andThen(latency, socket.reader), (reader) => ({
           ...reader,
           pull: Effect.tap(reader.pull, () => latency)
         })),
         writer: Effect.map(socket.writer, (writer) => ({
-          write: (chunk) => Effect.andThen(latency, writer.write(chunk)),
-          writeAll: (chunks) => Effect.andThen(latency, writer.writeAll(chunks))
+          write: (chunk) => taken(role, writer.write(chunk)),
+          writeAll: (chunks) => taken(role, writer.writeAll(chunks))
         }))
       })
 
     const dialFrom = (ip: string, role: ScHubRole) =>
       Effect.flatMap(memory.host(ip).tcp({ host: hubIps[role], port: 4443, openTimeout: "5 seconds" }), (socket) =>
-        openWebSocket(slow(socket), {
+        openWebSocket(slow(socket, role), {
           host: "hub.test",
           path: "/",
           protocols: [BvlcScSubprotocol.Hub],
@@ -171,6 +183,7 @@ export const simulateHubConnection = (seed: number) =>
       Effect.gen(function* () {
         if (hub.scope !== undefined) return
         hub.control = makeScHubControl()
+        hub.stuck = false
         hub.scope = yield* Scope.make()
         hub.fitSince = now()
         const server = yield* memory.listen(hubIps[hub.role], 4443).pipe(Scope.provide(hub.scope))
@@ -296,7 +309,7 @@ export const simulateHubConnection = (seed: number) =>
         looksSince = now()
         if (now() - connectedSince < HEARTBEAT) {
           counts.shortLived++
-          if (connection === undefined) pacedUntil = now() + MIN_RECONNECT / 2 - SLACK
+          if (connection === undefined) pacedUntil = now() + MIN_RECONNECT / 2
         }
       }
       if (connection !== undefined && connection.since !== last?.since) {
@@ -344,6 +357,7 @@ export const simulateHubConnection = (seed: number) =>
     const repair = (hub: Hub) =>
       Effect.suspend(() => {
         hub.control.silent = false
+        hub.stuck = false
         hub.control.refuseWith = undefined
         hub.flapsUntil = 0
         hub.cutOff = false
@@ -372,8 +386,12 @@ export const simulateHubConnection = (seed: number) =>
           yield* stopHub(hub)
         } else if (roll < 0.4) {
           hub.control.silent = !hub.control.silent
+          hub.stuck = hub.control.silent && chance(0.5)
           if (hub.control.silent) counts.hubsSilent++
-          note(`the ${hub.role} ${hub.control.silent ? "falls silent" : "answers again"}`)
+          if (hub.stuck) counts.hubsStuck++
+          note(
+            `the ${hub.role} ${hub.stuck ? "reads and says nothing any more" : hub.control.silent ? "falls silent" : "answers again"}`
+          )
         } else if (roll < 0.5) {
           const refuses = hub.control.refuseWith === undefined
           hub.control.refuseWith = refuses ? BvlcScErrorCode["not-a-bacnet-sc-hub"] : undefined
@@ -413,12 +431,10 @@ export const simulateHubConnection = (seed: number) =>
     })
 
     let numbers = 0
-    let stopped = false
     /** Something to say now and then: it must arrive when the hub held both ends all the while. */
     const traffic = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(between(1_000, 60_000))
-        if (stopped) return
         const number = ++numbers
         const npdu = new Uint8Array(6)
         npdu[0] = 1
@@ -432,12 +448,13 @@ export const simulateHubConnection = (seed: number) =>
         if (Exit.isFailure(sent)) {
           counts.notSent++
           const why = String(sent.cause)
+          // The hub has not read for as long as a write may take: it is gone when the heartbeat says so.
+          if (why.includes("the hub took no message")) continue
           // Only the connection it was sent on counts: another may have begun since.
           const since = at?.since
           if (since === undefined) continue
           // A socket that has just ended is noticed in a moment; that there is none to send on is known.
           if (!why.includes("no BACnet/SC hub holds the gateway")) yield* Effect.sleep(SLACK)
-          if (stopped) return
           if (connectedAt(yield* gateway.status) === since)
             violated(`the gateway is connected and does not send: ${why}`)
           continue
@@ -450,7 +467,7 @@ export const simulateHubConnection = (seed: number) =>
           hub.control === control &&
           hub.fitSince < now() - SLACK - 1_000 &&
           listenerThere() &&
-          at?.since === connectedAt(status)
+          at?.since === connectedAt(yield* gateway.status)
         ) {
           violated(`what the gateway sent through the ${hub.role} did not arrive`)
         }
@@ -486,7 +503,6 @@ export const simulateHubConnection = (seed: number) =>
     if (open !== 1) violated(`the gateway has ${open} connections open at the end, not one`)
 
     // A gateway that stops says so to the hub, and leaves nothing open.
-    stopped = true
     yield* Effect.forkDetach(Scope.close(life, Exit.void))
     yield* runUntil(now() + ANSWER_WAIT + SLACK, Effect.void)
     if (memory.stats().openEnds.has(GATEWAY)) violated("a stopped gateway leaves a connection open")

@@ -672,14 +672,14 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         yield* Effect.logError("the BACnet/SC hub connector failed; starting it again", defect)
         const session = current
         current = undefined
-        if (session !== undefined) {
-          yield* markConnected(session.hub, false)
-          yield* Scope.close(session.scope, Exit.void)
-        }
         status = {
           _tag: "Disconnected",
           lastFailure: "the connector failed",
           retryAt: (yield* monotonicMillis) + maximumReconnect
+        }
+        if (session !== undefined) {
+          yield* markConnected(session.hub, false)
+          yield* Scope.close(session.scope, Exit.void)
         }
         yield* Effect.sleep(Duration.millis(maximumReconnect))
       })
@@ -695,6 +695,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
       yield* Fiber.interrupt(fiber)
       const session = current
       current = undefined
+      status = { _tag: "Connecting", lastFailure: "the connector was stopped" }
       if (session !== undefined) {
         yield* markConnected(session.hub, false)
         yield* disconnect(session)

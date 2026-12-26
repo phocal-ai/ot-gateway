@@ -15,7 +15,7 @@ A model looks at every order of events but only at the design. The simulation ru
 
 What two processes do to one file gets a small simulation of its own, on a disk where every operation takes its time, with kills and power cuts between any two of them. One has the status page's saves, the CLI's and the start's recovery. The other has two people who upgrade and restart one gateway, a Docker that pulls and starts, and releases of which some do not work. A seed takes less than a second instead of minutes, so thousands run each night.
 
-The BACnet/SC hub connection has one too, on a network where every message takes its time: a primary and a failover hub that go down, fall silent, refuse the gateway or drop it, also at the moment the other one takes it, and cables that are pulled. It checks the rules of the `sc-hub` model on the real connector, WebSocket and hub, and that no connection stays open beside the one in use.
+The BACnet/SC hub connection has one too, on a network where every message takes its time: a primary and a failover hub that go down, fall silent, no longer read, refuse the gateway or drop it, also at the moment the other one takes it, and cables that are pulled. It checks the rules of the `sc-hub` model on the real connector, WebSocket and hub, and that no connection stays open beside the one in use.
 
 ## The models
 

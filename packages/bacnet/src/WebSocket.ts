@@ -115,14 +115,11 @@ const upgrade = Effect.fnUntraced(function* (socket: Socket.Socket, options: Web
     catch: (error) =>
       new WebSocketError({ message: `cannot ask for the upgrade: ${String(error)}`, stage: "handshake" })
   })
-  yield* write(request).pipe(
-    Effect.mapError((error) => new WebSocketError({ message: error.message, stage: "handshake" }))
-  )
-  const response = yield* readHead(
-    pull,
-    decodeUpgradeResponse,
-    options.handshakeTimeout,
-    "no answer to the WebSocket upgrade"
+  // One deadline for both: a server that takes no bytes would hold the request for ever.
+  const response = yield* write(request).pipe(
+    Effect.mapError((error) => new WebSocketError({ message: error.message, stage: "handshake" })),
+    Effect.andThen(readHead(pull, decodeUpgradeResponse)),
+    handshakeWithin(options.handshakeTimeout, "no answer to the WebSocket upgrade")
   )
   if (Result.isFailure(response)) {
     return yield* new WebSocketError({ message: response.failure.message, stage: "handshake" })
@@ -165,7 +162,9 @@ const acceptUpgrade = Effect.fnUntraced(function* (
   const pull = reader.pull.pipe(Effect.mapError(connectionError("connection")))
   const writer = yield* socket.writer
   const write = (bytes: Uint8Array) => writer.write(bytes).pipe(Effect.mapError(connectionError("connection")))
-  const request = yield* readHead(pull, decodeUpgradeRequest, options.handshakeTimeout, "no upgrade request")
+  const request = yield* readHead(pull, decodeUpgradeRequest).pipe(
+    handshakeWithin(options.handshakeTimeout, "no upgrade request")
+  )
   if (Result.isFailure(request)) {
     yield* write(encodeHttpRefusal(400, request.failure.message)).pipe(Effect.ignore)
     return yield* new WebSocketError({ message: request.failure.message, stage: "handshake" })
@@ -188,12 +187,23 @@ const acceptUpgrade = Effect.fnUntraced(function* (
   })
 })
 
-/** The head of an HTTP message, read until `decode` has all of it, within `timeout`. */
+/** Fails a step of the handshake that takes longer than `timeout`. */
+const handshakeWithin = (timeout: Duration.Input, what: string) =>
+  Effect.timeoutOrElse({
+    duration: timeout,
+    orElse: () =>
+      Effect.fail(
+        new WebSocketError({
+          message: `${what} within ${Duration.format(Duration.fromInputUnsafe(timeout))}`,
+          stage: "handshake"
+        })
+      )
+  })
+
+/** The head of an HTTP message, read until `decode` has all of it. */
 const readHead = <A>(
   pull: Effect.Effect<ReadonlyArray<Uint8Array | string>, WebSocketError>,
-  decode: (bytes: Uint8Array) => Result.Result<A, WebSocketCodecError> | undefined,
-  timeout: Duration.Input,
-  what: string
+  decode: (bytes: Uint8Array) => Result.Result<A, WebSocketCodecError> | undefined
 ) =>
   Effect.gen(function* () {
     let received = new Uint8Array()
@@ -208,19 +218,7 @@ const readHead = <A>(
         received = joined
       }
     }
-  }).pipe(
-    Effect.mapError((error) => new WebSocketError({ message: error.message, stage: "handshake" })),
-    Effect.timeoutOrElse({
-      duration: timeout,
-      orElse: () =>
-        Effect.fail(
-          new WebSocketError({
-            message: `${what} within ${Duration.format(Duration.fromInputUnsafe(timeout))}`,
-            stage: "handshake"
-          })
-        )
-    })
-  )
+  }).pipe(Effect.mapError((error) => new WebSocketError({ message: error.message, stage: "handshake" })))
 
 /** Runs an upgraded connection, either side, for as long as the current scope lives. */
 const runConnection = Effect.fnUntraced(function* (connection: {
