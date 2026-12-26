@@ -140,16 +140,16 @@ try {
     `Answering ${answeringCount ?? "not shown"} of ${deviceIds.length}`
   )
 
-  // "Show all" comes with the first incident: the bench's breaker raises its first alarm within 30 s of launch, so a
-  // drive right after launch waits for it (35 s at most) rather than skip the dialog.
+  // "Show all" comes with the first incident: the bench's breaker trips within 30 s of launch, is read
+  // every 10 s and shown 2 s later, so a drive right after launch waits for it (45 s at most), not skips the dialog.
   const showAll = page.getByRole("button", { name: /^Show all \(\d+\)$/ })
   const incident = await showAll
     .first()
-    .waitFor({ timeout: 35_000 })
+    .waitFor({ timeout: 45_000 })
     .then(() => true)
     .catch(() => false)
   if (!incident)
-    step("events dialog", false, "no Show all on Recent events 35 s in: no incident, not even the breaker's alarm")
+    step("events dialog", false, "no Show all on Recent events 45 s in: no incident, not even the breaker's alarm")
   if (await showAll.isVisible()) {
     const total = Number(/\d+/.exec((await showAll.textContent()) ?? "")?.[0] ?? 0)
     await showAll.click()

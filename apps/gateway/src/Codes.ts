@@ -890,8 +890,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "deploy",
     reportedBy: ["upgrade"],
     meaning: "The new release failed, and the old one could not be put back or did not come back.",
-    fix: "Write the old tag back into compose.yaml's image line by hand, then start it; the message names the tag.",
-    next: "docker compose up -d"
+    fix: "When compose.yaml could not be written back, for example on a full disk: fix that, wait half a minute, then run up, which puts the old release back. When the old release did not come back, its log says why.",
+    next: "ot-gateway up"
   },
   {
     code: "upgrade-running",

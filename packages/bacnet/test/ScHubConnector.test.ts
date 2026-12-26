@@ -6,6 +6,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { bacnetScConnected, bacnetScConnects, makeMemoryNetwork, type MemoryNetwork } from "@ot-gateway/core"
 import { Effect, Exit, Metric, Queue, Scope } from "effect"
+import * as Socket from "effect/socket/Socket"
 import { TestClock } from "effect/testing"
 import {
   BROADCAST_VMAC,
@@ -323,6 +324,49 @@ describe("BACnet/SC hub connector", () => {
       expect((yield* node.status)._tag).not.toBe("Connected")
       // The connector closed its side, so the hub let the node go: no socket is left behind.
       expect(yield* until(1, () => Effect.sync(() => hub.control.nodes().length === 0))).toBe(true)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("does not say it is connected while it closes a lost hub's connection, which can take a while", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      const { control } = yield* hubAt(memory, PRIMARY)
+      let stuck = false
+      const node = yield* connector(memory, "10.0.0.10", {
+        dial: () =>
+          Effect.flatMap(
+            memory.host("10.0.0.10").tcp({ host: PRIMARY, port: 4443, openTimeout: "5 seconds" }),
+            (socket) =>
+              openWebSocket(
+                // A hub that no longer reads: what is written stays in the socket's buffer until that is full.
+                Socket.make({
+                  reader: socket.reader,
+                  writer: Effect.map(socket.writer, (writer) => ({
+                    ...writer,
+                    write: (chunk) => (stuck ? Effect.never : writer.write(chunk))
+                  }))
+                }),
+                {
+                  host: "hub.test",
+                  path: "/",
+                  protocols: [BvlcScSubprotocol.Hub],
+                  maxMessageBytes: 1600,
+                  handshakeTimeout: "10 seconds"
+                }
+              )
+          )
+      })
+      expect(yield* until(5, () => connectedTo(node, "primary"))).toBe(true)
+      control.silent = true
+      // The heartbeat's request goes out; nothing comes back.
+      yield* TestClock.adjust("100 seconds")
+      stuck = true
+      yield* TestClock.adjust("21 seconds")
+      const status = yield* node.status
+      // Let the close end before the test does.
+      stuck = false
+      yield* TestClock.adjust("10 seconds")
+      expect(status).toMatchObject({ _tag: "Connecting", lastFailure: expect.stringContaining("nothing") })
     }).pipe(Effect.scoped)
   )
 

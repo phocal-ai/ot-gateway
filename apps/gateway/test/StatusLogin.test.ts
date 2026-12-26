@@ -300,6 +300,7 @@ const tokenEditor: ConfigEditor = {
   access: { allowed: true, auth: "token" },
   token: Option.some(Redacted.make(EDIT_TOKEN)),
   status: Effect.die("not in this test"),
+  forgetCutOffSave: Effect.die("not in this test"),
   file: Effect.die("not in this test"),
   previous: Effect.die("not in this test"),
   check: () => Effect.die("not in this test"),

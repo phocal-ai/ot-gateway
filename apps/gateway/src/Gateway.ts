@@ -622,6 +622,11 @@ interface Running {
   readonly status: StatusState | undefined
   /** Its command routing, for the status page's test write; none while no point takes commands. */
   readonly routing: CommandRouting | undefined
+  /**
+   * Ends once the config has done all that one applied from the page must do to count as started: its outbox opened,
+   * the broker took the connection, and its BACnet/IP port opened. Never while one of them does not.
+   */
+  readonly proven: Effect.Effect<void>
 }
 
 /**
@@ -771,18 +776,20 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     )
   )
   const maxRows = config.buffer?.maxRows ?? 0
+  const bufferOpened = yield* Deferred.make<void>()
+  const openOwn =
+    options.buffer?.openDatabase ??
+    ((path: string) =>
+      openDatabase(path, {
+        maxBytes: bufferBytes(maxRows),
+        publicBroker: isPublicTestBroker(config.mqtt.url),
+        onMovedAside: (aside) => {
+          movedAside = aside
+        }
+      }))
   const ownBuffer = {
     ...options.buffer,
-    openDatabase:
-      options.buffer?.openDatabase ??
-      ((path: string) =>
-        openDatabase(path, {
-          maxBytes: bufferBytes(maxRows),
-          publicBroker: isPublicTestBroker(config.mqtt.url),
-          onMovedAside: (aside) => {
-            movedAside = aside
-          }
-        }))
+    openDatabase: (path: string) => Effect.tap(openOwn(path), () => Deferred.succeed(bufferOpened, undefined))
   }
   // A config from the page opens its outbox before it dials the broker: one whose file cannot open never connects,
   // so it leaves no will message (a retained "offline") behind under a site that never ran.
@@ -850,7 +857,12 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     }
   }
   applied = true
-  return { config, scope, status, routing: commands.routing } satisfies Running
+  const proven = Effect.gen(function* () {
+    if (config.buffer !== undefined) yield* Deferred.await(bufferOpened)
+    yield* Deferred.await(start.brokerConnected)
+    if (usesBacnet(config)) yield* Deferred.await(bacnetOpened).pipe(Effect.catch(() => Effect.never))
+  })
+  return { config, scope, status, routing: commands.routing, proven } satisfies Running
 })
 
 /**
@@ -1018,6 +1030,12 @@ export const runGateway = Effect.fn("Gateway")(
                   return yield* Deferred.await(done)
                 })
             })
+      // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartBak, for a start that could not do it)
+      // Not before it is proven: this start asks less of a config than an apply does.
+      if (editor !== undefined) {
+        yield* running.proven.pipe(Effect.andThen(editor.forgetCutOffSave), Effect.forkScoped)
+      }
+      // tla:config-save end
       const setup =
         editor === undefined || options.configFile === undefined
           ? undefined

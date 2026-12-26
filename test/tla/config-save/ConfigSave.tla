@@ -63,6 +63,11 @@
    judged, once per wait at most, and gives up after the wait on a lock it cannot read or break; a release removes
    only a lock that holds its own token; and the start waits longer than a lock takes to go
    stale (Start waits for the lock here). A save that holds the lock for longer than 10 s is not expected.
+ - The same text written twice: each writer here writes a text of its own. In the code an undo writes an earlier
+   one, which a start would take for a cut off page save's of the same text: why a CLI save removes `.pending`.
+ - A start that cannot take a cut off save back (a full disk) and runs its config: `.pending` then goes once the
+   config has done what an apply asks (outbox, broker, BACnet port), and stays for the next start until it has.
+   The simulation of config saves covers both (apps/gateway/test/sim/ConfigSaves.ts).
  - A CLI edit made on top of a page's config that then does not start carries its fault: the model's CLI text always
    starts. The restore keeps that edit and says to check the file before a restart.
  - A password typed with the save: `ot-gateway.env` keeps the one before until the new config runs, is emptied before
@@ -444,15 +449,17 @@ CliWriteBak ==
 
 \* The file written, the lock let go, and the CLI says so.
 CliWriteFile ==
-    /\ UNCHANGED <<was, pendingWas, wantBefore, cliCut>>
+    /\ UNCHANGED <<was, wantBefore, cliCut>>
     /\ bakWant' = file
+    \* The file is the CLI's now: a cut off page save's .pending goes (one step: until it has, nobody is told).
+    /\ pending' = None /\ pendingPrev' = None /\ pendingWas' = None
     /\ cliPc = "file"
     /\ Overwrite(CliText, cliBase)
     /\ bakMissed' = (bakMissed \/ bak # file)
     /\ writing' = IF writing = "cli" THEN None ELSE writing
     /\ cliPc' = "done"
     /\ acked' = acked \cup {CliText}
-    /\ UNCHANGED <<bak, pending, pendingPrev, running, bad, pc, base, cur, prev, saving, applying, cliBase, cliCur,
+    /\ UNCHANGED <<bak, running, bad, pc, base, cur, prev, saving, applying, cliBase, cliCur,
                    crashes>>
 
 ---------------------------------------------------------------------------------------------------------------------

@@ -48,43 +48,43 @@
       "name": "upgrade",
       "folder": "test/tla/upgrade",
       "spec": "Upgrade.tla",
-      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, a full disk, Ctrl-C and kills at any step.",
+      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway, or kept from putting its release back by a full disk, is recorded and put right by the next, through a bad new release, an old one that does not come back, a full disk, Ctrl-C and kills at any step.",
       "sources": [
         {
           "file": "apps/gateway/src/Deploy.ts",
-          "sourcesHash": "7b14310bc26f0d2e456e7e3625ec6820cf641eee976c72ee1ec229e763b964ec"
+          "sourcesHash": "8c77641a8aea9d052db00b4c1be186d66397e6aa28215fbede5232bc8b7ccd22"
         }
       ],
       "invariants": [
         {
           "name": "FileNamesWhatRuns",
-          "rule": "When no upgrade is running, compose.yaml names the release that runs, or a killed upgrade's lock records the release to put back.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "rule": "When no upgrade is running, compose.yaml names the release that runs, or the lock of one that was killed or could not write it back records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NothingChangedBeforeChecks",
           "rule": "compose.yaml and the container change only after the pull and the new release's config check passed.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "EndsOldOrNew",
           "rule": "What an upgrade reports is true when it reports: success means its release is in compose.yaml and runs with values; rolled back, the old one with values; rejected or stopped, it wrote nothing but the old tag.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "RollbackFileFirst",
           "rule": "A rollback, or the Ctrl-C handler, starts the container only once compose.yaml names the old release again.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NoUncheckedRelease",
-          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or a killed upgrade's lock records the release to put back.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or the lock of one that was killed or could not write it back records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "WritesOverOwn",
           "rule": "An upgrade writes compose.yaml only over what it read or last wrote itself, so two upgrades never undo each other.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         }
       ]
     },
@@ -96,15 +96,15 @@
       "sources": [
         {
           "file": "apps/gateway/src/ConfigStore.ts",
-          "sourcesHash": "f724c989df064286c8788a5ccb22b9764eeafc6825e3aa5a1d9979d122238275"
+          "sourcesHash": "ad21d66db5d8d109e7c505321576893b66c454161e78b1e4a921c1c89854b1a3"
         },
         {
           "file": "apps/gateway/src/ConfigEditor.ts",
-          "sourcesHash": "6c0534f56a3095825e3452cf47048f257994d9a4d7780f9c80023c520cb6211b"
+          "sourcesHash": "d89de343d430e65f6494ee6cce3a8635f52c1428382dfee66c804bcb6306ebd7"
         },
         {
           "file": "apps/gateway/src/Gateway.ts",
-          "sourcesHash": "de9752d1ead43d9834f7ca993bbbb51d28f5f47666effccc4f92d0a67d1892c5"
+          "sourcesHash": "599569c6d12e4d10b287560eff35ee22fc860343a0e4de3495cfe9c795a1e756"
         },
         {
           "file": "apps/gateway/src/ConfigFileEdit.ts",
@@ -131,32 +131,44 @@
         {
           "name": "FileIsWhole",
           "rule": "The config file holds one config's text, never part of two, also after a power cut.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigStore.test.ts"]
         },
         {
           "name": "NoSilentOverwrite",
           "rule": "An edit its writer was told is saved is never replaced by a writer that had not read it, between the page and the CLI too.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigStore.test.ts"]
         },
         {
           "name": "PreviousInBak",
           "rule": "Right after a save, .bak holds the text that save replaced, so config undo brings it back.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigApply.test.ts"]
+          "checkedInCode": [
+            "apps/gateway/test/sim/ConfigSaves.ts",
+            "apps/gateway/test/ConfigStore.test.ts",
+            "apps/gateway/test/ConfigApply.test.ts"
+          ]
         },
         {
           "name": "RolledBackKeepsBak",
           "rule": "A page save that is rolled back, because its config did not start or the process ended while it applied, or that a power cut ended at any step of the save or the rollback, leaves .bak as it was before it, so undo still goes back one change.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts", "apps/gateway/test/ConfigPrevious.test.ts"]
+          "checkedInCode": [
+            "apps/gateway/test/sim/ConfigSaves.ts",
+            "apps/gateway/test/ConfigStore.test.ts",
+            "apps/gateway/test/ConfigPrevious.test.ts"
+          ]
         },
         {
           "name": "FileSaysWhatRuns",
           "rule": "When no page save is in progress, the gateway runs what the file says, unless the file holds a CLI edit that waits for a restart.",
-          "checkedInCode": ["apps/gateway/test/ConfigApply.test.ts", "apps/gateway/test/ConfigEditor.test.ts"]
+          "checkedInCode": [
+            "apps/gateway/test/sim/ConfigSaves.ts",
+            "apps/gateway/test/ConfigApply.test.ts",
+            "apps/gateway/test/ConfigEditor.test.ts"
+          ]
         },
         {
           "name": "OneApplyAtATime",
           "rule": "Two saved configs are never applied at once.",
-          "checkedInCode": ["apps/gateway/test/ConfigEditor.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigEditor.test.ts"]
         },
         {
           "name": "PreviousRunsAgain",
@@ -166,7 +178,7 @@
         {
           "name": "StartsAfterRestart",
           "rule": "A gateway that ended while it applied a saved config starts again with the previous one, never stuck on a config that did not start.",
-          "checkedInCode": ["apps/gateway/test/ConfigStore.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/ConfigSaves.ts", "apps/gateway/test/ConfigStore.test.ts"]
         }
       ]
     },
@@ -300,29 +312,29 @@
       "sources": [
         {
           "file": "packages/bacnet/src/ScHubConnector.ts",
-          "sourcesHash": "8cf4ec377f6813b0dde362a0ad2507d483613a43ba6a56c2331d40e5ce2b2a27"
+          "sourcesHash": "6e516185a2b8230c6579618482eab96e08d099f3c248fbdb2e8be94482385b2a"
         }
       ],
       "invariants": [
         {
           "name": "ClaimIsHeld",
           "rule": "While the gateway says a hub holds it, that hub does, or lost it at most twice the heartbeat timeout ago: a hub that holds the node answers the Heartbeat-Request, and twice the heartbeat timeout of silence ends the connection.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         },
         {
           "name": "OneHub",
           "rule": "The gateway is never held by both hubs while it uses the primary: the failover connection is closed with Disconnect-Request when the primary takes over.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         },
         {
           "name": "PrimaryPreferred",
           "rule": "Once the primary hub has been up for longer than a heartbeat timeout plus the longest reconnect wait, and has not dropped the gateway for twice the heartbeat timeout plus that wait, the gateway uses it: on the failover hub it tries the primary again at the reconnect time.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         },
         {
           "name": "Paced",
           "rule": "After a connection that ended within a heartbeat timeout of its start, the next round waits the reconnect time, so a hub that drops the gateway at once (two gateways with one device UUID) is not asked again in a loop.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         }
       ]
     },
