@@ -10,9 +10,9 @@
  *   blocks the event loop. A lock is either ours for good or someone else's,
  *   so waiting longer does not help.
  * - WAL with `synchronous = NORMAL`: commits do not wait for an fsync, only
- *   checkpoints do. Safe against the gateway crashing; a power cut can lose
- *   the last commits before a checkpoint, which is the price for not
- *   stalling an SD card with one fsync per buffered value.
+ *   checkpoints do. Safe against the gateway crashing, without stalling an SD
+ *   card with one fsync per buffered value. A checkpoint comes only every
+ *   1,000 pages, so `flush` bounds what a power cut can lose in between.
  * - `auto_vacuum = INCREMENTAL` on new files, so the file shrinks again after
  *   an outage. Existing files keep their mode: converting needs a full VACUUM.
  *
@@ -21,7 +21,19 @@
  */
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node"
 import { keepDatabasePrivate } from "@ot-gateway/core"
-import { Clock, Context, Effect, Exit, FileSystem, Layer, Option, Path, Schema, Scope } from "effect"
+import {
+  Clock,
+  Context,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  type PlatformError,
+  Schema,
+  Scope
+} from "effect"
 import { SqlClient } from "effect/sql"
 import type { MigrationError } from "effect/sql/Migrator"
 import type { SqlError } from "effect/sql/SqlError"
@@ -55,6 +67,12 @@ export interface OutboxDatabase {
   readonly outbox: Outbox
   /** Write a consistent copy of the database to `destination`, from this connection. */
   readonly backup: (destination: string) => Effect.Effect<void, SqlError>
+  /**
+   * Wait until everything committed so far is on the disk, where a power cut cannot take it: an fsync of the WAL
+   * file, on Node's thread pool, so a slow card holds up neither the event loop nor SQLite. A checkpoint would do both.
+   * After a power cut SQLite reads the WAL up to its last whole commit. A deleted file has nothing to flush.
+   */
+  readonly flush: Effect.Effect<void, PlatformError.PlatformError>
   /** Device and inode of the file when it was opened; `undefined` if they could not be read. */
   readonly identity: string | undefined
   readonly close: Effect.Effect<void>
@@ -181,9 +199,20 @@ const openOnce = (
       Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void))
     )
     const sql = yield* opened
+    const fs = yield* FileSystem.FileSystem
     return {
       outbox: makeOutbox(sql),
       backup: (destination: string) => Effect.asVoid(sql.backup(destination)).pipe(withoutSpans),
+      // Another handle on the same file flushes it as well. "r+": Windows flushes only a handle that may write.
+      flush: fs.open(`${path}-wal`, { flag: "r+" }).pipe(
+        Effect.flatMap((wal) => wal.sync),
+        Effect.scoped,
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.void
+        ),
+        withoutSpans
+      ),
       identity: yield* fileIdentity(path),
       close: Scope.close(scope, Exit.void)
     }

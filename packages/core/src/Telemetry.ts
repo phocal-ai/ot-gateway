@@ -281,8 +281,8 @@ export const bufferDropped = Metric.counter("ot_gateway_buffer_dropped", {
 })
 
 /**
- * Outbox operations that failed, by `operation`: `insert`, `delete`, `read`
- * or `open`. A full or locked disk shows up here first.
+ * Outbox operations that failed, by `operation`: `insert`, `delete`, `read`,
+ * `open` or `flush` (to the disk; one that takes over 30 s counts too). A full or locked disk shows up here first.
  */
 export const bufferFailures = Metric.counter("ot_gateway_buffer_failures", {
   description: "Outbox operations that failed, by operation",

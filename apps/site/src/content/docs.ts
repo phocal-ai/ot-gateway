@@ -214,6 +214,12 @@ export const pages: ReadonlyArray<PageSource> = [
     group: "Background"
   },
   {
+    source: "docs/guarantees.md",
+    slug: "guarantees",
+    description:
+      "What survives a crash, a power cut, a broker outage or a full disk, what can arrive twice, and what is lost."
+  },
+  {
     source: "docs/verification.md",
     slug: "verification",
     description:

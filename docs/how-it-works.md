@@ -70,4 +70,5 @@ Reading is all a gateway does unless you say otherwise. A point accepts commands
 - [Your first building](first-building.md): from your list of points to values on your broker.
 - [Recommended setup](recommended-setup.md): how to run one gateway per building, unattended.
 - [Set it up with any agent](agents.md): let an AI agent do it with the `ot-gateway` MCP server.
+- [What the gateway guarantees](guarantees.md): what survives a crash, a power cut or a broker outage, and what can be lost.
 - [How it is verified](verification.md): why it keeps running unattended, from model-checked designs to soaks on a Pi.

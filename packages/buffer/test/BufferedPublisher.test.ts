@@ -8,14 +8,29 @@ import { describe, expect, it } from "@effect/vitest"
 import {
   bufferDrained,
   bufferDropped,
+  bufferFailures,
   bufferRows,
   bufferWritten,
   Publisher,
   PublishError,
   withMetricAttributes
 } from "@ot-gateway/core"
-import { Context, Deferred, Effect, Exit, FileSystem, Layer, Metric, Scope, Tracer } from "effect"
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Logger,
+  Metric,
+  PlatformError,
+  Queue,
+  Scope,
+  Tracer
+} from "effect"
 import { SqlClient } from "effect/sql"
+import { TestClock } from "effect/testing"
 import { BufferedPublisher, type BufferedPublisherOptions, openDatabase } from "../src/index.ts"
 
 /** A broker stand-in: up or down, optionally refusing one topic. */
@@ -285,6 +300,109 @@ describe("BufferedPublisher", () => {
       expect(second.state.delivered).toEqual(["1", "2"])
     })
   )
+
+  it.effect("loses no value to a power cut once flushed, and flushes nothing while idle", () =>
+    Effect.gen(function* () {
+      const real = yield* FileSystem.FileSystem
+      const path = yield* tempDatabase
+      const kept = `${path}.after-power-cut`
+      let started = 0
+      const flushed = yield* Queue.unbounded<void>()
+      // What the disk keeps when the power goes: the files as they were when the WAL was last flushed.
+      const flush = (sync: Effect.Effect<void, PlatformError.PlatformError>) =>
+        Effect.sync(() => started++).pipe(
+          Effect.andThen(sync),
+          Effect.andThen(real.copyFile(path, kept)),
+          Effect.andThen(real.copyFile(`${path}-wal`, `${kept}-wal`)),
+          Effect.andThen(Queue.offer(flushed, undefined)),
+          Effect.asVoid
+        )
+      const disk = FileSystem.make({
+        ...real,
+        open: (file, options) =>
+          Effect.map(real.open(file, options), (handle) =>
+            file === `${path}-wal` ? { ...handle, sync: flush(handle.sync) } : handle
+          )
+      })
+      const broker = makeBroker()
+      const publisher = yield* openBuffer(path, broker, yield* Effect.scope, 1000, {
+        openDatabase: (file, options) =>
+          openDatabase(file, options).pipe(Effect.provideService(FileSystem.FileSystem, disk))
+      })
+      const survivors = Effect.scoped(
+        Effect.gen(function* () {
+          const database = yield* Effect.acquireRelease(openDatabase(kept), (opened) => opened.close)
+          return (yield* database.outbox.oldest(10, 0)).rows.map((row) => row.payload)
+        })
+      )
+
+      yield* publisher.publish("t", "through")
+      broker.state.up = false
+      yield* publisher.publish("t", "1")
+      yield* publisher.publish("t", "2")
+      yield* TestClock.adjust("4 seconds")
+      expect(started).toBe(0)
+      yield* TestClock.adjust("1 second")
+      yield* Queue.take(flushed)
+      expect(yield* survivors).toEqual(["1", "2"])
+
+      // Nothing changes, though the drainer keeps trying the broker: nothing to flush.
+      yield* TestClock.adjust("1 minute")
+      expect(started).toBe(1)
+
+      // Delivered rows leave the disk as well, so a power cut after the outage sends none of them again.
+      broker.state.up = true
+      yield* TestClock.adjust("10 seconds")
+      expect(broker.state.delivered).toEqual(["through", "1", "2"])
+      yield* Queue.take(flushed)
+      expect(yield* survivors).toEqual([])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("says once that the disk does not take a flush, tries again, and says when it does", () => {
+    const lines: Array<string> = []
+    let outcome: Effect.Effect<void, PlatformError.PlatformError> = Effect.fail(
+      PlatformError.systemError({ _tag: "Unknown", module: "FileSystem", method: "sync" })
+    )
+    let flushes = 0
+    const flush = Effect.suspend(() => {
+      flushes++
+      return outcome
+    })
+    const failures = counter(bufferFailures, { test: "flush", operation: "flush" })
+    return Effect.gen(function* () {
+      const broker = makeBroker()
+      broker.state.up = false
+      const publisher = yield* openBuffer(yield* tempDatabase, broker, yield* Effect.scope, 1000, {
+        openDatabase: (path, options) => Effect.map(openDatabase(path, options), (database) => ({ ...database, flush }))
+      })
+      yield* publisher.publish("t", "1")
+      yield* TestClock.adjust("4 seconds")
+      expect(flushes).toBe(0)
+      yield* TestClock.adjust("6 seconds")
+      expect(flushes).toBe(2)
+      expect(yield* failures).toBe(2)
+      expect(lines.filter((line) => line.includes("cannot flush"))).toHaveLength(1)
+
+      outcome = Effect.void
+      yield* TestClock.adjust("5 seconds")
+      expect(lines.filter((line) => line.includes("flushes its file to the disk again"))).toHaveLength(1)
+
+      // One that hangs is reported after 30 seconds and never joined by a second.
+      const release = yield* Deferred.make<void>()
+      outcome = Deferred.await(release)
+      yield* publisher.publish("t", "2")
+      yield* TestClock.adjust("1 minute")
+      expect(flushes).toBe(4)
+      expect(yield* failures).toBe(3)
+      yield* Deferred.succeed(release, undefined)
+      yield* TestClock.adjust("1 second")
+      expect(lines.filter((line) => line.includes("flushes its file to the disk again"))).toHaveLength(2)
+    }).pipe(
+      withMetricAttributes({ test: "flush" }),
+      Effect.provide(Logger.layer([Logger.make(({ message }) => lines.push(String(message)))]))
+    )
+  })
 
   it.live("exports no span for its SQL statements, so the trace sampler is not bypassed", () => {
     const names: Array<string> = []

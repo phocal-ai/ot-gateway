@@ -86,12 +86,13 @@ Every command gets a result on `…/$set/result`, unless its device or point lev
 
 ## The outbox
 
-| Symptom                                               | Cause and fix                                                                                                                                   |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rows waiting keeps growing                            | The broker is unreachable or refusing; see above. Rows drain in order once it is back.                                                          |
-| `buffer cannot store messages; publishing directly …` | The disk is full or the file is locked. Values go straight to the broker while it takes them; free space and buffering resumes on its own.      |
-| `buffer file was unusable, moved it aside …`          | The file was corrupt (an SD card fault, a power cut). A new one started; the old one is kept beside it as `*.corrupt-<time>`.                   |
-| `broker rejected buffered messages, dropped them`     | The broker refused stored messages outright (too large, not authorized). Retrying cannot help; they are counted in `ot_gateway_buffer_dropped`. |
+| Symptom                                               | Cause and fix                                                                                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rows waiting keeps growing                            | The broker is unreachable or refusing; see above. Rows drain in order once it is back.                                                                                               |
+| `buffer cannot store messages; publishing directly …` | The disk is full or the file is locked. Values go straight to the broker while it takes them; free space and buffering resumes on its own.                                           |
+| `buffer file was unusable, moved it aside …`          | The file was corrupt (an SD card fault, a power cut). A new one started; the old one is kept beside it as `*.corrupt-<time>`.                                                        |
+| `buffer cannot flush its file to the disk`            | The disk refused, or took over 30 s, to write what waits in the outbox. Buffering goes on, but a power cut now can lose more than the last 5 s. Often a failing SD card: replace it. |
+| `broker rejected buffered messages, dropped them`     | The broker refused stored messages outright (too large, not authorized). Retrying cannot help; they are counted in `ot_gateway_buffer_dropped`.                                      |
 
 ## The status page
 
