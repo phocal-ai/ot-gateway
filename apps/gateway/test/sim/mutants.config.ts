@@ -10,7 +10,9 @@
  * so nothing is found for the wrong reason.
  *
  * Not here: a full outbox that drops rows being delivered (`OverflowSparesInFlight` of the outbox model). Nothing is
- * lost by it that the outbox does not count, so only `BufferedPublisher.test.ts` sees it.
+ * lost by it that the outbox does not count, so only `BufferedPublisher.test.ts` sees it. Nor a primary BACnet/SC hub
+ * that is forgotten when the failover's session ends in the very step in which the primary takes over: no seed of
+ * hundreds brings the two into one step.
  *
  * The TLA+ models have the same, a planted bug per rule (test/tla/README.md); this is the check on the real code.
  * When the code a bug is planted in changes, `find` no longer matches and the run says so: plant it again.
@@ -26,13 +28,14 @@ interface Mutant {
   /** A part of the violation it must cause. */
   readonly breaks: string
   /** The simulation that must find it; the whole gateway's unless named. */
-  readonly simulation?: "config-saves" | "upgrades"
+  readonly simulation?: "config-saves" | "upgrades" | "hub-connection"
 }
 
 const publisher = "packages/buffer/src/BufferedPublisher.ts"
 const database = "packages/buffer/src/Database.ts"
 const store = "apps/gateway/src/ConfigStore.ts"
 const deploy = "apps/gateway/src/Deploy.ts"
+const hub = "packages/bacnet/src/ScHubConnector.ts"
 
 const mutants: Readonly<Record<string, Mutant>> = {
   "delete-undelivered": {
@@ -275,6 +278,109 @@ const mutants: Readonly<Record<string, Mutant>> = {
     edits: [{ file: deploy, find: "(yield* Ref.get(owes))", replace: "false" }],
     breaks: "which a stopped upgrade left",
     simulation: "upgrades"
+  },
+  "no-heartbeat": {
+    bug: "a hub that fell silent is not noticed",
+    edits: [{ file: hub, find: "return yield* Effect.raceFirst(reader, heartbeat)", replace: "return yield* reader" }],
+    breaks: "which it has not since",
+    simulation: "hub-connection"
+  },
+  "no-disconnect": {
+    bug: "the failover is not let go when the primary takes over",
+    edits: [{ file: hub, find: "yield* Effect.forkIn(disconnect(running), sessions)", replace: "yield* Effect.void" }],
+    breaks: "still holds the gateway",
+    simulation: "hub-connection"
+  },
+  "stay-on-failover": {
+    bug: "the primary is not tried again from the failover",
+    edits: [
+      {
+        file: hub,
+        find: 'running.hub === "primary"\n            ? yield* runSession(running)',
+        replace: "running.hub !== undefined\n            ? yield* runSession(running)"
+      }
+    ],
+    breaks: "and the gateway is on failover",
+    simulation: "hub-connection"
+  },
+  "no-flap-backoff": {
+    bug: "a hub that drops the gateway at once is tried again at once",
+    edits: [{ file: hub, find: "if (lasted >= heartbeatMillis) {", replace: "if (lasted >= 0) {" }],
+    breaks: "too early",
+    simulation: "hub-connection"
+  },
+  "wait-ever-longer": {
+    bug: "the wait between two attempts has no longest",
+    edits: [
+      {
+        file: hub,
+        find: "yield* Effect.sleep(Duration.millis(millis))\n        delay = Math.min(delay * 2, maximumReconnect)",
+        replace: "yield* Effect.sleep(Duration.millis(millis))\n        delay = delay * 2"
+      }
+    ],
+    breaks: "and the gateway is on none",
+    simulation: "hub-connection"
+  },
+  "leave-the-socket": {
+    bug: "the connection to a hub that was lost stays open",
+    edits: [
+      {
+        file: hub,
+        find: "Effect.logWarning(line)\n      yield* Scope.close(session.scope, Exit.void)",
+        replace: "Effect.logWarning(line)"
+      }
+    ],
+    breaks: "connections open at the end",
+    simulation: "hub-connection"
+  },
+  "send-to-the-old-hub": {
+    bug: "what is sent still goes to the hub that was left",
+    edits: [{ file: hub, find: "current = session\n", replace: "current ??= session\n" }],
+    breaks: "connected and does not send",
+    simulation: "hub-connection"
+  },
+  // The two this simulation found when it was new.
+  "ask-without-a-deadline": {
+    bug: "a hub that takes no bytes holds the connector for ever, away from the failover",
+    edits: [
+      {
+        file: "packages/bacnet/src/WebSocket.ts",
+        find: "    Effect.andThen(readHead(pull, decodeUpgradeResponse)),\n    handshakeWithin(",
+        replace:
+          "    (asked) => Effect.andThen(asked, readHead(pull, decodeUpgradeResponse).pipe(handshakeWithin(options.handshakeTimeout, ''))),\n    ((_: unknown, __: string) => <A>(self: A) => self)("
+      }
+    ],
+    breaks: "and the gateway is on none",
+    simulation: "hub-connection"
+  },
+  "say-connected-too-long": {
+    bug: "a hub that was lost still counts as connected until its socket is closed",
+    edits: [
+      {
+        file: hub,
+        find: 'status = { _tag: "Connecting", ...(why === "" ? {} : { lastFailure: why }) }',
+        replace: ""
+      },
+      {
+        file: hub,
+        find: 'yield* lost(running, why ?? "", flapping)\n',
+        replace: 'yield* lost(running, why ?? "", flapping)\n          status = { _tag: "Connecting" }\n'
+      }
+    ],
+    breaks: "connected and does not send",
+    simulation: "hub-connection"
+  },
+  "keep-a-taken-vmac": {
+    bug: "another node's VMAC is asked for again and again",
+    edits: [{ file: hub, find: "vmac = yield* randomVmac\n        yield*", replace: "yield*" }],
+    breaks: "and the gateway is on",
+    simulation: "hub-connection"
+  },
+  "stop-without-a-word": {
+    bug: "a gateway that stops only closes its socket",
+    edits: [{ file: hub, find: "yield* disconnect(session)\n", replace: "yield* Effect.void\n" }],
+    breaks: "did not say Disconnect-Request",
+    simulation: "hub-connection"
   }
 }
 
