@@ -12,12 +12,15 @@ import { TestClock } from "effect/testing"
 import { pbkdf2 } from "node:crypto"
 import { simulate } from "./sim/Simulation.ts"
 
-/** Keep every thread of the pool (four by default) busy, with as many jobs again waiting, until the scope closes. */
+/**
+ * Keep every thread of the pool (four by default) busy, with as many jobs again waiting, until the scope closes. A job
+ * takes about a tenth of a second: with short ones, a call left on the pool was late only now and then.
+ */
 const busyThreadPool = Effect.acquireRelease(
   Effect.sync(() => {
     const state = { busy: true }
     const work = () => {
-      if (state.busy) pbkdf2("password", "salt", 20_000, 64, "sha512", work)
+      if (state.busy) pbkdf2("password", "salt", 200_000, 64, "sha512", work)
     }
     for (let job = 0; job < 8; job++) work()
     return state

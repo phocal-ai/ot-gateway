@@ -34,3 +34,10 @@ it.effect("the same seed is the same run", () =>
     expect(again.trace).toEqual(once.trace)
   })
 )
+
+// Ctrl-C a few milliseconds after the new release's values came: it stays, and it was seen working.
+it.effect("keeps a release whose values came just before Ctrl-C (seed 217115)", () =>
+  Effect.gen(function* () {
+    expect((yield* simulateUpgrades(217_115)).violations).toEqual([])
+  })
+)

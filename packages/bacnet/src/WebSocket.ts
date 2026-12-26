@@ -51,7 +51,10 @@ export interface WebSocketConnection {
    * unread, the socket is not read, so pings go unanswered and a close from the server is not seen.
    */
   readonly receive: Effect.Effect<Uint8Array, WebSocketError>
-  /** Send one binary message as one frame. No deadline of its own: the caller times the exchange it is part of. */
+  /**
+   * Send one binary message as one frame. Fails when the connection ends, also halfway. No deadline of its own: the
+   * caller times the exchange it is part of.
+   */
   readonly send: (message: Uint8Array) => Effect.Effect<void, WebSocketError>
   /** Completes with why the connection ended, once it has. */
   readonly ended: Effect.Effect<WebSocketError>
@@ -341,7 +344,12 @@ const runConnection = Effect.fnUntraced(function* (connection: {
   return {
     protocol: connection.protocol,
     receive: Queue.take(messages),
-    send: (message: Uint8Array) => Effect.andThen(failIfEnded, sendFrame(Opcode.Binary, message)),
+    // Raced: bytes a server does not take would hold the caller past the end of the connection.
+    send: (message: Uint8Array) =>
+      Effect.andThen(
+        failIfEnded,
+        Effect.raceFirst(sendFrame(Opcode.Binary, message), Effect.flatMap(Deferred.await(ended), Effect.fail))
+      ),
     ended: Deferred.await(ended)
   } satisfies WebSocketConnection
 })
