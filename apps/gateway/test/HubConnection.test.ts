@@ -36,3 +36,10 @@ it.effect("the same seed is the same run", () =>
     expect(again.trace).toEqual(once.trace)
   })
 )
+
+// The hub said Disconnect-Request, read nothing more and closed: the answer that it did not take held the gateway on it.
+it.effect("leaves a hub that closes while it takes no answer (seed 213222)", () =>
+  Effect.gen(function* () {
+    expect((yield* simulateHubConnection(213_222)).violations).toEqual([])
+  })
+)

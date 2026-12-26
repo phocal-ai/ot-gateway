@@ -233,6 +233,29 @@ describe("WebSocket client", () => {
       expect((yield* Fiber.join(opening)).message).toContain("no answer to the WebSocket upgrade within 10s")
     }).pipe(Effect.scoped)
   )
+
+  it.effect("fails a send the server does not take once the connection has ended", () =>
+    Effect.gen(function* () {
+      const { socket } = yield* memoryHub("close")
+      let writes = 0
+      // Takes the upgrade, then nothing more.
+      const stuck = Socket.make({
+        reader: socket.reader,
+        writer: Effect.map(socket.writer, (writer) => ({
+          ...writer,
+          write: (chunk) => (writes++ === 0 ? writer.write(chunk) : Effect.never)
+        }))
+      })
+      const connection = yield* openWebSocket(stuck, options)
+      const sending = yield* Effect.forkScoped(Effect.flip(connection.send(Uint8Array.of(1))))
+      yield* TestClock.adjust("4 seconds")
+      expect(sending.pollUnsafe()).toBeUndefined()
+      // The answer to the server's close has 5 seconds; then the connection is over, and so is the send.
+      yield* TestClock.adjust("1 second")
+      expect(sending.pollUnsafe()).toBeDefined()
+      expect(yield* Fiber.join(sending)).toMatchObject({ stage: "connection", code: 1001 })
+    }).pipe(Effect.scoped)
+  )
 })
 
 describe("WebSocket server", () => {
