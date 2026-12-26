@@ -179,6 +179,8 @@ interface Session {
   readonly vmac: Uint8Array
   readonly hubVmac: Uint8Array
   readonly maxNpduLength: number
+  /** The message id of a Disconnect-Request from the hub whose ACK has not been written yet. */
+  ackOwed?: number
 }
 
 /** Runs the hub connector for as long as the current scope lives. */
@@ -366,7 +368,17 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         Effect.timeoutOrElse({ duration: options.disconnectWaitTimeout, orElse: () => Effect.void }),
         Effect.ignore
       )
+      yield* owedAck(session)
       yield* Scope.close(session.scope, Exit.void)
+    })
+
+  /** The ACK of a Disconnect-Request the hub sent, written once the session no longer counts as connected. */
+  const owedAck = (session: Session) =>
+    Effect.gen(function* () {
+      const id = session.ackOwed
+      if (id === undefined) return
+      session.ackOwed = undefined
+      yield* reply(session, { messageId: id, body: { _tag: "DisconnectAck" } }).pipe(Effect.ignore)
     })
 
   /** Answer one message that arrived on a connected session. Returns why the session ends, if it does. */
@@ -428,7 +440,9 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
           yield* reply(session, { messageId: message.messageId, body: { _tag: "HeartbeatAck" } })
           return undefined
         case "DisconnectRequest":
-          yield* reply(session, { messageId: message.messageId, body: { _tag: "DisconnectAck" } }).pipe(Effect.ignore)
+          // The ACK is written after the session is marked lost (`owedAck`): a hub that no longer reads would hold
+          // this write up for the connect wait, with the status saying "connected" all the while.
+          session.ackOwed = message.messageId
           return "the hub disconnected the node"
         case "AdvertisementSolicitation":
           yield* reply(session, {
@@ -573,6 +587,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
       yield* markConnected(session.hub, false)
       const line = `lost the ${session.hub} BACnet/SC hub: ${why}`
       yield* quiet ? Effect.logDebug(line) : Effect.logWarning(line)
+      yield* owedAck(session)
       yield* Scope.close(session.scope, Exit.void)
     })
 
