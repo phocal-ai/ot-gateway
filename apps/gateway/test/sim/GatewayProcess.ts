@@ -176,6 +176,9 @@ export const makeGatewayProcess = (
       const outbox = database.outbox
       return {
         ...database,
+        // A dead process finds its file gone (every call fails) and would restore it over the one the next has opened,
+        // on Node's thread pool, so that a busy machine ran the seed otherwise.
+        backup: write(database.backup),
         outbox: {
           ...outbox,
           append: write(outbox.append, () => {
