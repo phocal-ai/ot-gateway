@@ -125,7 +125,8 @@ export const simulateUpgrades = (seed: number) =>
     const between = (low: number, high: number) => Math.round(low + random() * (high - low))
     const chance = (share: number) => random() < share
 
-    const folder = fs.mkdtempSync(join(tmpdir(), "ot-gateway-upgrades-"))
+    // A write goes to the real path, which a temporary folder on macOS is not.
+    const folder = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ot-gateway-upgrades-")))
     const compose = join(folder, "compose.yaml")
     const lockFile = join(folder, upgradeLockName)
     fs.mkdirSync(join(folder, "config"))
@@ -472,7 +473,7 @@ export const simulateUpgrades = (seed: number) =>
           if (error === undefined) {
             if (!Exit.hasInterrupts(outcome)) violated(`${command.name} died: ${String(outcome.cause)}`)
           } else {
-            note(`${command.name} fails: ${error._tag === "DeployFailed" ? error.code : error.message}`)
+            note(`${command.name} fails: ${error._tag === "DeployFailed" ? error.code : error._tag}`)
             if (error._tag === "DeployFailed") failure(command, error)
           }
         }
@@ -536,12 +537,17 @@ export const simulateUpgrades = (seed: number) =>
       machine.fillDisk(0)
     })
 
-    // Its pid is how a command knows its own lock; all of these run in one real process.
+    // Its pid is how a command knows its own lock; all of these run in one real process. In the Docker wrapper each
+    // command has a container of its own, and the same pid.
+    const inContainers = chance(0.3)
     const pid = Object.getOwnPropertyDescriptor(process, "pid") ?? { value: process.pid }
     Object.defineProperty(process, "pid", {
       configurable: true,
       enumerable: true,
-      get: () => processNow()?.process.pid ?? pid.value
+      get: () => {
+        const command = processNow()?.process.pid
+        return command === undefined ? pid.value : inContainers ? 1 : command
+      }
     })
 
     const people = [

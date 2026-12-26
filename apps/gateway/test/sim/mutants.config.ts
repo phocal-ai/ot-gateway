@@ -272,7 +272,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
   },
   "let-go-of-the-lock": {
     bug: "an upgrade that could not put the old release back lets go of its lock",
-    edits: [{ file: deploy, find: "if (yield* Ref.get(owes)) return", replace: "" }],
+    edits: [{ file: deploy, find: "(yield* Ref.get(owes))", replace: "false" }],
     breaks: "which a stopped upgrade left",
     simulation: "upgrades"
   }

@@ -60,8 +60,8 @@ export const contentOf = (file: string) => {
   }
 }
 
-/** A name in a trace, the same for every run of a seed: without the random part of a temporary file's. */
-export const stableName = (path: string) => path.replace(/[0-9a-f]{12}(?=\.tmp$)/, "*")
+/** A name in a trace, the same for every run of a seed: without what is random in it. */
+export const stableName = (path: string) => path.replace(/[0-9a-f]{12}(?=(\.tmp)?$)/, "*")
 
 const errorOf = (code: string, message: string) => Object.assign(new Error(message), { code })
 

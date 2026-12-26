@@ -22,7 +22,7 @@ import {
 import type * as FilePromises from "node:fs/promises"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { afterEach, vi } from "vitest"
 import {
   acquireUpgradeLock,
@@ -1231,7 +1231,7 @@ describe("upgrade", () => {
       const directory = folder({ compose: "v0.16.0-rc.1" })
       // The lock of the upgrade that was stopped, under the name the takeover gives it; its own was never made.
       writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
-      const aside = `${lockPath(directory)}.stale-4243-0`
+      const aside = `${lockPath(directory)}.aside-0123456789ab`
       renameSync(lockPath(directory), aside)
       const docker = dockerNotingStarts(directory)
       const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
@@ -1244,6 +1244,70 @@ describe("upgrade", () => {
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
+  it.effect("still knows the release to put back when stopped (Ctrl-C) as it takes a stale lock over", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      const options = { ...context, cwd: directory, recreate: false, wait: false }
+      const looking = yield* Deferred.make<void>()
+      const held = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fs) =>
+          FileSystem.FileSystem.of({
+            ...fs,
+            readDirectory: () => Effect.andThen(Deferred.succeed(looking, undefined), Effect.never)
+          })
+        )
+      ).pipe(Layer.provide(NodeServices.layer))
+      const docker = dockerNotingStarts(directory)
+      const stopped = yield* up(directory, options).pipe(
+        Effect.provide(Layer.merge(docker.layer, held)),
+        Effect.forkChild
+      )
+      yield* Deferred.await(looking)
+      yield* Fiber.interrupt(stopped)
+      expect(docker.started).toEqual([])
+      const report = yield* up(directory, options).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ recovered: "v0.15.0" })
+      expect(docker.started).toEqual(["v0.15.0", "v0.15.0"])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("puts the release back at the next try when Docker did not run at the first, without a wait", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.16.0-rc.1" })
+      writeLock(directory, { beat: 0, from: "v0.15.0", to: "v0.16.0-rc.1" })
+      utimesSync(lockPath(directory), 0, 0)
+      yield* TestClock.adjust("31 seconds")
+      const options = { ...context, cwd: directory, recreate: false, wait: false }
+      const off = scriptedDocker((args) =>
+        args.join(" ").endsWith(" up -d") ? failed("Cannot connect to the Docker daemon") : ok()
+      )
+      const error = yield* up(directory, options).pipe(Effect.provide(off.layer), Effect.flip)
+      expect(error).toMatchObject({ code: "docker-not-running" })
+      const docker = dockerNotingStarts(directory)
+      const report = yield* up(directory, options).pipe(Effect.provide(docker.layer))
+      expect(report).toMatchObject({ recovered: "v0.15.0" })
+      expect(existsSync(lockPath(directory))).toBe(false)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves alone what a takeover by an earlier release left behind", () =>
+    Effect.gen(function* () {
+      const directory = folder({ compose: "v0.15.0" })
+      writeLock(directory, { beat: 0, from: "v0.14.0", to: "v0.15.0" })
+      renameSync(lockPath(directory), `${lockPath(directory)}.stale-4243-0`)
+      const docker = dockerNotingStarts(directory)
+      const report = yield* up(directory, { ...context, cwd: directory, recreate: false, wait: false }).pipe(
+        Effect.provide(docker.layer)
+      )
+      expect(report).toMatchObject({ recovered: null })
+      expect(docker.started).toEqual(["v0.15.0"])
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
   it.effect("has the release to put back on the disk before it changes anything", () =>
     Effect.gen(function* () {
       const directory = folder({ compose: "v0.15.0" })
@@ -1252,7 +1316,7 @@ describe("upgrade", () => {
         ...upgradeOptions(directory),
         fetchSnapshot: scriptedStatus([snapshot(), snapshot({ version: "v0.16.0" })])
       }).pipe(Effect.provide(docker.layer))
-      const files = disk.synced.map((path) => path.slice(directory.length + 1).replace(/\.[0-9a-f]{12}\.tmp$/, ""))
+      const files = disk.synced.map((path) => basename(path).replace(/\.[0-9a-f]{12}\.tmp$/, ""))
       // The lock as it is made, then with its tags, then compose.yaml.
       expect(files).toEqual([upgradeLockName, upgradeLockName, "compose.yaml"])
     }).pipe(Effect.provide(NodeServices.layer))

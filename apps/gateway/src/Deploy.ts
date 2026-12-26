@@ -41,6 +41,7 @@ import {
   Semaphore,
   Stream
 } from "effect"
+import { randomBytes } from "node:crypto"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { hostname } from "node:os"
@@ -1364,6 +1365,12 @@ export const LockRecord = Schema.Struct({
 })
 export type LockRecord = typeof LockRecord.Type
 
+/**
+ * A stale lock set aside while another command makes its own. The name is random, so two takeovers never share one.
+ * Not `.stale-`: releases before this one left such files behind for good, and what those say is long over.
+ */
+const asidePrefix = `${upgradeLockName}.aside-`
+
 const decodeLock = Schema.decodeUnknownOption(Schema.fromJsonString(LockRecord))
 const encodeLock = (record: LockRecord) => `${JSON.stringify(record)}\n`
 
@@ -1450,7 +1457,6 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       hint: `Run ${options.command} again once it has ended. A lock whose CLI is gone goes stale ${Duration.format(STALE_AFTER)} after its last sign of life, and the next command puts back what it had changed`,
       next: `${options.cli} status`
     })
-  let sequence = 0
   // Random and opened with wx (temporaryBeside): a name guessed ahead and planted as a link is never written through.
   const temporaryName = () => temporaryBeside(path)
 
@@ -1529,6 +1535,9 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       )
     )
 
+  /** The lock names a release that is still to be put back: it stays when this command ends. */
+  const owes = yield* Ref.make(false)
+  let dropped = false
   let stale = Option.none<LockRecord>()
   for (let attempt = 0; ; attempt += 1) {
     if (attempt > 3) return yield* running(`other commands keep taking this folder's upgrade lock (${path})`)
@@ -1546,7 +1555,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       return yield* running(`another command is creating this folder's upgrade lock (${path}) right now`)
     }
     // Stale: rename it aside, then make sure what moved is what was read; anything else goes back.
-    const aside = `${path}.stale-${process.pid}-${sequence++}`
+    const aside = join(folder, `${asidePrefix}${randomBytes(6).toString("hex")}`)
     const moved = yield* fs.rename(path, aside).pipe(
       Effect.as(true),
       Effect.catchTag("PlatformError", (error) =>
@@ -1597,8 +1606,13 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
         Effect.as(false),
         Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound"))
       )
-      if (adopted) yield* Ref.update(mine, ({ from: _from, to: _to, ...record }) => record)
-      else stale = found
+      if (adopted) {
+        yield* Ref.update(mine, ({ from: _from, to: _to, ...record }) => record)
+        dropped = true
+      } else {
+        stale = found
+        yield* Ref.set(owes, Option.isSome(found) && found.value.from !== undefined)
+      }
       break
     }
     // Another command made a fresh lock while the name was free: the stale one goes back where it can, so what it
@@ -1610,7 +1624,6 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
   // CLI's: a lock another command took over is left alone, and said once.
   const writes = yield* Semaphore.make(1)
   const lost = yield* Ref.make(false)
-  const owes = yield* Ref.make(false)
   // The beat is shown by the file's time only (its record could not be written): logged once per stretch.
   const touching = yield* Ref.make(false)
   const rewrite = (strict: boolean) =>
@@ -1655,12 +1668,24 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       }).pipe(Effect.uninterruptible)
     )
 
+  /** The lock as that of a command long gone, so the next one need not wait. On a full disk it waits: STALE_AFTER. */
+  const leaveStale = Effect.fnUntraced(function* (record: LockRecord) {
+    const now = yield* clocks
+    const gone = Duration.toMillis(STALE_AFTER) + 1_000
+    const temporary = temporaryName()
+    const last = { ...record, beat: now.monotonic - gone, beatAt: now.wall - gone }
+    yield* writeNewFile(temporary, encodeLock(last), { mode: 0o644 }).pipe(
+      Effect.andThen(fs.utimes(temporary, new Date(last.beatAt), new Date(last.beatAt))),
+      Effect.andThen(fs.rename(temporary, path)),
+      Effect.catch(() => fs.remove(temporary).pipe(Effect.ignore))
+    )
+  })
+
   // Closed in reverse: the beat stops, then the lock goes, unless another command took it over meanwhile, or it names
   // a release that is still to be put back.
   yield* Effect.addFinalizer(() =>
     writes.withPermits(1)(
       Effect.gen(function* () {
-        if (yield* Ref.get(owes)) return
         const record = yield* Ref.get(mine)
         const current = Option.flatMap(yield* fs.readFileString(path).pipe(Effect.option), decodeLock)
         if (
@@ -1668,7 +1693,7 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
           current.value.pid === record.pid &&
           current.value.startedAt === record.startedAt
         ) {
-          yield* fs.remove(path).pipe(Effect.ignore)
+          yield* (yield* Ref.get(owes)) ? leaveStale(record) : fs.remove(path).pipe(Effect.ignore)
         }
       })
     )
@@ -1676,8 +1701,9 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
 
   // A command killed while it took a stale lock over left it aside, with what it recorded, and the name free. This one
   // holds the lock now: it takes the record into its own before the file goes.
+  if (dropped) yield* Effect.ignore(rewrite(false))
   const names = yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => []))
-  for (const name of names.filter((each) => each.startsWith(`${upgradeLockName}.stale-`))) {
+  for (const name of names.filter((each) => each.startsWith(asidePrefix))) {
     const aside = join(folder, name)
     const left = Option.flatMap(yield* fs.readFileString(aside).pipe(Effect.option), decodeLock)
     if (Option.isSome(left)) {
@@ -1688,11 +1714,15 @@ export const acquireUpgradeLock = Effect.fn("acquireUpgradeLock")(function* (
       })
       if (from !== undefined && newer) {
         yield* Ref.update(mine, ({ to: _to, ...record }) => ({ ...record, from, ...(to === undefined ? {} : { to }) }))
-        yield* rewrite(true)
+        yield* Effect.uninterruptible(Effect.andThen(rewrite(true), Ref.set(owes, true)))
         stale = left
       }
     }
-    yield* fs.remove(aside).pipe(Effect.ignore)
+    // One that stays would be put back again and again.
+    yield* fs.remove(aside).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+      Effect.mapError((error) => failed("cleaned up", error))
+    )
   }
 
   yield* Effect.forkScoped(
@@ -1734,7 +1764,6 @@ const recoverUpgrade = Effect.fn("recoverUpgrade")(function* (
     yield* Console.log(`! a stopped ${options.cli} ${command} had changed nothing yet; its lock is gone`)
     return null
   }
-  yield* lock.owesPutBack(true)
   const text = yield* readCompose(paths, options)
   const tag = composeTag(text)
   // By release: upgrade pins compose.yaml's tag to a digest after it recorded where it went.
@@ -2140,7 +2169,7 @@ const upgradeLocked = Effect.fn("upgradeLocked")(function* (
             new DeployFailed({
               code: "rollback-failed",
               message: `${versionName(release.tag)} failed (${why.message}), and compose.yaml could not be written back: ${error.message}`,
-              hint: `Once the disk takes writes again, ${options.cli} up puts ${current} back (half a minute from now at the earliest). Or write ${pinnedCurrent} into compose.yaml's image line by hand, then start it`,
+              hint: `Once the disk takes writes again, ${options.cli} up${resolve(options.cwd) === paths.folder ? "" : ` ${shellArgument(paths.config)}`} puts ${versionName(current)} back (half a minute from now at the latest). Or write ${pinnedCurrent} into compose.yaml's image line by hand, then start it`,
               next: `sed -i '/^ *image:/s/OT_GATEWAY_TAG:-[^}]*/OT_GATEWAY_TAG:-${pinnedCurrent}/' ${shellArgument(paths.compose)} && ${composeCommand(paths, options.cwd, "up -d")}`
             })
         )

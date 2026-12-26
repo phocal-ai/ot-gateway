@@ -183,7 +183,7 @@ Finish(c, result) ==
     /\ outcome' = [outcome EXCEPT ![c] = result]
     /\ claimOk' = [claimOk EXCEPT ![c] = Claim(c, result)]
     /\ lock' = IF lock.owner = c THEN [owner |-> None, from |-> None] ELSE lock
-\* It ends with the release still to be put back, since a full disk took no write: the lock stays, as a killed one's.
+\* It ends with the release still to be put back, since a full disk took no write or a Ctrl-C came first: the lock stays, as a killed one's.
 FinishOwing(c, result) ==
     /\ pc' = [pc EXCEPT ![c] = "done"]
     /\ outcome' = [outcome EXCEPT ![c] = result]
@@ -365,11 +365,14 @@ RbValues(c) ==
 
 \* Ctrl-C: NodeRuntime.runMain interrupts the fiber. Before the write nothing changed; inside onInterrupt's scope
 \* the handler runs (uninterruptible). Recovery and the write are uninterruptible: a Ctrl-C there lands after them.
+\* Between taking a stale lock over and that recovery it ends the CLI, and the lock stays.
 CtrlC(c) ==
     /\ \/ /\ pc[c] \in {"lock", "take", "adopt", "read", "pull", "check", "write"} \cup ({"up"} \ Guarded)
           /\ Finish(c, "interrupted")
        \/ /\ pc[c] \in Guarded
           /\ IF Bug = "no-on-interrupt" THEN Finish(c, "interrupted") ELSE Goto(c, "int_write") /\ Stay
+       \/ /\ pc[c] = "recover_write"
+          /\ FinishOwing(c, "interrupted")
     /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote, expected,
                    lostUpdate>>
 

@@ -136,7 +136,7 @@ export const simulateConfigSaves = (seed: number) =>
     const chance = (share: number) => random() < share
     const kindOf = (good: number): Kind => (chance(good) ? "runs" : chance(0.5) ? "does-not-start" : "only-boots")
 
-    const folder = fs.mkdtempSync(join(tmpdir(), "ot-gateway-saves-"))
+    const folder = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ot-gateway-saves-")))
     const path = join(folder, "ot-gateway.json")
     const testClock = yield* TestClock.testClockWith(Effect.succeed)
     const now = () => testClock.currentTimeMillisUnsafe()
