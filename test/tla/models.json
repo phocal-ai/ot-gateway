@@ -312,29 +312,29 @@
       "sources": [
         {
           "file": "packages/bacnet/src/ScHubConnector.ts",
-          "sourcesHash": "8cf4ec377f6813b0dde362a0ad2507d483613a43ba6a56c2331d40e5ce2b2a27"
+          "sourcesHash": "dfe318fcb627a28c352ce893b8c5a40651ea8c5bb24e9186d33e2a7be8912bef"
         }
       ],
       "invariants": [
         {
           "name": "ClaimIsHeld",
           "rule": "While the gateway says a hub holds it, that hub does, or lost it at most twice the heartbeat timeout ago: a hub that holds the node answers the Heartbeat-Request, and twice the heartbeat timeout of silence ends the connection.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         },
         {
           "name": "OneHub",
           "rule": "The gateway is never held by both hubs while it uses the primary: the failover connection is closed with Disconnect-Request when the primary takes over.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         },
         {
           "name": "PrimaryPreferred",
           "rule": "Once the primary hub has been up for longer than a heartbeat timeout plus the longest reconnect wait, and has not dropped the gateway for twice the heartbeat timeout plus that wait, the gateway uses it: on the failover hub it tries the primary again at the reconnect time.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         },
         {
           "name": "Paced",
           "rule": "After a connection that ended within a heartbeat timeout of its start, the next round waits the reconnect time, so a hub that drops the gateway at once (two gateways with one device UUID) is not asked again in a loop.",
-          "checkedInCode": ["packages/bacnet/test/ScHubConnector.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/HubConnection.ts", "packages/bacnet/test/ScHubConnector.test.ts"]
         }
       ]
     },
