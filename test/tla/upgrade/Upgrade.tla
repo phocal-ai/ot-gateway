@@ -24,13 +24,15 @@
  - `compose up` starts what compose.yaml names when it runs, not what the CLI meant: `running` becomes `file`.
  - Docker's restart policy (`unless-stopped`) restarts the container that exists after a reboot; it does not read
    compose.yaml again. So a killed CLI or a power cut leaves `running` as it was.
- - A lock is stale exactly when its holder was killed (the heartbeat stopped): a holder whose record could not be
-   written for 30 s (`silent`, while the disk is full) still shows a sign of life by the file's time. Taking a
-   stale lock over is one atomic step: the code renames it aside and checks that what moved is the stale lock it
-   read, still unchanged, putting anything else back and stopping. A lock appears whole (linked into place).
+ - A lock is stale exactly when its holder was killed or ended without putting its release back (the heartbeat
+   stopped): a holder whose record could not be written for 30 s (`silent`, while the disk is full) still shows a
+   sign of life by the file's time. A stale lock is taken over in two steps, set aside and then replaced (`aside`);
+   that the code checks that what moved is the stale lock it read, still unchanged, putting anything else back and
+   stopping, is part of the first. A lock appears whole (linked into place) and is on the disk by then (synced).
  - A full disk (`full`, with FullDisk) fills and frees at any time. While it is full no lock can be created (the
-   upgrade stops with upgrade-lock-failed, a stale lock left where it was, so the next one still recovers) and no
-   record written (the upgrade stops before it changes anything); compose.yaml's writes are not modeled failing.
+   upgrade stops with upgrade-lock-failed, a stale lock left where it was, so the next one still recovers), no
+   record written (the upgrade stops before it changes anything), and compose.yaml not written: the new tag's write
+   leaves everything as it was, and one that would put the old tag back leaves the lock, so the next one does.
  - Recovery puts the recorded release back only while compose.yaml names one of the two releases that upgrade
    moved between; nothing else writes compose.yaml here, so in the model it always does.
  - Whether a release brings values (`flows`) is chosen once per behaviour: the new one may not start or bring no
@@ -59,9 +61,9 @@
  - WritesOverOwn: an upgrade writes compose.yaml only over what it read or last wrote itself, so two upgrades never
    undo each other.
 
- Not modeled: a failed write of compose.yaml (the rename is atomic; a failed write in the rollback reports
- rollback-failed with the command to fix it), `compose up` itself failing (the same as a release that brings no
- values), a lock whose signs of life stopped for another reason than a dead holder (a folder that turned read-only,
+ Not modeled: `compose up` itself failing (for the new release the same as one that brings no values; for the old
+ one the lock stays, as after a write that failed), a `compose up` that goes on after its CLI was killed (seconds,
+ against a lock's 30), a lock whose signs of life stopped for another reason than a dead holder (a folder that turned read-only,
  where neither the record nor the file's time can be written, logged as errors, or a wall clock that jumps while the
  disk is full and no boot id lets the monotonic clock decide), a holder's beat that lands between another
  command's takeover and its new lock (the check that the lock is still the holder's and the rename after it are two
@@ -82,6 +84,9 @@
  - "no-recovery"          a stale lock is removed without putting its release back        FileNamesWhatRuns
  - "beat-only"            only the record shows a sign of life, as before: a holder that  WritesOverOwn
                           cannot write it on a full disk is taken over while it runs
+ - "forget-aside"         a takeover cut off between its two steps leaves nothing to find FileNamesWhatRuns
+ - "let-go"               an upgrade that cannot put its release back removes its lock     NoUncheckedRelease
+ - "no-sync"              a power cut empties the lock, and with it what it recorded       FileNamesWhatRuns
  - "lose-on-full"         a takeover that cannot create its own lock loses the stale one  FileNamesWhatRuns
 *)
 EXTENDS Naturals, FiniteSets
@@ -105,6 +110,7 @@ VARIABLES
     checked,       \* per CLI: its pull and the new release's check passed
     outcome,       \* per CLI: what it reported
     lock,          \* the upgrade lock: its holder and the release it recorded to put back
+    aside,         \* the release a stale lock recorded that was set aside in a takeover, None when none
     verified,      \* releases whose values an upgrade saw, and the one that ran before (history)
     changedEarly,  \* compose.yaml or the container changed before that CLI's checks passed (history)
     restartFile,   \* per CLI: what compose.yaml named when its rollback or Ctrl-C handler ran compose up (history)
@@ -116,10 +122,10 @@ VARIABLES
     silent         \* the holder whose lock record has not been written for 30 s while it runs, None when none
 
 vars == <<file, running, flows, target, pc, old, checked, outcome, lock, verified, changedEarly, restartFile, wrote,
-          claimOk, expected, lostUpdate, full, silent>>
+          claimOk, expected, lostUpdate, full, silent, aside>>
 disk == <<full, silent>>
 
-Steps == {"lock", "recover_write", "recover_up", "read", "pull", "check", "write", "up", "values", "rb_logs",
+Steps == {"lock", "take", "adopt", "recover_write", "recover_up", "read", "pull", "check", "write", "up", "values", "rb_logs",
           "rb_write", "rb_up", "rb_values", "int_write", "int_up", "done", "killed"}
 Outcomes == {"none", "busy", "nothing", "rejected", "upgraded", "rolled-back", "rollback-failed", "interrupted",
              "failed"}
@@ -130,11 +136,12 @@ Ended == {"done", "killed"}
 Guarded == IF Bug = "unguarded-write" THEN {"values", "rb_logs", "rb_write", "rb_up", "rb_values"}
            ELSE {"up", "values", "rb_logs", "rb_write", "rb_up", "rb_values"}
 NoCliRunning == \A c \in CLIs : pc[c] \in Ended
-\* A killed upgrade's lock that names the release to put back: the next upgrade (or up) recovers.
-Recorded == lock.owner # None /\ pc[lock.owner] = "killed" /\ lock.from # None
+\* The lock of an upgrade that was killed, or could not put its release back, names that release, or the lock set aside
+\* in a takeover that was cut off does: the next upgrade (or up) recovers.
+Recorded == (lock.owner # None /\ pc[lock.owner] \in Ended /\ lock.from # None) \/ aside # None
 \* The holder shows a sign of life: by its record, or by the file's time when the record cannot be written. With
 \* "beat-only" a holder whose record went unwritten for 30 s looks gone.
-Alive(o) == pc[o] # "killed" /\ ~(Bug = "beat-only" /\ silent = o)
+Alive(o) == pc[o] \notin Ended /\ ~(Bug = "beat-only" /\ silent = o)
 
 \* The order of the steps, and where a planted bug changes it.
 AfterPull == IF Bug = "write-before-check" THEN "write" ELSE "check"
@@ -160,6 +167,7 @@ Init ==
     /\ lostUpdate = FALSE
     /\ full = FALSE
     /\ silent = None
+    /\ aside = None
 
 \* What a report claims, against the state it reports in (the step that reports leaves file, running and wrote as
 \* they are).
@@ -175,6 +183,12 @@ Finish(c, result) ==
     /\ outcome' = [outcome EXCEPT ![c] = result]
     /\ claimOk' = [claimOk EXCEPT ![c] = Claim(c, result)]
     /\ lock' = IF lock.owner = c THEN [owner |-> None, from |-> None] ELSE lock
+\* It ends with the release still to be put back, since a full disk took no write: the lock stays, as a killed one's.
+FinishOwing(c, result) ==
+    /\ pc' = [pc EXCEPT ![c] = "done"]
+    /\ outcome' = [outcome EXCEPT ![c] = result]
+    /\ claimOk' = [claimOk EXCEPT ![c] = Claim(c, result)]
+    /\ lock' = IF Bug = "let-go" /\ lock.owner = c THEN [owner |-> None, from |-> None] ELSE lock
 Goto(c, step) == pc' = [pc EXCEPT ![c] = step]
 Stay == UNCHANGED <<outcome, claimOk, lock>>
 
@@ -185,38 +199,73 @@ WriteFile(c, tag) ==
     /\ lostUpdate' = (lostUpdate \/ file # expected[c])
     /\ expected' = [expected EXCEPT ![c] = tag]
 
-\* The lock: created when absent; a live holder's makes this upgrade stop; a stale one is taken over. On a full disk
-\* no lock of its own can be written: the upgrade stops, a stale lock left in place ("lose-on-full" loses it).
+\* The lock: created when absent; a live holder's makes this upgrade stop; a stale one that recorded a release is set
+\* aside, then the new one made (Take), so the name is free in between. On a full disk no lock of its own can be
+\* written: the upgrade stops, a stale lock left in place ("lose-on-full" loses it).
 Lock(c) ==
     /\ pc[c] = "lock"
     /\ IF Bug = "no-lock"
-         THEN Goto(c, "read") /\ Stay
+         THEN Goto(c, "read") /\ Stay /\ UNCHANGED aside
        ELSE IF full
          THEN /\ Goto(c, "done")
               /\ outcome' = [outcome EXCEPT ![c] = "failed"]
               /\ lock' = IF Bug = "lose-on-full" /\ lock.owner # None /\ ~Alive(lock.owner)
                          THEN [owner |-> None, from |-> None] ELSE lock
-              /\ UNCHANGED claimOk
+              /\ UNCHANGED <<claimOk, aside>>
        ELSE IF lock.owner = None
-         THEN Goto(c, "read") /\ lock' = [owner |-> c, from |-> None] /\ UNCHANGED <<outcome, claimOk>>
+         THEN Goto(c, "adopt") /\ lock' = [owner |-> c, from |-> None] /\ UNCHANGED <<outcome, claimOk, aside>>
        ELSE IF Alive(lock.owner)
-         THEN Finish(c, "busy")
+         THEN Finish(c, "busy") /\ UNCHANGED aside
        ELSE IF lock.from = None \/ Bug = "no-recovery"
-         THEN Goto(c, "read") /\ lock' = [owner |-> c, from |-> None] /\ UNCHANGED <<outcome, claimOk>>
-       ELSE /\ Goto(c, "recover_write")
-            /\ lock' = [lock EXCEPT !.owner = c]
+         THEN Goto(c, "adopt") /\ lock' = [owner |-> c, from |-> None] /\ UNCHANGED <<outcome, claimOk, aside>>
+       ELSE /\ Goto(c, "take")
+            /\ aside' = lock.from
+            /\ lock' = [owner |-> None, from |-> None]
             /\ UNCHANGED <<outcome, claimOk>>
     /\ expected' = [expected EXCEPT ![c] = file]
     /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote, lostUpdate>>
+
+\* The new lock takes over what the one set aside recorded, unless another upgrade was faster: then that one has it. A
+\* full disk takes no lock: the stale one stays, here as set aside (the code puts it back under its name first, where
+\* it is just as much found).
+Take(c) ==
+    /\ pc[c] = "take"
+    /\ IF lock.owner # None
+         THEN Finish(c, "busy") /\ UNCHANGED aside
+       ELSE IF full
+         THEN Finish(c, "failed") /\ UNCHANGED aside
+       ELSE /\ Goto(c, IF aside = None THEN "read" ELSE "recover_write")
+            /\ lock' = [owner |-> c, from |-> aside]
+            /\ aside' = None
+            /\ UNCHANGED <<outcome, claimOk>>
+    /\ expected' = [expected EXCEPT ![c] = file]
+    /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote, lostUpdate>>
+
+\* The holder of a new lock looks for one that a takeover left aside, and takes what it recorded into its own before
+\* that file goes; a full disk stops it there.
+Adopt(c) ==
+    /\ pc[c] = "adopt"
+    /\ IF aside = None \/ Bug = "forget-aside"
+         THEN Goto(c, "read") /\ Stay /\ aside' = None
+       ELSE IF full
+         THEN Finish(c, "failed") /\ UNCHANGED aside
+       ELSE /\ Goto(c, "recover_write")
+            /\ lock' = [lock EXCEPT !.from = aside]
+            /\ aside' = None
+            /\ UNCHANGED <<outcome, claimOk>>
+    /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote, expected,
+                   lostUpdate>>
 
 \* Recovery of a stopped upgrade: the release its lock recorded back into compose.yaml, then compose up. Putting
 \* back is not this upgrade's own write (`wrote`), so a report after it claims nothing about it.
 RecoverWrite(c) ==
     /\ pc[c] = "recover_write"
-    /\ file' = lock.from
-    /\ lostUpdate' = (lostUpdate \/ file # expected[c])
-    /\ expected' = [expected EXCEPT ![c] = lock.from]
-    /\ Goto(c, "recover_up") /\ Stay
+    /\ IF full /\ file # lock.from
+         THEN FinishOwing(c, "failed") /\ UNCHANGED <<file, lostUpdate, expected>>
+         ELSE /\ file' = lock.from
+              /\ lostUpdate' = (lostUpdate \/ file # expected[c])
+              /\ expected' = [expected EXCEPT ![c] = lock.from]
+              /\ Goto(c, "recover_up") /\ Stay
     /\ UNCHANGED <<running, flows, target, old, checked, verified, changedEarly, restartFile, wrote>>
 
 RecoverUp(c) ==
@@ -259,9 +308,11 @@ Check(c) ==
 \* replaceFile(compose, withComposeTag(text, release.tag)), uninterruptible, inside onInterrupt's scope.
 Write(c) ==
     /\ pc[c] = "write"
-    /\ WriteFile(c, target[c])
-    /\ changedEarly' = (changedEarly \/ ~checked[c])
-    /\ Goto(c, AfterWrite) /\ Stay
+    /\ IF full
+         THEN Finish(c, "failed") /\ UNCHANGED <<file, wrote, lostUpdate, expected, changedEarly>>
+         ELSE /\ WriteFile(c, target[c])
+              /\ changedEarly' = (changedEarly \/ ~checked[c])
+              /\ Goto(c, AfterWrite) /\ Stay
     /\ UNCHANGED <<running, flows, target, old, checked, verified, restartFile>>
 
 \* composeUp: starts what compose.yaml names now.
@@ -291,8 +342,10 @@ RbLogs(c) ==
 \* Then compose.yaml back, before compose up.
 RbWrite(c) ==
     /\ pc[c] = "rb_write"
-    /\ WriteFile(c, old[c])
-    /\ Goto(c, IF Bug = "restart-first" THEN "rb_values" ELSE "rb_up") /\ Stay
+    /\ IF full
+         THEN FinishOwing(c, "rollback-failed") /\ UNCHANGED <<file, wrote, lostUpdate, expected>>
+         ELSE /\ WriteFile(c, old[c])
+              /\ Goto(c, IF Bug = "restart-first" THEN "rb_values" ELSE "rb_up") /\ Stay
     /\ UNCHANGED <<running, flows, target, old, checked, verified, changedEarly, restartFile>>
 
 RbUp(c) ==
@@ -313,7 +366,7 @@ RbValues(c) ==
 \* Ctrl-C: NodeRuntime.runMain interrupts the fiber. Before the write nothing changed; inside onInterrupt's scope
 \* the handler runs (uninterruptible). Recovery and the write are uninterruptible: a Ctrl-C there lands after them.
 CtrlC(c) ==
-    /\ \/ /\ pc[c] \in {"lock", "read", "pull", "check", "write"} \cup ({"up"} \ Guarded)
+    /\ \/ /\ pc[c] \in {"lock", "take", "adopt", "read", "pull", "check", "write"} \cup ({"up"} \ Guarded)
           /\ Finish(c, "interrupted")
        \/ /\ pc[c] \in Guarded
           /\ IF Bug = "no-on-interrupt" THEN Finish(c, "interrupted") ELSE Goto(c, "int_write") /\ Stay
@@ -323,8 +376,10 @@ CtrlC(c) ==
 \* onInterrupt: replaceFile(compose, text), then composeUp, without waiting for values.
 IntWrite(c) ==
     /\ pc[c] = "int_write"
-    /\ WriteFile(c, old[c])
-    /\ IF Bug = "interrupt-no-restart" THEN Finish(c, "interrupted") ELSE Goto(c, "int_up") /\ Stay
+    /\ IF full
+         THEN FinishOwing(c, "failed") /\ UNCHANGED <<file, wrote, lostUpdate, expected>>
+         ELSE /\ WriteFile(c, old[c])
+              /\ IF Bug = "interrupt-no-restart" THEN Finish(c, "interrupted") ELSE Goto(c, "int_up") /\ Stay
     /\ UNCHANGED <<running, flows, target, old, checked, verified, changedEarly, restartFile>>
 
 IntUp(c) ==
@@ -339,7 +394,10 @@ IntUp(c) ==
 Killed(c) ==
     /\ Kill
     /\ pc[c] \notin Ended
-    /\ Goto(c, "killed") /\ Stay
+    /\ Goto(c, "killed")
+    \* "no-sync": the power cut empties the lock, which was written and not yet on the disk.
+    /\ lock' = IF Bug = "no-sync" /\ lock.owner = c THEN [lock EXCEPT !.from = None] ELSE lock
+    /\ UNCHANGED <<outcome, claimOk>>
     /\ UNCHANGED <<file, running, flows, target, old, checked, verified, changedEarly, restartFile, wrote, expected,
                    lostUpdate>>
 
@@ -359,13 +417,15 @@ Terminating == NoCliRunning /\ UNCHANGED vars
 
 Next ==
     \/ /\ \E c \in CLIs :
-            \/ Lock(c) \/ RecoverWrite(c) \/ RecoverUp(c) \/ Read(c) \/ Pull(c) \/ Check(c) \/ Write(c) \/ Up(c)
-            \/ Values(c) \/ RbLogs(c) \/ RbWrite(c) \/ RbUp(c) \/ RbValues(c) \/ CtrlC(c) \/ IntWrite(c) \/ IntUp(c)
-            \/ Killed(c)
+            \/ Lock(c) \/ Take(c) \/ Adopt(c)
+            \/ /\ \/ RecoverWrite(c) \/ RecoverUp(c) \/ Read(c) \/ Pull(c) \/ Check(c) \/ Write(c) \/ Up(c)
+                  \/ Values(c) \/ RbLogs(c) \/ RbWrite(c) \/ RbUp(c) \/ RbValues(c) \/ CtrlC(c) \/ IntWrite(c)
+                  \/ IntUp(c) \/ Killed(c)
+               /\ UNCHANGED aside
        /\ UNCHANGED disk
     \/ /\ DiskFills \/ DiskFrees \/ BeatsFail \/ BeatWritten
        /\ UNCHANGED <<file, running, flows, target, pc, old, checked, outcome, lock, verified, changedEarly, restartFile,
-                      wrote, claimOk, expected, lostUpdate>>
+                      wrote, claimOk, expected, lostUpdate, aside>>
     \/ Terminating
 
 Spec == Init /\ [][Next]_vars
@@ -391,6 +451,7 @@ TypeOK ==
     /\ lostUpdate \in BOOLEAN
     /\ full \in BOOLEAN
     /\ silent \in CLIs \cup {None}
+    /\ aside \in Releases \cup {None}
 
 FileNamesWhatRuns == NoCliRunning => file = running \/ Recorded
 

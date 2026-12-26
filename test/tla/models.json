@@ -48,43 +48,43 @@
       "name": "upgrade",
       "folder": "test/tla/upgrade",
       "spec": "Upgrade.tla",
-      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway is recorded and put right by the next, through a bad new release, an old one that does not come back, a full disk, Ctrl-C and kills at any step.",
+      "guarantee": "One upgrade (or up, restart) changes a folder at a time; an upgrade changes nothing before the new release passed its checks, says only what is true when it ends, and puts compose.yaml back before it restarts; and one killed halfway, or kept from putting its release back by a full disk, is recorded and put right by the next, through a bad new release, an old one that does not come back, a full disk, Ctrl-C and kills at any step.",
       "sources": [
         {
           "file": "apps/gateway/src/Deploy.ts",
-          "sourcesHash": "7b14310bc26f0d2e456e7e3625ec6820cf641eee976c72ee1ec229e763b964ec"
+          "sourcesHash": "6bc863a912b365839b53a265149b939532ed14fa3f3cee705bbb0475b88c17e9"
         }
       ],
       "invariants": [
         {
           "name": "FileNamesWhatRuns",
-          "rule": "When no upgrade is running, compose.yaml names the release that runs, or a killed upgrade's lock records the release to put back.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "rule": "When no upgrade is running, compose.yaml names the release that runs, or the lock of one that was killed or could not write it back records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NothingChangedBeforeChecks",
           "rule": "compose.yaml and the container change only after the pull and the new release's config check passed.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "EndsOldOrNew",
           "rule": "What an upgrade reports is true when it reports: success means its release is in compose.yaml and runs with values; rolled back, the old one with values; rejected or stopped, it wrote nothing but the old tag.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "RollbackFileFirst",
           "rule": "A rollback, or the Ctrl-C handler, starts the container only once compose.yaml names the old release again.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "NoUncheckedRelease",
-          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or a killed upgrade's lock records the release to put back.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "rule": "When no upgrade is running, what runs is the release that ran before or one whose values an upgrade saw, or the lock of one that was killed or could not write it back records the release to put back.",
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         },
         {
           "name": "WritesOverOwn",
           "rule": "An upgrade writes compose.yaml only over what it read or last wrote itself, so two upgrades never undo each other.",
-          "checkedInCode": ["apps/gateway/test/Deploy.test.ts"]
+          "checkedInCode": ["apps/gateway/test/sim/Upgrades.ts", "apps/gateway/test/Deploy.test.ts"]
         }
       ]
     },

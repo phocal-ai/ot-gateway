@@ -26,12 +26,13 @@ interface Mutant {
   /** A part of the violation it must cause. */
   readonly breaks: string
   /** The simulation that must find it; the whole gateway's unless named. */
-  readonly simulation?: "config-saves"
+  readonly simulation?: "config-saves" | "upgrades"
 }
 
 const publisher = "packages/buffer/src/BufferedPublisher.ts"
 const database = "packages/buffer/src/Database.ts"
 const store = "apps/gateway/src/ConfigStore.ts"
+const deploy = "apps/gateway/src/Deploy.ts"
 
 const mutants: Readonly<Record<string, Mutant>> = {
   "delete-undelivered": {
@@ -187,6 +188,93 @@ const mutants: Readonly<Record<string, Mutant>> = {
     edits: [{ file: store, find: "text === held && written === modified", replace: "text === held" }],
     breaks: "but .bak holds",
     simulation: "config-saves"
+  },
+  "upgrade-without-a-lock": {
+    bug: "a live upgrade lock is taken over like a stale one",
+    edits: [
+      { file: deploy, find: "if (age <= Duration.toMillis(STALE_AFTER)) {", replace: "if (age < 0) {" },
+      {
+        file: deploy,
+        find: "onSome: (date) => Math.abs(movedAt - date.getTime()) > Duration.toMillis(STALE_AFTER)",
+        replace: "onSome: () => true"
+      }
+    ],
+    breaks: "it had not read",
+    simulation: "upgrades"
+  },
+  "no-sign-of-life": {
+    bug: "a holder that cannot write its record on a full disk looks gone",
+    edits: [
+      {
+        file: deploy,
+        find: "yield* fs.utimes(path, new Date(now.wall), new Date(now.wall)).pipe(Effect.mapError(() => outcome.failure))",
+        replace: ""
+      }
+    ],
+    breaks: "it had not read",
+    simulation: "upgrades"
+  },
+  "restart-before-the-file": {
+    bug: "Ctrl-C starts the container before compose.yaml names the old release again",
+    edits: [
+      {
+        file: deploy,
+        find: "      Effect.gen(function* () {\n        yield* replaceFile(paths.compose, text)\n",
+        replace:
+          '      Effect.gen(function* () {\n        yield* composeUp(paths, options, false)\n        yield* replaceFile(paths.compose, text)\n        if (text !== "") return\n'
+      }
+    ],
+    breaks: "compose.yaml names",
+    simulation: "upgrades"
+  },
+  "believe-an-answer": {
+    bug: "a release that answers without the values there were counts as working",
+    edits: [
+      {
+        file: deploy,
+        find: 'if (last._tag === "Flowing") return last',
+        replace:
+          'if (last._tag === "Flowing") return last\n      if (last._tag === "Partial") return { points: last.total, version: undefined }'
+      }
+    ],
+    breaks: "which brings no values",
+    simulation: "upgrades"
+  },
+  "skip-the-check": {
+    bug: "the new release goes into compose.yaml although it does not take the config",
+    edits: [{ file: deploy, find: "if (checked.exitCode !== 0) {", replace: "if (checked.exitCode > 1) {" }],
+    breaks: "which was not checked first",
+    simulation: "upgrades"
+  },
+  // The three this simulation found when it was new.
+  "lock-without-sync": {
+    bug: "a power cut empties the upgrade lock, and with it the release to put back",
+    edits: [
+      {
+        file: deploy,
+        find: "yield* writeNewFile(temporary, text, { mode: 0o644 })",
+        replace: 'yield* fs.writeFileString(temporary, text, { mode: 0o644, flag: "wx" })'
+      },
+      {
+        file: deploy,
+        find: "writeNewFile(temporary, encodeLock(record), { mode: 0o644 })",
+        replace: 'fs.writeFileString(temporary, encodeLock(record), { mode: 0o644, flag: "wx" })'
+      }
+    ],
+    breaks: "which a stopped upgrade left",
+    simulation: "upgrades"
+  },
+  "forget-the-lock-aside": {
+    bug: "a command killed while it took a stale lock over leaves nothing to put back",
+    edits: [{ file: deploy, find: "if (from !== undefined && newer) {", replace: 'if (from === "") {' }],
+    breaks: "which a stopped upgrade left",
+    simulation: "upgrades"
+  },
+  "let-go-of-the-lock": {
+    bug: "an upgrade that could not put the old release back lets go of its lock",
+    edits: [{ file: deploy, find: "if (yield* Ref.get(owes)) return", replace: "" }],
+    breaks: "which a stopped upgrade left",
+    simulation: "upgrades"
   }
 }
 
@@ -213,8 +301,12 @@ const project = (name: string, mutant: Mutant | undefined) => ({
         ],
   test: {
     name,
-    include: [`test/sim/mutants/${mutant?.simulation === "config-saves" ? "ConfigSaves" : "Mutant"}.check.ts`],
-    env: { MUTANT_BUG: mutant?.bug ?? "", MUTANT_BREAKS: mutant?.breaks ?? "" }
+    include: [`test/sim/mutants/${mutant?.simulation === undefined ? "Mutant" : "Small"}.check.ts`],
+    env: {
+      MUTANT_BUG: mutant?.bug ?? "",
+      MUTANT_BREAKS: mutant?.breaks ?? "",
+      MUTANT_SIMULATION: mutant?.simulation ?? ""
+    }
   }
 })
 

@@ -58,8 +58,9 @@ jobs:
         env:
           SIM_HOURS: "168"
 
-  # Config saves in a small simulation of their own (apps/gateway/test/sim/ConfigSaves.ts): thousands of seeds a
-  # night, about a third of a second each, from another first one. A failure names its seed and prints what happened.
+  # Config saves and upgrades in small simulations of their own (apps/gateway/test/sim/ConfigSaves.ts, Upgrades.ts):
+  # thousands of seeds a night, less than a second each, from another first one. A failure names its seed and prints
+  # what happened.
   small-simulations:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -75,7 +76,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: |
           export SMALL_SIM_FIRST=$((GITHUB_RUN_NUMBER * SMALL_SIM_SEEDS))
-          echo "config saves: $SMALL_SIM_SEEDS seeds from $SMALL_SIM_FIRST" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "config saves: $SMALL_SIM_SEEDS seeds from $SMALL_SIM_FIRST, upgrades: half of them" | tee -a "$GITHUB_STEP_SUMMARY"
           pnpm --filter @ot-gateway/gateway sim:small
         env:
           SMALL_SIM_SEEDS: "3000"
