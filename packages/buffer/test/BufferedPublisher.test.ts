@@ -326,9 +326,7 @@ describe("BufferedPublisher", () => {
         Effect.sync(() => started++).pipe(
           Effect.andThen(sync),
           Effect.andThen(real.copyFile(path, kept)),
-          Effect.andThen(real.copyFile(`${path}-wal`, `${kept}-wal`)),
-          Effect.andThen(Queue.offer(flushed, undefined)),
-          Effect.asVoid
+          Effect.andThen(real.copyFile(`${path}-wal`, `${kept}-wal`))
         )
       const disk = FileSystem.make({
         ...real,
@@ -341,7 +339,14 @@ describe("BufferedPublisher", () => {
       const publisher = yield* openBuffer(link, broker, yield* Effect.scope, 1000, {
         ...noCheck,
         openDatabase: (file, options) =>
-          openDatabase(file, options).pipe(Effect.provideService(FileSystem.FileSystem, disk))
+          openDatabase(file, options).pipe(
+            Effect.provideService(FileSystem.FileSystem, disk),
+            // Told once the whole flush is over: the clock moves on only when no real file work is left.
+            Effect.map((database) => ({
+              ...database,
+              flush: Effect.tap(database.flush, () => Queue.offer(flushed, undefined))
+            }))
+          )
       })
       const survivors = Effect.scoped(
         Effect.gen(function* () {

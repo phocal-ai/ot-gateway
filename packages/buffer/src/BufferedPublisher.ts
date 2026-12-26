@@ -169,6 +169,8 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   /** Open while the file holds a change that a power cut could take back. */
   const unflushed = yield* Latch.make(false)
   let current: Store | undefined
+  /** Rows were dropped past `maxRows` since the outbox was last empty: said once per backlog. */
+  let overflowing = false
 
   // Failures are counted every time, and logged when they start and when they end.
   const failing = new Set<Operation>()
@@ -200,6 +202,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
     }
     const target = makeStore(database, yield* database.outbox.count())
     current = target
+    overflowing = false
     yield* setGauge(bufferDisabled, 0)
     yield* setPending(target, target.pending)
     if (target.pending > 0) {
@@ -272,8 +275,6 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   // Storing
 
   let storeRetryAt = 0
-  /** Rows were dropped past `maxRows` since the outbox was last empty: said once per backlog. */
-  let overflowing = false
 
   /** Append a message; false when it could not be stored (counted and logged here). */
   /**

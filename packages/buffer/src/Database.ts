@@ -214,8 +214,14 @@ const openOnce = (
         yield* syncFile(wal, "r+")
         if (entrySynced) return
         // SQLite makes a new WAL at each open, and some file systems keep a new file's name only once its folder is
-        // synced. Windows cannot sync a folder and does not need to, so a refusal is no failure.
-        yield* Effect.ignore(syncFile(paths.dirname(wal), "r"))
+        // synced. Windows does not let a folder be synced (EPERM) and does not need it; a folder that may not be read
+        // (EACCES) never will be.
+        yield* syncFile(paths.dirname(wal), "r").pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "PermissionDenied",
+            () => Effect.void
+          )
+        )
         entrySynced = true
       }).pipe(withoutSpans),
       identity: yield* fileIdentity(path),
