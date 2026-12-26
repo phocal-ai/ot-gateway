@@ -43,3 +43,10 @@ it.effect("leaves a hub that closes while it takes no answer (seed 213222)", () 
     expect((yield* simulateHubConnection(213_222)).violations).toEqual([])
   })
 )
+
+// The other node on the hub, which was to hear the gateway, connected anew at that moment.
+it.effect("asks for no message to arrive at a node that connects anew (seed 222147)", () =>
+  Effect.gen(function* () {
+    expect((yield* simulateHubConnection(222_147)).violations).toEqual([])
+  })
+)

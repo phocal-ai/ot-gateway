@@ -240,6 +240,7 @@ export const simulateHubConnection = (seed: number) =>
 
     /** What each hub's listener heard, by the number in the NPDU. */
     const heard = { primary: new Set<number>(), failover: new Set<number>() }
+    const listening = new Map<ScHubRole, ScHubConnector>()
     const listeners = yield* Scope.make()
     for (const [index, role] of roles.entries()) {
       const listener = yield* makeScHubConnector({
@@ -251,6 +252,7 @@ export const simulateHubConnection = (seed: number) =>
         // Now and then the gateway's own, so that whoever comes second must take another.
         ...(chance(0.3) ? { vmac: GATEWAY_VMAC } : {})
       }).pipe(Scope.provide(listeners))
+      listening.set(role, listener)
       yield* Queue.take(listener.received).pipe(
         Effect.tap(({ npdu }) =>
           Effect.sync(() => heard[role].add(new DataView(npdu.buffer, npdu.byteOffset).getUint32(2)))
@@ -443,6 +445,12 @@ export const simulateHubConnection = (seed: number) =>
         const hub = at === undefined ? undefined : hubs[at.hub]
         const listenerThere = () => hub !== undefined && hub.scope !== undefined && hub.control.nodes().length > 1
         const well = hub !== undefined && isFit(hub) && nodesOf(hub).length > 0 && listenerThere()
+        // A listener that connects anew meanwhile hears nothing in between, with a node on the hub before and after.
+        const listenerSince = Effect.suspend(() => {
+          const listener = hub === undefined ? undefined : listening.get(hub.role)
+          return listener === undefined ? Effect.succeed(undefined) : Effect.map(listener.status, connectedAt)
+        })
+        const heardSince = yield* listenerSince
         const { control } = hub ?? {}
         const sent = yield* Effect.exit(gateway.send(BROADCAST_VMAC, npdu))
         if (Exit.isFailure(sent)) {
@@ -467,6 +475,8 @@ export const simulateHubConnection = (seed: number) =>
           hub.control === control &&
           hub.fitSince < now() - SLACK - 1_000 &&
           listenerThere() &&
+          heardSince !== undefined &&
+          heardSince === (yield* listenerSince) &&
           at?.since === connectedAt(yield* gateway.status)
         ) {
           violated(`what the gateway sent through the ${hub.role} did not arrive`)
