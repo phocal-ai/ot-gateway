@@ -212,11 +212,11 @@ describe("the audit log", () => {
                 { topic: "t", payload, retain: false, receivedAt: 0 }
               )
             )
-          for (const point of ["a", "b", "c"]) write(point, "1")
+          for (const point of ["a", "b", "c", "d"]) write(point, "1")
           yield* TestClock.adjust("61 seconds")
           const [first, more] = yield* read(audit, "commands")
           expect(first?.target).toBe("ahu/a")
-          expect([more?.repeated, more?.target, more?.detail]).toEqual([2, undefined, "unknown-point"])
+          expect([more?.repeated, more?.target, more?.detail]).toEqual([3, undefined, "unknown-point"])
 
           // More addresses than are counted apart: the rest share one count, which blames none of them.
           for (let n = 0; n < 210; n++) {
@@ -224,9 +224,12 @@ describe("the audit log", () => {
               signIn(`10.0.0.${n}`, { result: "refused", detail: "wrong password", every: { key: String(n) } })
             )
           }
+          // Nor do they cost a sign-in its address.
+          for (const address of ["10.0.1.1", "10.0.1.2"]) audit.record(signIn(address, { every: { key: address } }))
+          expect((yield* read(audit)).map(({ source }) => source.address)).toEqual(["10.0.1.1", "10.0.1.2"])
           yield* TestClock.adjust("61 seconds")
           const shared = (yield* read(audit, "refused")).at(-1)
-          expect([shared?.repeated, shared?.source, shared?.detail]).toEqual([10, { via: "network" }, "wrong password"])
+          expect([shared?.repeated, shared?.source, shared?.detail]).toEqual([9, { via: "network" }, "wrong password"])
         })
       )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))

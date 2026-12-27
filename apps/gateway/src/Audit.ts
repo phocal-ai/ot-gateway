@@ -5,7 +5,7 @@
  *
  * - `record` is synchronous and only queues, so nothing it is called from waits for the disk or fails with it. What
  *   waits is written once a second in one transaction, and the file is made to reach the disk 5 s after a write, as the
- *   outbox is: a power cut takes about the last 5 seconds at most.
+ *   outbox is: a power cut takes up to about the last 7 seconds.
  * - While the file cannot be written (a full disk) the latest `MAX_PENDING` entries of each log wait in memory. It is logged when it
  *   starts and when it ends, counted, and what did not fit is an entry of its own (`entries-lost`).
  * - Bounded by entries, never by age: a wall clock that jumps ahead on a Pi must not delete the record. The oldest go.
@@ -84,7 +84,7 @@ export const AUDIT_LIMITS: Readonly<Record<AuditLogName, number>> = {
 
 /** Entries of one log waiting for the file, at most. */
 export const MAX_PENDING = 2_000
-/** Kinds and places whose repeats are counted at once; past it the places of a kind share one count. */
+/** Places of one kind of entry whose repeats are counted at once; past it the rest of the kind share one count. */
 const MAX_REPEATS = 200
 const REPEAT_MS = 60_000
 const TICK = "1 second"
@@ -332,8 +332,9 @@ const logOf = (entry: AuditInput): AuditLogName => {
 /** Two details as one: the text, or the reason before the first colon, as far as both have it. */
 const commonDetail = (one: string | undefined, other: string | undefined) => {
   if (one === other) return one
+  // Of three or more, `one` may be the bare reason already.
   const reason = one?.split(": ", 1)[0]
-  return reason !== undefined && reason !== one && other?.startsWith(`${reason}: `) === true ? reason : undefined
+  return reason !== undefined && reason === other?.split(": ", 1)[0] ? reason : undefined
 }
 
 /** What two entries counted as one have in common: a count names no address, point or reason that only one of them had. */
@@ -461,11 +462,18 @@ export const openAuditLog = Effect.fn("openAuditLog")(function* (file: string, o
     })
   }
 
+  /** Counted per kind: a flood of wrong passwords does not cost a sign-in its address. */
+  const keysOf = (kind: string) => {
+    let keys = 0
+    for (const key of repeats.keys()) if (key.startsWith(kind)) keys++
+    return keys
+  }
+
   const record = (entry: AuditInput) => {
     if (entry.every === undefined) return push(entry)
     const kind = `${entry.type} ${entry.result}\u0000`
     const wanted = `${kind}${entry.every.key}`
-    const key = repeats.has(wanted) || repeats.size < MAX_REPEATS ? wanted : kind
+    const key = repeats.has(wanted) || keysOf(kind) < MAX_REPEATS ? wanted : kind
     const known = repeats.get(key)
     if (known === undefined) {
       repeats.set(key, { ms: entry.every.ms ?? REPEAT_MS, more: undefined, since: nowMs(), count: 0 })

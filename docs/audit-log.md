@@ -39,7 +39,7 @@ plant-1/hall-a gateway main at http://127.0.0.1:8080: audit log, the last 7d
 | `audit-log-replaced` | The file was damaged, so it was moved aside and a new one begun                                                                                                                                  |
 | `entries-lost`       | The disk was full for long and this many entries could not be kept                                                                                                                               |
 
-Each entry has a number that counts up by one, the time, the result and where it came from: the network with the address, the gateway's own machine, MQTT, the config file or the gateway itself. Refusals that repeat are one entry and then one a minute with their number, which names only what they had in common. Passwords and tokens the gateway holds are never in it.
+Each entry has a number that counts up by one, the time, the result and where it came from: the network with the address, the gateway's own machine, MQTT, the config file or the gateway itself. Sign-ins, sign-outs and refusals that repeat from one address are one entry and then one a minute with their number, which names only what they had in common. Passwords and tokens the gateway holds are never in it.
 
 It does not know everything:
 
