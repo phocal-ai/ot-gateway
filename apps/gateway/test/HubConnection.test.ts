@@ -50,3 +50,10 @@ it.effect("asks for no message to arrive at a node that connects anew (seed 2221
     expect((yield* simulateHubConnection(222_147)).violations).toEqual([])
   })
 )
+
+// A connection of 60 s to the millisecond, which the simulation took for one that ended at once.
+it.effect("counts how long a connection lasted as the connector does (seed 231504)", () =>
+  Effect.gen(function* () {
+    expect((yield* simulateHubConnection(231_504)).violations).toEqual([])
+  })
+)
