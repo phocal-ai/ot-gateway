@@ -75,7 +75,7 @@ const configCommands = [
   ...configEditCommands
 ]
 /** Commands that ask the running gateway at its status page. */
-const gatewayCommands = ["status", "events", "history", "messages", "logs", "doctor"]
+const gatewayCommands = ["status", "events", "history", "messages", "logs", "audit", "doctor"]
 /** Commands that run the gateway under Docker Compose. */
 const deployCommands = ["up", "down", "restart", "upgrade"]
 /** Commands that ask a broker about the gateways it knows. */
@@ -465,6 +465,39 @@ export const codes: ReadonlyArray<CodeEntry> = [
       "The status page listens on the network and answers another machine only after a sign-in: this command ran elsewhere than on the gateway, without the page's password.",
     fix: "Set OT_GATEWAY_PAGE_PASSWORD to the page's password for the command and OT_GATEWAY_PAGE_URL to the page's address (in its folder's ot-gateway.env, or the environment): the password goes to that address and no other. Or run it on the gateway itself. A page that is closed has no password yet: ot-gateway secret set page-password on the gateway, then restart it.",
     next: "ot-gateway secret list"
+  },
+  {
+    code: "audit-off",
+    area: "gateway",
+    reportedBy: ["audit"],
+    meaning:
+      "The gateway keeps no audit log: OT_GATEWAY_AUDIT=off turns it off, or its file could not be opened or read (the message says which).",
+    fix: "Take OT_GATEWAY_AUDIT=off out of ot-gateway.env and restart the gateway. When the file could not be opened, the gateway's log says why: a full or read-only disk, or a second gateway in the same folder.",
+    next: "ot-gateway logs --level warn --since all"
+  },
+  {
+    code: "audit-unsupported",
+    area: "gateway",
+    reportedBy: ["audit"],
+    meaning: "The running gateway is from a release before the audit log and keeps none.",
+    fix: "Upgrade it. The audit log starts with the first run of the new release; what came before is not in it.",
+    next: "ot-gateway upgrade"
+  },
+  {
+    code: "audit-broken",
+    area: "gateway",
+    reportedBy: ["audit"],
+    meaning:
+      "The audit log does not hold together: an entry was changed or taken out after the gateway wrote it. The message names the first one.",
+    fix: "Treat it as a finding: keep a copy of ot-gateway-audit.sqlite, find out who can write to the gateway's data folder, and compare the record with what your log system received."
+  },
+  {
+    code: "audit-file",
+    area: "cli",
+    reportedBy: ["audit"],
+    meaning: "The file given to audit --verify is not one that audit --output wrote with a name ending in .json.",
+    fix: "Write one with ot-gateway audit --output audit.json. A CSV file cannot be checked.",
+    next: "ot-gateway audit --output audit.json"
   },
   {
     code: "gateway-unreadable",

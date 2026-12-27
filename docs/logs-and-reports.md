@@ -2,6 +2,8 @@
 
 The gateway's log says why something failed. Read it with `ot-gateway logs`, `docker compose logs` or `journalctl`. When you need help, `ot-gateway support` writes one file for an issue report, and `ot-gateway report` files a bug in ot-gateway itself.
 
+This log says what went wrong. Who signed in, changed the config or sent a command is in the [audit log](audit-log.md), which outlives a restart.
+
 ## The gateway's log
 
 The gateway logs transitions, not states: a device that stops answering logs once when it starts failing and once when it recovers, with the reason; a broker outage the same. A quiet log is a healthy gateway. Warnings and errors name the device or point.

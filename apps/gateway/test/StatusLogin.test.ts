@@ -9,6 +9,7 @@ import { makeHealthRegistry, parseConfig } from "@ot-gateway/core"
 import { Effect, Fiber, Option, Redacted, Schedule } from "effect"
 import { type IncomingHttpHeaders, request as httpRequest } from "node:http"
 import { createServer } from "node:net"
+import { type AuditInput, type AuditLog, noAuditLog } from "../src/Audit.ts"
 import { gatewayEventsLayer } from "../src/Events.ts"
 import { type PageAccess, pageAccess } from "../src/PageLogin.ts"
 import { makeStatusState, SECURITY_HEADERS, serveStatus } from "../src/Status.ts"
@@ -82,7 +83,7 @@ const ask = (
   )
 
 /** The page on a free port with `page` as its access, until the test's scope closes; answers once it listens. */
-const served = (page: PageAccess, editor?: ConfigEditor, bindAddress = "0.0.0.0") =>
+const served = (page: PageAccess, editor?: ConfigEditor, bindAddress = "0.0.0.0", audit?: AuditLog) =>
   Effect.gen(function* () {
     const port = yield* freePort
     const state = makeStatusState(yield* config, makeHealthRegistry([]), 500)
@@ -92,7 +93,8 @@ const served = (page: PageAccess, editor?: ConfigEditor, bindAddress = "0.0.0.0"
       undefined,
       editor,
       undefined,
-      page
+      page,
+      audit
     ).pipe(Effect.provide([NodeServices.layer, gatewayEventsLayer()]), Effect.forkChild)
     yield* Effect.addFinalizer(() => Fiber.interrupt(server))
     yield* ask(port, { path: "/api/session" }).pipe(
@@ -198,6 +200,32 @@ describe("a status page bound to the network", () => {
       expect(JSON.parse((yield* ask(port, { path: "/api/session", headers: { cookie } })).body)).toEqual({
         state: "login"
       })
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("tells the audit log who signed in, who failed to and who read with the password, never the password", () =>
+    Effect.gen(function* () {
+      const entries: Array<AuditInput> = []
+      const audit: AuditLog = { ...noAuditLog("a test"), record: (entry) => entries.push(entry) }
+      const port = yield* served(secrets, undefined, "0.0.0.0", audit)
+      yield* login(port, "not-the-password")
+      const signedIn = yield* login(port, "a-page-password")
+      const cookie = (signedIn.cookie ?? "").split(";")[0] ?? ""
+      yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer a-page-password" } })
+      yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer not-the-password" } })
+      yield* ask(port, { method: "POST", path: "/api/logout", headers: { ...fromPage(port), cookie } })
+      expect(entries.map(({ type, result }) => `${type} ${result}`)).toEqual([
+        "sign-in refused",
+        "sign-in ok",
+        "password-sent ok",
+        "sign-in refused",
+        "sign-out ok"
+      ])
+      for (const entry of entries) {
+        expect(entry.source).toEqual({ via: "network", address: "127.0.0.1", forwardedFor: "192.168.1.77" })
+      }
+      expect(JSON.stringify(entries)).not.toContain("the-password")
+      expect(JSON.stringify(entries)).not.toContain("a-page-password")
     }).pipe(Effect.scoped)
   )
 

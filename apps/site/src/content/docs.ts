@@ -141,6 +141,12 @@ export const pages: ReadonlyArray<PageSource> = [
       "Read the gateway's log with or without Docker, write a redacted bundle for an issue report, and file a bug in ot-gateway itself."
   },
   {
+    source: "docs/audit-log.md",
+    slug: "audit-log",
+    description:
+      "Who signed in, what changed the config and which commands were written: on by default, exported with one command, and what ISO 27001, NIS2, IEC 62443 and the Cyber Resilience Act ask for."
+  },
+  {
     source: "docs/health-and-machine.md",
     slug: "health-and-machine",
     description:

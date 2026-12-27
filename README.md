@@ -67,7 +67,7 @@ npx ot-gateway run          # starts the gateway
 | Run it for good                     | [Recommended setup](docs/recommended-setup.md), [Install and upgrade](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
 | Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                                                                           |
 | Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)                                                                   |
-| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                                                                         |
+| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md), [Audit log and compliance](docs/audit-log.md)                          |
 
 ## How it is built
 

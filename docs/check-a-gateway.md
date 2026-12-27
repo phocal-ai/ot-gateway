@@ -12,6 +12,7 @@ Run them in the gateway's folder, in this order when something looks wrong:
 | What broke, when, and when did it come back? | `ot-gateway events --since 1h`            | [Status and events](status-and-events.md#events)         |
 | What did a point do meanwhile?               | `ot-gateway history <device>/<point>`     | [History and messages](history-and-messages.md#history)  |
 | Did its values reach the broker?             | `ot-gateway messages`, `ot-gateway watch` | [History and messages](history-and-messages.md#messages) |
+| Who changed it, and who sent a command?      | `ot-gateway audit`                        | [Audit log](audit-log.md)                                |
 | Why did it fail?                             | `ot-gateway logs --level warn`            | [Logs and bug reports](logs-and-reports.md)              |
 | Is every gateway on the broker up?           | `ot-gateway gateways list`                | [Health and the machine](health-and-machine.md)          |
 

@@ -23,6 +23,7 @@ import {
   type GatewayStatus,
   HistoryQueryInvalid,
   HistoryUnavailable,
+  type AuditSource,
   LOGIN_PATH,
   LoginRequest,
   LOGOUT_PATH,
@@ -55,6 +56,7 @@ import {
   issueSession,
   isLoopbackPeer,
   isValidSession,
+  type Attempt,
   type LoginThrottle,
   type EditThrottle,
   makeEditThrottle,
@@ -66,6 +68,7 @@ import {
   SESSION_MS,
   sessionState
 } from "./PageLogin.ts"
+import { type AuditLog, noAuditLog, RequestSource } from "./Audit.ts"
 import { GatewayEvents } from "./Events.ts"
 import { GatewayLogs, makeGatewayLogs } from "./LogRing.ts"
 import type { HostSnapshot } from "./Host.ts"
@@ -672,7 +675,8 @@ export const serveStatus = (
   editor?: ConfigEditor,
   setup?: SetupTools,
   /** Who may read the page from another machine (PageLogin.ts): open unless the caller says otherwise. */
-  page: PageAccess = { _tag: "open" }
+  page: PageAccess = { _tag: "open" },
+  audit: AuditLog = noAuditLog("this server keeps none")
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -699,6 +703,11 @@ export const serveStatus = (
       Layer.provide(
         HttpApiBuilder.group(OtGatewayApi, "logs", (handlers) =>
           handlers.handle("logs", ({ query }) => logs.page(query))
+        )
+      ),
+      Layer.provide(
+        HttpApiBuilder.group(OtGatewayApi, "audit", (handlers) =>
+          handlers.handle("audit", ({ query }) => audit.page(query))
         )
       ),
       Layer.provide(
@@ -780,14 +789,14 @@ export const serveStatus = (
       )
     }
     const serveOn = (listener: Listener) => {
-      const login: PageLogin = { page, throttle, bindAddress: listener.host, secure: listener.tls !== undefined }
+      const login: PageLogin = { page, throttle, bindAddress: listener.host, secure: listener.tls !== undefined, audit }
       const guards = Layer.mergeAll(
         hostCheck(
           { ...settings, bindAddress: listener.host, port: listener.port },
           listener.tls === undefined ? "http" : "https"
         ),
         pageGate(login),
-        writeGuard(editor, editThrottle, page, listener.host)
+        writeGuard(editor, editThrottle, page, listener.host, audit)
       )
       const options = {
         headersTimeout: 10_000,
@@ -932,7 +941,13 @@ const noEditorStatus: EditStatus = { enabled: false, auth: "none", path: "", ...
  * that waits, such a write is refused unread (403, with Retry-After). A write without a token is not a guess, and this machine (or an SSH
  * tunnel) is never made to wait, so a stranger on the LAN cannot lock the owner out of the config.
  */
-const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, page: PageAccess, bindAddress: string) =>
+const writeGuard = (
+  editor: ConfigEditor | undefined,
+  throttle: EditThrottle,
+  page: PageAccess,
+  bindAddress: string,
+  audit: AuditLog
+) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
@@ -957,8 +972,19 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, pa
           address: Option.getOrElse(request.remoteAddress, () => ""),
           ...(signedIn ? { session } : {})
         }
+        const source = sourceOf(request, bindAddress)
+        const refused = (detail: string) =>
+          audit.record({
+            category: "access",
+            type: "change-refused",
+            result: "refused",
+            source,
+            detail,
+            every: { key: source.address ?? "" }
+          })
         const waitMs = judgesToken ? throttle.waitMs(sender, nowMs) : 0
         if (waitMs > 0) {
+          refused("too many wrong edit tokens")
           const seconds = Math.ceil(waitMs / 1000)
           return HttpServerResponse.jsonUnsafe(
             { _tag: "EditingDisabled", message: `Too many wrong edit tokens. Try again in ${seconds} s.` },
@@ -985,16 +1011,31 @@ const writeGuard = (editor: ConfigEditor | undefined, throttle: EditThrottle, pa
           const lockMs = throttle.judged(sender, refusal === undefined, nowMs)
           if (lockMs > 0)
             yield* Effect.logWarning("wrong edit tokens in a row: writes with a token wait before the next try").pipe(
-              Effect.annotateLogs({ waitSeconds: lockMs / 1000 })
+              Effect.annotateLogs({ waitSeconds: lockMs / 1000, address: source.address ?? "unknown" })
             )
         }
         // Bodies are bounded: a points list of MAX_IMPORT_BYTES, as JSON, with room for its escaping.
         if (refusal === undefined)
-          return yield* httpEffect.pipe(Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_BODY))
+          return yield* httpEffect.pipe(
+            Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_BODY),
+            Effect.provideService(RequestSource, source)
+          )
+        refused(refusal)
         return HttpServerResponse.jsonUnsafe({ _tag: "EditingDisabled", message: refusal }, { status: 403 })
       }),
     { global: true }
   )
+
+/** Where a request came from, as the audit log keeps it. A proxy's word for the address is kept apart: it is a claim. */
+const sourceOf = (request: HttpServerRequest.HttpServerRequest, bindAddress: string): AuditSource => {
+  const address = Option.getOrUndefined(request.remoteAddress)?.replace(/^::ffff:/i, "")
+  const forwarded = request.headers["x-forwarded-for"]
+  return {
+    via: isLocalRequest(address, request.headers, bindAddress) ? "this-machine" : "network",
+    ...(address === undefined ? {} : { address }),
+    ...(forwarded === undefined ? {} : { forwardedFor: forwarded.slice(0, 100) })
+  }
+}
 
 /** A request's path, without its query. */
 const pathOf = (url: string) => {
@@ -1009,6 +1050,7 @@ const isSessionPath = (path: string) => path === SESSION_PATH || path === LOGIN_
 interface PageLogin {
   readonly page: PageAccess
   readonly throttle: LoginThrottle
+  readonly audit: AuditLog
   readonly bindAddress: string
   /** HTTPS: the session cookie is sent back only over HTTPS (`Secure`). */
   readonly secure: boolean
@@ -1091,16 +1133,40 @@ const throttledAnswer = (waitMs: number) => {
  */
 const attemptLogin = Effect.fnUntraced(function* (
   login: PageLogin & { readonly page: { readonly _tag: "login" } },
-  given: string
+  given: string,
+  request: HttpServerRequest.HttpServerRequest
 ) {
+  const source = sourceOf(request, login.bindAddress)
   const attempt = login.throttle.attempt(given, login.page.secrets, yield* monotonicMillis)
   yield* countLogin(attempt._tag === "right" ? "signed-in" : attempt._tag)
+  if (attempt._tag === "right") {
+    login.audit.record({ category: "access", type: "sign-in", result: "ok", source })
+    yield* Effect.logInfo("signed in to the status page").pipe(
+      Effect.annotateLogs({ address: source.address ?? "unknown" })
+    )
+  } else yield* wrongPassword(login, attempt, source)
+  return attempt
+})
+
+/** A password that was not right, typed in or sent by a script: kept, and one warning as the sign-in starts to wait. */
+const wrongPassword = Effect.fnUntraced(function* (
+  login: PageLogin,
+  attempt: Exclude<Attempt, { readonly _tag: "right" }>,
+  source: AuditSource
+) {
+  login.audit.record({
+    category: "access",
+    type: "sign-in",
+    result: "refused",
+    source,
+    detail: attempt._tag === "wrong" ? "wrong password" : "too many wrong passwords",
+    every: { key: `refused ${source.address ?? ""}` }
+  })
   if (attempt._tag === "wrong" && attempt.lockMs > 0) {
     yield* Effect.logWarning("wrong status page passwords in a row: the sign-in waits before the next try").pipe(
-      Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000 })
+      Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000, address: source.address ?? "unknown" })
     )
   }
-  return attempt
 })
 
 /**
@@ -1127,19 +1193,28 @@ const pageGate = (login: PageLogin) =>
         if (page._tag === "login" && bearer !== undefined) {
           // A script's password, with every request: counted only when it is wrong or made to wait.
           const attempt = login.throttle.attempt(bearer, page.secrets, yield* monotonicMillis)
-          if (attempt._tag === "right") return yield* httpEffect
-          yield* countLogin(attempt._tag)
-          if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
-          if (attempt.lockMs > 0) {
-            yield* Effect.logWarning(
-              "wrong status page passwords in a row: the sign-in waits before the next try"
-            ).pipe(Effect.annotateLogs({ waitSeconds: attempt.lockMs / 1000 }))
+          const source = sourceOf(request, login.bindAddress)
+          if (attempt._tag === "right") {
+            // With every request: one entry a day for each address that reads this way.
+            login.audit.record({
+              category: "access",
+              type: "password-sent",
+              result: "ok",
+              source,
+              every: { key: source.address ?? "", ms: DAY_MS }
+            })
+            return yield* httpEffect
           }
+          yield* countLogin(attempt._tag)
+          yield* wrongPassword(login, attempt, source)
+          if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
         }
         return sessionAnswer(refusal, refusal._tag === "PageClosed" ? 403 : 401)
       }),
     { global: true }
   )
+
+const DAY_MS = 86_400_000
 
 /** A sign-in's body is a password: a few hundred bytes at most. */
 const MAX_LOGIN_BODY = ByteSize.bytes(4096)
@@ -1190,7 +1265,7 @@ const sessionRoutes = (login: PageLogin) => {
       if (Option.isNone(body)) {
         return sessionAnswer({ _tag: "LoginRefused", message: 'A sign-in is {"password": "…"} as JSON.' }, 400)
       }
-      const attempt = yield* attemptLogin({ ...login, page }, body.value.password)
+      const attempt = yield* attemptLogin({ ...login, page }, body.value.password, request)
       if (attempt._tag === "throttled") return throttledAnswer(attempt.waitMs)
       if (attempt._tag === "wrong") return sessionAnswer({ _tag: "LoginFailed", message: "Wrong password." }, 401)
       return sessionAnswer({ state: "signed-in" }).pipe(
@@ -1207,7 +1282,15 @@ const sessionRoutes = (login: PageLogin) => {
       // The cookie stops working on the gateway too, not only in this browser: a copy of it is refused from now on.
       const cookie = request.cookies[SESSION_COOKIE]
       if (fromPage(request) && page._tag === "login" && cookie !== undefined) {
-        if (isValidSession(cookie, page.secrets, page.sessionKey, nowMs)) page.signedOut?.add(cookie, nowMs)
+        if (isValidSession(cookie, page.secrets, page.sessionKey, nowMs)) {
+          page.signedOut?.add(cookie, nowMs)
+          login.audit.record({
+            category: "access",
+            type: "sign-out",
+            result: "ok",
+            source: sourceOf(request, login.bindAddress)
+          })
+        }
       }
       return fromPage(request)
         ? sessionAnswer({ state: page._tag === "open" ? "open" : "login" }).pipe(

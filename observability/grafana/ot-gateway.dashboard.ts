@@ -668,6 +668,33 @@ timeseries(
 )
 y += 8
 
+row("Audit log")
+timeseries(
+  "Audit log problems",
+  [
+    {
+      expr: `max by (service_instance_id) (ot_gateway_audit_disabled{${sel}})`,
+      legendFormat: "not kept: {{service_instance_id}}"
+    },
+    {
+      expr: `sum(increase(ot_gateway_audit_dropped_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "entries lost"
+    },
+    {
+      expr: `sum by (operation) (increase(ot_gateway_audit_failures_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "failed: {{operation}}"
+    }
+  ],
+  {
+    unit: "short",
+    x: 0,
+    w: 24,
+    description:
+      "Flat at 0 when the record of sign-ins, config changes and commands is complete. Not kept: its file could not be opened at start. Failed writes keep 2,000 entries in memory; past that the oldest are lost, and the audit log says how many."
+  }
+)
+y += 8
+
 row("Freshness")
 staleness(
   "Device freshness",
