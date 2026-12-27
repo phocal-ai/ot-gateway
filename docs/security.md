@@ -101,6 +101,10 @@ A save writes the config through a temporary file, keeps the previous one as `.b
 
 Give a page on the network a certificate with `status.tls` ([configuration](configuration.md#statustls)): it then serves the LAN over HTTPS only (TLS 1.2 or later), and plain HTTP stays on `127.0.0.1`. A certificate that cannot be read keeps the page on `127.0.0.1` rather than on the network in clear text. Without `status.tls`, the password, the cookie and the edit token cross the network unencrypted and the gateway warns at every start: on a network you do not trust, keep the page on loopback and use the SSH tunnel or a VPN, or put a TLS reverse proxy in front.
 
+## The record of what happened
+
+The gateway keeps an audit log on its disk: sign-ins and failed ones with their address, refused changes, config changes, commands, starts, stops and upgrades. It is on by default, and `ot-gateway audit` shows and exports it. [Audit log and compliance](audit-log.md) says what is in it, how far to trust it and what ISO 27001, NIS2, IEC 62443 and the Cyber Resilience Act ask for.
+
 ## Secrets
 
 - The gateway reads the broker password, the page password and the edit token from `ot-gateway.env` when it starts, over an older value in its environment (a container keeps the environment it was made with). Emptying the line of the page password or the edit token unsets it at the next start.

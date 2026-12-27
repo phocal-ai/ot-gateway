@@ -240,6 +240,14 @@ and `http://127.0.0.1:8080`.
 - **A corrupt file** (one that starts as a database does, or has its WAL file beside it; any other file is left as it is, and the gateway runs without history) is moved aside (`history.sqlite.corrupt-<time>`) and a new one started, whether it is found at start or goes corrupt while the gateway runs; delete the old one. Reads waiting in memory go to the new file. While running this happens at most once an hour, so a failing card does not fill up with copies; until then the reads wait in memory as on a full disk. If no new file can be started, the history stays off until the gateway restarts, and `ot_gateway_history_disabled` is 1.
 - **Cannot be opened at all** (a read-only directory, say): the gateway runs without history, logs why once and sets `ot_gateway_history_disabled` to 1.
 
+## The audit log
+
+`ot-gateway-audit.sqlite` (named after the config file) lies in the data folder, whatever `buffer.path` says: who signed in, what changed the config, the commands, every start and stop. It is on by default, bounded to about 70 MB, and [Audit log and compliance](audit-log.md) has the rest. Back it up when you need it longer than it is kept, with `ot-gateway audit --output`, rather than by copying the file of a running gateway.
+
+- **Disk full:** up to 2,000 entries of each kind wait in memory. Beyond that they are lost, and an entry says how many. The gateway goes on, and `ot_gateway_audit_dropped` counts them.
+- **A corrupt file** is moved aside at the next start (`ot-gateway-audit.sqlite.corrupt-<time>`) and a new one started, which has an entry about it. Keep the old one if you need the record.
+- **Cannot be opened at all:** the gateway runs without an audit log, logs why once and sets `ot_gateway_audit_disabled` to 1.
+
 To move a gateway to new hardware with values still waiting, stop the service and copy the file (and any `-wal` file next to it) to the same path on the new one.
 
 ## Uninstall

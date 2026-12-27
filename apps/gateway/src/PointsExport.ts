@@ -505,6 +505,10 @@ export interface WriteExportOptions {
    * current folder and nothing else): a file anywhere else would be written into the container and thrown away.
    */
   readonly visibleFolder?: string | undefined
+  /** The file the hint names, when it is not a points list. */
+  readonly example?: string
+  /** The new file's mode, when others must not read it. */
+  readonly mode?: number
 }
 
 /**
@@ -536,7 +540,7 @@ export const writeExport = Effect.fn("writeExport")(function* (
     return yield* failure(
       "output-not-a-list",
       `${path} is not where a list goes: a .csv or .json file, not hidden and not in a hidden folder. Nothing was written.`,
-      "name a .csv or .json file in a folder such as ~/Downloads: --output ~/Downloads/points.csv"
+      `name a .csv or .json file in a folder such as ~/Downloads: --output ~/Downloads/${options.example ?? "points.csv"}`
     )
   }
   const stat = yield* fs.stat(folder).pipe(Effect.option)
@@ -548,7 +552,11 @@ export const writeExport = Effect.fn("writeExport")(function* (
     )
   }
   // With --force, the file named is replaced, never what a link of that name leads to.
-  yield* (options.force ? writeAtomically(absolute, text) : fs.writeFileString(absolute, text, { flag: "wx" })).pipe(
+  yield* (
+    options.force
+      ? writeAtomically(absolute, text, options.mode)
+      : fs.writeFileString(absolute, text, { flag: "wx", mode: options.mode })
+  ).pipe(
     Effect.catchTag("PlatformError", (error) =>
       Effect.fail(
         error.reason._tag === "AlreadyExists"

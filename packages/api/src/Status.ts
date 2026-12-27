@@ -7,6 +7,7 @@
 import { Effect, Schema, SchemaGetter } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 import { ConfigEditGroup } from "./Editor.ts"
+import { AuditGroup } from "./Audit.ts"
 import { LogsGroup } from "./Logs.ts"
 import { SetupGroup } from "./Setup.ts"
 import { contractMessageOf, type ContractMessage } from "./Topics.ts"
@@ -1203,4 +1204,5 @@ export class OtGatewayApi extends HttpApi.make("ot-gateway")
   .add(StatusGroup)
   .add(ConfigEditGroup)
   .add(SetupGroup)
-  .add(LogsGroup) {}
+  .add(LogsGroup)
+  .add(AuditGroup) {}

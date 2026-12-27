@@ -226,6 +226,7 @@ const readCommands: ReadonlyArray<ReadonlyArray<string>> = [
   ["status"],
   ["events"],
   ["logs"],
+  ["audit"],
   ["history"],
   ["messages"],
   ["read"],

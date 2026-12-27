@@ -12,6 +12,7 @@
 import type { TestBusy, WriteTest } from "@ot-gateway/api"
 import { type GatewayConfig, monotonicMillis, topicPrefixOf } from "@ot-gateway/core"
 import { Duration, Effect, Option } from "effect"
+import { RequestSource } from "./Audit.ts"
 import type { CommandRouting } from "./Commands.ts"
 import { notSentReasons, refusedByDevice } from "./Write.ts"
 
@@ -49,7 +50,13 @@ export const makePageWrite = (deps: {
       Effect.gen(function* () {
         yield* Effect.logInfo("command from the status page").pipe(Effect.annotateLogs({ device, point, value }))
         return yield* routing
-          .submit({ topic, payload: JSON.stringify({ value }), retain: false, receivedAt: yield* monotonicMillis })
+          .submit({
+            topic,
+            payload: JSON.stringify({ value }),
+            retain: false,
+            receivedAt: yield* monotonicMillis,
+            sender: yield* RequestSource
+          })
           .pipe(Effect.timeoutOption(WRITE_TEST_TIMEOUT))
       })
     )

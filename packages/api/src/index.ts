@@ -1,4 +1,5 @@
 export * from "./Alarm.ts"
+export * from "./Audit.ts"
 export * from "./Editor.ts"
 export * from "./Status.ts"
 export * from "./Hints.ts"
