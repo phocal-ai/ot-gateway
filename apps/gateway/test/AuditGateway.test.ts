@@ -1,7 +1,7 @@
 /**
  * The audit log of a whole gateway, over real HTTP and a real file: a save from the page names who made it, a save
  * that does not start is kept as failed, a config edited in the file is found at the next start, a restart and a stop
- * are entries, and `ot-gateway audit` reads it all, writes it to a file and checks that file again.
+ * are entries, and `ot-gateway audit` reads it all and says when it was changed on the disk.
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
@@ -11,8 +11,9 @@ import { makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Effect, Fiber, FileSystem, Result, Schema } from "effect"
 import { TestConsole } from "effect/testing"
 import { createServer } from "node:net"
+import { DatabaseSync } from "node:sqlite"
 import { AUDIT_FILE } from "../src/Audit.ts"
-import { auditReport, verifyAuditFile } from "../src/AuditReport.ts"
+import { auditReport } from "../src/AuditReport.ts"
 import { runGateway } from "../src/Gateway.ts"
 import { configFileSource } from "../src/LoadConfig.ts"
 import { settle, whileTimePasses } from "./support/VirtualTime.ts"
@@ -92,13 +93,13 @@ const send = (port: number, method: string, path: string, body: unknown, origin 
     return { status: response.status, body: decodeReply(await response.text()) }
   })
 
-const everything = { since: "all", sinceMs: Number.POSITIVE_INFINITY, force: false }
+const everything = { since: "all", sinceMs: Number.POSITIVE_INFINITY }
 
 /** What the command printed since the last look, as its last line. */
 const lastPrinted = Effect.map(TestConsole.logLines, (lines) => String(lines.at(-1)))
 
 describe("the audit log of a running gateway", () => {
-  it.effect("tells who changed what, across a restart, and is handed over as a file that can be checked", () =>
+  it.effect("tells who changed what, across a restart, and that the record was changed on the disk", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const folder = yield* fs.makeTempDirectoryScoped()
@@ -139,13 +140,13 @@ describe("the audit log of a running gateway", () => {
 
       const target = { url: `http://127.0.0.1:${port}` }
       const asked = { url: target.url }
-      const ask = (options: { readonly json: boolean; readonly output?: string }) =>
+      const ask = (options: { readonly json: boolean }) =>
         Effect.flatMap(Effect.context<FileSystem.FileSystem>(), (context) =>
           whileTimePasses(() =>
             Effect.runPromiseWith(context)(Effect.result(auditReport(target, { ...everything, asked, ...options })))
           )
         )
-      const audit = (options: { readonly json: boolean; readonly output?: string }) =>
+      const audit = (options: { readonly json: boolean }) =>
         Effect.map(ask(options), (result) => expect(Result.isSuccess(result)).toBe(true))
       yield* audit({ json: true })
       const report = decodeRows(yield* lastPrinted)
@@ -168,22 +169,21 @@ describe("the audit log of a running gateway", () => {
       expect(details[7]).toContain("write limits changed: ahu/setpoint (15 to 30)")
 
       yield* audit({ json: false })
-      // The next command asks the gateway this one was told to.
-      expect(yield* lastPrinted).toContain(`ot-gateway audit --since all --output audit.csv --url ${target.url}`)
+      expect(yield* lastPrinted).toContain("8 entries, none changed and none missing in between")
 
-      const file = `${folder}/audit.json`
-      yield* audit({ json: false, output: file })
-      expect(yield* lastPrinted).toContain("8 entries of s/b gateway main")
-      expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600)
-      yield* verifyAuditFile(file, false)
-      expect(yield* lastPrinted).toBe(`${file}: 8 entries, none changed and none missing in between`)
-      yield* fs.writeFileString(file, (yield* fs.readFileString(file)).replace("(15 to 28)", "(15 to 20)"))
-      expect(yield* Effect.flip(verifyAuditFile(file, false))).toMatchObject({ code: "audit-broken" })
-      yield* audit({ json: false, output: `${folder}/audit.csv` })
-      const rows = (yield* fs.readFileString(`${folder}/audit.csv`)).trim().split(/\r?\n/)
-      expect(rows).toHaveLength(9)
-      expect(rows[0]).toContain("time,category,type,result,via,address")
+      // Somebody edits the record on the disk: reading it says so.
       yield* Fiber.interrupt(second)
+      const edit = (before: string, after: string) => {
+        const database = new DatabaseSync(`${folder}/${AUDIT_FILE}`)
+        database.exec(`UPDATE entries SET record = replace(record, '${before}', '${after}')`)
+        database.close()
+      }
+      edit("(15 to 28)", "(15 to 20)")
+      const changed = yield* start
+      const broken = yield* ask({ json: false })
+      expect(Result.isFailure(broken) ? broken.failure : undefined).toMatchObject({ code: "audit-broken" })
+      yield* Fiber.interrupt(changed)
+      edit("(15 to 20)", "(15 to 28)")
 
       const third = yield* startWith(true)
       const refusedAnswer = yield* ask({ json: false })
