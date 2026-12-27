@@ -4,7 +4,11 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so. What is on `dev` and not released yet is under Unreleased, and the next release's entry takes it in.
 
-## Unreleased
+## v0.44.2 (2026-12-27)
+
+A limit on what a power cut during a broker outage can take. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change.
+
+- **A power cut during a broker outage loses at most about the last 5 seconds.** Values waiting for the broker were written to the outbox at once, but it was left to the operating system when they reached the disk, so there was no limit on how many a power cut could take. The gateway now makes sure of it 5 seconds after the outbox changed, and only then, to spare the SD card. A disk that does not take it is logged and counted in `ot_gateway_buffer_failures` (`operation="flush"`), and the log now also says when the outbox is full and drops the oldest values. The new page [What the gateway guarantees](docs/guarantees.md) says what survives a crash, a power cut, a broker outage and a full disk, what can arrive twice and what is lost.
 
 ## v0.44.1 (2026-12-26)
 

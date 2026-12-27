@@ -107,7 +107,7 @@ The certificate is always checked; there is no setting to skip that. When it doe
 
 | Key       | Type   | Default  | Meaning                                                                                                                                                                                                                                                                               |
 | --------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `path`    | string | required | The SQLite file. Its directory is created if missing. Put it on persistent storage (`/var/lib/ot-gateway` under systemd).                                                                                                                                                             |
+| `path`    | string | required | The SQLite file. Its directory is created if missing. Put it on persistent storage (`/var/lib/ot-gateway` under systemd). It is flushed to the disk 5 s after a change, the most a power cut can take from it.                                                                        |
 | `maxRows` | ≥ 1    | 1000000  | Rows kept while the broker is away; beyond that the oldest are dropped and counted in `ot_gateway_buffer_dropped`. The file takes at most 512 bytes per row (at least 16 MiB), so long text values cannot fill the disk; at that size it stores nothing new until the broker is back. |
 
 ## history

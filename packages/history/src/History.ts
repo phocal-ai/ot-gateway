@@ -4,7 +4,8 @@
  *
  * - Reads wait in memory and are written every `flushEveryMs` (30 s) in one transaction, sooner when half of
  *   `MAX_PENDING` is waiting. A write rewrites a page per point it touches, so fewer writes spare the SD card; a
- *   crash or power cut loses at most 30 s of it. A query sees the waiting reads as well: it merges the ones of its
+ *   crash loses at most 30 s of it, and a power cut also what the operating system had not yet written: nothing
+ *   here waits for the disk, since the charts are no record. A query sees the waiting reads as well: it merges the ones of its
  *   point into what the file answers, in memory, so a chart or `ot-gateway history` is complete up to now without
  *   a write per question. At most
  *   `MAX_PENDING` wait: while the file cannot be written (disk full, say) the oldest are dropped and counted, and the

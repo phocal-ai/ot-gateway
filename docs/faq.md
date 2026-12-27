@@ -66,7 +66,7 @@ v1/site-1/building-a/heat-pump-1/flow-temp   {"value":35.4,"ts":1793631666939,"u
 
 ### What happens when the broker or the internet connection is down?
 
-The gateway keeps reading. With `buffer` in the config, which `init` writes by default, values wait in a SQLite file on the gateway and go out in order when the broker is back, also after a restart. Each keeps the time it was read. The buffer holds up to 1,000,000 messages by default and drops the oldest first when it is full. Commands are never buffered.
+The gateway keeps reading. With `buffer` in the config, which `init` writes by default, values wait in a SQLite file on the gateway and go out in order when the broker is back, also after a restart. Each keeps the time it was read. The buffer holds up to 1,000,000 messages by default and drops the oldest first when it is full. Commands are never buffered. [What the gateway guarantees](guarantees.md) says what survives a crash, a power cut and a full disk, and what can be lost.
 
 ### Does the gateway store my data?
 

@@ -87,6 +87,7 @@ Each rule in plain words, and what holds the real code to the same rule. A rule 
 
 A model pays off where actors interleave. Where they do not, tests and the simulation are the better check:
 
+- **A power cut that takes the outbox's last seconds.** In the model a restart finds every stored row. What the disk keeps between two flushes is a matter of time, not of order: `BufferedPublisher.test.ts` opens the files as the last flush left them.
 - **The MQTT client** (packet ids, inflight, reconnect): a clean session resends nothing behind the caller, and the part that can lose a value, an answer lost with the connection, is in the outbox model.
 - **The command guard**: a sequence of checks and one write that is never retried. Property tests and the simulation's "written at most once" check fit it better.
 - **The Modbus client**: one request at a time, one pending slot, writes never resent.
