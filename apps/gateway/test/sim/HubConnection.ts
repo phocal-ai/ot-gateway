@@ -309,7 +309,8 @@ export const simulateHubConnection = (seed: number) =>
       if (last !== undefined && last.since !== connection?.since) {
         note(`the gateway left the ${last.hub}`)
         looksSince = now()
-        if (now() - connectedSince < HEARTBEAT) {
+        // In whole milliseconds, as the connector counts: a jittered sleep ends between two of them.
+        if (Math.floor(now()) - Math.floor(connectedSince) < HEARTBEAT) {
           counts.shortLived++
           if (connection === undefined) pacedUntil = now() + MIN_RECONNECT / 2
         }
