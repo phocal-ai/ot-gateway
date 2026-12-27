@@ -144,7 +144,7 @@ export const pages: ReadonlyArray<PageSource> = [
     source: "docs/audit-log.md",
     slug: "audit-log",
     description:
-      "Who signed in, what changed the config and which commands were written: on by default, exported with one command, and what ISO 27001, NIS2, IEC 62443 and the Cyber Resilience Act ask for."
+      "Who signed in, what changed the config and which commands were written: on by default, kept on the gateway across restarts, and checked for changes each time it is read."
   },
   {
     source: "docs/health-and-machine.md",

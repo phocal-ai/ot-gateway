@@ -27,7 +27,7 @@
  *   ot-gateway history <device/point> [config]  what a point did lately, from the gateway's history
  *   ot-gateway messages [device/point] [config]  what the gateway published per topic since it started (--since: the last minutes)
  *   ot-gateway logs [config]        the running gateway's recent log lines: warnings and errors, and info
- *   ot-gateway audit [config]       who signed in, what changed the config, every command (--output: to a file)
+ *   ot-gateway audit [config]       who signed in, what changed the config, the commands
  *   ot-gateway read [device[/point]] [config]  read every configured point (or the ones named) once, without a running gateway
  *   ot-gateway probe <host[:port]> <register>  read Modbus registers once and show every type and byte order they read as
  *   ot-gateway simulate bacnet      a simulated BACnet/IP device (a room, five objects) on the LAN, to try against
@@ -203,7 +203,7 @@ import { chooseConfig, DEFAULT_STATUS_URL, resolveTarget, statusUrlOf } from "./
 import { isLoopbackAddress } from "./EditGuard.ts"
 import { historyReport, parseSelection } from "./HistoryReport.ts"
 import { MESSAGE_WINDOW_MS, messagesReport } from "./MessagesReport.ts"
-import { auditReport, verifyAuditFile } from "./AuditReport.ts"
+import { auditReport } from "./AuditReport.ts"
 import { logsReport } from "./LogsReport.ts"
 import { watch } from "./Watch.ts"
 import {
@@ -3866,7 +3866,7 @@ const auditCommand = Command.make(
     url: urlFlag,
     since: Flag.String("since").pipe(
       Flag.withDescription(
-        "How far back: 10m, 2h, 30d, or all (up to 100,000 commands, and 10,000 each of config changes, starts and stops, sign-ins and refusals). Default: 7d, and all with --output"
+        "How far back: 10m, 2h, 30d, or all (up to 100,000 commands, and 10,000 each of config changes, starts and stops, sign-ins and refusals). Default: 7d"
       ),
       Flag.filter(
         (since) => parseSince(since) !== undefined,
@@ -3875,47 +3875,24 @@ const auditCommand = Command.make(
       Flag.optional,
       Flag.map(Option.getOrUndefined)
     ),
-    output: Flag.String("output").pipe(
-      Flag.withAlias("o"),
-      Flag.withDescription(
-        "Write the record to this file to hand it over: .csv for a table, .json for what --verify checks"
-      ),
-      Flag.optional,
-      Flag.map(Option.getOrUndefined)
-    ),
-    force: exportForce,
-    verify: Flag.String("verify").pipe(
-      Flag.withDescription(
-        "Check a .json file --output wrote instead of asking a gateway: no entry changed, none missing in between"
-      ),
-      Flag.optional,
-      Flag.map(Option.getOrUndefined)
-    ),
     json: jsonFlag
   },
-  ({ config, configFlag, url, since, output, force, verify, json }) =>
+  ({ config, configFlag, url, since, json }) =>
     Effect.gen(function* () {
-      if (verify !== undefined) return yield* verifyAuditFile(verify, json)
-      const window = since ?? (output === undefined ? "7d" : "all")
+      const window = since ?? "7d"
       yield* auditReport(yield* targetFrom(config, configFlag, url), {
         since: window,
         sinceMs: parseSince(window) ?? Number.POSITIVE_INFINITY,
         json,
-        output,
-        force,
-        visibleFolder: yield* visibleFolder,
         asked: { config: config ?? configFlag, url }
       })
     }).pipe(jsonFailure(json, { url: url ?? null, path: config ?? configFlag ?? null }))
 ).pipe(
   Command.withDescription(
-    "The running gateway's audit log, oldest first: who signed in to the status page and from where, every config change and where it was made, the commands and what became of them, every start, stop and upgrade. Kept on the gateway's disk across restarts, without setting anything up; each run checks that no entry was changed and none is missing in between (exit 1, audit-broken, when one was). --output writes it to a file for an auditor or IT"
+    "The running gateway's audit log, oldest first: who signed in to the status page and from where, every config change and where it was made, the commands and what became of them, every start, stop and upgrade. Kept on the gateway's disk across restarts, without setting anything up; each run checks that no entry was changed and none is missing in between (exit 1, audit-broken, when one was)"
   ),
   Command.withExamples([
     { command: "ot-gateway audit", description: "The last 7 days" },
-    { command: "ot-gateway audit --output audit.csv", description: "Everything, as a table for an auditor" },
-    { command: "ot-gateway audit --output audit.json", description: "Everything, with what --verify checks" },
-    { command: "ot-gateway audit --verify audit.json", description: "Was an entry in that file changed or taken out?" },
     { command: "ot-gateway audit --since 30d --json", description: "The last 30 days, for scripts and agents" }
   ])
 )
@@ -5374,7 +5351,7 @@ export const rootDescription = [
   "    history <device/point> --json    what a point did lately: min, max, average per bucket, and the gaps",
   "    messages [<device/point>] --json how many messages went out per topic since start (--since 10m: lately), and reached the broker",
   "    logs --level warn --since 1h     the gateway's recent warnings and errors in detail, without docker logs (--follow, --json)",
-  "    audit --json                     who signed in, what changed the config, every command, start and upgrade (--output audit.csv: for an auditor)",
+  "    audit --json                     who signed in, what changed the config, the commands, every start and upgrade",
   "    probe <host> <register> --json   read Modbus registers once: every type and byte order, to pick the points list's type and byte_order",
   "  status, events, history, messages, logs and audit ask the gateway of ./ot-gateway.json (or the config named, or --config) at its status port.",
   "  Their --json gives each time as Unix ms and as <key>Local, this machine's local time with its UTC offset (timeZone names the zone)."

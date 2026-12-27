@@ -103,7 +103,7 @@ Give a page on the network a certificate with `status.tls` ([configuration](conf
 
 ## The record of what happened
 
-The gateway keeps an audit log on its disk: sign-ins and failed ones with their address, refused changes, config changes, commands, starts, stops and upgrades. It is on by default, and `ot-gateway audit` shows and exports it. [Audit log and compliance](audit-log.md) says what is in it, how far to trust it and what ISO 27001, NIS2, IEC 62443 and the Cyber Resilience Act ask for.
+The gateway keeps an audit log on its disk: sign-ins and failed ones with their address, refused changes, config changes, commands, starts, stops and upgrades. It is on by default, and `ot-gateway audit` shows it. [Audit log](audit-log.md) says what is in it and how far to trust it.
 
 ## Secrets
 

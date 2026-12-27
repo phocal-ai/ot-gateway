@@ -1,22 +1,25 @@
 /**
- * `ot-gateway audit`: the running gateway's audit log (Audit.ts, `/api/audit`), read for a person, or written whole
- * to one file to hand to an auditor or IT (`--output audit.csv` or `audit.json`). Both are checked on the way: every
- * entry against its hash and the one before it, so a record that was changed says so rather than looking complete.
- * `--verify audit.json` does that check again on such a file, without a gateway.
+ * `ot-gateway audit`: the running gateway's audit log (Audit.ts, `/api/audit`), read for a person or, with `--json`, for
+ * an agent. Checked on the way: every entry against its hash and the one before it, so a record that was changed says so
+ * rather than looking complete.
  */
-import { AuditEntry, AuditLogName, auditLogs, AuditPage, type AuditRecord, type AuditSource } from "@ot-gateway/api"
-import { Effect, type FileSystem, Option, Record as Rec, Schema } from "effect"
+import {
+  AuditEntry,
+  type AuditLogName,
+  auditLogs,
+  AuditPage,
+  type AuditRecord,
+  type AuditSource
+} from "@ot-gateway/api"
+import { Effect, type FileSystem, Option, Schema } from "effect"
 import { verifyAudit } from "./Audit.ts"
-import { toCsv } from "./Csv.ts"
 import { commandFor } from "./Doctor.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { withoutControls } from "./Discover.ts"
-import { writeExport } from "./PointsExport.ts"
 import { checkIdentity, gatewayName, type GatewayTarget } from "./GatewayTarget.ts"
 import { printJsonWithLocalTimes } from "./JsonTimes.ts"
 import { notServed } from "./LogsReport.ts"
-import { localIsoTime, localTime, printJson, printResult, shellArgument } from "./Output.ts"
-import { readRegularFile } from "./SafeFile.ts"
+import { localTime, printResult, shellArgument } from "./Output.ts"
 import {
   askGateway,
   fetchGatewayStatus,
@@ -38,12 +41,6 @@ export class AuditBroken extends Schema.TaggedError<AuditBroken>()("AuditBroken"
   code: Schema.Literal("audit-broken"),
   message: Schema.String,
   hint: Schema.String
-}) {}
-
-/** The file given to `--verify` is not one `--output` wrote. */
-export class AuditFileInvalid extends Schema.TaggedError<AuditFileInvalid>()("AuditFileInvalid", {
-  code: Schema.Literal("audit-file"),
-  message: Schema.String
 }) {}
 
 const decodePage = Schema.decodeUnknownEffect(AuditPage)
@@ -146,72 +143,6 @@ export const formatAuditEntry = (entry: AuditEntry, now: number) =>
     ].join("  ")
   )
 
-const csvColumns = [
-  "time",
-  "category",
-  "type",
-  "result",
-  "via",
-  "address",
-  "forwarded_for",
-  "target",
-  "detail",
-  "repeated",
-  "log",
-  "seq",
-  "hash"
-]
-
-interface Kept {
-  readonly log: AuditLogName
-  readonly entry: AuditEntry
-  readonly stored: AuditRecord
-}
-
-export const auditCsv = (kept: ReadonlyArray<Kept>) =>
-  toCsv([
-    csvColumns,
-    ...kept.map(({ log, entry, stored }) => [
-      localIsoTime(entry.at),
-      entry.category,
-      entry.type,
-      entry.result,
-      entry.source.via,
-      entry.source.address ?? "",
-      entry.source.forwardedFor ?? "",
-      entry.target ?? "",
-      entry.detail ?? "",
-      entry.repeated ?? "",
-      log,
-      entry.seq,
-      stored.hash
-    ])
-  ])
-
-const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
-const decodeObject = Schema.decodeUnknownOption(JsonObject)
-
-/** The file `--output audit.json` writes: each log's entries as they are stored, with `prev` and `hash` beside them. */
-const AuditFile = Schema.fromJsonString(
-  Schema.Struct({
-    logs: Schema.Record(AuditLogName, Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))
-  })
-)
-const decodeFile = Schema.decodeUnknownEffect(AuditFile)
-
-const fileEntry = ({ record, prev, hash }: AuditRecord) => ({
-  ...Option.getOrElse(decodeObject(record), () => ({ unreadable: record })),
-  prev,
-  hash
-})
-
-/** An entry of that file as it was stored: its keys keep their order, so the text is the one the hash was made of. */
-const storedEntry = ({ prev, hash, ...entry }: Readonly<Record<string, unknown>>): AuditRecord => ({
-  record: JSON.stringify(entry),
-  prev: typeof prev === "string" ? prev : "",
-  hash: typeof hash === "string" ? hash : ""
-})
-
 const broken = (log: AuditLogName, problem: string) =>
   new AuditBroken({
     code: "audit-broken",
@@ -229,34 +160,10 @@ const checkAll = (logs: Readonly<Record<AuditLogName, ReadonlyArray<AuditRecord>
     { discard: true }
   )
 
-const MAX_AUDIT_FILE = 256 * 1024 * 1024
-
-export const verifyAuditFile = Effect.fn("verifyAuditFile")(function* (path: string, json: boolean) {
-  const file = yield* readRegularFile(path, MAX_AUDIT_FILE).pipe(
-    Effect.flatMap(decodeFile),
-    Effect.mapError(
-      (error) =>
-        new AuditFileInvalid({
-          code: "audit-file",
-          message: `${path} is not a file ot-gateway audit --output wrote as .json: ${error.message.split("\n")[0]}`
-        })
-    )
-  )
-  const logs = Rec.map(file.logs, (entries) => entries.map(storedEntry))
-  yield* checkAll(logs)
-  const entries = auditLogs.reduce((sum, log) => sum + logs[log].length, 0)
-  return yield* json
-    ? printJson({ ok: true, path, entries, intact: true })
-    : printResult(`${path}: ${plural(entries, "entry", "entries")}, none changed and none missing in between`)
-})
-
 export interface AuditOptions {
   readonly since: string
   readonly sinceMs: number
   readonly json: boolean
-  readonly output?: string | undefined
-  readonly force: boolean
-  readonly visibleFolder?: string | undefined
   readonly asked?: Asked | undefined
 }
 
@@ -275,39 +182,11 @@ export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTa
   })
   yield* checkAll(logs)
   const kept = (yield* Effect.forEach(auditLogs, (log) =>
-    Effect.forEach(logs[log], (stored) =>
-      Effect.map(decodeEntry(stored.record), (entry): Kept => ({ log, entry, stored }))
-    )
+    Effect.forEach(logs[log], (stored) => Effect.map(decodeEntry(stored.record), (entry) => ({ log, entry })))
   ))
     .flat()
     .toSorted((left, right) => left.entry.at - right.entry.at)
   const window = options.since === "all" ? "everything it keeps" : `the last ${options.since}`
-  if (options.output !== undefined) {
-    const text = options.output.toLowerCase().endsWith(".json")
-      ? `${JSON.stringify(
-          {
-            gateway,
-            exportedAt: localIsoTime(status.now),
-            since: options.since,
-            logs: Rec.map(logs, (entries) => entries.map(fileEntry))
-          },
-          null,
-          2
-        )}\n`
-      : auditCsv(kept)
-    const written = yield* writeExport(options.output, text, {
-      force: options.force,
-      visibleFolder: options.visibleFolder,
-      example: "audit.csv",
-      // It has addresses in it, as the gateway's own file, which is private too.
-      mode: 0o600
-    })
-    return yield* options.json
-      ? printJson({ ok: true, gateway, path: written.path, entries: kept.length, intact: true })
-      : printResult(
-          `${written.path}: ${plural(kept.length, "entry", "entries")} of ${gatewayName(gateway)}, ${window}, none changed and none missing in between`
-        )
-  }
   if (options.json) {
     return yield* printJsonWithLocalTimes({
       ok: true,
@@ -324,7 +203,7 @@ export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTa
       : [
           ...kept.map(({ entry }) => formatAuditEntry(entry, status.now)),
           "",
-          `${plural(kept.length, "entry", "entries")}, none changed and none missing in between. For an auditor: ${sameGateway(options.asked)("audit", "--since all --output audit.csv")}`
+          `${plural(kept.length, "entry", "entries")}, none changed and none missing in between`
         ].join("\n")
   )
 })

@@ -189,11 +189,11 @@ OT Gateway aims at the gap between visual flow tools on one side and closed vend
 OT Gateway's source is open to read, run and change, and a hosted platform may one day be built around it. Where one ends and the other begins follows from what each is for:
 
 - **The open core** is everything needed to run one gateway securely and completely.
-- **A platform** is everything needed to run many gateways, as a team, without effort.
+- **A platform** is everything needed to run many gateways, as a team, without effort, and to show an auditor that it is done right.
 
 Three rules keep that line where it is.
 
-1. **Security is never a paid feature.** Whatever one site needs to be safe stays in the open core: the command guard, TLS to the broker with your own CA and client certificates, the status page's sign-in and the edit guard, secrets kept out of the config, and signed releases ([security](security.md)).
+1. **Keeping a site safe is never a paid feature.** Whatever one site needs to be safe stays in the open core: the command guard, TLS to the broker with your own CA and client certificates, the status page's sign-in and the edit guard, secrets kept out of the config, the [audit log](audit-log.md) every gateway keeps of itself, and signed releases ([security](security.md)). What a company needs on top to prove it to others, such as exports for an auditor and accounts for each person, is for the platform.
 2. **The core never depends on a platform.** A gateway needs no account, shows no sign-in prompt and sends no usage data to anyone. The one question an installed CLI asks, whether a newer release is out, goes to the public package registry and can be turned off ([security](security.md#what-it-opens-on-the-network)). A platform may use only the core's public interfaces: the CLI and its `--json` results, the config file and its schema ([configuration](configuration.md)), the local HTTP API and [the MQTT contract](mqtt-contract.md). They are the same interfaces anyone can use to build management for their own gateways, and the MQTT contract's JSON Schemas and the HTTP API's contract are under the Apache License 2.0 for that reason.
 3. **Nothing moves backwards.** A feature in the open core stays there. A platform adds to the core; it never takes a feature out of it.
 
@@ -211,7 +211,8 @@ What stays in the open core, for example:
 
 What a platform adds, for example:
 
-- Enrollment and identity for many gateways, and accounts for a team with their roles.
+- Enrollment and identity for many gateways, and accounts for each person, with roles and single sign-on.
+- What regulations and audits ask of a company: exports of the audit log for an auditor, sending it on to the security team's systems, keeping it for longer, and guides to the rules.
 - Rollouts of a release or a config change across a fleet, in stages.
 - Remote access to a site, and a hosted broker with monitoring and alerts.
 

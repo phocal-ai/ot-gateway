@@ -492,14 +492,6 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: "Treat it as a finding: keep a copy of the audit log's file (its name ends in -audit.sqlite), find out who can write to the gateway's data folder, and compare the record with what your log system received."
   },
   {
-    code: "audit-file",
-    area: "cli",
-    reportedBy: ["audit"],
-    meaning: "The file given to audit --verify is not one that audit --output wrote with a name ending in .json.",
-    fix: "Write one with ot-gateway audit --output audit.json. A CSV file cannot be checked.",
-    next: "ot-gateway audit --output audit.json"
-  },
-  {
     code: "gateway-unreadable",
     area: "gateway",
     reportedBy: gatewayCommands,
