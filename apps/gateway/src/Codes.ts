@@ -489,7 +489,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     reportedBy: ["audit"],
     meaning:
       "The audit log does not hold together: an entry was changed or taken out after the gateway wrote it. The message names the first one.",
-    fix: "Treat it as a finding: keep a copy of ot-gateway-audit.sqlite, find out who can write to the gateway's data folder, and compare the record with what your log system received."
+    fix: "Treat it as a finding: keep a copy of the audit log's file (its name ends in -audit.sqlite), find out who can write to the gateway's data folder, and compare the record with what your log system received."
   },
   {
     code: "audit-file",

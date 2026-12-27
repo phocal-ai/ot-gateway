@@ -214,6 +214,8 @@ describe("a status page bound to the network", () => {
       yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer a-page-password" } })
       yield* ask(port, { path: "/api/status", headers: { authorization: "Bearer not-the-password" } })
       yield* ask(port, { method: "POST", path: "/api/logout", headers: { ...fromPage(port), cookie } })
+      // The same cookie again signs nobody out: an old one cannot fill the record.
+      yield* ask(port, { method: "POST", path: "/api/logout", headers: { ...fromPage(port), cookie } })
       expect(entries.map(({ type, result }) => `${type} ${result}`)).toEqual([
         "sign-in refused",
         "sign-in ok",

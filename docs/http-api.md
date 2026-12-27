@@ -54,7 +54,7 @@ the messages the gateway keeps for one topic, newest first (`messages`: `payload
 
 `{now, lines: [{id, at, level, message, annotations?, cause?, cut?}], maxLines, maxBytes, dropped}`, oldest first: the gateway's recent log lines ([Logs and bug reports](logs-and-reports.md)).
 
-`GET /api/audit?log=access|commands[&since=<ms>][&after=<seq>]`
+`GET /api/audit?log=runs|changes|access|refused|commands[&since=<ms>][&after=<seq>]`
 
 `{now, entries: [{record, prev, hash}], more}`, oldest first, up to 1,000 at a time: the [audit log](audit-log.md). `record` is the entry's JSON text and `hash` the SHA-256 of `prev`, a line feed and `record`. With `more`, ask again with `after` set to the last entry's `seq`. A gateway that keeps none answers 503 with the reason.
 

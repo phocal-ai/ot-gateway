@@ -242,9 +242,9 @@ and `http://127.0.0.1:8080`.
 
 ## The audit log
 
-`ot-gateway-audit.sqlite` lies next to the outbox (without one, next to the history, else in the data folder): who signed in, what changed the config, every command, every start and stop. It is on by default, bounded to about 60 MB, and [Audit log and compliance](audit-log.md) has the rest. Back it up when you need it longer than it is kept, with `ot-gateway audit --output`, rather than by copying the file of a running gateway.
+`ot-gateway-audit.sqlite` (named after the config file) lies in the data folder, whatever `buffer.path` says: who signed in, what changed the config, the commands, every start and stop. It is on by default, bounded to about 70 MB, and [Audit log and compliance](audit-log.md) has the rest. Back it up when you need it longer than it is kept, with `ot-gateway audit --output`, rather than by copying the file of a running gateway.
 
-- **Disk full:** up to 2,000 entries wait in memory. Beyond that they are lost, and an entry says how many. The gateway goes on, and `ot_gateway_audit_dropped` counts them.
+- **Disk full:** up to 2,000 entries of each kind wait in memory. Beyond that they are lost, and an entry says how many. The gateway goes on, and `ot_gateway_audit_dropped` counts them.
 - **A corrupt file** is moved aside at the next start (`ot-gateway-audit.sqlite.corrupt-<time>`) and a new one started, whose first entry says so. Keep the old one if you need the record.
 - **Cannot be opened at all:** the gateway runs without an audit log, logs why once and sets `ot_gateway_audit_disabled` to 1.
 

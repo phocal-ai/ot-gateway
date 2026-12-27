@@ -245,7 +245,7 @@ import {
   roundTripFailure,
   configPasswordHeld
 } from "./Broker.ts"
-import { auditFilePath, auditOff } from "./Audit.ts"
+import { auditFilePath, auditFolder, auditOff } from "./Audit.ts"
 import { runGateway } from "./Gateway.ts"
 import { liveHostSources } from "./Host.ts"
 import { ownLeftover } from "./Leftover.ts"
@@ -665,9 +665,9 @@ const runConfigured = Effect.fnUntraced(function* (
             : {
                 audit: {
                   file: auditFilePath(
-                    config,
+                    configFile.path,
                     yield* Path.Path,
-                    Option.getOrElse(yield* dataDirectory, () => dirname(configFile.path))
+                    yield* auditFolder(yield* dataDirectory, dirname(configFile.path))
                   ),
                   off: yield* Effect.orElseSucceed(auditOff, () => false)
                 }
@@ -3866,7 +3866,7 @@ const auditCommand = Command.make(
     url: urlFlag,
     since: Flag.String("since").pipe(
       Flag.withDescription(
-        "How far back: 10m, 2h, 30d, or all (up to 20,000 sign-ins, config changes, starts and stops, and 100,000 commands). Default: 7d, and all with --output"
+        "How far back: 10m, 2h, 30d, or all (up to 100,000 commands, and 10,000 each of config changes, starts and stops, sign-ins and refusals). Default: 7d, and all with --output"
       ),
       Flag.filter(
         (since) => parseSince(since) !== undefined,
@@ -3878,7 +3878,7 @@ const auditCommand = Command.make(
     output: Flag.String("output").pipe(
       Flag.withAlias("o"),
       Flag.withDescription(
-        "Write the record to this file to hand it over: .json keeps what --verify needs, anything else is CSV"
+        "Write the record to this file to hand it over: .csv for a table, .json for what --verify checks"
       ),
       Flag.optional,
       Flag.map(Option.getOrUndefined)
@@ -3903,18 +3903,19 @@ const auditCommand = Command.make(
         json,
         output,
         force,
-        visibleFolder: yield* visibleFolder
+        visibleFolder: yield* visibleFolder,
+        asked: { config: config ?? configFlag, url }
       })
     }).pipe(jsonFailure(json, { url: url ?? null, path: config ?? configFlag ?? null }))
 ).pipe(
   Command.withDescription(
-    "The running gateway's audit log, oldest first: who signed in to the status page and from where, every config change and who made it, every command and what became of it, every start, stop and upgrade. Kept on the gateway's disk across restarts, without setting anything up; each run checks that no entry was changed and none is missing in between (exit 1, audit-broken, when one was). --output writes it to a file for an auditor or IT"
+    "The running gateway's audit log, oldest first: who signed in to the status page and from where, every config change and where it was made, the commands and what became of them, every start, stop and upgrade. Kept on the gateway's disk across restarts, without setting anything up; each run checks that no entry was changed and none is missing in between (exit 1, audit-broken, when one was). --output writes it to a file for an auditor or IT"
   ),
   Command.withExamples([
     { command: "ot-gateway audit", description: "The last 7 days" },
     { command: "ot-gateway audit --output audit.csv", description: "Everything, as a table for an auditor" },
     { command: "ot-gateway audit --output audit.json", description: "Everything, with what --verify checks" },
-    { command: "ot-gateway audit --verify audit.json", description: "Was that file changed since?" },
+    { command: "ot-gateway audit --verify audit.json", description: "Was an entry in that file changed or taken out?" },
     { command: "ot-gateway audit --since 30d --json", description: "The last 30 days, for scripts and agents" }
   ])
 )

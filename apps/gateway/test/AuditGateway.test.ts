@@ -8,7 +8,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { EDIT_HEADER, EDIT_HEADER_VALUE } from "@ot-gateway/api"
 import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
-import { Effect, Fiber, FileSystem, Schema } from "effect"
+import { Effect, Fiber, FileSystem, Result, Schema } from "effect"
 import { TestConsole } from "effect/testing"
 import { createServer } from "node:net"
 import { AUDIT_FILE } from "../src/Audit.ts"
@@ -78,13 +78,13 @@ const decodeRows = Schema.decodeUnknownSync(
   )
 )
 
-const send = (port: number, method: string, path: string, body: unknown) =>
+const send = (port: number, method: string, path: string, body: unknown, origin = `http://127.0.0.1:${port}`) =>
   whileTimePasses(async () => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method,
       headers: {
         "content-type": "application/json",
-        origin: `http://127.0.0.1:${port}`,
+        origin,
         [EDIT_HEADER]: EDIT_HEADER_VALUE
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
@@ -108,17 +108,18 @@ describe("the audit log of a running gateway", () => {
       const network = makeMemoryNetwork()
       yield* serveMqtt(yield* network.listen(BROKER, 1883), makeBrokerControl()).pipe(Effect.forkScoped)
       const source = yield* configFileSource(path)
-      const start = Effect.gen(function* () {
+      const startWith = Effect.fnUntraced(function* (off: boolean) {
         const config = source.resolve(yield* parseConfig(yield* fs.readFileString(path)))
         const running = yield* runGateway(config, {
           network: network.host("10.0.0.1"),
           configFile: source,
           version: "v9.9.9",
-          audit: { file: `${folder}/${AUDIT_FILE}`, off: false }
+          audit: { file: `${folder}/${AUDIT_FILE}`, off }
         }).pipe(Effect.forkScoped)
         yield* settle(10)
         return running
       })
+      const start = startWith(false)
 
       const first = yield* start
       const save = (text: string) =>
@@ -131,17 +132,21 @@ describe("the audit log of a running gateway", () => {
       yield* settle(10)
       const refused = yield* send(port, "POST", "/api/test/write", { device: "ahu", point: "setpoint", value: 99 })
       expect(refused.body).toMatchObject({ status: "rejected", reason: "out-of-range" })
+      expect((yield* send(port, "PUT", "/api/config/file", { text: "" }, "http://evil.example")).status).toBe(403)
       yield* Fiber.interrupt(first)
       yield* fs.writeFileString(path, configText(port, { max: 30 }))
       const second = yield* start
 
       const target = { url: `http://127.0.0.1:${port}` }
-      const audit = (options: { readonly json: boolean; readonly output?: string }) =>
+      const asked = { url: target.url }
+      const ask = (options: { readonly json: boolean; readonly output?: string }) =>
         Effect.flatMap(Effect.context<FileSystem.FileSystem>(), (context) =>
           whileTimePasses(() =>
-            Effect.runPromiseWith(context)(auditReport(target, { ...everything, ...options }).pipe(Effect.orDie))
+            Effect.runPromiseWith(context)(Effect.result(auditReport(target, { ...everything, asked, ...options })))
           )
         )
+      const audit = (options: { readonly json: boolean; readonly output?: string }) =>
+        Effect.map(ask(options), (result) => expect(Result.isSuccess(result)).toBe(true))
       yield* audit({ json: true })
       const report = decodeRows(yield* lastPrinted)
       expect([report.ok, report.intact]).toEqual([true, true])
@@ -150,6 +155,7 @@ describe("the audit log of a running gateway", () => {
         "config-changed ok this-machine",
         "config-changed failed this-machine",
         "command refused this-machine",
+        "change-refused refused this-machine",
         "gateway-stopped ok gateway",
         "gateway-started ok gateway",
         "config-changed ok file"
@@ -159,20 +165,36 @@ describe("the audit log of a running gateway", () => {
       expect(details[1]).toContain("write limits changed: ahu/setpoint (15 to 28)")
       expect(details[2]).toContain("did not start, so the previous config was put back")
       expect(details[3]).toContain("out-of-range")
-      expect(details[6]).toContain("write limits changed: ahu/setpoint (15 to 30)")
+      expect(details[7]).toContain("write limits changed: ahu/setpoint (15 to 30)")
+
+      yield* audit({ json: false })
+      // The next command asks the gateway this one was told to.
+      expect(yield* lastPrinted).toContain(`ot-gateway audit --since all --output audit.csv --url ${target.url}`)
 
       const file = `${folder}/audit.json`
       yield* audit({ json: false, output: file })
-      expect(yield* lastPrinted).toContain("7 entries of s/b gateway main")
+      expect(yield* lastPrinted).toContain("8 entries of s/b gateway main")
+      expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600)
       yield* verifyAuditFile(file, false)
-      expect(yield* lastPrinted).toBe(`${file}: 7 entries, none changed and none missing in between`)
+      expect(yield* lastPrinted).toBe(`${file}: 8 entries, none changed and none missing in between`)
       yield* fs.writeFileString(file, (yield* fs.readFileString(file)).replace("(15 to 28)", "(15 to 20)"))
       expect(yield* Effect.flip(verifyAuditFile(file, false))).toMatchObject({ code: "audit-broken" })
       yield* audit({ json: false, output: `${folder}/audit.csv` })
       const rows = (yield* fs.readFileString(`${folder}/audit.csv`)).trim().split(/\r?\n/)
-      expect(rows).toHaveLength(8)
+      expect(rows).toHaveLength(9)
       expect(rows[0]).toContain("time,category,type,result,via,address")
       yield* Fiber.interrupt(second)
+
+      const third = yield* startWith(true)
+      const refusedAnswer = yield* ask({ json: false })
+      expect(Result.isFailure(refusedAnswer) ? refusedAnswer.failure : undefined).toMatchObject({
+        code: "audit-off",
+        next: `ot-gateway logs --level warn --since all --url ${target.url}`
+      })
+      yield* Fiber.interrupt(third)
+      yield* start
+      yield* audit({ json: true })
+      expect(decodeRows(yield* lastPrinted).entries.map(({ type }) => type)).toContain("audit-log-off")
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, TestConsole.layer]))
   )
 })

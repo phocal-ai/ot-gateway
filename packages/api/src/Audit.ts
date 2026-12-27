@@ -3,14 +3,16 @@
  * gateway's disk across restarts (`GET /api/audit`, `ot-gateway audit`). Apart from the gateway's log (Logs.ts),
  * which says why something failed and lives in memory.
  *
- * Two logs, so a building system that writes a setpoint every few seconds cannot push the sign-ins out: `access`
- * (sign-ins, config changes, starts and stops) and `commands`. Each is a chain: an entry's `hash` covers its text and
- * the hash of the one before it, so an entry changed or taken out later shows.
+ * A log for each kind, so that many of one cannot push out another: `changes` (of the config, and what happened to the
+ * audit log itself), `runs` (starts and stops, which a restart loop makes many of), `access` (sign-ins and sign-outs),
+ * `refused` (wrong passwords and refused changes, which anybody on the network can cause) and `commands`. Each is a
+ * chain: an entry's `hash` covers its text and the hash of the one before it, so an entry changed or taken out later
+ * shows.
  */
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 
-export const auditLogs = ["access", "commands"] as const
+export const auditLogs = ["runs", "changes", "access", "refused", "commands"] as const
 export const AuditLogName = Schema.Literals(auditLogs)
 export type AuditLogName = typeof AuditLogName.Type
 

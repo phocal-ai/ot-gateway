@@ -96,6 +96,7 @@ import {
   mqttConnected,
   mqttConnects,
   pageLogins,
+  peerText,
   publishFailures,
   type StatusSettings,
   type StatusTls,
@@ -1033,7 +1034,7 @@ const sourceOf = (request: HttpServerRequest.HttpServerRequest, bindAddress: str
   return {
     via: isLocalRequest(address, request.headers, bindAddress) ? "this-machine" : "network",
     ...(address === undefined ? {} : { address }),
-    ...(forwarded === undefined ? {} : { forwardedFor: forwarded.slice(0, 100) })
+    ...(forwarded === undefined ? {} : { forwardedFor: peerText(forwarded, 100) })
   }
 }
 
@@ -1140,7 +1141,13 @@ const attemptLogin = Effect.fnUntraced(function* (
   const attempt = login.throttle.attempt(given, login.page.secrets, yield* monotonicMillis)
   yield* countLogin(attempt._tag === "right" ? "signed-in" : attempt._tag)
   if (attempt._tag === "right") {
-    login.audit.record({ category: "access", type: "sign-in", result: "ok", source })
+    login.audit.record({
+      category: "access",
+      type: "sign-in",
+      result: "ok",
+      source,
+      every: { key: source.address ?? "" }
+    })
     yield* Effect.logInfo("signed in to the status page").pipe(
       Effect.annotateLogs({ address: source.address ?? "unknown" })
     )
@@ -1160,7 +1167,7 @@ const wrongPassword = Effect.fnUntraced(function* (
     result: "refused",
     source,
     detail: attempt._tag === "wrong" ? "wrong password" : "too many wrong passwords",
-    every: { key: `refused ${source.address ?? ""}` }
+    every: { key: source.address ?? "" }
   })
   if (attempt._tag === "wrong" && attempt.lockMs > 0) {
     yield* Effect.logWarning("wrong status page passwords in a row: the sign-in waits before the next try").pipe(
@@ -1282,13 +1289,19 @@ const sessionRoutes = (login: PageLogin) => {
       // The cookie stops working on the gateway too, not only in this browser: a copy of it is refused from now on.
       const cookie = request.cookies[SESSION_COOKIE]
       if (fromPage(request) && page._tag === "login" && cookie !== undefined) {
-        if (isValidSession(cookie, page.secrets, page.sessionKey, nowMs)) {
+        // A cookie signed out before is only valid by its signature: sent again, it signs nobody out.
+        if (
+          page.signedOut?.has(cookie, nowMs) !== true &&
+          isValidSession(cookie, page.secrets, page.sessionKey, nowMs)
+        ) {
           page.signedOut?.add(cookie, nowMs)
+          const source = sourceOf(request, login.bindAddress)
           login.audit.record({
             category: "access",
             type: "sign-out",
             result: "ok",
-            source: sourceOf(request, login.bindAddress)
+            source,
+            every: { key: source.address ?? "" }
           })
         }
       }

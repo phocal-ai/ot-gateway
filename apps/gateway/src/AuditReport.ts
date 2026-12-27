@@ -4,24 +4,18 @@
  * entry against its hash and the one before it, so a record that was changed says so rather than looking complete.
  * `--verify audit.json` does that check again on such a file, without a gateway.
  */
-import {
-  AuditEntry,
-  type AuditLogName,
-  auditLogs,
-  AuditPage,
-  type AuditRecord,
-  type AuditSource
-} from "@ot-gateway/api"
-import { Effect, type FileSystem, Option, Schema } from "effect"
+import { AuditEntry, AuditLogName, auditLogs, AuditPage, type AuditRecord, type AuditSource } from "@ot-gateway/api"
+import { Effect, type FileSystem, Option, Record as Rec, Schema } from "effect"
 import { verifyAudit } from "./Audit.ts"
 import { toCsv } from "./Csv.ts"
+import { commandFor } from "./Doctor.ts"
+import { defaultConfigPath } from "./Import.ts"
 import { withoutControls } from "./Discover.ts"
 import { writeExport } from "./PointsExport.ts"
 import { checkIdentity, gatewayName, type GatewayTarget } from "./GatewayTarget.ts"
 import { printJsonWithLocalTimes } from "./JsonTimes.ts"
 import { notServed } from "./LogsReport.ts"
-import { localIsoTime, localTime, printJson, printResult } from "./Output.ts"
-
+import { localIsoTime, localTime, printJson, printResult, shellArgument } from "./Output.ts"
 import { readRegularFile } from "./SafeFile.ts"
 import {
   askGateway,
@@ -56,8 +50,22 @@ const decodePage = Schema.decodeUnknownEffect(AuditPage)
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }))
 const decodeEntry = Schema.decodeUnknownEffect(Schema.fromJsonString(AuditEntry))
 
+/** How the person named the gateway: the next command must ask the same one. */
+export interface Asked {
+  readonly config?: string | undefined
+  readonly url?: string | undefined
+}
+
+const sameGateway =
+  (asked: Asked = {}) =>
+  (command: string, rest: string) => {
+    const url = asked.url === undefined ? "" : ` --url ${shellArgument(asked.url)}`
+    return `${commandFor("ot-gateway", asked.config ?? defaultConfigPath)(command, rest)}${url}`
+  }
+
 const askPage = (
   url: string,
+  asked: Asked | undefined,
   query: { readonly log: AuditLogName; readonly since?: number; readonly after?: number }
 ): Effect.Effect<AuditPage, GatewayUnreachable | GatewayAnswerUnreadable | AuditNotKept, FileSystem.FileSystem> =>
   askGateway(url, (client) =>
@@ -68,7 +76,8 @@ const askPage = (
           code: "audit-unsupported",
           message: `the gateway at ${url} is older than the audit log and keeps none`,
           hint: "upgrade it: the audit log starts with the first run of the new release",
-          next: "ot-gateway upgrade"
+          // `upgrade` works on a folder of this machine, which only the default says for sure.
+          ...(asked?.config === undefined && asked?.url === undefined ? { next: "ot-gateway upgrade" } : {})
         })
       }
       if (response.status === 503) {
@@ -79,7 +88,7 @@ const askPage = (
           code: "audit-off",
           message,
           hint: "with OT_GATEWAY_AUDIT=off in ot-gateway.env, take the line out and restart; otherwise the gateway's log says why its file could not be opened",
-          next: "ot-gateway logs --level warn --since all"
+          next: sameGateway(asked)("logs", "--level warn --since all")
         })
       }
       return yield* decodePage(yield* response.json)
@@ -87,11 +96,16 @@ const askPage = (
   ).pipe(Effect.flatMap((answer) => (answer instanceof AuditNotKept ? Effect.fail(answer) : Effect.succeed(answer))))
 
 /** One log from `since` to its end, page by page. */
-const fetchLog = Effect.fnUntraced(function* (url: string, log: AuditLogName, since: number | undefined) {
+const fetchLog = Effect.fnUntraced(function* (
+  url: string,
+  log: AuditLogName,
+  since: number | undefined,
+  asked: Asked | undefined
+) {
   const entries: Array<AuditRecord> = []
   let after: number | undefined
   while (true) {
-    const page: AuditPage = yield* askPage(url, {
+    const page: AuditPage = yield* askPage(url, asked, {
       log,
       ...(after === undefined ? (since === undefined ? {} : { since }) : { after })
     })
@@ -107,7 +121,8 @@ const sourceNames: Readonly<Record<string, string>> = {
   "this-machine": "from this machine",
   mqtt: "over MQTT",
   file: "in the config file",
-  gateway: "the gateway"
+  gateway: "the gateway",
+  several: "from several places"
 }
 
 const sourceText = (source: AuditSource) => {
@@ -179,8 +194,7 @@ const decodeObject = Schema.decodeUnknownOption(JsonObject)
 /** The file `--output audit.json` writes: each log's entries as they are stored, with `prev` and `hash` beside them. */
 const AuditFile = Schema.fromJsonString(
   Schema.Struct({
-    access: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-    commands: Schema.Array(Schema.Record(Schema.String, Schema.Unknown))
+    logs: Schema.Record(AuditLogName, Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))
   })
 )
 const decodeFile = Schema.decodeUnknownEffect(AuditFile)
@@ -202,7 +216,7 @@ const broken = (log: AuditLogName, problem: string) =>
   new AuditBroken({
     code: "audit-broken",
     message: `the audit log does not hold together: in ${log}, ${problem}`,
-    hint: "somebody or something changed the record after it was written. Keep a copy of ot-gateway-audit.sqlite and compare it with what your log system received"
+    hint: "somebody or something changed the record after it was written. Keep a copy of the audit log's file (its name ends in -audit.sqlite) and compare it with what your log system received"
   })
 
 const checkAll = (logs: Readonly<Record<AuditLogName, ReadonlyArray<AuditRecord>>>) =>
@@ -228,9 +242,9 @@ export const verifyAuditFile = Effect.fn("verifyAuditFile")(function* (path: str
         })
     )
   )
-  const logs = { access: file.access.map(storedEntry), commands: file.commands.map(storedEntry) }
+  const logs = Rec.map(file.logs, (entries) => entries.map(storedEntry))
   yield* checkAll(logs)
-  const entries = logs.access.length + logs.commands.length
+  const entries = auditLogs.reduce((sum, log) => sum + logs[log].length, 0)
   return yield* json
     ? printJson({ ok: true, path, entries, intact: true })
     : printResult(`${path}: ${plural(entries, "entry", "entries")}, none changed and none missing in between`)
@@ -243,6 +257,7 @@ export interface AuditOptions {
   readonly output?: string | undefined
   readonly force: boolean
   readonly visibleFolder?: string | undefined
+  readonly asked?: Asked | undefined
 }
 
 export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTarget, options: AuditOptions) {
@@ -250,10 +265,14 @@ export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTa
   yield* checkIdentity(target, status)
   const gateway = { site: status.site, building: status.building, id: status.id }
   const since = Number.isFinite(options.sinceMs) ? status.now - options.sinceMs : undefined
-  const logs = {
-    access: yield* fetchLog(target.url, "access", since),
-    commands: yield* fetchLog(target.url, "commands", since)
-  }
+  const fetched = (log: AuditLogName) => fetchLog(target.url, log, since, options.asked)
+  const logs = yield* Effect.all({
+    changes: fetched("changes"),
+    runs: fetched("runs"),
+    access: fetched("access"),
+    refused: fetched("refused"),
+    commands: fetched("commands")
+  })
   yield* checkAll(logs)
   const kept = (yield* Effect.forEach(auditLogs, (log) =>
     Effect.forEach(logs[log], (stored) =>
@@ -270,8 +289,7 @@ export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTa
             gateway,
             exportedAt: localIsoTime(status.now),
             since: options.since,
-            access: logs.access.map(fileEntry),
-            commands: logs.commands.map(fileEntry)
+            logs: Rec.map(logs, (entries) => entries.map(fileEntry))
           },
           null,
           2
@@ -279,7 +297,10 @@ export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTa
       : auditCsv(kept)
     const written = yield* writeExport(options.output, text, {
       force: options.force,
-      visibleFolder: options.visibleFolder
+      visibleFolder: options.visibleFolder,
+      example: "audit.csv",
+      // It has addresses in it, as the gateway's own file, which is private too.
+      mode: 0o600
     })
     return yield* options.json
       ? printJson({ ok: true, gateway, path: written.path, entries: kept.length, intact: true })
@@ -303,7 +324,7 @@ export const auditReport = Effect.fn("auditReport")(function* (target: GatewayTa
       : [
           ...kept.map(({ entry }) => formatAuditEntry(entry, status.now)),
           "",
-          `${plural(kept.length, "entry", "entries")}, none changed and none missing in between. For an auditor: ot-gateway audit --since all --output audit.csv`
+          `${plural(kept.length, "entry", "entries")}, none changed and none missing in between. For an auditor: ${sameGateway(options.asked)("audit", "--since all --output audit.csv")}`
         ].join("\n")
   )
 })

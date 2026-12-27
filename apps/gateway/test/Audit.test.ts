@@ -6,13 +6,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { AuditEntry, type AuditLogName } from "@ot-gateway/api"
-import { Effect, Exit, FileSystem, Path, Schema, Scope } from "effect"
+import { ConfigProvider, Effect, Exit, FileSystem, Option, Path, Schema, Scope } from "effect"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { TestClock } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import {
   AUDIT_FILE,
   auditFilePath,
+  auditFolder,
   type AuditInput,
   type AuditLog,
   type AuditOptions,
@@ -56,6 +57,25 @@ const read = (audit: AuditLog, log: AuditLogName = "access") =>
     expect(verifyAudit(page.entries)).toBeUndefined()
     return page.entries.map(({ record }) => decodeEntry(record))
   })
+
+/** A store whose writes fail as on a full disk while `full` says so. */
+const whileFull =
+  (full: () => boolean): NonNullable<AuditOptions["wrapStore"]> =>
+  (store) => ({
+    ...store,
+    write: (...write) =>
+      Effect.suspend(() =>
+        full()
+          ? Effect.fail(new SqlError({ reason: new UnknownError({ cause: new Error("database or disk is full") }) }))
+          : store.write(...write)
+      )
+  })
+
+/** The folder for the file, with these variables set. */
+const folderFor = (data: Option.Option<string>, env: Record<string, string>) =>
+  auditFolder(data, "/config").pipe(
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))
+  )
 
 describe("the audit log", () => {
   it.effect("keeps entries across restarts, numbered on and chained, sign-ins apart from commands", () =>
@@ -125,7 +145,7 @@ describe("the audit log", () => {
             expect((yield* read(audit, "commands")).map(({ seq }) => seq)).toEqual([3, 4, 5])
             expect(yield* read(audit)).toHaveLength(1)
           }),
-        { limits: { access: 3, commands: 3 } }
+        { limits: { changes: 3, runs: 3, access: 3, refused: 3, commands: 3 } }
       )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -162,14 +182,112 @@ describe("the audit log", () => {
             every: { key: "10.0.0.66" }
           })
           for (let n = 0; n < 50; n++) audit.record(guess)
-          expect(yield* read(audit)).toHaveLength(1)
+          expect(yield* read(audit, "refused")).toHaveLength(1)
           yield* TestClock.adjust("61 seconds")
-          expect((yield* read(audit)).map(({ repeated }) => repeated)).toEqual([undefined, 49])
+          expect(
+            (yield* read(audit, "refused")).map(({ repeated, detail, source }) => [repeated, detail, source.address])
+          ).toEqual([
+            [undefined, "wrong password", "10.0.0.66"],
+            [49, "wrong password", "10.0.0.66"]
+          ])
           // Quiet for a minute: the next one is told at once again.
           yield* TestClock.adjust("61 seconds")
           audit.record(guess)
-          expect(yield* read(audit)).toHaveLength(3)
+          expect(yield* read(audit, "refused")).toHaveLength(3)
         })
+      )
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("names in a count only what all of it had in common", () =>
+    Effect.gen(function* () {
+      const file = `${yield* folder}/${AUDIT_FILE}`
+      yield* run(file, (audit) =>
+        Effect.gen(function* () {
+          const write = (point: string, payload: string) =>
+            audit.record(
+              commandEntry(
+                { device: "ahu", point },
+                { status: "rejected", reason: "unknown-point", message: `no point ${point}` },
+                { topic: "t", payload, retain: false, receivedAt: 0 }
+              )
+            )
+          for (const point of ["a", "b", "c"]) write(point, "1")
+          yield* TestClock.adjust("61 seconds")
+          const [first, more] = yield* read(audit, "commands")
+          expect(first?.target).toBe("ahu/a")
+          expect([more?.repeated, more?.target, more?.detail]).toEqual([2, undefined, "unknown-point"])
+
+          // More addresses than are counted apart: the rest share one count, which blames none of them.
+          for (let n = 0; n < 210; n++) {
+            audit.record(
+              signIn(`10.0.0.${n}`, { result: "refused", detail: "wrong password", every: { key: String(n) } })
+            )
+          }
+          yield* TestClock.adjust("61 seconds")
+          const shared = (yield* read(audit, "refused")).at(-1)
+          expect([shared?.repeated, shared?.source, shared?.detail]).toEqual([10, { via: "network" }, "wrong password"])
+        })
+      )
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps config changes and sign-ins whatever strangers try for days, and whatever a restart loop adds", () =>
+    Effect.gen(function* () {
+      const file = `${yield* folder}/${AUDIT_FILE}`
+      const limits = { changes: 10, runs: 10, access: 10, refused: 10, commands: 10 }
+      yield* run(
+        file,
+        (audit) =>
+          Effect.gen(function* () {
+            const system = { category: "system", result: "ok", source: { via: "gateway" } } as const
+            audit.record({ ...system, category: "config", type: "config-changed" })
+            audit.record(signIn("10.0.0.7"))
+            for (let n = 0; n < 30; n++) {
+              audit.record(signIn("10.0.0.66", { result: "refused", every: { key: "10.0.0.66" } }))
+              audit.record({ ...system, type: "gateway-started" })
+              audit.record({ ...system, type: "gateway-stopped" })
+              yield* TestClock.adjust("2 minutes")
+            }
+            expect((yield* read(audit, "refused")).at(-1)?.seq).toBe(30)
+            expect((yield* read(audit, "runs")).at(-1)?.seq).toBe(60)
+            expect((yield* read(audit, "changes")).map(({ type }) => type)).toEqual(["config-changed"])
+            expect((yield* read(audit)).map(({ type }) => type)).toEqual(["sign-in"])
+          }),
+        { limits }
+      )
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps a config only together with the entry about it", () =>
+    Effect.gen(function* () {
+      const file = `${yield* folder}/${AUDIT_FILE}`
+      const changed: AuditInput = {
+        category: "config",
+        type: "config-changed",
+        result: "ok",
+        source: { via: "file" }
+      }
+      let full = false
+      yield* run(
+        file,
+        (audit) =>
+          Effect.gen(function* () {
+            yield* audit.keepConfig("one")
+            audit.record(changed)
+            // No tick passes: what a kill right after finds in the file.
+            yield* audit.keepConfig("two")
+            expect(yield* audit.previousConfig).toBe("two")
+            full = true
+            audit.record(changed)
+            yield* audit.keepConfig("three")
+            expect(yield* audit.previousConfig).toBe("two")
+            full = false
+            yield* TestClock.adjust("1 minute")
+            expect(yield* audit.previousConfig).toBe("three")
+            expect(yield* read(audit, "changes")).toHaveLength(2)
+          }),
+        { wrapStore: whileFull(() => full) }
       )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -182,7 +300,7 @@ describe("the audit log", () => {
           for (let n = 0; n < 1_000; n++) {
             audit.record(signIn(`10.0.${n >> 8}.${n & 255}`, { result: "refused", every: { key: String(n) } }))
           }
-          expect((yield* read(audit)).length).toBeLessThanOrEqual(201)
+          expect((yield* read(audit, "refused")).length).toBeLessThanOrEqual(201)
         })
       )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
@@ -199,9 +317,12 @@ describe("the audit log", () => {
             for (let n = 0; n < MAX_PENDING + 10; n++) audit.record(command(n))
             yield* TestClock.adjust("5 seconds")
             audit.record(command(-1))
+            // Commands wait apart: they cost no other entry its place.
+            audit.record(signIn("10.0.0.7"))
             full = false
             yield* TestClock.adjust("1 minute")
-            const lost = (yield* read(audit)).map(({ type, detail }) => [type, detail])
+            expect(yield* read(audit)).toHaveLength(1)
+            const lost = (yield* read(audit, "changes")).map(({ type, detail }) => [type, detail])
             expect(lost).toEqual([["entries-lost", expect.stringContaining("11 entries")]])
             const commands: Array<AuditEntry> = []
             for (const after of [0, 1_000]) {
@@ -211,19 +332,7 @@ describe("the audit log", () => {
             expect(commands).toHaveLength(MAX_PENDING)
             expect(commands.at(-1)?.detail).toBe("wrote -1")
           }),
-        {
-          wrapStore: (store) => ({
-            ...store,
-            write: (rows, limits) =>
-              Effect.suspend(() =>
-                full
-                  ? Effect.fail(
-                      new SqlError({ reason: new UnknownError({ cause: new Error("database or disk is full") }) })
-                    )
-                  : store.write(rows, limits)
-              )
-          })
-        }
+        { wrapStore: whileFull(() => full) }
       )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
@@ -236,7 +345,7 @@ describe("the audit log", () => {
       yield* fs.writeFileString(file, "SQLite format 3\0 and then nothing of the kind".repeat(200))
       yield* run(file, (audit) =>
         Effect.gen(function* () {
-          expect((yield* read(audit)).map(({ type }) => type)).toEqual(["audit-log-replaced"])
+          expect((yield* read(audit, "changes")).map(({ type }) => type)).toEqual(["audit-log-replaced"])
         })
       )
       expect((yield* fs.readDirectory(where)).some((name) => name.startsWith(`${AUDIT_FILE}.corrupt-`))).toBe(true)
@@ -275,20 +384,21 @@ describe("the audit log", () => {
       yield* recordAuditOff(file)
       yield* run(file, (audit) =>
         Effect.gen(function* () {
-          expect((yield* read(audit)).map(({ type }) => type)).toEqual(["sign-in", "audit-log-off"])
+          expect(yield* read(audit)).toHaveLength(1)
+          expect((yield* read(audit, "runs")).map(({ type }) => type)).toEqual(["audit-log-off"])
         })
       )
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
-  it.effect("goes next to the outbox, else the history, else into the folder", () =>
+  it.effect("goes into the data folder, or systemd's, else the config's, under the config's name", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path
-      const buffer = { path: "/data/buffer.sqlite" }
-      const history = { path: "/other/history.sqlite" }
-      expect(auditFilePath({ buffer, history }, path, "/config")).toBe(`/data/${AUDIT_FILE}`)
-      expect(auditFilePath({ history }, path, "/config")).toBe(`/other/${AUDIT_FILE}`)
-      expect(auditFilePath({ buffer: { path: ":memory:" } }, path, "/config")).toBe(`/config/${AUDIT_FILE}`)
+      expect(auditFilePath("/config/ot-gateway.json", path, "/data")).toBe(`/data/${AUDIT_FILE}`)
+      expect(auditFilePath("site-2.json", path, "/data")).toBe("/data/site-2-audit.sqlite")
+      expect(yield* folderFor(Option.some("/data"), { STATE_DIRECTORY: "/var/lib/a" })).toBe("/data")
+      expect(yield* folderFor(Option.none(), { STATE_DIRECTORY: "/var/lib/a:/var/lib/b" })).toBe("/var/lib/a")
+      expect(yield* folderFor(Option.none(), {})).toBe("/config")
     }).pipe(Effect.provide(Path.layer))
   )
 })
