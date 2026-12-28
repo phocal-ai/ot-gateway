@@ -33,7 +33,7 @@ import { checkBroker, roundTripFailure } from "./Broker.ts"
 import { signalDestinations } from "./DebugRun.ts"
 import { askBacnetSc, certificateFindings } from "./DoctorSc.ts"
 import { grafanaCommand } from "./TelemetrySetup.ts"
-import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
+import { type NoStatusPage, statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
 import {
   broadcastHost,
@@ -903,7 +903,11 @@ const gatewayCheck = Effect.fnUntraced(function* (
   config: GatewayConfig,
   command: (name: string, rest?: string) => string,
   platform: string
-) {
+): Effect.fn.Return<
+  { readonly finding: Finding; readonly status: GatewayStatus | undefined; readonly mode: GatewayMode },
+  NoStatusPage,
+  FileSystem.FileSystem
+> {
   const fs = yield* FileSystem.FileSystem
   if (config.status === undefined) {
     const finding: Finding = {
@@ -913,7 +917,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
       code: "no-status-page",
       hint: 'add "status": {} to the config to get the status page and the API that status, events and doctor ask'
     }
-    return { finding, status: undefined, mode: "unknown" as GatewayMode }
+    return { finding, status: undefined, mode: "unknown" }
   }
   const url = statusUrlOf(config.status)
   const target = yield* targetOf(path, config, undefined)
@@ -932,7 +936,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
             hint: "the device and broker findings below say what fails; what changed and when: ot-gateway events",
             next: command("status")
           }
-    return { finding, status, mode: "running" as GatewayMode }
+    return { finding, status, mode: "running" }
   }
   const error = outcome.failure
   switch (error._tag) {
@@ -946,7 +950,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
           hint: error.hint,
           next: command("secret list")
         }
-        return { finding, status: undefined, mode: "unknown" as GatewayMode }
+        return { finding, status: undefined, mode: "unknown" }
       }
       const compose = join(composeFolderOf(resolve(path)), "compose.yaml")
       const hasCompose = yield* fs.exists(compose).pipe(Effect.orElseSucceed(() => false))
@@ -960,7 +964,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
         // (Docker Desktop reaches no device on the LAN); elsewhere without a compose.yaml, run in this terminal.
         next: platform === "darwin" ? command("start") : hasCompose ? command("up") : command("run")
       }
-      return { finding, status: undefined, mode: "stopped" as GatewayMode }
+      return { finding, status: undefined, mode: "stopped" }
     }
     case "GatewayMismatch":
       return {
@@ -973,7 +977,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
           next: command("status")
         } satisfies Finding,
         status: undefined,
-        mode: "unknown" as GatewayMode
+        mode: "unknown"
       }
     case "GatewayAnswerUnreadable":
       return {
@@ -986,7 +990,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
           next: command("status")
         } satisfies Finding,
         status: undefined,
-        mode: "other-release" as GatewayMode
+        mode: "other-release"
       }
   }
 })
