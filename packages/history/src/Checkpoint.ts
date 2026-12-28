@@ -15,25 +15,26 @@
  *    cut then replays old frames over a newer database (https://sqlite.org/src/info/ff5be73dee): that is why SQLite
  *    waits for the header of a restarted WAL. An empty file has no old frames.
  *
- * Nothing writes to the file between the steps: a checkpoint runs before the write or the prune that found it due,
- * and one that was cut short by an error is finished first, or the write fails and its reads wait in memory.
+ * Nothing writes to the file between the steps: this connection holds it alone (`locking_mode = EXCLUSIVE`), and a
+ * checkpoint runs before the write or the prune that found it due. One that was cut short by an error starts over
+ * first, or the write fails and its reads wait in memory. Only step 3 has no second try: after a failed fsync Linux
+ * counts the lost pages as written, and SQLite does not copy them again, so the file is given up like a corrupt one.
  */
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import type { SqlClient } from "effect/sql"
-import { Effect, FileSystem, Path } from "effect"
+import { Effect, FileSystem, Path, type PlatformError } from "effect"
 
 /** SQLite's own threshold (`wal_autocheckpoint`), as a file size: 1,000 pages of 4 KiB with their frame headers. */
 export const CHECKPOINT_BYTES = 1_000 * (4_096 + 24)
 
-export interface Checkpointer {
-  /** Checkpoint when the WAL has grown past the threshold, or when the one before was cut short. */
-  readonly whenDue: Effect.Effect<void, SqlError>
-}
+/** SQLITE_CORRUPT: the history moves a file whose writes fail with it aside and starts a new one. */
+const SQLITE_CORRUPT = 11
+
+const failed = (message: string, cause: unknown) => new SqlError({ reason: new UnknownError({ cause, message }) })
 
 /**
- * Take the waiting for the disk over from SQLite, on an open connection in WAL mode. Whatever closes the connection
- * must first run `handBack`, since SQLite checkpoints once more when it closes. Without a file of its own to sync
- * (`:memory:`, or one that cannot be opened for writing) SQLite keeps doing it.
+ * Take the waiting for the disk over from SQLite, on an open connection in WAL mode that holds the file alone.
+ * Whatever closes the connection must first run `handBack`, since SQLite checkpoints once more when it closes.
  */
 export const takeOverCheckpoints = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -49,24 +50,39 @@ export const takeOverCheckpoints = Effect.fnUntraced(function* (
   yield* sql`PRAGMA wal_autocheckpoint = 0`
   yield* sql`PRAGMA synchronous = OFF`
 
-  // "r+": Windows flushes only a handle that may write. SQLite holds no locks on the WAL, so closing it drops none.
-  const syncWal = Effect.scoped(Effect.flatMap(fs.open(wal, { flag: "r+" }), (handle) => handle.sync))
-  // Some file systems keep a new file's name only once its folder is synced. Windows does not let a folder be synced
-  // (EPERM) and does not need it; a folder that may not be read (EACCES) never will be.
-  const syncName = Effect.scoped(
-    Effect.flatMap(fs.open(paths.dirname(wal), { flag: "r" }), (handle) => handle.sync)
-  ).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "PermissionDenied",
-      () => Effect.void
+  const step = (what: string) =>
+    Effect.mapError((cause: PlatformError.PlatformError) =>
+      failed(`${what} did not reach the disk: ${cause.message}`, cause)
     )
+  // "r+": Windows flushes only a handle that may write. SQLite holds no locks on the WAL, so closing it drops none.
+  const syncWal = Effect.scoped(Effect.flatMap(fs.open(wal, { flag: "r+" }), (handle) => handle.sync)).pipe(
+    step("the history's WAL")
+  )
+  // Some file systems keep a new file's name only once its folder is synced. Others cannot sync a folder, and SQLite
+  // ignores that too.
+  const syncName = Effect.ignore(
+    Effect.scoped(Effect.flatMap(fs.open(paths.dirname(wal), { flag: "r" }), (handle) => handle.sync))
   )
 
   let nameSynced = false
   // Also at the start: the gateway before may have been killed after it emptied the WAL and before that was synced.
   let unfinished = true
+  let lost: SqlError | undefined
 
-  // tla:history-checkpoint begin (SyncWal, Copy, SyncDatabase, Truncate, SyncTruncated, Fail)
+  // tla:history-checkpoint begin (Due, SyncWal, Copy, SyncDatabase, Truncate, SyncTruncated, Fail, Lose)
+  /** Every page of the WAL copied, or a failure: nobody else has the file, so nothing may keep SQLite from it. */
+  const copyAll = Effect.fnUntraced(function* (
+    ask: Effect.Effect<
+      ReadonlyArray<{ readonly busy: number; readonly log: number; readonly checkpointed: number }>,
+      SqlError
+    >
+  ) {
+    const [row] = yield* ask
+    if (row === undefined || row.busy !== 0 || row.checkpointed < row.log) {
+      return yield* failed("SQLite did not copy the whole WAL into the history's file", row)
+    }
+  })
+
   const checkpoint = Effect.gen(function* () {
     unfinished = true
     yield* syncWal
@@ -74,38 +90,29 @@ export const takeOverCheckpoints = Effect.fnUntraced(function* (
       yield* syncName
       nameSynced = true
     }
-    const [copied] = yield* sql<{ readonly log: number; readonly checkpointed: number }>`PRAGMA wal_checkpoint(PASSIVE)`
-    // Another process reads an older state of the file: SQLite keeps the WAL as it is until all of it is copied.
-    if (copied === undefined || copied.checkpointed < copied.log) {
-      unfinished = false
-      return
-    }
-    yield* database.sync
-    const [truncated] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`
-    // A reader kept the WAL from being emptied, so the next write starts it again over its old frames: SQLite waits
-    // for that header itself until a later checkpoint has emptied it.
-    if (truncated?.busy !== 0) {
-      yield* sql`PRAGMA synchronous = NORMAL`
-      unfinished = false
-      return
-    }
-    yield* syncWal
-    yield* sql`PRAGMA synchronous = OFF`
-    unfinished = false
-  }).pipe(
-    // Cut short between its steps, the next write would start the WAL again before the database is on the disk.
-    Effect.uninterruptible,
-    Effect.catchTag("PlatformError", (cause) =>
-      Effect.fail(new SqlError({ reason: new UnknownError({ cause, message: `checkpoint: ${cause.message}` }) }))
+    yield* copyAll(sql`PRAGMA wal_checkpoint(PASSIVE)`)
+    yield* database.sync.pipe(
+      Effect.mapError((cause) => {
+        lost = failed(`the disk lost a part of the history's file: ${cause.message}`, {
+          errcode: SQLITE_CORRUPT,
+          cause
+        })
+        return lost
+      })
     )
-  )
+    yield* copyAll(sql`PRAGMA wal_checkpoint(TRUNCATE)`)
+    yield* syncWal
+    unfinished = false
+    // Cut short between its steps, the next write would start the WAL again before the database is on the disk.
+  }).pipe(Effect.uninterruptible)
 
+  /** Checkpoint when the WAL has grown past the threshold, or when the one before was cut short. */
   const whenDue = Effect.gen(function* () {
+    if (lost !== undefined) return yield* lost
     if (!unfinished) {
       const size = yield* fs.stat(wal).pipe(
         Effect.map((info) => Number(info.size)),
-        // No WAL yet.
-        Effect.orElseSucceed(() => 0)
+        step("the history's WAL")
       )
       if (size < checkpointBytes) return
     }
@@ -113,7 +120,7 @@ export const takeOverCheckpoints = Effect.fnUntraced(function* (
   })
   // tla:history-checkpoint end
 
-  return { whenDue } satisfies Checkpointer
+  return { whenDue }
 })
 
 /** SQLite does the waiting again: for the checkpoint it makes when the connection closes. */

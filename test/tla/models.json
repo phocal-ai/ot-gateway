@@ -390,13 +390,13 @@
       "sources": [
         {
           "file": "packages/history/src/Checkpoint.ts",
-          "sourcesHash": "8e3a0df0715f1a54bc9a184e3117416504fdaac9b2553719fb29fa66ebaff8bd"
+          "sourcesHash": "5c0b1f64fb21339f9d6ea8eb4c7f9b944a09ca9c6833b51cc87d8076fe3ace03"
         }
       ],
       "invariants": [
         {
           "name": "WholeAfterPowerCut",
-          "rule": "Whatever part of the unsynced writes the disk took, SQLite opens the history's database and WAL to one written batch: the WAL is synced before it is copied, the database before the WAL is emptied, the empty WAL before new frames go into it, and a checkpoint cut short starts over before the next write.",
+          "rule": "Whatever part of the unsynced writes the disk took, SQLite opens the history's database and WAL to one written batch: the WAL is synced before it is copied, the database before the WAL is emptied, the empty WAL before new frames go into it, a checkpoint cut short starts over before the next write, and a file whose own sync failed is given up.",
           "checkedInCode": ["packages/history/test/Checkpoint.test.ts"]
         }
       ]

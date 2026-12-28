@@ -237,19 +237,33 @@ const openStore = (path: string, scope: Scope.Scope, checkpointBytes: number) =>
     const fs = yield* FileSystem.FileSystem
     yield* keepDatabasePrivate(path)
     // Before SQLite's own handle, so that it closes after it: closing any handle drops the locks SQLite holds.
-    const database = yield* Effect.option(Scope.provide(fs.open(path, { flag: "r+" }), scope))
+    const database = yield* Scope.provide(fs.open(path, { flag: "r+" }), scope).pipe(
+      Effect.tapError((error) =>
+        // A name SQLite reads itself is no file: there is nothing to wait for.
+        path === ":memory:" || path.startsWith("file:")
+          ? Effect.void
+          : Effect.logWarning("history waits for the disk on the gateway's one thread: its file cannot be synced").pipe(
+              Effect.annotateLogs({ path, error: error.message })
+            )
+      ),
+      Effect.option
+    )
     const context = yield* Layer.buildWithScope(
       Layer.fresh(SqliteClient.layer({ filename: path, busyTimeout: "200 millis", disableWAL: true })),
       scope
     )
     const sql = Context.get(context, SqliteClient.SqliteClient)
+    // Before anything reads the file. Another program that wrote to it during a checkpoint could leave it half written
+    // after a power cut (Checkpoint.ts).
+    yield* sql`PRAGMA locking_mode = EXCLUSIVE`
     const [pages] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`
     if (pages?.page_count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL`
     yield* sql`PRAGMA journal_mode = WAL`
     yield* sql`PRAGMA synchronous = NORMAL`
+    // Takes the lock now rather than at the first write.
+    yield* sql.withTransaction(Effect.void)
     yield* SqliteMigrator.run({ loader: historyMigrations }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
     const store = makeStore(sql)
-    // A name SQLite reads itself (`:memory:`): there is nothing to wait for.
     if (Option.isNone(database)) return store
     yield* Scope.addFinalizer(scope, handBack(sql))
     const { whenDue } = yield* takeOverCheckpoints(sql, database.value, path, checkpointBytes)

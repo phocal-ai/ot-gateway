@@ -37,13 +37,13 @@ interface Sync {
 }
 
 /** The real files, with every sync noted, the first that `fails` picks failing, and a power cut tried before and after each. */
-const watchedDisk = (database: string) => {
+const watchedDisk = (database: string, onDisk: ReadonlyArray<Uint8Array> = []) => {
   const wal = `${database}-wal`
   const syncs: Array<Sync> = []
   const faults: { fails: ((sync: Sync) => boolean) | undefined } = { fails: undefined }
   const synced = new Map<string, Uint8Array>([
-    [database, empty],
-    [wal, empty]
+    [database, onDisk[0] ?? empty],
+    [wal, onDisk[1] ?? empty]
   ])
   let cuts = 0
   const cutPower = () => {
@@ -92,8 +92,9 @@ const watchedDisk = (database: string) => {
       }))
   }))
   /** SQLite synced the file itself when it made it, before the history took over; its WAL it did not. */
-  const opened = () => synced.set(database, contentOf(database))
-  return { files, opened, syncs, faults, cutPower, cuts: () => cuts }
+  const opened = () => synced.set(database, contentOf(database)).set(wal, onDisk[1] ?? empty)
+  const syncedOf = (file: string) => synced.get(file) ?? empty
+  return { files, opened, syncedOf, syncs, faults, cutPower, cuts: () => cuts }
 }
 
 /** Everything the flush under way does is real I/O, which `TestClock.adjust` does not wait for; a read waits for it. */
@@ -101,6 +102,7 @@ const settle = (history: History) =>
   Effect.ignore(history.series({ device: "settle", point: "settle", from: 0, to: 1 }))
 
 const POINTS = 40
+const DAY = 86_400_000
 
 describe("a checkpoint of the history", () => {
   const setup = Effect.gen(function* () {
@@ -151,7 +153,6 @@ describe("a checkpoint of the history", () => {
 
   const steps: Record<string, (sync: Sync) => boolean> = {
     "the WAL": (sync) => sync.file.endsWith("-wal") && sync.wal > 0,
-    "the database": (sync) => sync.file === "history.sqlite",
     "the emptied WAL": (sync) => sync.wal === 0
   }
   for (const [what, fails] of Object.entries(steps)) {
@@ -179,25 +180,88 @@ describe("a checkpoint of the history", () => {
     )
   }
 
-  it.effect(
-    "leaves the WAL alone while another process reads the file, and never waits for the disk itself after",
-    () =>
-      Effect.gen(function* () {
-        const { database, disk, write, counted } = yield* setup
+  it.effect("gives up a file the disk lost a part of, and keeps the reads for a new one", () =>
+    Effect.gen(function* () {
+      const { database, disk, write, counted } = yield* setup
+      for (let i = 0; i < 3; i++) yield* write
+      disk.faults.fails = (sync) => sync.file === "history.sqlite"
+      let writes = 3
+      while (disk.faults.fails !== undefined) {
         yield* write
-        const reader = new DatabaseSync(database, { readOnly: true })
-        reader.exec("BEGIN")
-        reader.prepare("SELECT COUNT(*) FROM readings").get()
-        for (let i = 0; i < 6; i++) {
-          yield* write
-          disk.cutPower()
-        }
-        expect(contentOf(`${database}-wal`).length).toBeGreaterThan(100_000)
-        reader.exec("COMMIT")
-        reader.close()
-        for (let i = 0; i < 6; i++) yield* write
-        expect(yield* counted).toBe(13)
-        expect(disk.syncs.at(-1)?.wal).toBe(0)
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+        writes++
+      }
+      const before = disk.syncs.length
+      // Syncing it again would succeed and prove nothing: the file is not touched again.
+      const asides = fs
+        .readdirSync(path.dirname(database))
+        .filter((name) => name.includes(".corrupt-") && name.endsWith("Z"))
+      expect(asides).toHaveLength(1)
+      disk.opened()
+      yield* write
+      yield* write
+      expect(disk.syncs[before]?.file).toBe("history.sqlite-wal")
+      // The batch that found it and the two after are in the new file; what was stored before went aside.
+      expect(yield* counted).toBe(3)
+      expect(writes).toBeGreaterThan(3)
+      // Again within the hour: no second new file, and nothing more goes into the damaged one.
+      disk.faults.fails = (sync) => sync.file === "history.sqlite"
+      while (disk.faults.fails !== undefined) yield* write
+      const touched = disk.syncs.length
+      for (let i = 0; i < 3; i++) yield* write
+      expect(disk.syncs).toHaveLength(touched)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("starts over after a gateway that was killed before the emptied WAL was synced", () =>
+    Effect.gen(function* () {
+      const { database, disk, write } = yield* setup
+      const killed = path.join(path.dirname(database), "killed.sqlite")
+      let onDisk: ReadonlyArray<Uint8Array> | undefined
+      for (let i = 0; i < 2; i++) yield* write
+      disk.faults.fails = (sync) => {
+        if (sync.wal > 0 || onDisk !== undefined) return false
+        onDisk = [disk.syncedOf(database), disk.syncedOf(`${database}-wal`)]
+        fs.copyFileSync(database, killed)
+        fs.copyFileSync(`${database}-wal`, `${killed}-wal`)
+        return false
+      }
+      while (onDisk === undefined) yield* write
+      const next = watchedDisk(killed, onDisk)
+      const history = yield* openHistory({ path: killed, retentionDays: 7 }, { flushEveryMs: 60_000 }).pipe(
+        Effect.provideService(FileSystem.FileSystem, yield* next.files)
+      )
+      for (let i = 0; i < 3; i++) {
+        for (let point = 0; point < POINTS; point++) history.sink.record("m", `p${point}`, i, DAY + i * 60_000)
+        yield* TestClock.adjust("1 minute")
+        yield* settle(history)
+        next.cutPower()
+      }
+      expect(next.cuts()).toBeGreaterThan(75)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("writes where a folder cannot be synced", () =>
+    Effect.gen(function* () {
+      const { disk, write } = yield* setup
+      const failures = Metric.withAttributes(historyFailures, { operation: "write" })
+      const before = (yield* Metric.value(failures)).count
+      disk.faults.fails = (sync) => !sync.file.startsWith("history.sqlite")
+      yield* write
+      expect(disk.faults.fails).toBeUndefined()
+      // The checkpoint went on to its last step, at once.
+      expect(disk.syncs.map((sync) => sync.wal > 0)).toEqual([true, true, true, false])
+      expect((yield* Metric.value(failures)).count).toBe(before)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("holds the file alone: a second gateway on it runs without history, another program cannot write", () =>
+    Effect.gen(function* () {
+      const { database, write, counted } = yield* setup
+      const second = yield* openHistory({ path: database, retentionDays: 7 })
+      const refused = yield* Effect.flip(second.series({ device: "m", point: "p7", from: 0, to: 60_000 }))
+      expect(refused.message).toContain("keeps no history")
+      yield* write
+      expect(yield* counted).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })

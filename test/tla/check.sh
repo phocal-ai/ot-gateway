@@ -82,6 +82,7 @@ history-checkpoint HistoryCheckpoint history-checkpoint-mutation-copy-first Whol
 history-checkpoint HistoryCheckpoint history-checkpoint-mutation-truncate-first WholeAfterPowerCut
 history-checkpoint HistoryCheckpoint history-checkpoint-mutation-keep-old-wal WholeAfterPowerCut
 history-checkpoint HistoryCheckpoint history-checkpoint-mutation-forget WholeAfterPowerCut
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-trust-retry WholeAfterPowerCut
 history-checkpoint HistoryCheckpoint history-checkpoint-mutation-trust-start WholeAfterPowerCut
 invoke-id InvokeId invoke-id -
 invoke-id InvokeId invoke-id-stray - deep
