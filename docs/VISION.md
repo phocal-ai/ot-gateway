@@ -201,7 +201,7 @@ Three rules keep that line where it is.
 
 **Who self-hosting suits.** One site, or a team that wants to run its own broker, certificates, VPN and updates. For many gateways, keeping track of them, rolling out releases and managing access is then your own work. The public interfaces above are what you build it on.
 
-**The platform would be a managed service only.** We would host and run it, and there would be no edition of it to install yourself. Whoever wants to host that part too runs the open core and builds around it.
+**The platform would be a managed service only.** We would host and run it, and there would be no edition of it to install yourself. Whoever wants to host that part too runs the open core and builds around it, for their own gateways or a client's.
 
 **Two interfaces carry a version.** The MQTT contract has a version of its own: a minor version only adds what a consumer can ignore, and anything else is a new major version, announced in the release notes and on [the contract's page](mqtt-contract.md#versioning). The points list carries a version that changes only when a list that worked stops working or means something else. Until v1.0 a release can still change the config, and the [changelog](../CHANGELOG.md) says so when one does.
 
