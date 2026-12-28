@@ -1,6 +1,6 @@
 # OT Gateway — Vision
 
-As of 2026-12-17. The living version of this document, with diagrams, is kept alongside the project; this file is the copy that ships with the code.
+As of 2026-12-28. The living version of this document, with diagrams, is kept alongside the project; this file is the copy that ships with the code.
 
 ## Elevator pitch
 
@@ -186,7 +186,7 @@ OT Gateway aims at the gap between visual flow tools on one side and closed vend
 
 ## Open core and platform
 
-OT Gateway's source is open to read, run and change, and a hosted platform may one day be built around it. Where one ends and the other begins follows from what each is for:
+OT Gateway's source is open to read, run and change, and a paid platform may one day be built around it, as a managed service that we host. Where one ends and the other begins follows from what each is for:
 
 - **The open core** is everything needed to run one gateway securely and completely.
 - **A platform** is everything needed to run many gateways, as a team, without effort, and to show an auditor that it is done right.
@@ -200,6 +200,8 @@ Three rules keep that line where it is.
 **No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Two years after a release is published, that release becomes Apache 2.0 ([license](../LICENSE)).
 
 **Who self-hosting suits.** One site, or a team that wants to run its own broker, certificates, VPN and updates. For many gateways, keeping track of them, rolling out releases and managing access is then your own work. The public interfaces above are what you build it on.
+
+**The platform would be a managed service only.** We would host and run it, and there would be no edition of it to install yourself. Whoever wants to host that part too runs the open core and builds around it, for their own gateways or a client's.
 
 **Two interfaces carry a version.** The MQTT contract has a version of its own: a minor version only adds what a consumer can ignore, and anything else is a new major version, announced in the release notes and on [the contract's page](mqtt-contract.md#versioning). The points list carries a version that changes only when a list that worked stops working or means something else. Until v1.0 a release can still change the config, and the [changelog](../CHANGELOG.md) says so when one does.
 
@@ -302,6 +304,7 @@ After v1.0: a Brick or 223P exporter generated from the config, and loading the 
 | Monorepo         | pnpm workspaces + Turborepo                                                |                                                                            |
 | Web UI           | The local status page sets the gateway up too, before v1.0                 | Edits the config file, which stays the source of truth; applied in-process |
 | Project site     | Static site on Vercel, docs rendered from `docs/`                          | Hobby plan now, Pro with the first customer                                |
+| Platform         | If it is built: paid, a managed service hosted by us                       | No edition to install; self-hosting is the open core                       |
 | License          | FSL-1.1-ALv2, Apache 2.0 two years after each release                      | The API and contract schemas under Apache 2.0                              |
 | Semantic model   | Ontology-neutral core, optional Brick class and Haystack tags per point    | See below                                                                  |
 | Commands         | Live only on `.../point/$set`, one result each, never retained or replayed | Limits required on writable numeric points; BACnet priority 8              |
