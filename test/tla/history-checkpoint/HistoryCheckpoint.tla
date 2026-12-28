@@ -24,9 +24,15 @@
 
  - WholeAfterPowerCut: whatever the disk holds of the two files at a power cut, SQLite opens them to one batch.
 
- Not modeled: another program on the file, which the exclusive lock keeps out; the sync of the folder for the WAL's
- name; and a gateway that stops after a failed sync of the database and before the new file, which it starts at most
- once an hour: that file may be damaged after a power cut, and is moved aside when it is found to be.
+ Not modeled:
+
+ - another program on the file, which the exclusive lock keeps out;
+ - the sync of the folder for the WAL's name, which some file systems do not have;
+ - what the gateway does with a file it gave up: it moves it aside at once, or, within an hour of the last time, when
+   it stops. A disk that does not even take that keeps a file that may be damaged under its name;
+ - a sync of the WAL that failed and then succeeds, which may leave out pages for the same reason as the
+   database's. The model takes the second sync at its word: losing data to that takes an I/O error and a power cut
+   before the database is synced, seconds later.
 
  Bug plants one defect; each must break the rule (check.sh):
 
@@ -134,11 +140,13 @@ Kill ==
 
 (* The gateway stops and another starts: SQLite syncs, copies and syncs, then deletes the WAL. *)
 Stop ==
-    /\ pc = "idle" /\ ~lost
-    /\ lo' = batch /\ hi' = batch /\ base' = batch
+    /\ pc = "idle"
+    /\ lo' = IF lost THEN lo ELSE batch
+    /\ hi' = batch /\ base' = batch
     /\ wals' = {Wal(base, batch, batch), Wal(batch, batch, batch)}
     /\ unfinished' = (Bug # "trust-start")
-    /\ UNCHANGED <<batch, pc, lost>>
+    /\ lost' = FALSE
+    /\ UNCHANGED <<batch, pc>>
 
 Next == Write \/ Due \/ SyncWal \/ Copy \/ SyncDatabase \/ Truncate \/ SyncTruncated \/ Fail \/ Lose \/ Kill \/ Stop
 

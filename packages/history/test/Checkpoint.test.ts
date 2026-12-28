@@ -6,8 +6,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import { historyFailures } from "@ot-gateway/core"
-import { Effect, FileSystem, Metric, PlatformError } from "effect"
+import { Effect, Exit, FileSystem, Metric, PlatformError, Scope } from "effect"
 import { TestClock } from "effect/testing"
+import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -112,11 +113,12 @@ describe("a checkpoint of the history", () => {
     const dir = yield* real.makeTempDirectoryScoped({ prefix: "ot-gateway-checkpoint-" })
     const database = path.join(yield* real.realPath(dir), "history.sqlite")
     const disk = watchedDisk(database)
+    const gateway = yield* Scope.fork(yield* Effect.scope)
     const history = yield* openHistory(
       { path: database, retentionDays: 7 },
       // 40 points in a write: every second one or so finds a checkpoint due.
       { flushEveryMs: 60_000, checkpointBytes: 100_000 }
-    ).pipe(Effect.provideService(FileSystem.FileSystem, yield* disk.files))
+    ).pipe(Effect.provideService(FileSystem.FileSystem, yield* disk.files), Scope.provide(gateway))
     disk.opened()
     let minute = 0
     /** One read of each point, and the write that takes them. */
@@ -130,7 +132,7 @@ describe("a checkpoint of the history", () => {
     const counted = Effect.map(history.series({ device: "m", point: "p7", from: 0, to: 7 * 86_400_000 }), (series) =>
       series.buckets.reduce((sum, bucket) => sum + bucket.count, 0)
     )
-    return { database, disk, history, write, counted }
+    return { database, disk, gateway, history, write, counted }
   })
 
   it.effect(
@@ -192,7 +194,7 @@ describe("a checkpoint of the history", () => {
     "gives up a file the disk lost a part of, and keeps the reads for a new one",
     () =>
       Effect.gen(function* () {
-        const { database, disk, write, counted } = yield* setup
+        const { database, disk, write, counted, gateway } = yield* setup
         for (let i = 0; i < 3; i++) yield* write
         disk.faults.fails = (sync) => sync.file === "history.sqlite"
         let writes = 3
@@ -219,6 +221,9 @@ describe("a checkpoint of the history", () => {
         const touched = disk.syncs.length
         for (let i = 0; i < 3; i++) yield* write
         expect(disk.syncs).toHaveLength(touched)
+        // When the gateway stops, the damaged file goes aside too: the next one must not take it for a whole one.
+        yield* Scope.close(gateway, Exit.void)
+        expect(fs.existsSync(database)).toBe(false)
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     SLOW
   )
@@ -272,16 +277,45 @@ describe("a checkpoint of the history", () => {
   )
 
   it.effect(
-    "holds the file alone: a second gateway on it runs without history, another program cannot write",
+    "holds the file alone: another program can neither write to it nor open it as a second gateway would",
     () =>
       Effect.gen(function* () {
-        const { database, write, counted } = yield* setup
-        const second = yield* openHistory({ path: database, retentionDays: 7 })
-        const refused = yield* Effect.flip(second.series({ device: "m", point: "p7", from: 0, to: 60_000 }))
-        expect(refused.message).toContain("keeps no history")
+        // The real files alone: reading the database here, as the watched disk does, would drop SQLite's lock.
+        const real = yield* FileSystem.FileSystem
+        const database = path.join(yield* real.makeTempDirectoryScoped(), "history.sqlite")
+        const history = yield* openHistory({ path: database, retentionDays: 7 }, { checkpointBytes: 1 })
+        const write = Effect.gen(function* () {
+          history.sink.record("m", "p", 1, 0)
+          yield* TestClock.adjust("1 minute")
+          yield* settle(history)
+        })
         yield* write
-        expect(yield* counted).toBe(1)
+        // Another process: within this one, SQLite keeps track of its own locks and never asks the file's.
+        const other = (statement: string) =>
+          spawnSync(process.execPath, [
+            "-e",
+            `new (require("node:sqlite").DatabaseSync)(process.argv[1]).exec(process.argv[2])`,
+            database,
+            statement
+          ]).stderr.toString()
+        expect(other("DELETE FROM readings")).toContain("database is locked")
+        expect(other("PRAGMA wal_checkpoint(TRUNCATE)")).toContain("database is locked")
+        yield* write
+        expect(other("DELETE FROM readings")).toContain("database is locked")
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     SLOW
+  )
+
+  it.effect("says that another process has the file", () =>
+    Effect.gen(function* () {
+      const real = yield* FileSystem.FileSystem
+      const database = path.join(yield* real.makeTempDirectoryScoped(), "history.sqlite")
+      const holder = new DatabaseSync(database)
+      holder.exec("PRAGMA locking_mode = EXCLUSIVE; CREATE TABLE t (a); INSERT INTO t VALUES (1)")
+      const history = yield* openHistory({ path: database, retentionDays: 7 })
+      const refused = yield* Effect.flip(history.series({ device: "m", point: "p", from: 0, to: 60_000 }))
+      expect(refused.message).toContain("is locked by another process")
+      holder.close()
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })

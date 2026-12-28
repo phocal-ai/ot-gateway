@@ -260,7 +260,8 @@ const openStore = (path: string, scope: Scope.Scope, checkpointBytes: number) =>
     if (pages?.page_count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL`
     yield* sql`PRAGMA journal_mode = WAL`
     yield* sql`PRAGMA synchronous = NORMAL`
-    // Takes the lock now rather than at the first write.
+    // Takes the lock now rather than at the first write. A second open in this process would drop it again: closing any
+    // handle of a file does.
     yield* sql.withTransaction(Effect.void)
     yield* SqliteMigrator.run({ loader: historyMigrations }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
     const store = makeStore(sql)
@@ -276,7 +277,14 @@ const openStore = (path: string, scope: Scope.Scope, checkpointBytes: number) =>
   }).pipe(
     Effect.catchTags({
       PlatformError: (error) => Effect.fail({ corrupt: false, message: error.message }),
-      SqlError: (error) => Effect.fail({ corrupt: isCorrupt(error), message: error.message }),
+      SqlError: (error) =>
+        Effect.fail({
+          corrupt: isCorrupt(error),
+          message:
+            error.reason._tag === "LockTimeoutError"
+              ? `${path} is locked by another process (a second gateway on the same config?)`
+              : error.message
+        }),
       MigrationError: (error) => Effect.fail({ corrupt: true, message: `migrations failed: ${error.message}` })
     }),
     withoutSpans
@@ -370,6 +378,21 @@ export const openHistory = (
   options: HistoryOptions = {}
 ): Effect.Effect<History, never, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
+    // The file is known to be damaged and still has its name.
+    let damaged = false
+    // Runs after the file has closed. The next gateway would take it for a whole one: SQLite does not always notice.
+    yield* Effect.addFinalizer(() =>
+      damaged
+        ? moveAside(settings.path).pipe(
+            Effect.flatMap((aside) =>
+              Effect.logError("history file was damaged, moved it aside as the gateway stopped").pipe(
+                Effect.annotateLogs({ path: settings.path, movedTo: aside })
+              )
+            ),
+            Effect.ignore
+          )
+        : Effect.void
+    )
     // Every file this history opens, the replacements too, lives in this scope. It is forked before the final
     // flush is registered below, so it closes after that flush has written what was waiting.
     const files = yield* Scope.fork(yield* Effect.scope)
@@ -419,12 +442,14 @@ export const openHistory = (
      * file was replaced or the history turned off. Runs under `permit`, from the flusher or the pruner only.
      */
     const replaceCorrupt = Effect.fnUntraced(function* (target: Opened, error: SqlError) {
+      damaged = true
       const now = yield* monotonicMillis
       if (replacedAt !== undefined && now - replacedAt < HOUR_MS) return false
       replacedAt = now
       current = undefined
       yield* target.close
       const moved = yield* Effect.result(moveAside(settings.path))
+      if (Result.isSuccess(moved)) damaged = false
       if (Result.isFailure(moved)) {
         yield* turnOff(`${error.message}; moving it aside failed: ${moved.failure.message}`)
         return true
