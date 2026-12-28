@@ -216,7 +216,7 @@ What a platform adds, for example:
 - Enrollment and identity for many gateways, and accounts for each person, with roles and single sign-on.
 - What regulations and audits ask of a company: exports of the audit log for an auditor, a complete copy of it away from the gateway, also across outages, keeping it for longer, and guides to the rules.
 - Rollouts of a release or a config change across a fleet, in stages.
-- Remote access to a site, and a hosted broker with monitoring and alerts.
+- Every site on one page, with alerts when a gateway or a device goes silent, and later diagnosis from a distance.
 
 ## Roadmap
 
