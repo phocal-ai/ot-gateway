@@ -193,13 +193,13 @@ OT Gateway's source is open to read, run and change, and a paid platform may one
 
 In other words, the gateway and its MQTT topics are the **data plane**, and the platform would be the **control plane**:
 
-|                | Data plane                                                                                                 | Control plane                                                                                                 |
-| -------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| What it does   | Reads the devices, sends values, stores them during an outage, takes commands to a point within its limits | Knows the gateways, the people and their roles, watches, warns and keeps a record, and later changes settings |
-| Where it runs  | At the site and on your broker                                                                             | With us, and in a small separate program beside each gateway                                                  |
-| How it talks   | MQTT, by [the contract](mqtt-contract.md)                                                                  | HTTPS, opened from the site                                                                                   |
-| When it is off | Values wait at the site for the broker                                                                     | Values keep flowing                                                                                           |
-| Price          | Free, in the open core                                                                                     | Paid                                                                                                          |
+|               | Data plane                                                                                                 | Control plane                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| What it does  | Reads the devices, sends values, stores them during an outage, takes commands to a point within its limits | Knows the gateways, the people and their roles, watches, warns and keeps a record, and later changes settings |
+| Where it runs | At the site and on a broker, yours or one we host                                                          | With us, and in a small separate program beside each gateway                                                  |
+| How it talks  | MQTT, by [the contract](mqtt-contract.md)                                                                  | HTTPS, opened from the site                                                                                   |
+| When it fails | Broker away: values wait at the site, as far as the buffer holds                                           | Values keep flowing; nothing can be changed from a distance                                                   |
+| Price         | The software is free, in the open core                                                                     | Paid                                                                                                          |
 
 This is a working version. Nothing of the platform is built yet, and field tests decide what it becomes.
 
@@ -217,7 +217,7 @@ Three rules keep that line where it is.
 
 **No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Two years after a release is published, that release becomes Apache 2.0 ([license](../LICENSE)).
 
-**Moving in both directions.** A gateway would join the platform by installing that program at the site, and leave it by removing the program. Its devices, points, topics and broker stay as they are. A company could always export what the platform keeps for it.
+**Moving in both directions.** A gateway would join the platform by installing the platform's program beside it at the site, and leave by removing it. Its devices, points and topics stay as they are, and so does its broker. Only a company that takes a broker we host would change the broker's address and login, and change them back to leave. A company could always export what the platform keeps for it.
 
 **AI on both sides.** Setting up and debugging a gateway with an AI agent is part of the open core and stays free, without an account. On the platform, people would sign in, and its record would show who did something and whether they used an AI. An AI would never have more rights than the person using it.
 
@@ -238,8 +238,9 @@ What a platform adds, for example:
 - Enrollment and identity for many gateways, and accounts for each person, with roles and single sign-on, and a record of what people and their AI agents do on the platform.
 - What regulations and audits ask of a company: exports of the audit log for an auditor, a copy of it away from the gateway that shows every gap, keeping it for longer, and guides to the rules.
 - Rollouts of a release or a config change across a fleet, in stages.
-- For a company without a broker, one that we host and watch.
 - Every site on one page, with alerts when a gateway or a device goes silent, and later diagnosis from a distance.
+
+Beside the platform, for a company without a broker: one that we host and watch, as a paid service of its own.
 
 ## Roadmap
 
