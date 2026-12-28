@@ -52,11 +52,6 @@ export class BufferUnusable extends Schema.TaggedError<BufferUnusable>()("Buffer
   message: Schema.String
 }) {}
 
-/** The file holds rows stored for another broker than the public one it is opened for. */
-class BufferNotForBroker extends Schema.TaggedError<BufferNotForBroker>()("BufferNotForBroker", {
-  path: Schema.String
-}) {}
-
 /** The outbox could not be opened for another reason (a read-only directory, say). */
 export class BufferOpenFailed extends Schema.TaggedError<BufferOpenFailed>()("BufferOpenFailed", {
   path: Schema.String,
@@ -117,17 +112,7 @@ const configure = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
 export interface OpenDatabaseOptions {
   /** The most the file may hold, in bytes; at the limit it takes no more rows, as on a full disk. Default: no limit. */
   readonly maxBytes?: number
-  /**
-   * The rows go to a public test broker, where anyone reads them. A file with rows from before the config named one is
-   * moved aside: they may be values of a real site, which must not go there.
-   */
-  readonly publicBroker?: boolean
-  /** Told the new name of a file that was moved aside for that, so that a config that does not start can put it back. */
-  readonly onMovedAside?: (aside: string) => void
 }
-
-/** `PRAGMA user_version`: whose rows the file holds. 0 is a file from before the gateway noted it. */
-const rowsFor = { ownBroker: 2, publicBroker: 1 } as const
 
 const limitSize = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, maxBytes: number) {
   const [page] = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`
@@ -136,30 +121,34 @@ const limitSize = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, maxByte
 })
 
 /**
- * Whether the file holds rows that were not stored for a public broker, or may not have been: a file from before the
- * gateway noted it counts as such. Otherwise notes the broker it is opened for.
+ * `PRAGMA user_version`: whose rows the file holds. v0.43 to v0.45 kept the rows of a public test broker, simulated
+ * values, in the same file and marked it 1. Those must not reach the site's own broker, so they go. Every file is then
+ * marked 2, a site's own: an older release sends the rows of one marked 1 to a public broker.
  */
-const holdsPrivateRows = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, publicBroker: boolean) {
-  const mark = publicBroker ? rowsFor.publicBroker : rowsFor.ownBroker
+const settleMark = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, path: string) {
   const [version] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
-  if (version?.user_version === mark) return false
-  if (publicBroker) {
-    const [rows] = yield* sql<{ readonly n: number }>`SELECT COUNT(*) AS n FROM outbox`
-    if ((rows?.n ?? 0) > 0) return true
+  if (version?.user_version === 2) return
+  let dropped = 0
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      if (version?.user_version === 1) {
+        dropped = (yield* sql`DELETE FROM outbox RETURNING id`).length
+      }
+      yield* sql`PRAGMA user_version = 2`
+    })
+  )
+  if (dropped > 0) {
+    yield* Effect.logWarning(
+      "dropped simulated values an earlier release had stored for a public test broker: they are not sent to another one"
+    ).pipe(Effect.annotateLogs({ path, rows: dropped }))
   }
-  yield* sql.unsafe(`PRAGMA user_version = ${mark}`)
-  return false
 })
 
 /** Open, configure and migrate the database at `path`, once. */
 const openOnce = (
   path: string,
   options: OpenDatabaseOptions
-): Effect.Effect<
-  OutboxDatabase,
-  BufferLocked | BufferUnusable | BufferNotForBroker | BufferOpenFailed,
-  FileSystem.FileSystem | Path.Path
-> =>
+): Effect.Effect<OutboxDatabase, BufferLocked | BufferUnusable | BufferOpenFailed, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const paths = yield* Path.Path
     const scope = yield* Scope.make()
@@ -174,7 +163,7 @@ const openOnce = (
       yield* configure(sql)
       yield* SqliteMigrator.run({ loader: outboxMigrations }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
       if (options.maxBytes !== undefined) yield* limitSize(sql, options.maxBytes)
-      if (yield* holdsPrivateRows(sql, options.publicBroker === true)) return yield* new BufferNotForBroker({ path })
+      yield* settleMark(sql, path)
       return sql
     }).pipe(
       Effect.catchTags({
@@ -253,32 +242,21 @@ export const isDatabaseFile = Effect.fnUntraced(function* (path: string) {
   })
 })
 
-/** Rename the database and its WAL files to `<path>.<why>-<timestamp>`; returns the new name. */
-const moveAside = Effect.fnUntraced(function* (path: string, why: "corrupt" | "other-broker") {
+/** Rename the database and its WAL files to `<path>.corrupt-<timestamp>`; returns the new name. */
+const moveAside = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem
   const stamp = new Date(yield* Clock.currentTimeMillis).toISOString().replace(/[:.]/g, "-")
-  const aside = `${path}.${why}-${stamp}`
+  const aside = `${path}.corrupt-${stamp}`
   for (const suffix of ["", "-wal", "-shm"]) {
     if (yield* fs.exists(path + suffix)) yield* fs.rename(path + suffix, aside + suffix)
   }
   return aside
 })
 
-/** Undo a move aside: the file `aside` takes its place at `path` again, over the new one started there. */
-export const putBack = Effect.fnUntraced(function* (path: string, aside: string) {
-  const fs = yield* FileSystem.FileSystem
-  // The new file's own WAL first: beside the old database it would be read as that one's.
-  for (const suffix of ["-wal", "-shm", ""]) yield* fs.remove(path + suffix, { force: true })
-  for (const suffix of ["-wal", "-shm", ""]) {
-    if (yield* fs.exists(aside + suffix)) yield* fs.rename(aside + suffix, path + suffix)
-  }
-})
-
 /**
  * Open the outbox at `path`, creating its directory. An unusable file is
- * moved aside and replaced by a fresh one, as is one whose rows must not go to
- * the public broker it is opened for. Fails with the reason when even that
- * does not work, so the caller can run without a buffer.
+ * moved aside and replaced by a fresh one. Fails with the reason when even
+ * that does not work, so the caller can run without a buffer.
  */
 export const openDatabase = (
   path: string,
@@ -294,44 +272,34 @@ export const openDatabase = (
           Effect.fail(new BufferOpenFailed({ path, message: `cannot create the directory: ${error.message}` }))
         )
       )
-    /** Move the file aside, say so, and open a new one in its place. */
-    const startAnew = Effect.fnUntraced(function* (why: "corrupt" | "other-broker", line: string, error: string) {
-      const aside = yield* moveAside(path, why).pipe(
-        Effect.catchTag("PlatformError", (failure) =>
-          Effect.fail(new BufferOpenFailed({ path, message: `${error}; moving it aside failed: ${failure.message}` }))
-        )
-      )
-      yield* Effect.logError(line).pipe(Effect.annotateLogs({ path, movedTo: aside, error }))
-      if (why === "other-broker") options.onMovedAside?.(aside)
-      return yield* openOnce(path, options).pipe(
-        Effect.catchTags({
-          BufferUnusable: (again) => Effect.fail(new BufferOpenFailed({ path, message: again.message })),
-          BufferNotForBroker: () => Effect.fail(new BufferOpenFailed({ path, message: error }))
+    return yield* openOnce(path, options).pipe(
+      Effect.catchTag("BufferUnusable", (unusable) =>
+        Effect.gen(function* () {
+          if (!(yield* isDatabaseFile(path))) {
+            return yield* new BufferOpenFailed({
+              path,
+              message: `${path} is not a SQLite database, so the gateway leaves it as it is: give buffer.path a file of its own`
+            })
+          }
+          const aside = yield* moveAside(path).pipe(
+            Effect.catchTag("PlatformError", (failure) =>
+              Effect.fail(
+                new BufferOpenFailed({
+                  path,
+                  message: `${unusable.message}; moving it aside failed: ${failure.message}`
+                })
+              )
+            )
+          )
+          yield* Effect.logError("buffer file was unusable, moved it aside and started a new one").pipe(
+            Effect.annotateLogs({ path, movedTo: aside, error: unusable.message })
+          )
+          return yield* openOnce(path, options).pipe(
+            Effect.catchTag("BufferUnusable", (again) =>
+              Effect.fail(new BufferOpenFailed({ path, message: again.message }))
+            )
+          )
         })
       )
-    })
-    return yield* openOnce(path, options).pipe(
-      Effect.catchTags({
-        BufferUnusable: (unusable) =>
-          Effect.gen(function* () {
-            if (!(yield* isDatabaseFile(path))) {
-              return yield* new BufferOpenFailed({
-                path,
-                message: `${path} is not a SQLite database, so the gateway leaves it as it is: give buffer.path a file of its own`
-              })
-            }
-            return yield* startAnew(
-              "corrupt",
-              "buffer file was unusable, moved it aside and started a new one",
-              unusable.message
-            )
-          }),
-        BufferNotForBroker: () =>
-          startAnew(
-            "other-broker",
-            "buffer file holds values that may have been stored for another broker; they are not sent to a public test broker, so it was moved aside",
-            "its rows may have been stored for another broker"
-          )
-      })
     )
   })

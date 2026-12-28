@@ -95,6 +95,7 @@ import {
   monotonicMillis,
   mqttConnected,
   mqttConnects,
+  outboxPath,
   pageLogins,
   peerText,
   publishFailures,
@@ -487,7 +488,7 @@ export const makeStatusState = (
             ? {}
             : {
                 buffer: {
-                  path: config.buffer.path,
+                  path: outboxPath(config.mqtt.url, config.buffer.path),
                   rows: Math.max(0, rows),
                   maxRows: config.buffer.maxRows,
                   dropped,

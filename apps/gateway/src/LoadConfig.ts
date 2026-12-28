@@ -9,7 +9,7 @@
  * volume, so the outbox and the history outlive the container and stay out of the folder Compose mounts. The
  * certificate files of `mqtt.tls` always start at the config's folder, where a person puts them.
  */
-import { type GatewayConfig, type MqttSettings, parseConfig } from "@ot-gateway/core"
+import { type GatewayConfig, type MqttSettings, parseConfig, publicBrokerSuffix } from "@ot-gateway/core"
 import { Config, Effect, Option, Schema } from "effect"
 import { realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
@@ -60,8 +60,13 @@ const realFolder = (folder: string): string => {
   }
 }
 
-/** The files SQLite keeps beside a database, and the database itself. */
-const databaseSuffixes = ["", "-wal", "-shm", "-journal"]
+/**
+ * The files SQLite keeps beside a database, and the database itself; the same for the outbox of a public test broker,
+ * whatever broker the config names now, since the status page can change that while the gateway runs.
+ */
+const databaseSuffixes = ["", publicBrokerSuffix].flatMap((name) =>
+  ["", "-wal", "-shm", "-journal"].map((suffix) => `${name}${suffix}`)
+)
 
 /**
  * Why the gateway does not open the databases `config` (its paths resolved) names, or undefined when it does. For a

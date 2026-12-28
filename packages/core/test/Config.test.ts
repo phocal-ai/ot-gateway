@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit } from "effect"
-import { cycleTimeoutMs, mqttPasswordWarning, parseConfig } from "../src/index.ts"
+import { cycleTimeoutMs, mqttPasswordWarning, outboxPath, parseConfig } from "../src/index.ts"
 
 const minimal = {
   site: "site-1",
@@ -75,6 +75,20 @@ describe("parseConfig", () => {
       expect(error.message).toContain(`at ["devices"][0]["intervall"]`)
     })
   )
+
+  it("keeps the outbox of a public test broker in a file of its own", () => {
+    const open = "mqtt://Broker.HiveMQ.com:1883"
+    expect(outboxPath("mqtts://broker.site.example", "/data/buffer.sqlite")).toBe("/data/buffer.sqlite")
+    expect(outboxPath(open, "/data/buffer.sqlite")).toBe("/data/buffer.sqlite-public-broker")
+    expect(outboxPath(open, "file:/data/buffer.sqlite?cache=private")).toBe(
+      "file:/data/buffer.sqlite-public-broker?cache=private"
+    )
+    expect(outboxPath("mqtt://test.mosquitto.org.:1883", "/data/buffer.sqlite")).toBe(
+      "/data/buffer.sqlite-public-broker"
+    )
+    // Every connection to an in-memory database has its own already.
+    expect(outboxPath(open, ":memory:")).toBe(":memory:")
+  })
 
   it.effect("takes a public test broker only for devices on this machine", () =>
     Effect.gen(function* () {
