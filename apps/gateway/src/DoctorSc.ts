@@ -13,76 +13,33 @@ import {
   type ScHubConnector,
   type ScHubStatus
 } from "@ot-gateway/bacnet"
+import { certificateSentence, certificateState } from "@ot-gateway/api"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
 import { Clock, Duration, Effect, type Scope } from "effect"
-import { randomUUID, X509Certificate } from "node:crypto"
+import { randomUUID, type X509Certificate } from "node:crypto"
+import { certificateFindingStatus, certificatesIn, countingAt, datesOf, trustPath } from "./Certificates.ts"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
-/** How many days before a certificate runs out doctor warns about it. */
-export const EXPIRY_WARNING_DAYS = 30
-const DAY_MS = 86_400_000
 /** How long one device may take to answer through the hub. */
 const DEVICE_DEADLINE = "8 seconds"
-
-const certificates = (text: string) =>
-  (text.match(/-----BEGIN CERTIFICATE-----[^]*?-----END CERTIFICATE-----/g) ?? []).flatMap((block) => {
-    try {
-      return [new X509Certificate(block)]
-    } catch {
-      return []
-    }
-  })
-
-/** Most certificates between the gateway's and the site's CA. */
-const MAX_CHAIN = 8
-
-/** Whether `issuer` signed `subject`: its name as the issuer, and its key verifies the signature. */
-const issuedBy = (subject: X509Certificate) => (issuer: X509Certificate) =>
-  subject.checkIssued(issuer) && subject.verify(issuer.publicKey)
-
-/**
- * The certificates from the one above `leaf` up to an authority of `caFile`: intermediates from the certFile's own
- * chain, each issued by the next, the last by the site's CA. Undefined when the chain does not end at the site's CA,
- * however many certificates the certFile carries.
- */
-const trustPath = (
-  leaf: X509Certificate,
-  chain: ReadonlyArray<X509Certificate>,
-  authorities: ReadonlyArray<X509Certificate>
-): ReadonlyArray<X509Certificate> | undefined => {
-  const path: Array<X509Certificate> = []
-  let current = leaf
-  for (let hop = 0; hop < MAX_CHAIN; hop++) {
-    const anchor = authorities.find(issuedBy(current))
-    if (anchor !== undefined) return [...path, anchor]
-    const next = chain.find((candidate) => !path.includes(candidate) && issuedBy(current)(candidate))
-    if (next === undefined) return undefined
-    path.push(next)
-    current = next
-  }
-  return undefined
-}
-
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 /** How a certificate stands at `now` (wall-clock milliseconds): what a finding says about it. */
 export const validityOf = (
   certificate: Pick<X509Certificate, "validFrom" | "validTo">,
   now: number
 ): { readonly status: "ok" | "warn" | "fail"; readonly code?: string; readonly text: string } => {
-  const from = Date.parse(certificate.validFrom)
-  const to = Date.parse(certificate.validTo)
-  if (now < from) return { status: "fail", code: "sc-certificate-not-yet-valid", text: `valid only from ${day(from)}` }
-  if (now >= to) return { status: "fail", code: "sc-certificate-expired", text: `expired on ${day(to)}` }
-  const days = Math.floor((to - now) / DAY_MS)
-  return days < EXPIRY_WARNING_DAYS
-    ? { status: "warn", code: "sc-certificate-expiring", text: `runs out on ${day(to)}, in ${days} days` }
-    : { status: "ok", text: `valid until ${day(to)}` }
+  const dates = datesOf(certificate)
+  const state = certificateState(dates, now)
+  return {
+    status: certificateFindingStatus[state],
+    ...(state === "ok" ? {} : { code: `sc-certificate-${state}` }),
+    text: certificateSentence(dates, now).replace(/^is /, "")
+  }
 }
 
 /**
  * The certificate files: readable and usable together, the gateway's certificate issued by the site's CA (or an
- * intermediate in its file), and both valid today and for `EXPIRY_WARNING_DAYS` more.
+ * intermediate in its file), and both valid today and for `CERTIFICATE_WARNING_DAYS` more.
  */
 export const certificateFindings = Effect.fn("certificateFindings")(function* (sc: BacnetScSettings) {
   const read = yield* readScTls(sc).pipe(Effect.provide(NodeFileSystem.layer), Effect.result)
@@ -99,8 +56,8 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
     ] satisfies ReadonlyArray<Finding>
   }
   const now = yield* Clock.currentTimeMillis
-  const [leaf, ...chain] = certificates(read.success.cert)
-  const authorities = certificates(read.success.ca)
+  const [leaf, ...chain] = certificatesIn(read.success.cert)
+  const authorities = certificatesIn(read.success.ca)
   const findings: Array<Finding> = []
   if (leaf === undefined) return findings
   const path = trustPath(leaf, chain, authorities)
@@ -131,7 +88,12 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
         })
   })
   // The authorities the certificate's chain goes through: an old CA left in the file for a rollover is not one.
-  for (const authority of path ?? []) {
+  for (const step of path ?? []) {
+    const authority = countingAt(
+      step.map((certificate) => ({ certificate, ...datesOf(certificate) })),
+      now
+    )?.certificate
+    if (authority === undefined) continue
     const validity = validityOf(authority, now)
     if (validity.status === "ok") continue
     findings.push({

@@ -32,6 +32,12 @@ const SQLITE_CORRUPT = 11
 
 const failed = (message: string, cause: unknown) => new SqlError({ reason: new UnknownError({ cause, message }) })
 
+/** A failed sync as the failed write it causes. */
+const step = (what: string) =>
+  Effect.mapError((cause: PlatformError.PlatformError) =>
+    failed(`${what} did not reach the disk: ${cause.message}`, cause)
+  )
+
 /**
  * Take the waiting for the disk over from SQLite, on an open connection in WAL mode that holds the file alone.
  * Whatever closes the connection must first run `handBack`, since SQLite checkpoints once more when it closes.
@@ -50,10 +56,6 @@ export const takeOverCheckpoints = Effect.fnUntraced(function* (
   yield* sql`PRAGMA wal_autocheckpoint = 0`
   yield* sql`PRAGMA synchronous = OFF`
 
-  const step = (what: string) =>
-    Effect.mapError((cause: PlatformError.PlatformError) =>
-      failed(`${what} did not reach the disk: ${cause.message}`, cause)
-    )
   // "r+": Windows flushes only a handle that may write. SQLite holds no locks on the WAL, so closing it drops none.
   const syncWal = Effect.scoped(Effect.flatMap(fs.open(wal, { flag: "r+" }), (handle) => handle.sync)).pipe(
     step("the history's WAL")

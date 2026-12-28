@@ -5,17 +5,20 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
-import { EDIT_HEADER, EDIT_HEADER_VALUE } from "@ot-gateway/api"
+import { AuditEntry, AuditPage, EDIT_HEADER, EDIT_HEADER_VALUE } from "@ot-gateway/api"
 import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Effect, Fiber, FileSystem, Result, Schema } from "effect"
-import { TestConsole } from "effect/testing"
+import { TestClock, TestConsole } from "effect/testing"
 import { createServer } from "node:net"
 import { DatabaseSync } from "node:sqlite"
 import { AUDIT_FILE } from "../src/Audit.ts"
 import { auditReport } from "../src/AuditReport.ts"
+import { UnderAgent } from "../src/ConfigNote.ts"
 import { runGateway } from "../src/Gateway.ts"
 import { configFileSource } from "../src/LoadConfig.ts"
+import { ThroughMcp } from "../src/Output.ts"
+import { setPointCommands } from "../src/PointCommands.ts"
 import { settle, whileTimePasses } from "./support/VirtualTime.ts"
 
 const freePort = Effect.promise(
@@ -61,6 +64,8 @@ const configText = (port: number, options: { readonly max?: number; readonly bro
 
 const Reply = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 const decodeReply = Schema.decodeUnknownSync(Reply)
+const decodeAuditPage = Schema.decodeUnknownSync(AuditPage)
+const decodeAuditEntry = Schema.decodeUnknownSync(Schema.fromJsonString(AuditEntry))
 const decodeRows = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -94,6 +99,8 @@ const send = (port: number, method: string, path: string, body: unknown, origin 
   })
 
 const everything = { since: "all", sinceMs: Number.POSITIVE_INFINITY }
+
+const limits = (max: number) => expect.stringContaining(`ahu/setpoint (15 to ${max})`)
 
 /** What the command printed since the last look, as its last line. */
 const lastPrinted = Effect.map(TestConsole.logLines, (lines) => String(lines.at(-1)))
@@ -133,7 +140,10 @@ describe("the audit log of a running gateway", () => {
       yield* settle(10)
       const refused = yield* send(port, "POST", "/api/test/write", { device: "ahu", point: "setpoint", value: 99 })
       expect(refused.body).toMatchObject({ status: "rejected", reason: "out-of-range" })
+      // Entries of one millisecond have no order between two of the logs.
+      yield* TestClock.adjust("1 second")
       expect((yield* send(port, "PUT", "/api/config/file", { text: "" }, "http://evil.example")).status).toBe(403)
+      yield* TestClock.adjust("1 second")
       yield* Fiber.interrupt(first)
       yield* fs.writeFileString(path, configText(port, { max: 30 }))
       const second = yield* start
@@ -195,6 +205,89 @@ describe("the audit log of a running gateway", () => {
       yield* start
       yield* audit({ json: true })
       expect(decodeRows(yield* lastPrinted).entries.map(({ type }) => type)).toContain("audit-log-off")
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, TestConsole.layer]))
+  )
+
+  it.effect("has a change of the config file when it is made, and what made it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const path = `${folder}/ot-gateway.json`
+      const port = yield* freePort
+      yield* fs.writeFileString(path, configText(port))
+      const network = makeMemoryNetwork()
+      yield* serveMqtt(yield* network.listen(BROKER, 1883), makeBrokerControl()).pipe(Effect.forkScoped)
+      const source = yield* configFileSource(path)
+      const start = Effect.gen(function* () {
+        const config = source.resolve(yield* parseConfig(yield* fs.readFileString(path)))
+        const running = yield* runGateway(config, {
+          network: network.host("10.0.0.1"),
+          configFile: source,
+          version: "v9.9.9",
+          audit: { file: `${folder}/${AUDIT_FILE}`, off: false }
+        }).pipe(Effect.forkScoped)
+        yield* settle(10)
+        return running
+      })
+      const set = (max: number) =>
+        setPointCommands(path, { device: "ahu", point: "setpoint" }, { allow: true, min: 15, max }, { dryRun: false })
+      const changes = Effect.gen(function* () {
+        const page = yield* whileTimePasses(async () => {
+          const response = await fetch(`http://127.0.0.1:${port}/api/audit?log=changes`)
+          return decodeAuditPage(await response.json())
+        })
+        return page.entries.map(({ record }) => {
+          const { type, result, source: from, detail } = decodeAuditEntry(record)
+          return [type, result, from.via, detail]
+        })
+      })
+
+      const first = yield* start
+      yield* set(26)
+      yield* settle(25)
+      yield* set(27).pipe(Effect.provideService(UnderAgent, true))
+      yield* settle(25)
+      // A save from the page is applied at once: the entry it has always had, and no other.
+      const { body } = yield* send(port, "GET", "/api/config/file", undefined)
+      const saved = yield* send(port, "PUT", "/api/config/file", {
+        text: configText(port, { max: 28 }),
+        etag: body["etag"]
+      })
+      expect(saved.status).toBe(200)
+      yield* settle(25)
+      yield* set(27).pipe(Effect.provideService(UnderAgent, true))
+      yield* settle(25)
+      const byAgent = yield* fs.readFileString(path)
+      yield* fs.writeFileString(path, "{")
+      yield* settle(50)
+      // The agent's text again, put back by hand: not the agent's doing.
+      yield* fs.writeFileString(path, byAgent)
+      yield* settle(25)
+      yield* fs.writeFileString(path, configText(port, { max: 29 }))
+      yield* settle(25)
+      // Back to the config that runs, on the page: nothing to apply, and still a change of the file.
+      const now = yield* send(port, "GET", "/api/config/file", undefined)
+      yield* send(port, "PUT", "/api/config/file", { text: configText(port, { max: 28 }), etag: now.body["etag"] })
+      yield* settle(25)
+      yield* set(30).pipe(Effect.provideService(ThroughMcp, true))
+      yield* settle(25)
+      const edited = [
+        ["config-edited", "ok", "command-line", limits(26)],
+        ["config-edited", "ok", "ai-agent", limits(27)],
+        ["config-changed", "ok", "this-machine", limits(28)],
+        ["config-edited", "ok", "ai-agent", limits(27)],
+        ["config-edited", "failed", "file", expect.stringContaining("not a valid config")],
+        ["config-edited", "ok", "file", "a valid config again"],
+        ["config-edited", "ok", "file", limits(29)],
+        ["config-edited", "ok", "status-page", limits(28)],
+        ["config-edited", "ok", "ai-agent", limits(30)]
+      ]
+      expect(yield* changes).toEqual(edited)
+
+      yield* Fiber.interrupt(first)
+      yield* start
+      yield* settle(25)
+      expect(yield* changes).toEqual([...edited, ["config-changed", "ok", "ai-agent", limits(30)]])
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, TestConsole.layer]))
   )
 })

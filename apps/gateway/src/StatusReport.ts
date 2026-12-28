@@ -14,6 +14,10 @@ import {
   type AlarmStatus,
   brokerHostOf,
   brokerWith,
+  certificateHint,
+  certificateName,
+  certificateSentence,
+  certificatesToCheck,
   commonHost,
   COUNTER_RATE_FACTOR,
   counterShareText,
@@ -589,6 +593,7 @@ export const formatStatus = (
           `  buffer: ${count(status.buffer.rows)} of ${plural(status.buffer.maxRows, "message")} waiting` +
             (status.buffer.dropped > 0 ? `, ${count(status.buffer.dropped)} DROPPED since start` : "")
         ]),
+    ...certificateLines(status),
     deviceHeader,
     ...deviceLines,
     ...(more > 0 ? [`    and ${count(more)} more ${restState(needing.slice(shown.length).map(stateOf))}`] : []),
@@ -616,6 +621,13 @@ export const debugLine = (status: Pick<GatewayStatus, "debug" | "now">) => {
     `  debug mode until ${localTime(debug.until, status.now)} (${ago(debug.until - status.now)} left), commands ${debug.readOnly ? "refused (read-only)" : "written"}`
   ]
 }
+
+/** A line for each certificate that runs out soon, has expired or is not valid yet, and what to do; none otherwise. */
+export const certificateLines = (status: Pick<GatewayStatus, "certificates" | "now">) =>
+  certificatesToCheck(status.certificates, status.now).flatMap((certificate) => [
+    `  certificate: ${certificateName(certificate.use)} ${certificateSentence(certificate, status.now)}`,
+    `    check: ${certificateHint(certificate, status.now)}`
+  ])
 
 /** The state the devices left out share (`failing`), or `not ok` when they differ. */
 const restState = (states: ReadonlyArray<string>) => (new Set(states).size === 1 ? (states[0] ?? "not ok") : "not ok")

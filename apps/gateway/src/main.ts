@@ -41,6 +41,7 @@ import {
   stdoutClosed,
   terminalConsole
 } from "./Output.ts"
+import { UnderAgent } from "./ConfigNote.ts"
 import { gatewayTeardown } from "./Shutdown.ts"
 import { configFolder, installedScript, updateCommand, updateNoticeWanted, withUpdateNotice } from "./UpdateNotice.ts"
 import { configFolderName, defaultConfigIn } from "./Folder.ts"
@@ -102,6 +103,8 @@ runCli(argv).pipe(
   // Whatever a command prints, no text of a device, a broker or a file reaches the terminal as an escape sequence.
   Effect.updateService(Console.Console, terminalConsole),
   Effect.provideService(AgentHints, agentHints),
+  // Whether an AI agent runs this, for the audit log of a gateway whose config the command saves.
+  Effect.provideService(UnderAgent, runsUnderAgent(process.env)),
   // Logs, a long-running command's final failure among them, go to stderr: stdout is for results, so `check --json | jq` gets JSON only.
   Effect.provideService(Logger.LogToStderr, true),
   Effect.provide(NodeServices.layer),

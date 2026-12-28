@@ -587,6 +587,39 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway status"
   },
   {
+    code: "certificate-expiring",
+    area: "gateway",
+    reportedBy: ["doctor"],
+    meaning:
+      "A certificate of mqtt.tls or status.tls runs out within 30 days; after that the broker connection fails, or browsers refuse the page.",
+    fix: "Put a new certificate in place of the file the message names, with its key, and restart the gateway.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "certificate-expired",
+    area: "gateway",
+    reportedBy: ["doctor"],
+    meaning: "A certificate of mqtt.tls or status.tls has run out.",
+    fix: "Check this machine's clock, then put a new certificate in place of the file the message names, with its key, and restart the gateway.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "certificate-not-yet-valid",
+    area: "gateway",
+    reportedBy: ["doctor"],
+    meaning: "A certificate of mqtt.tls or status.tls is valid only from a later day.",
+    fix: "Check this machine's clock first; otherwise the certificate was issued for later.",
+    next: "ot-gateway doctor"
+  },
+  {
+    code: "certificate-not-in-use",
+    area: "gateway",
+    reportedBy: ["doctor"],
+    meaning: "A certificate file was replaced, and the running gateway still uses the one it read when it started.",
+    fix: "Restart the gateway: it reads its certificates only when it starts.",
+    next: "ot-gateway restart"
+  },
+  {
     code: "sc-certificate-files",
     area: "device",
     reportedBy: ["doctor"],

@@ -36,6 +36,7 @@ import {
 } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { createHash, randomUUID } from "node:crypto"
+import { notePath, notesWith } from "./ConfigNote.ts"
 import { ownFilesOnly } from "./SafeFile.ts"
 import { temporaryBeside, writeNewFile } from "./TempFile.ts"
 
@@ -365,6 +366,9 @@ export const makeFileLock = Effect.fnUntraced(function* (path: string) {
 })
 // tla:config-save end
 
+const noteFailed = (message: string) =>
+  Effect.logDebug("could not note what saves the config").pipe(Effect.annotateLogs({ error: message }))
+
 export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPath: string) {
   // What is read here is written back into the folder (as the .bak, or by undo): only the folder's own files.
   const fs = ownFilesOnly(yield* FileSystem.FileSystem)
@@ -385,9 +389,16 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
   )
 
   /** `text` into `target` through a new `<target>.<random>.tmp`: written, synced, given `mode`, renamed over it. */
-  const replaceFile = (target: string, text: string, mode: number) => {
+  const replaceFile = (
+    target: string,
+    text: string,
+    mode: number,
+    /** Runs once the new file is written and before it is `target`. */
+    before: (temporary: string) => Effect.Effect<void> = () => Effect.void
+  ) => {
     const temporary = temporaryBeside(target)
     return writeNewFile(temporary, text, { mode }).pipe(
+      Effect.andThen(before(temporary)),
       Effect.andThen(fs.rename(temporary, target)),
       Effect.mapError(writeFailed(target)),
       // A temporary file left by a failed write is in the way of nothing, but is not left lying around either.
@@ -406,6 +417,22 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
       )
     )
   }
+
+  /** What saves `text`, for the gateway's audit log (ConfigNote.ts). A save goes on without it. */
+  const leaveNote = (text: string, mode: number, fromPage: boolean) => (temporary: string) =>
+    Effect.gen(function* () {
+      const mtime = Option.getOrUndefined((yield* fs.stat(temporary)).mtime)?.getTime()
+      if (mtime === undefined) return
+      const notes = yield* notesWith(path, { etag: etagOf(text), mtime }, fromPage).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs)
+      )
+      yield* replaceFile(notePath(path), notes, mode)
+    }).pipe(
+      Effect.catchTags({
+        PlatformError: (error) => noteFailed(error.message),
+        ConfigWriteFailed: (error) => noteFailed(error.message)
+      })
+    )
 
   /**
    * The file's permission bits, so a config readable by its owner only stays that way; never more than reading for
@@ -510,7 +537,7 @@ export const makeConfigStore = Effect.fn("makeConfigStore")(function* (configPat
     // save, and leaves the .bak as it was.
     const forget = pending ? removeQuietly(pendingPath) : Effect.void
     if (backedUp) yield* replaceFile(`${path}.bak`, current.text, mode).pipe(Effect.tapError(() => forget))
-    yield* replaceFile(path, text, mode).pipe(
+    yield* replaceFile(path, text, mode, leaveNote(text, mode, pending)).pipe(
       Effect.tapError(() => Effect.andThen(restoreBackup(current.text, backupBefore), forget))
     )
     // The file is this save's now: a .pending still there is from a page save that was cut off, and the start would

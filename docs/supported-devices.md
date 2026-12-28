@@ -67,12 +67,12 @@ BACnet discovery needs broadcasts. On Linux the container runs on the host's net
 
 BACnet Secure Connect (ASHRAE 135-2020, Annex AB) carries BACnet over a WebSocket with TLS 1.3 to the site's hub, usually a supervisory controller. The gateway joins as a node, with an operational certificate from the site's CA, and reads, subscribes to and writes devices on the hub as it does on BACnet/IP.
 
-| What          | Supported                                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------------------------- |
-| Hub           | a primary and a failover hub (`wss://`), reconnects with backoff, heartbeats                              |
-| Certificates  | the site's CA, the gateway's certificate and key as PEM files; `doctor` warns 30 days before one runs out |
-| Discovery     | `ot-gateway discover sc`: Who-Is through the hub                                                          |
-| Reads, writes | as on BACnet/IP: ReadPropertyMultiple, change of value, WriteProperty with a priority                     |
+| What          | Supported                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| Hub           | a primary and a failover hub (`wss://`), reconnects with backoff, heartbeats                                 |
+| Certificates  | the site's CA, the gateway's certificate and key as PEM files; the gateway warns 30 days before one runs out |
+| Discovery     | `ot-gateway discover sc`: Who-Is through the hub                                                             |
+| Reads, writes | as on BACnet/IP: ReadPropertyMultiple, change of value, WriteProperty with a priority                        |
 
 Limits worth knowing:
 
@@ -96,7 +96,6 @@ The gateway sends to one broker, as a plain MQTT client.
 
 Limits worth knowing:
 
-- **TLS checks the broker's certificate against the public certificate authorities that Node.js trusts.** A broker with a certificate from a private CA, and a broker that asks for a client certificate, are not supported yet. Work on both is under way.
 - No QoS 2 and no MQTT over WebSocket.
 - One broker per gateway. To feed two, bridge them at the broker.
 - Under MQTT 3.1.1 a command's result carries no correlation data. [The MQTT contract](mqtt-contract.md#messages) says what else 3.1.1 leaves out.
