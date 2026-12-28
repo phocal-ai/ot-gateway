@@ -191,11 +191,23 @@ OT Gateway's source is open to read, run and change, and a paid platform may one
 - **The open core** is everything needed to run one gateway securely and completely.
 - **A platform** is everything needed to run many gateways, as a team, without effort, and to show an auditor that it is done right.
 
+In other words, the gateway and its MQTT topics are the **data plane**, and the platform would be the **control plane**:
+
+|                | Data plane                                                                                                 | Control plane                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| What it does   | Reads the devices, sends values, stores them during an outage, takes commands to a point within its limits | Knows the gateways, the people and their roles, watches, warns and keeps a record, and later changes settings |
+| Where it runs  | At the site and on your broker                                                                             | With us, and in a small separate program beside each gateway                                                  |
+| How it talks   | MQTT, by [the contract](mqtt-contract.md)                                                                  | HTTPS, opened from the site                                                                                   |
+| When it is off | Values wait at the site for the broker                                                                     | Values keep flowing                                                                                           |
+| Price          | Free, in the open core                                                                                     | Paid                                                                                                          |
+
 This is a working version. Nothing of the platform is built yet, and field tests decide what it becomes.
 
 **Who each is for.** The open core is for one site, or for a team that wants to run its gateways, broker and updates itself, also for its clients. The platform would be for a company with many sites that wants somebody else to look after that.
 
-**How they would fit together.** The gateway stays on the site's own machine and sends the same MQTT topics in both cases. On the platform it would send them to a broker we host, or the platform would read the broker a company already has. The first version would only read: no commands to devices.
+**How they would fit together.** The gateway stays on the site's own machine and sends the same MQTT topics in both cases. The program beside it would only report to the platform at first: how the gateway and its devices are, not the values. It would be separate from the gateway, and removing it would change nothing for the gateway. The broker stays the company's own. For a company without one, we would host one as a service of its own.
+
+**Changing a gateway from a distance** would come later. The gateway would check each change and go back when it does not start with it. Risky changes, such as the broker's address or which points take commands, would need somebody's approval at the site.
 
 Three rules keep that line where it is.
 
@@ -205,7 +217,7 @@ Three rules keep that line where it is.
 
 **No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Two years after a release is published, that release becomes Apache 2.0 ([license](../LICENSE)).
 
-**Moving in both directions.** A gateway would join the platform by changing the address and login of its broker, and leave it the same way. Its devices, points and topics stay as they are. A company could always export what the platform keeps for it.
+**Moving in both directions.** A gateway would join the platform by installing that program at the site, and leave it by removing the program. Its devices, points, topics and broker stay as they are. A company could always export what the platform keeps for it.
 
 **AI on both sides.** Setting up and debugging a gateway with an AI agent is part of the open core and stays free, without an account. On the platform, people would sign in, and its record would show who did something and whether they used an AI. An AI would never have more rights than the person using it.
 
@@ -226,7 +238,7 @@ What a platform adds, for example:
 - Enrollment and identity for many gateways, and accounts for each person, with roles and single sign-on, and a record of what people and their AI agents do on the platform.
 - What regulations and audits ask of a company: exports of the audit log for an auditor, a copy of it away from the gateway that shows every gap, keeping it for longer, and guides to the rules.
 - Rollouts of a release or a config change across a fleet, in stages.
-- A hosted broker with monitoring and alerts.
+- For a company without a broker, one that we host and watch.
 - Every site on one page, with alerts when a gateway or a device goes silent, and later diagnosis from a distance.
 
 ## Roadmap
@@ -315,7 +327,7 @@ After v1.0: a Brick or 223P exporter generated from the config, and loading the 
 | Monorepo         | pnpm workspaces + Turborepo                                                |                                                                            |
 | Web UI           | The local status page sets the gateway up too, before v1.0                 | Edits the config file, which stays the source of truth; applied in-process |
 | Project site     | Static site on Vercel, docs rendered from `docs/`                          | Hobby plan now, Pro with the first customer                                |
-| Platform         | If it is built: paid, a managed service hosted by us                       | No edition to install; self-hosting is the open core                       |
+| Platform         | If it is built: paid, a control plane hosted by us as a managed service    | No edition to install; self-hosting is the open core                       |
 | License          | FSL-1.1-ALv2, Apache 2.0 two years after each release                      | The API and contract schemas under Apache 2.0                              |
 | Semantic model   | Ontology-neutral core, optional Brick class and Haystack tags per point    | See below                                                                  |
 | Commands         | Live only on `.../point/$set`, one result each, never retained or replayed | Limits required on writable numeric points; BACnet priority 8              |
