@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## v0.45.0 (2026-12-28)
 
-An audit log that is on by default. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change. What it may notice: a new file in the data folder, `ot-gateway-audit.sqlite`, of about 70 MB at most, which holds the network addresses people signed in from.
+An audit log that is on by default. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change. What it may notice: a new file in the data folder, `ot-gateway-audit.sqlite`, that grows to about 70 MB, or 100 MB with very many failed commands, and holds the network addresses people signed in from.
 
 - **An audit log, on by default.** Every gateway now records who signed in to the status page and from where, every config change and whether it was made on the page or in the file, the commands and what became of them, and every start, stop and upgrade. It is kept on the disk across restarts, in `ot-gateway-audit.sqlite` in the data folder. `ot-gateway audit` shows it, and each entry is chained to the one before it, so a changed record says so. Nothing to set up, and `OT_GATEWAY_AUDIT=off` turns it off. [The audit log](docs/audit-log.md) has the details. Sign-ins are also lines in the gateway's log now, and the warning about wrong passwords names the address.
 
