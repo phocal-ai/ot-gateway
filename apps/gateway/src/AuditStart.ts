@@ -2,12 +2,12 @@
  * What the audit log says when the gateway starts: which release, how the run before ended, whether an upgrade or a
  * rollback started it, and what changed in the config since it last ran. The status page's saves are entries of their
  * own when they are made; everything else (`ot-gateway config set`, `import`, an editor) changes the file while the
- * gateway runs the old one, so its change is found here, when it starts to count.
+ * gateway runs the old one, so it is noted when it is made (ConfigWatch.ts) and again here, when it starts to count.
  */
 import { GatewayConfig } from "@ot-gateway/core"
 import { Effect, Option, Schema } from "effect"
 import type { AuditLog } from "./Audit.ts"
-import { describeConfigChange } from "./ConfigChange.ts"
+import { auditDetail, describeConfigChange } from "./ConfigChange.ts"
 import type { DeployRecord } from "./DeployRecord.ts"
 import type { PreviousRun } from "./PreviousRun.ts"
 
@@ -31,6 +31,8 @@ export const recordStart = Effect.fnUntraced(function* (
     readonly previousRun: PreviousRun | undefined
     readonly deploy: DeployRecord | undefined
     readonly recovered: string | undefined
+    /** What saved the config file last (`ConfigWatch.savedVia`). */
+    readonly savedVia: string
   }
 ) {
   const started = [
@@ -57,9 +59,9 @@ export const recordStart = Effect.fnUntraced(function* (
     if (Option.isNone(change) || change.value.length > 0) {
       const detail = Option.match(change, {
         onNone: () => "what changed is not known: the config before is one this release does not read",
-        onSome: (changes) => changes.join("; ")
+        onSome: auditDetail
       })
-      audit.record({ category: "config", type: "config-changed", result: "ok", source: { via: "file" }, detail })
+      audit.record({ category: "config", type: "config-changed", result: "ok", source: { via: run.savedVia }, detail })
       yield* Effect.logInfo("the config changed outside the status page since the last run").pipe(
         Effect.annotateLogs({ changes: detail })
       )

@@ -123,6 +123,7 @@ import {
   RequestSource
 } from "./Audit.ts"
 import { configText, recordStart } from "./AuditStart.ts"
+import { savedVia, watchConfigFile } from "./ConfigWatch.ts"
 import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
 import { servedWebRoot } from "./WebAssets.ts"
 import { plural } from "./Words.ts"
@@ -941,7 +942,8 @@ export const runGateway = Effect.fn("Gateway")(
       version: options.version ?? "unknown",
       previousRun: Option.getOrUndefined(previousRun),
       deploy: Option.getOrUndefined(deploy),
-      recovered: options.recovered
+      recovered: options.recovered,
+      savedVia: options.configFile === undefined ? "file" : yield* savedVia(options.configFile.path)
     })
     yield* Effect.addFinalizer((exit) =>
       Effect.sync(() =>
@@ -1077,6 +1079,12 @@ export const runGateway = Effect.fn("Gateway")(
       )
     )
     // tla:config-save end
+    if (options.configFile !== undefined && options.audit?.off === false) {
+      yield* keepRunning(
+        "config file watch",
+        watchConfigFile(options.configFile, () => running.config, audit)
+      ).pipe(Effect.forkScoped)
+    }
 
     if (config.status !== undefined && status !== undefined) {
       const editor =

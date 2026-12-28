@@ -93,7 +93,11 @@ describe("ConfigStore", () => {
       expect(statSync(path).mode & 0o777).toBe(0o600)
       expect(statSync(`${path}.bak`).mode & 0o777).toBe(0o600)
       // Nothing left behind but the config and its backup.
-      expect((yield* fs.readDirectory(folder)).toSorted()).toEqual(["ot-gateway.json", "ot-gateway.json.bak"])
+      expect((yield* fs.readDirectory(folder)).toSorted()).toEqual([
+        "ot-gateway.json",
+        "ot-gateway.json.bak",
+        "ot-gateway.json.changed-by"
+      ])
       // Put back after a failed apply.
       expect(yield* store.restore(saved.previous, withDevice("after"))).toBe("restored")
       expect(yield* fs.readFileString(path)).toBe(withDevice("before"))
@@ -105,7 +109,7 @@ describe("ConfigStore", () => {
       const { fs, folder, path, store } = yield* folderWithConfig(valid("fresh"))
       const first = yield* store.save(withDevice("fresh"), (yield* store.read).etag)
       expect(first.backedUp).toBe(false)
-      expect(yield* fs.readDirectory(folder)).toEqual(["ot-gateway.json"])
+      expect((yield* fs.readDirectory(folder)).toSorted()).toEqual(["ot-gateway.json", "ot-gateway.json.changed-by"])
       const second = yield* store.save(withDevice("second"), (yield* store.read).etag)
       expect(second.backedUp).toBe(true)
       expect(yield* fs.readFileString(`${path}.bak`)).toBe(withDevice("fresh"))
@@ -202,7 +206,11 @@ describe("ConfigStore", () => {
       yield* TestClock.setTime(LOCK_STALE_MS + 1_000)
       yield* store.save(withDevice("after"), etag)
       expect(yield* fs.readFileString(path)).toBe(withDevice("after"))
-      expect((yield* fs.readDirectory(folder)).toSorted()).toEqual(["ot-gateway.json", "ot-gateway.json.bak"])
+      expect((yield* fs.readDirectory(folder)).toSorted()).toEqual([
+        "ot-gateway.json",
+        "ot-gateway.json.bak",
+        "ot-gateway.json.changed-by"
+      ])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

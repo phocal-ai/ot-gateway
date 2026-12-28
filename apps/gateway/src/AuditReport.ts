@@ -118,6 +118,9 @@ const sourceNames: Readonly<Record<string, string>> = {
   "this-machine": "from this machine",
   mqtt: "over MQTT",
   file: "in the config file",
+  "command-line": "on the command line",
+  "ai-agent": "by an AI agent",
+  "status-page": "on the status page",
   gateway: "the gateway",
   several: "from several places"
 }
