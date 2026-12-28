@@ -4,8 +4,8 @@
  *
  * - Reads wait in memory and are written every `flushEveryMs` (30 s) in one transaction, sooner when half of
  *   `MAX_PENDING` is waiting. A write rewrites a page per point it touches, so fewer writes spare the SD card; a
- *   crash loses at most 30 s of it, and a power cut also what the operating system had not yet written: nothing
- *   here waits for the disk, since the charts are no record. A query sees the waiting reads as well: it merges the ones of its
+ *   crash loses at most 30 s of it, and a power cut also what the operating system had not yet written, since the
+ *   charts are no record. What keeps the file whole waits for the disk beside the event loop (Checkpoint.ts). A query sees the waiting reads as well: it merges the ones of its
  *   point into what the file answers, in memory, so a chart or `ot-gateway history` is complete up to now without
  *   a write per question. At most
  *   `MAX_PENDING` wait: while the file cannot be written (disk full, say) the oldest are dropped and counted, and the
@@ -61,6 +61,7 @@ import {
   type Store,
   withoutSpans
 } from "./Store.ts"
+import { CHECKPOINT_BYTES, handBack, takeOverCheckpoints } from "./Checkpoint.ts"
 
 /** Reads waiting for the next write, at most; about 200 points read every second for a minute and a half. */
 export const MAX_PENDING = 20_000
@@ -100,6 +101,8 @@ export interface HistoryOptions {
    * a corrupt file does. Leave it unset in the gateway.
    */
   readonly wrapStore?: (store: Store) => Store
+  /** Test only: how large the WAL grows before it is copied into the file. */
+  readonly checkpointBytes?: number
 }
 
 /** SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), read from the `node:sqlite` error. */
@@ -229,9 +232,12 @@ export const mergeChanges = (
 }
 
 /** Open and migrate the file at `path` in `scope`; `corrupt` when moving it aside could help. */
-const openStore = (path: string, scope: Scope.Scope) =>
+const openStore = (path: string, scope: Scope.Scope, checkpointBytes: number) =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
     yield* keepDatabasePrivate(path)
+    // Before SQLite's own handle, so that it closes after it: closing any handle drops the locks SQLite holds.
+    const database = yield* Effect.option(Scope.provide(fs.open(path, { flag: "r+" }), scope))
     const context = yield* Layer.buildWithScope(
       Layer.fresh(SqliteClient.layer({ filename: path, busyTimeout: "200 millis", disableWAL: true })),
       scope
@@ -242,9 +248,20 @@ const openStore = (path: string, scope: Scope.Scope) =>
     yield* sql`PRAGMA journal_mode = WAL`
     yield* sql`PRAGMA synchronous = NORMAL`
     yield* SqliteMigrator.run({ loader: historyMigrations }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
-    return makeStore(sql)
+    const store = makeStore(sql)
+    // A name SQLite reads itself (`:memory:`): there is nothing to wait for.
+    if (Option.isNone(database)) return store
+    yield* Scope.addFinalizer(scope, handBack(sql))
+    const { whenDue } = yield* takeOverCheckpoints(sql, database.value, path, checkpointBytes)
+    return {
+      ...store,
+      write: (rows) => Effect.andThen(whenDue, store.write(rows)).pipe(withoutSpans),
+      prune: (rawBefore, minutesBefore) =>
+        Effect.andThen(whenDue, store.prune(rawBefore, minutesBefore)).pipe(withoutSpans)
+    } satisfies Store
   }).pipe(
     Effect.catchTags({
+      PlatformError: (error) => Effect.fail({ corrupt: false, message: error.message }),
       SqlError: (error) => Effect.fail({ corrupt: isCorrupt(error), message: error.message }),
       MigrationError: (error) => Effect.fail({ corrupt: true, message: `migrations failed: ${error.message}` })
     }),
@@ -293,20 +310,20 @@ const moveAside = Effect.fnUntraced(function* (path: string) {
 })
 
 /** Open the file at `path` in a scope of its own, forked from `scope` and closed again when opening fails. */
-const openIn = Effect.fnUntraced(function* (path: string, scope: Scope.Scope) {
+const openIn = Effect.fnUntraced(function* (path: string, scope: Scope.Scope, checkpointBytes: number) {
   const own = yield* Scope.fork(scope)
   const close = Scope.close(own, Exit.void)
-  const store = yield* openStore(path, own).pipe(Effect.tapError(() => close))
+  const store = yield* openStore(path, own, checkpointBytes).pipe(Effect.tapError(() => close))
   return { store, close } satisfies Opened
 })
 
 /** The store at `path`, a corrupt file moved aside first; the reason when there is none. */
-const open = Effect.fnUntraced(function* (path: string, scope: Scope.Scope) {
+const open = Effect.fnUntraced(function* (path: string, scope: Scope.Scope, checkpointBytes: number) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
   const made = yield* fs.makeDirectory(paths.dirname(path), { recursive: true }).pipe(Effect.result)
   if (Result.isFailure(made)) return { reason: `cannot create the directory: ${made.failure.message}` } as const
-  const first = yield* openIn(path, scope).pipe(Effect.result)
+  const first = yield* openIn(path, scope, checkpointBytes).pipe(Effect.result)
   if (Result.isSuccess(first)) return { opened: first.success } as const
   if (!first.failure.corrupt) return { reason: first.failure.message } as const
   if (!(yield* isDatabaseFile(path))) {
@@ -321,7 +338,7 @@ const open = Effect.fnUntraced(function* (path: string, scope: Scope.Scope) {
   yield* Effect.logError("history file was unusable, moved it aside and started a new one").pipe(
     Effect.annotateLogs({ path, movedTo: moved.success, error: first.failure.message })
   )
-  const again = yield* openIn(path, scope).pipe(Effect.result)
+  const again = yield* openIn(path, scope, checkpointBytes).pipe(Effect.result)
   return Result.isSuccess(again) ? ({ opened: again.success } as const) : ({ reason: again.failure.message } as const)
 })
 
@@ -342,7 +359,8 @@ export const openHistory = (
     // Every file this history opens, the replacements too, lives in this scope. It is forked before the final
     // flush is registered below, so it closes after that flush has written what was waiting.
     const files = yield* Scope.fork(yield* Effect.scope)
-    const opened = yield* open(settings.path, files)
+    const checkpointBytes = options.checkpointBytes ?? CHECKPOINT_BYTES
+    const opened = yield* open(settings.path, files, checkpointBytes)
     if (!("opened" in opened)) {
       yield* Metric.update(historyDisabled, 1)
       yield* Effect.logError("history not kept: its file could not be opened").pipe(
@@ -397,7 +415,7 @@ export const openHistory = (
         yield* turnOff(`${error.message}; moving it aside failed: ${moved.failure.message}`)
         return true
       }
-      const reopened = yield* open(settings.path, files)
+      const reopened = yield* open(settings.path, files, checkpointBytes)
       if (!("opened" in reopened)) {
         yield* turnOff(reopened.reason)
         return true
