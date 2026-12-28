@@ -695,6 +695,25 @@ timeseries(
 )
 y += 8
 
+row("Certificates")
+timeseries(
+  "Days until a certificate runs out",
+  [
+    {
+      expr: `min by (service_instance_id, use) ((ot_gateway_certificate_expires_timestamp_seconds{${sel}} - time()) / 86400)`,
+      legendFormat: "{{use}}: {{service_instance_id}}"
+    }
+  ],
+  {
+    unit: "short",
+    x: 0,
+    w: 24,
+    description:
+      "The certificate files the config names: the broker's CA and client certificate, the BACnet/SC CA and certificate, the status page's. The gateway warns in its log from 30 days on. Empty when the config names none."
+  }
+)
+y += 8
+
 row("Freshness")
 staleness(
   "Device freshness",

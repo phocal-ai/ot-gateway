@@ -347,6 +347,15 @@ export const auditDisabled = Metric.gauge("ot_gateway_audit_disabled", {
 })
 
 /**
+ * When a certificate file of the config runs out, as a Unix time, by `use` (at most five: the broker's CA and client
+ * certificate, the BACnet/SC CA and certificate, the status page's).
+ */
+export const certificateExpires = Metric.gauge("ot_gateway_certificate_expires_timestamp_seconds", {
+  description: "When a TLS certificate the gateway uses runs out",
+  attributes: { unit: "seconds" }
+})
+
+/**
  * Commands received on `.../$set`, by `outcome`: `written`, `rejected` (the
  * command guard refused it: not writable, out of range, wrong type, a
  * retained message) or `failed` (the device could not be written), and by
