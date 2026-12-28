@@ -143,6 +143,7 @@ describe("the audit log of a running gateway", () => {
       // Entries of one millisecond have no order between two of the logs.
       yield* TestClock.adjust("1 second")
       expect((yield* send(port, "PUT", "/api/config/file", { text: "" }, "http://evil.example")).status).toBe(403)
+      yield* TestClock.adjust("1 second")
       yield* Fiber.interrupt(first)
       yield* fs.writeFileString(path, configText(port, { max: 30 }))
       const second = yield* start

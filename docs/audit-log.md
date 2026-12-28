@@ -44,7 +44,7 @@ Each entry has a number that counts up by one, the time, the result and where it
 It does not know everything:
 
 - **Not the person, only the address.** The gateway has no users, and the status page has one password for everybody. Behind a reverse proxy the address is the proxy's, and the one the proxy names is shown as a claim.
-- **Not a proof that an AI agent made a change, or that none did.** An `ot-gateway` command that saves the config says of itself whether an agent runs it: through the MCP server, or by the variables coding agents set (`AI_AGENT`, `CLAUDECODE` and others). It leaves that beside the config in `ot-gateway.json.changed-by`, with the last ten saves. An agent that edits the file itself shows as the config file.
+- **Not a proof that an AI agent made a change, or that none did.** An `ot-gateway` command that saves the config says of itself whether an agent runs it: through the MCP server, or by the variables coding agents set (`AI_AGENT`, `CLAUDECODE` and others). It leaves that beside the config in `ot-gateway.json.changed-by`, with the last ten saves. An agent that edits the file itself shows as the config file, and so does a change that is put back after a save from the status page did not start.
 - **Not each of several edits within 10 seconds.** They are one entry, with what they change together. Edits made while the gateway is stopped are one `config-changed` at its start.
 - **Not which MQTT client sent a command.** MQTT does not tell the gateway. Your broker's log does.
 - **Not reads from the gateway's own machine**, which need no sign-in, nor a new password set in `ot-gateway.env`.

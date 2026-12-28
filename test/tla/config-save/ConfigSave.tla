@@ -26,7 +26,7 @@
  never replaced, and `.bak` holds it too, `.bak` goes back to what `.pending` says it held. Then `.pending` goes.
 
  Not modelled: the line each save leaves in `<file>.changed-by` for the audit log, under the lock, before the file is
- renamed. No save reads it, and one that cannot be written changes nothing.
+ renamed. No save decides anything by it, and one that cannot be written changes nothing.
 
  A lock left by a process that ended is stale and is broken after a while (10 s; a save holds it for milliseconds).
 

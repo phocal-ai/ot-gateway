@@ -14,17 +14,15 @@ import { ownFilesOnly } from "./SafeFile.ts"
 /** Whether this process was started by a coding agent (`runsUnderAgent`): set by `main.ts`. */
 export const UnderAgent = Context.Reference<boolean>("@ot-gateway/gateway/UnderAgent", { defaultValue: () => false })
 
-/** What saved a config, as `via` in the audit log has it; `file` is anything that left no line. */
-const savers = ["ai-agent", "command-line", "status-page"] as const
-
 /** The file as it was written: its text's ETag and its modification time in milliseconds. */
 export interface SavedFile {
   readonly etag: string
   readonly mtime: number
 }
 
+// `by` is `via` in the audit log: `ai-agent`, `command-line` or `status-page`. Text, so that one a newer release wrote reads.
 const Notes = Schema.fromJsonString(
-  Schema.Array(Schema.Struct({ etag: Schema.String, mtime: Schema.Finite, by: Schema.Literals(savers) }))
+  Schema.Array(Schema.Struct({ etag: Schema.String, mtime: Schema.Finite, by: Schema.String }))
 )
 const encodeNotes = Schema.encodeSync(Notes)
 const decodeNotes = Schema.decodeUnknownOption(Notes)
@@ -46,7 +44,7 @@ const readNotes = Effect.fnUntraced(function* (path: string) {
 export const notesWith = Effect.fnUntraced(function* (path: string, file: SavedFile, fromPage: boolean) {
   const agent = (yield* ThroughMcp) || (yield* UnderAgent)
   const by = fromPage ? "status-page" : agent ? "ai-agent" : "command-line"
-  return encodeNotes([...(yield* readNotes(path)), { ...file, by } as const].slice(-KEPT))
+  return encodeNotes([...(yield* readNotes(path)), { ...file, by }].slice(-KEPT))
 })
 
 /** What wrote `file`, the config at `path` as it is now. */
