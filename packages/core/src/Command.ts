@@ -47,6 +47,15 @@ export interface InboundCommand {
   /** What was left of its MQTT message expiry when it arrived, in seconds. */
   readonly expirySeconds?: number
   readonly correlationData?: Uint8Array
+  /** Who asked for it, when it did not come from the broker (the status page's test write), for the audit log. */
+  readonly sender?: CommandSender
+}
+
+/** Where a command that did not come from the broker came from, as the audit log names it. */
+export interface CommandSender {
+  readonly via: string
+  readonly address?: string
+  readonly forwardedFor?: string
 }
 
 /** The drivers of the devices running now; a device that is down or restarting has none. */
@@ -205,8 +214,12 @@ export interface CommandGuardOptions {
    * expired (default 10 s). A command's MQTT message expiry shortens it.
    */
   readonly maxAge?: Duration.Input
-  /** Told what became of every command on this gateway's topics (the status page lists them). */
-  readonly onOutcome?: (command: { readonly device: string; readonly point: string }, outcome: CommandOutcome) => void
+  /** Told what became of every command on this gateway's topics (the status page lists them, the audit log keeps them). */
+  readonly onOutcome?: (
+    target: { readonly device: string; readonly point: string },
+    outcome: CommandOutcome,
+    command: InboundCommand
+  ) => void
 }
 
 export const makeCommandGuard = (options: CommandGuardOptions) => {
@@ -259,7 +272,11 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
       // write stays on record, as every one does.
       Effect.onInterrupt(() => {
         const message = "the gateway stopped or applied a config during the write; the device may have applied it"
-        options.onOutcome?.({ device: device.id, point: point.id }, { status: "failed", reason: "timeout", message })
+        options.onOutcome?.(
+          { device: device.id, point: point.id },
+          { status: "failed", reason: "timeout", message },
+          command
+        )
         return Metric.update(Metric.withAttributes(commands, { outcome: "failed", reason: "interrupted" }), 1).pipe(
           Effect.andThen(Effect.logWarning("command failed")),
           Effect.annotateLogs({
@@ -327,7 +344,7 @@ export const makeCommandGuard = (options: CommandGuardOptions) => {
     const outcome = wellFormed
       ? yield* decide(command, device, pointId)
       : rejected("unknown-point", "no such device or point")
-    options.onOutcome?.(ids, outcome)
+    options.onOutcome?.(ids, outcome, command)
     if (decided !== undefined) yield* decided(outcome)
     const annotations = { ...ids, payload: command.payload.slice(0, 200) }
     yield* Metric.update(

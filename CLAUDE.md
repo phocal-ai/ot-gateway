@@ -61,6 +61,7 @@ pnpm ot-gateway events --since 1h          # what broke, since when and why, and
 pnpm ot-gateway history meter/power        # a point's last 10 minutes from the gateway's history: min, max, average per minute, gaps (on/off and switch times for a bool)
 pnpm ot-gateway messages                   # messages per topic since the gateway started, and how many reached the broker
 pnpm ot-gateway logs --level warn          # the running gateway's recent log lines from memory, without docker logs (/api/logs; --follow, --json)
+pnpm ot-gateway audit                      # who signed in, what changed the config, the commands, every start, stop and upgrade, from the gateway's disk (--since 30d, --json; on by default, OT_GATEWAY_AUDIT=off; apps/gateway/src/Audit.ts, AuditReport.ts, docs/audit-log.md)
 pnpm ot-gateway explain broker-unreachable # what a code means, what to do, the next command (no code: all of them; --json; the table is apps/gateway/src/Codes.ts, docs/troubleshooting.md's "Codes" is checked against it)
 pnpm ot-gateway support                    # one redacted file for an issue report: versions, host, config, status, a day of events, the logs (--output -, --json)
 pnpm ot-gateway report draft --title "…" --what "…"   # a bug in ot-gateway as a public issue text in a file: names, addresses and secrets replaced by placeholders, existing issues with the same fingerprint (report send <draft> --yes files it with gh, else prints the link; apps/gateway/src/Report.ts)

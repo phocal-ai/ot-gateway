@@ -56,7 +56,7 @@ import {
 import { endpointOf, makeModbusDriverFromClient, makeModbusLinks, type ModbusLink } from "@ot-gateway/modbus"
 import { MqttPublisher, readBrokerPassword } from "@ot-gateway/mqtt"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
-import { bacnetPortFailure, ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
+import { type AuditSource, bacnetPortFailure, ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { type History, openHistory } from "@ot-gateway/history"
 import {
   Cause,
@@ -110,6 +110,16 @@ import {
   type StatusState,
   switchableStatus
 } from "./Status.ts"
+import {
+  AUDIT_VARIABLE,
+  type AuditLog,
+  commandEntry,
+  noAuditLog,
+  openAuditLog,
+  recordAuditOff,
+  RequestSource
+} from "./Audit.ts"
+import { configText, recordStart } from "./AuditStart.ts"
 import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
 import { servedWebRoot } from "./WebAssets.ts"
 import { plural } from "./Words.ts"
@@ -136,6 +146,8 @@ export interface GatewayOptions {
   readonly recovered?: string
   /** `.ot-gateway-deploy.json` next to the config: what started this release, told in the started event. */
   readonly deployFile?: string
+  /** Where the audit log is kept (`auditFilePath`), or that it is turned off there. Without it (the demo, a test) none is kept. */
+  readonly audit?: { readonly file: string; readonly off: boolean }
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
    * at a terminal sees of `run` (RunView.ts).
@@ -593,6 +605,7 @@ class StartFailed extends Schema.TaggedError<StartFailed>()("StartFailed", { mes
 interface Shared {
   readonly options: GatewayOptions
   readonly events: GatewayEventsShape
+  readonly audit: AuditLog
   readonly startedAt: number
   readonly host: HostMonitor | undefined
   readonly history: History | undefined
@@ -719,9 +732,10 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     ...(config.topicPrefix === undefined ? {} : { topicPrefix: config.topicPrefix }),
     devices: config.devices,
     drivers,
-    ...(status === undefined
-      ? {}
-      : { onOutcome: (command, outcome) => status.recordCommand(clock.currentTimeMillisUnsafe(), command, outcome) })
+    onOutcome: (target, outcome, command) => {
+      status?.recordCommand(clock.currentTimeMillisUnsafe(), target, outcome)
+      shared.audit.record(commandEntry(target, outcome, command))
+    }
   })
   const writable = config.devices.some((device) => device.points.some((point) => point.writable))
   const commands: Commands = {
@@ -881,6 +895,8 @@ interface ApplyRequest {
   readonly config: GatewayConfig
   /** A broker password set with it: applied even when the config is the same, and taken back when it does not start. */
   readonly secret: HeldSecret | undefined
+  /** Who saved it, for the audit log. */
+  readonly source: AuditSource
   readonly done: Deferred.Deferred<ConfigChange, ConfigApplyFailed>
 }
 
@@ -909,6 +925,30 @@ export const runGateway = Effect.fn("Gateway")(
       Option.getOrUndefined(previousRun),
       Option.getOrUndefined(deploy)
     )
+    const audit =
+      options.audit === undefined
+        ? noAuditLog("this gateway runs without a config file")
+        : options.audit.off
+          ? yield* recordAuditOff(options.audit.file).pipe(
+              Effect.as(noAuditLog(`it is turned off (${AUDIT_VARIABLE}=off in ot-gateway.env)`))
+            )
+          : yield* openAuditLog(options.audit.file)
+    yield* recordStart(audit, config, {
+      version: options.version ?? "unknown",
+      previousRun: Option.getOrUndefined(previousRun),
+      deploy: Option.getOrUndefined(deploy),
+      recovered: options.recovered
+    })
+    yield* Effect.addFinalizer((exit) =>
+      Effect.sync(() =>
+        audit.record({
+          category: "system",
+          type: "gateway-stopped",
+          result: Exit.hasInterrupts(exit) ? "ok" : "failed",
+          source: { via: "gateway" }
+        })
+      )
+    )
     if (options.recovered !== undefined) {
       events.configApplyFailed(options.recovered)
       yield* Effect.logWarning(options.recovered)
@@ -932,6 +972,7 @@ export const runGateway = Effect.fn("Gateway")(
     const shared: Shared = {
       options,
       events,
+      audit,
       startedAt,
       host,
       history,
@@ -955,7 +996,11 @@ export const runGateway = Effect.fn("Gateway")(
     // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)
     // Configs saved from the page, applied here, one at a time, in the gateway's own fiber and scope.
     const requests = yield* Queue.bounded<ApplyRequest>(1)
-    const apply = Effect.fn("Gateway.applyConfig")(function* (next: GatewayConfig, secret?: HeldSecret) {
+    const apply = Effect.fn("Gateway.applyConfig")(function* (
+      next: GatewayConfig,
+      secret: HeldSecret | undefined,
+      source: AuditSource
+    ) {
       const previous = running
       const described = describeConfigChange(previous.config, next)
       const change = secret === undefined ? described : withPasswordChange(described)
@@ -974,6 +1019,8 @@ export const runGateway = Effect.fn("Gateway")(
         running = started.success
         if (running.status !== undefined) status?.switchTo(running.status)
         events.configApplied(change.summary)
+        audit.record({ category: "config", type: "config-changed", result: "ok", source, detail: change.summary })
+        yield* audit.keepConfig(configText(next))
         yield* Metric.update(Metric.withAttributes(configApplies, { outcome: "applied" }), 1).pipe(
           withMetricAttributes({ site: next.site, building: next.building })
         )
@@ -984,6 +1031,13 @@ export const runGateway = Effect.fn("Gateway")(
       }
       const reason = started.failure
       events.configApplyFailed(reason)
+      audit.record({
+        category: "config",
+        type: "config-changed",
+        result: "failed",
+        source,
+        detail: `did not start, so the previous config was put back: ${change.summary}`
+      })
       yield* Metric.update(Metric.withAttributes(configApplies, { outcome: "rolled-back" }), 1).pipe(
         withMetricAttributes({ site: previous.config.site, building: previous.config.building })
       )
@@ -1008,7 +1062,9 @@ export const runGateway = Effect.fn("Gateway")(
     })
     const applyLoop = Effect.forever(
       Effect.flatMap(Queue.take(requests), (request) =>
-        Effect.flatMap(Effect.exit(apply(request.config, request.secret)), (exit) => Deferred.done(request.done, exit))
+        Effect.flatMap(Effect.exit(apply(request.config, request.secret, request.source)), (exit) =>
+          Deferred.done(request.done, exit)
+        )
       )
     )
     // tla:config-save end
@@ -1026,7 +1082,7 @@ export const runGateway = Effect.fn("Gateway")(
                 Effect.gen(function* () {
                   const done = yield* Deferred.make<ConfigChange, ConfigApplyFailed>()
                   yield* Effect.sync(() => options.onApply?.(next))
-                  yield* Queue.offer(requests, { config: next, done, secret })
+                  yield* Queue.offer(requests, { config: next, done, secret, source: yield* RequestSource })
                   return yield* Deferred.await(done)
                 })
             })
@@ -1082,7 +1138,8 @@ export const runGateway = Effect.fn("Gateway")(
         historyHandler(() => running.config, history),
         editor,
         setup,
-        page
+        page,
+        audit
       ).pipe(Effect.forkScoped)
     }
     if (options.watch !== undefined) {

@@ -328,6 +328,24 @@ export const historyDisabled = Metric.gauge("ot_gateway_history_disabled", {
   attributes: { unit: "{state}" }
 })
 
+/** Audit log operations that failed, by `operation`: `write`, `read` or `flush`. A full disk shows up here first. */
+export const auditFailures = Metric.counter("ot_gateway_audit_failures", {
+  description: "Audit log operations that failed, by operation",
+  incremental: true
+})
+
+/** Audit log entries that could not be kept: more waited while its file could not be written than fit in memory. */
+export const auditDropped = Metric.counter("ot_gateway_audit_dropped", {
+  description: "Audit log entries that could not be kept",
+  incremental: true
+})
+
+/** 1 while the gateway keeps no audit log because its file could not be opened, else 0 (0 too when it is turned off). */
+export const auditDisabled = Metric.gauge("ot_gateway_audit_disabled", {
+  description: "Whether the gateway runs without its audit log although it is on",
+  attributes: { unit: "{state}" }
+})
+
 /**
  * Commands received on `.../$set`, by `outcome`: `written`, `rejected` (the
  * command guard refused it: not writable, out of range, wrong type, a

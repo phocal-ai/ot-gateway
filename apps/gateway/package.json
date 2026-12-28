@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "4.2.1",
+    "@effect/sql-sqlite-node": "4.2.1",
     "@ot-gateway/api": "workspace:*",
     "@ot-gateway/bacnet": "workspace:*",
     "@ot-gateway/buffer": "workspace:*",
