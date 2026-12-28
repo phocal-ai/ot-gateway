@@ -38,7 +38,7 @@ chmod +x "$work/bin/gh"
 
 export PATH="$work/bin:$PATH" STUB_LOG="$work/gh.log" RUNNER_TEMP="$work/runner-temp"
 export CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat-test-0123456789" GRAFANA_MCP_READ_TOKEN="glsa_test_0123456789"
-export GRAFANA_MCP_URL="https://example-stack.grafana.net/" GH_TOKEN="ghs_test0123456789"
+export GRAFANA_MCP_URL="https://example-stack.grafana.net/" GH_TOKEN="ghs_test0123456789" HEALTH_KEY_SECRET="a-test-secret-0123456789"
 
 failures=0
 marker=$'<!-- health:budget:logs -->\nEvidence'
@@ -214,8 +214,8 @@ ok "key again" gateway key prod Example-Plaza north-wing
 ok "key other" gateway key prod Example-Plaza south-wing
 [ "$out" != "$gateway" ] || fail "key gateway: two buildings share a key"
 ok "key split elsewhere" gateway key prod Example-Plaza/north wing
-[ "$out" != "$(GRAFANA_MCP_URL=$GRAFANA_MCP_URL "$wrapper" gateway key prod Example-Plaza north/wing)" ] || fail "key gateway: a/b + c and a + b/c share a key"
-[ "$(GRAFANA_MCP_URL=https://example-stack.grafana.net "$wrapper" gateway key prod Example-Plaza north-wing)" = "$gateway" ] || fail "key gateway: a trailing slash in the URL changes the key"
+[ "$out" != "$("$wrapper" gateway key prod Example-Plaza north/wing)" ] || fail "key gateway: a/b + c and a + b/c share a key"
+[ "$(GRAFANA_MCP_URL=https://other-stack.grafana.net "$wrapper" gateway key prod Example-Plaza north-wing)" = "$gateway" ] || fail "key gateway: the Grafana URL is in the key"
 [ "$(HEALTH_KEY_SECRET=other "$wrapper" gateway key prod Example-Plaza north-wing)" != "$gateway" ] || fail "key gateway: HEALTH_KEY_SECRET is not used"
 ok "key without an environment" gateway key none Example-Plaza north-wing
 [[ $out == none/gw-* ]] || fail "key gateway: no environment is not none"
@@ -238,7 +238,7 @@ refused "a device in a body" issue create --title "A device is stale" --body "<!
 refused "a building in a comment" issue comment 7 --body "still silent in North-Wing"
 refused "a building in a closing comment" issue close 7 --comment "north-wing reads again"
 ok "a comment with the key" issue comment 7 --body "still silent: $gateway"
-(unset GRAFANA_MCP_URL && ! "$wrapper" gateway key prod a-site a-building >/dev/null 2>&1) || fail "key: made one without a secret"
+(unset HEALTH_KEY_SECRET && ! "$wrapper" gateway key prod a-site a-building >/dev/null 2>&1) || fail "key: made one without a secret"
 # A person looks a key up without RUNNER_TEMP; nothing is remembered.
 [ "$(env -u RUNNER_TEMP "$wrapper" gateway key prod Example-Plaza north-wing)" = "$gateway" ] || fail "key: not the same without RUNNER_TEMP"
 

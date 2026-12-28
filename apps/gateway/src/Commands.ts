@@ -21,6 +21,10 @@ import { Deferred, Effect, Metric, Queue } from "effect"
 
 /** Commands received and not yet dispatched. */
 const INBOX = 64
+/** A command is a small JSON object; past this many characters of payload or bytes of correlation data it is not read. */
+const MAX_COMMAND_LENGTH = 1024
+/** The longest `device/point/$set`: two ids of at most 64 characters. Past it no point is meant. */
+const MAX_LEVELS_LENGTH = 64 + 1 + 64 + "/$set".length
 /** Commands waiting for one device; beyond this they are dropped. */
 const PER_DEVICE = 16
 
@@ -97,16 +101,28 @@ export const makeCommandRouting = Effect.fnUntraced(function* (
   }
   const other = { queue: yield* Queue.dropping<Queued>(PER_DEVICE), drops: makeDropTracker("other") }
   const prefix = `${topicPrefixOf(config)}/`
+  const writableTopics = new Set(
+    writable.flatMap((device) =>
+      device.points.filter((point) => point.writable).map((point) => `${prefix}${device.id}/${point.id}/$set`)
+    )
+  )
 
   const onMessage = (message: InboundMessage) =>
     Effect.gen(function* () {
+      // Bounded before it waits, as only the number of commands that wait is: a topic that names no point is dropped,
+      // and a payload longer than any command is replaced by a word that is none, so its sender still gets the guard's
+      // answer. Not by its first characters: a slice would keep the whole text in memory.
+      if (message.topic.length > prefix.length + MAX_LEVELS_LENGTH) return yield* inboxDrops(false)
+      const tooLong =
+        message.payload.length > MAX_COMMAND_LENGTH ||
+        (message.correlationData !== undefined && message.correlationData.length > MAX_COMMAND_LENGTH)
       const command: InboundCommand = {
         topic: message.topic,
-        payload: message.payload,
+        payload: tooLong ? "too-long" : message.payload,
         retain: message.retain,
         receivedAt: yield* monotonicMillis,
         ...(message.messageExpirySeconds === undefined ? {} : { expirySeconds: message.messageExpirySeconds }),
-        ...(message.correlationData === undefined ? {} : { correlationData: message.correlationData })
+        ...(message.correlationData === undefined || tooLong ? {} : { correlationData: message.correlationData })
       }
       yield* inboxDrops(yield* Queue.offer(inbox, { command }))
     })
@@ -142,7 +158,9 @@ export const makeCommandRouting = Effect.fnUntraced(function* (
     const queued = yield* Queue.take(inbox)
     const { command } = queued
     const deviceId = command.topic.startsWith(prefix) ? command.topic.slice(prefix.length).split("/", 1)[0] : undefined
-    const target = (deviceId === undefined ? undefined : queues.get(deviceId)) ?? other
+    // Only what may be written waits with the device's writes: the rest is refused, and must not crowd them out.
+    const target =
+      (deviceId === undefined || !writableTopics.has(command.topic) ? undefined : queues.get(deviceId)) ?? other
     yield* offer(target.queue, target.drops, queued)
   })
   const worker = (queue: Queue.Queue<Queued>) =>

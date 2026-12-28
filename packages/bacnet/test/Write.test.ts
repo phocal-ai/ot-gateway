@@ -86,7 +86,7 @@ describe("BACnet writes", () => {
         point("valve", "analog-output"),
         point("fan", "binary-output", 10)
       ])
-      expect(early.reason).toBe("connection")
+      expect(early).toMatchObject({ reason: "connection" })
 
       yield* driver.write("valve", 42.5)
       yield* driver.write("fan", true)
@@ -103,14 +103,45 @@ describe("BACnet writes", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect(
+    "writes the integer and large analog values as their own type, and refuses a fraction for a whole one",
+    () =>
+      Effect.gen(function* () {
+        const { driver, simulated } = yield* setup([
+          point("offset", "integer-value"),
+          point("count", "positive-integer-value"),
+          point("energy", "large-analog-value")
+        ])
+        yield* driver.write("offset", -300)
+        yield* driver.write("count", 70_000)
+        yield* driver.write("energy", 1234567.891)
+        expect(simulated.writes.map((write) => write.value)).toEqual([
+          { type: "signed", value: -300 },
+          { type: "unsigned", value: 70_000 },
+          { type: "double", value: 1234567.891 }
+        ])
+        const readings = yield* driver.readAll
+        expect(["offset", "count", "energy"].map((id) => valueOf(readings, id))).toEqual([-300, 70_000, 1234567.891])
+
+        for (const [id, value] of [
+          ["offset", 1.5],
+          ["offset", 2 ** 31],
+          ["count", -1]
+        ] as const) {
+          expect(yield* Effect.flip(driver.write(id, value))).toMatchObject({ reason: "configuration" })
+        }
+        expect(simulated.writes.length).toBe(3)
+      }).pipe(Effect.scoped)
+  )
+
   it.effect("refuses a value of the wrong type before sending it, and reports what the device refuses", () =>
     Effect.gen(function* () {
       const { driver, simulated } = yield* setup([point("valve", "analog-output"), point("temp", "analog-input")])
-      expect((yield* Effect.flip(driver.write("valve", true))).reason).toBe("configuration")
+      expect(yield* Effect.flip(driver.write("valve", true))).toMatchObject({ reason: "configuration" })
       expect(simulated.writes).toEqual([])
       // An input in service is not writable (clause 12.2.4): the device says so.
       const refused = yield* Effect.flip(driver.write("temp", 20))
-      expect(refused.reason).toBe("protocol")
+      expect(refused).toMatchObject({ reason: "protocol" })
     }).pipe(Effect.scoped)
   )
 })

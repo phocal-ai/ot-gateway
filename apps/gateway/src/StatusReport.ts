@@ -506,7 +506,7 @@ const deviceState = (device: GatewayStatus["devices"][number], now: number) => {
   }
   if (device.lastSuccess === undefined) return "no read yet"
   return isDeviceLate(device, now)
-    ? `no read for ${ago(now - device.lastSuccess)}, though not failing: a polling cycle is stuck`
+    ? `no read for ${ago(now - device.lastSuccess)}, though not failing: a polling cycle is stuck or waits its turn`
     : `read ${ago(now - device.lastSuccess)} ago`
 }
 

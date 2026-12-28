@@ -834,8 +834,9 @@ export const scanJson = (report: ModbusScanReport, options: Pick<PointsListOptio
     rate: report.rate,
     scanned: report.scanned,
     devices: foundUnits(report).map((unit, index) => ({
-      // What --save <ids> takes for this unit.
+      // What --save <ids> takes for this unit; save takes it only at the address it answered from here.
       id: ids[index] ?? null,
+      save: ids[index] === undefined ? null : `${ids[index]}@${endpointText(unit)}/${unit.unitId}`,
       endpoint: endpointText(unit),
       host: unit.host,
       port: unit.port,

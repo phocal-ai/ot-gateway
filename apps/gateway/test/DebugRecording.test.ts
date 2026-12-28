@@ -6,7 +6,7 @@ import { type DatagramRecord, DatagramTap, parseConfig } from "@ot-gateway/core"
 import { Effect, FileSystem, Logger, References } from "effect"
 import { TestClock } from "effect/testing"
 import * as NetAddress from "effect/net/NetAddress"
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -18,6 +18,7 @@ import {
   recordingLimit,
   recordingName
 } from "../src/DebugRecording.ts"
+import { MANIFEST_KEYS } from "../src/DebugExport.ts"
 
 const gatewayEnd = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.10", 47_808)
 const device = NetAddress.inetAddressFromIpStringUnsafe("192.168.1.20", 47_808)
@@ -110,6 +111,9 @@ describe("recordingLimit", () => {
   })
 })
 
+const configNamed = (site: string) =>
+  parseConfig(JSON.stringify({ site, building: "b", mqtt: { url: "mqtt://broker" }, devices: [] }))
+
 describe("makeDebugRecording", () => {
   it.effect("writes the manifest, the datagrams, the log, the spans and the metrics, and the totals at the end", () =>
     Effect.gen(function* () {
@@ -180,6 +184,9 @@ describe("makeDebugRecording", () => {
       expect(lines("metrics.ndjson").length).toBeGreaterThan(0)
       expect(readFileSync(join(folder, "bacnet.pcap")).length).toBe(24 + 16 + 28 + readProperty.length)
       const manifest: unknown = JSON.parse(readFileSync(join(folder, "manifest.json"), "utf8"))
+      // A key the recorder adds is one debug export knows, or its copy goes without.
+      const known: ReadonlyArray<string> = MANIFEST_KEYS
+      expect(Object.keys(manifest ?? {}).filter((key) => !known.includes(key))).toEqual([])
       expect(manifest).toMatchObject({
         version: "test",
         endedAt: expect.any(String),
@@ -188,6 +195,31 @@ describe("makeDebugRecording", () => {
       })
       // Names only: the value of a variable never reaches the folder.
       expect(readFileSync(join(folder, "manifest.json"), "utf8")).not.toContain("Authorization=secret")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("writes through the files it made, and into no folder that is a link", () =>
+    Effect.gen(function* () {
+      const parent = mkdtempSync(join(tmpdir(), "debug-recording-"))
+      const config = yield* configNamed("site")
+      const options = { config, configPath: undefined, version: "test", hours: 1, env: {} }
+      const mine = join(parent, "mine.txt")
+      writeFileSync(mine, "mine")
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const recording = yield* makeDebugRecording({ ...options, parent: join(parent, "debug") })
+          if (recording === undefined) return yield* Effect.die(new Error("no recording"))
+          for (const name of ["log.ndjson", "manifest.json"]) {
+            rmSync(join(recording.folder, name))
+            symlinkSync(mine, join(recording.folder, name))
+          }
+          yield* recording.record(Effect.logInfo("a line of the log"))
+        })
+      )
+      expect(readFileSync(mine, "utf8")).toBe("mine")
+      symlinkSync(join(parent, "debug"), join(parent, "alias"))
+      const linked = yield* Effect.scoped(makeDebugRecording({ ...options, parent: join(parent, "alias") }))
+      expect(linked).toBeUndefined()
     }).pipe(Effect.provide(NodeServices.layer))
   )
 
@@ -215,6 +247,7 @@ describe("makeDebugRecording", () => {
             Effect.gen(function* () {
               const tap = yield* DatagramTap
               for (let index = 0; index < 10; index++) tap?.(out)
+              for (let index = 0; index < 5; index++) yield* Effect.logInfo("a line of the log")
               return "ran"
             })
           )
@@ -227,6 +260,49 @@ describe("makeDebugRecording", () => {
         full: expect.stringContaining("stopped at 200 bytes"),
         totals: { datagrams: 10, leftOut: expect.any(Number) }
       })
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps recording the log when the datagrams have used up their share, and keeps every config applied", () =>
+    Effect.gen(function* () {
+      const parent = mkdtempSync(join(tmpdir(), "debug-recording-"))
+      const config = yield* configNamed("first-site")
+      const later = yield* configNamed("later-site")
+      let folder = ""
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const recording = yield* makeDebugRecording({
+            parent,
+            config,
+            configPath: undefined,
+            version: "test",
+            hours: 1,
+            env: {},
+            maxBytes: 20_000
+          })
+          if (recording === undefined) return yield* Effect.die(new Error("no recording"))
+          folder = recording.folder
+          yield* recording.record(
+            Effect.gen(function* () {
+              const tap = yield* DatagramTap
+              for (let index = 0; index < 1000; index++) tap?.(out)
+              recording.applied(config)
+              recording.applied(later)
+              recording.applied(later)
+              yield* Effect.logInfo("after the flood")
+            })
+          )
+        })
+      )
+      const fs = yield* FileSystem.FileSystem
+      expect(yield* fs.readFileString(join(folder, "log.ndjson"))).toContain("after the flood")
+      const manifest: unknown = JSON.parse(yield* fs.readFileString(join(folder, "manifest.json")))
+      expect(manifest).toMatchObject({
+        config: { site: "first-site" },
+        appliedNames: [{ kind: "site", name: "later-site" }],
+        datagramsFull: expect.stringContaining("16000 bytes")
+      })
+      expect(manifest).not.toHaveProperty("full")
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

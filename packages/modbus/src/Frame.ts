@@ -73,10 +73,11 @@ export const exceptionName = (code: number): string => exceptionNames[code] ?? `
  * so repeating the same request gets the same answer.
  */
 export const isTransientException = (code: number): boolean =>
-  code === ExceptionCode.Acknowledge ||
-  code === ExceptionCode.ServerDeviceBusy ||
-  code === ExceptionCode.GatewayPathUnavailable ||
-  code === ExceptionCode.GatewayTargetFailedToRespond
+  code === ExceptionCode.Acknowledge || code === ExceptionCode.ServerDeviceBusy || isGatewayException(code)
+
+/** Whether a gateway answered for a unit that did not: the unit is off, or its serial bus is. */
+export const isGatewayException = (code: number): boolean =>
+  code === ExceptionCode.GatewayPathUnavailable || code === ExceptionCode.GatewayTargetFailedToRespond
 
 /** Largest quantity one read may ask for (spec §6.1–6.4). */
 export const maxReadQuantity = (functionCode: ReadCode): number =>

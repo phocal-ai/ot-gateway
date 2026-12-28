@@ -23,6 +23,7 @@ import {
   makeBacnetNetwork,
   makeSimulatedDevice,
   parseMac,
+  MAX_FOREIGN_DEVICES,
   serveSimulatedDevice,
   type SimulatedBbmd,
   simulatedDeviceFor,
@@ -242,6 +243,27 @@ describe("a foreign device registration with a BBMD", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("is refused when the BBMD's table is full, and every one it holds is still renewed", () =>
+    Effect.gen(function* () {
+      const { network, foreignDevices } = yield* withBbmd({}, { foreignDevice: false })
+      for (let index = 0; index < MAX_FOREIGN_DEVICES; index++) {
+        foreignDevices.set(`10.1.0.${index}:47808`, { address: at("10.1.0.1"), expiresAt: Infinity })
+      }
+      const socket = yield* network.host("10.0.0.9").udp({ address: "10.0.0.9", port: 47_808 })
+      const [reader, writer] = [yield* socket.reader, yield* socket.writer]
+      const register = Effect.gen(function* () {
+        yield* writer.write({ payload: encodeRegisterForeignDevice(60), address: at("10.0.5.1") })
+        const answers = yield* reader.pull
+        return answers.map((answer) => hex(answer.payload))
+      })
+      expect(yield* register).toEqual([hex(encodeBvlcResult(BvlcResultCode.RegisterForeignDeviceNak))])
+      foreignDevices.delete("10.1.0.1:47808")
+      expect(yield* register).toEqual([hex(encodeBvlcResult(BvlcResultCode.Success))])
+      expect(foreignDevices.size).toBe(MAX_FOREIGN_DEVICES)
+      expect(yield* register).toEqual([hex(encodeBvlcResult(BvlcResultCode.Success))])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("is renewed at half its time-to-live, so the BBMD's entry never runs out", () =>
     Effect.gen(function* () {
       const { client, foreignDevices } = yield* withBbmd({})
@@ -351,11 +373,10 @@ describe("a foreign device registration with a BBMD", () => {
     Effect.gen(function* () {
       const { foreignDevices, discover } = yield* withBbmd({})
       expect(yield* discover).toEqual([5001, 5002])
-      // The BBMD lost its table: the next broadcast gets a NAK, and the one after that goes through.
+      // The BBMD lost its table: the search's first Who-Is gets a NAK, and its second goes through.
       foreignDevices.clear()
-      expect(yield* discover).toEqual([])
-      expect(foreignDevices.size).toBe(1)
       expect(yield* discover).toEqual([5001, 5002])
+      expect(foreignDevices.size).toBe(1)
     }).pipe(Effect.scoped)
   )
 

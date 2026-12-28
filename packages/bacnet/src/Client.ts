@@ -27,6 +27,10 @@
  *   request that finds no free invoke ID within its whole timeout (every
  *   attempt) fails as a timeout instead of waiting without bound.
  *
+ * - Of the requests to devices behind one router, a few go out at once and the
+ *   others wait their turn (`RouterTurns.ts`), except writes and
+ *   cancelled subscriptions.
+ *
  * If the socket fails while running, it is reopened every 5 s; requests in
  * the meantime time out. A datagram that cannot be handled is logged and
  * dropped, and never stops the receive loop.
@@ -97,6 +101,7 @@ import {
   type WhoIs,
   whoIsMatches
 } from "./Services.ts"
+import { makeRouterTurns, TURN_WITHIN } from "./RouterTurns.ts"
 import type { ScHubConnector } from "./ScHubConnector.ts"
 
 /**
@@ -279,7 +284,10 @@ export interface DiscoverOptions {
    * empty list) sends no Who-Is and only listens: for the I-Am broadcasts that answer Who-Is sent from other sockets.
    */
   readonly broadcastAddresses?: ReadonlyArray<NetAddress.InetAddress>
-  /** How long to collect I-Am answers (default: the request timeout). */
+  /**
+   * How long to collect I-Am answers (default: the request timeout). Who-Is goes out at the start and once more
+   * halfway: it is a datagram nobody acknowledges, and Wi-Fi sends a broadcast once, however weak the signal.
+   */
   readonly within?: Duration.Input
   /**
    * After `within`, keep listening while answers still come, until none came for this long: a large site's I-Am
@@ -316,12 +324,13 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   /**
    * Find one device by instance: Who-Is for exactly that instance, resent
    * like a request. With a `target`, only an I-Am from that address counts,
-   * so a device elsewhere with the same instance is not taken for it.
+   * so a device elsewhere with the same instance is not taken for it. Without one, the first answer is waited on
+   * for others a moment longer (`CONFLICT_WINDOW`), and what else answered for the instance is in `conflicts`.
    */
   readonly locate: (
     instance: number,
     options?: Omit<DiscoverOptions, "range" | "within">
-  ) => Effect.Effect<DiscoveredDevice<A>, BacnetTimeout | BacnetSocketError>
+  ) => Effect.Effect<FoundDevice<A>, BacnetTimeout | BacnetSocketError>
   /** Subscribe to an object's changes, or cancel that with neither `confirmed` nor `lifetime`. */
   readonly subscribeCov: (
     target: DeviceAddress,
@@ -340,6 +349,11 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
   readonly newProcessId: Effect.Effect<number>
   /** Where the foreign device registration stands, once its first attempt has ended. */
   readonly foreignDevice: Effect.Effect<ForeignDeviceState>
+  /**
+   * How often a BACnet/SC hub has taken the gateway (0 on BACnet/IP). When it goes up, the connection before it ended
+   * and the gateway may have another VMAC, so what devices were to send it unasked did not come.
+   */
+  readonly hubSession: Effect.Effect<number>
   /** Hand every COV notification for `processId` to `listener`, until the scope closes. */
   readonly onCovNotification: (
     processId: number,
@@ -348,6 +362,14 @@ export interface BacnetClient<A extends LinkAddress = LinkAddress> {
 }
 
 const keyOf = formatLinkAddress
+
+/** Whether `apdu` ends a confirmed request. */
+const isAnswer = (apdu: Frame["apdu"]) =>
+  apdu._tag === "SimpleAck" ||
+  apdu._tag === "ComplexAck" ||
+  apdu._tag === "Error" ||
+  apdu._tag === "Reject" ||
+  apdu._tag === "Abort"
 
 /** Of the 256 invoke IDs, how many COV subscriptions may hold at once, across every device. */
 const COV_REQUESTS = 64
@@ -561,6 +583,9 @@ const sameNetwork = (left: NetworkAddress | undefined, right: NetworkAddress | u
     : left.network === right.network &&
       left.address.length === right.address.length &&
       left.address.every((byte, index) => byte === right.address[index])
+
+/** How long `locate` waits for a second host that claims the instance, after the first answered its broadcast. */
+const CONFLICT_WINDOW = Duration.millis(500)
 
 /** Whether `device` answered from `target`: the same IP address and port, and the same network behind a router. */
 const sameDevice = (device: DeviceAddress, target: DeviceAddress) =>
@@ -849,6 +874,7 @@ const makeClient = <L extends LinkAddress>(
     // When the rests of every device were last tidied (monotonic ms).
     let tidied = 0
     // tla:invoke-id end
+    const routerTurns = makeRouterTurns()
 
     const clientScope = yield* Effect.scope
     const writer = link._tag === "ip" ? yield* link.socket.writer : undefined
@@ -920,6 +946,13 @@ const makeClient = <L extends LinkAddress>(
             : Effect.logDebug("ignored a Forwarded-NPDU that did not come from the BBMD")
           return log.pipe(
             Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), bbmdAddress: bbmd ?? "not set" })
+          )
+        }
+        // A BBMD forwards broadcasts (Annex J.4.5). An answer to a request is sent to the gateway itself, so one that
+        // comes forwarded for another address is not from the device that was asked.
+        if (sender !== keyOf(frame.forwardedFrom) && isAnswer(frame.apdu)) {
+          return Effect.logDebug("ignored an answer in a Forwarded-NPDU").pipe(
+            Effect.annotateLogs({ from: sender, claimed: keyOf(frame.forwardedFrom), answer: frame.apdu._tag })
           )
         }
       }
@@ -1225,7 +1258,8 @@ const makeClient = <L extends LinkAddress>(
      * the answer. Each attempt waits the request timeout or what is left until
      * `deadlineAt`, whichever is shorter, and none starts after it: one timer
      * per attempt, so the request ends by its deadline with the message of the
-     * attempt that ran out.
+     * attempt that ran out. With `once` it is sent once, and that attempt has
+     * the whole deadline.
      */
     const exchange = (
       target: DeviceAddress,
@@ -1235,14 +1269,15 @@ const makeClient = <L extends LinkAddress>(
       body: Uint8Array,
       mismatch: (apdu: Apdu) => string | undefined,
       after: ReadonlyArray<Semaphore.Semaphore>,
-      deadlineAt: number
+      deadlineAt: number,
+      once: boolean
     ) =>
       Effect.gen(function* () {
         // Read before each try: a release between a failed try and the wait resolves this one and takes its place, so
         // a waiter that read it later would sleep on one that nothing resolves. Read here, the wait at worst ends at
         // once and the loop tries again.
         let freed = ids.freed
-        let answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
+        let answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt, once)
         while (Option.isNone(answer)) {
           // Every ID of the device is pending or quarantined: wait until a request frees one or a quarantine ends,
           // within the deadline.
@@ -1262,7 +1297,7 @@ const makeClient = <L extends LinkAddress>(
           )
           if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
           freed = ids.freed
-          answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt)
+          answer = yield* exchangeOnce(target, key, ids, service, body, mismatch, after, deadlineAt, once)
         }
         return answer.value
       })
@@ -1288,7 +1323,8 @@ const makeClient = <L extends LinkAddress>(
       body: Uint8Array,
       mismatch: (apdu: Apdu) => string | undefined,
       after: ReadonlyArray<Semaphore.Semaphore>,
-      deadlineAt: number
+      deadlineAt: number,
+      once: boolean
     ) =>
       Effect.acquireUseRelease(
         // Registered uninterruptibly, so an interrupted request never leaves its invoke ID behind.
@@ -1322,7 +1358,7 @@ const makeClient = <L extends LinkAddress>(
                       // A permit that came only as the deadline passed is no better than none: nothing is sent.
                       if ((yield* monotonicMillis) >= deadlineAt) return yield* noFreeInvokeId()
                       // Timed from here: waiting for an ID or a permit is not the device's latency.
-                      return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken))
+                      return yield* timeRequest(useInvokeId(target, service, body, deadlineAt, taken, once))
                     })
                   )
                 ),
@@ -1364,9 +1400,11 @@ const makeClient = <L extends LinkAddress>(
         readonly answer: Deferred.Deferred<Apdu>
         readonly dropped: { readonly reason: string | undefined }
         sends: number
-      }
+      },
+      once: boolean
     ) => {
       const { invokeId, answer } = taken
+      const attemptMillis = once ? Number.POSITIVE_INFINITY : requestTimeoutMillis
       const payload = frameFor(
         {
           _tag: "ConfirmedRequest",
@@ -1380,7 +1418,7 @@ const makeClient = <L extends LinkAddress>(
       )
       const attempt = Effect.gen(function* () {
         const left = deadlineAt - (yield* monotonicMillis)
-        const budget = Math.min(requestTimeoutMillis, left)
+        const budget = Math.min(attemptMillis, left)
         const peer = keyOf(target.address)
         const within = waitText(Math.max(0, budget))
         const timedOut = Effect.suspend(() =>
@@ -1388,7 +1426,7 @@ const makeClient = <L extends LinkAddress>(
         ).pipe(
           // The detail stays out of the error people read: an attempt cut short by the request's deadline.
           Effect.tapError(() =>
-            budget === requestTimeoutMillis
+            once || budget === attemptMillis
               ? Effect.void
               : Effect.logDebug("BACnet request attempt got what was left of its deadline").pipe(
                   Effect.annotateLogs({
@@ -1409,7 +1447,7 @@ const makeClient = <L extends LinkAddress>(
       })
       // Resent with the same invoke ID, so a late answer to an earlier attempt still counts (clause 5.4.4.1).
       return attempt.pipe(
-        Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }),
+        Effect.retry({ times: once ? 0 : retries, while: (error) => error._tag === "BacnetTimeout" }),
         // Answers came on the ID, only about another question: the timeout says so, so a device that keeps answering
         // something else is not taken for a silent one in the log, while it still counts as a timeout.
         Effect.catchTag("BacnetTimeout", (error) => {
@@ -1456,6 +1494,8 @@ const makeClient = <L extends LinkAddress>(
         readonly pools?: ReadonlyArray<Semaphore.Semaphore>
         /** Why a complex ack's body is not about this request's question, if not; a body that does not decode counts. */
         readonly about?: (body: Uint8Array) => string | undefined
+        /** Send it once: a resend would only cost a slow network another message. */
+        readonly once?: boolean
       } = {}
     ): Effect.Effect<A, BacnetRequestError> =>
       Effect.flatMap(
@@ -1481,7 +1521,8 @@ const makeClient = <L extends LinkAddress>(
                   body,
                   answersQuestion(service, question.about),
                   question.pools ?? [],
-                  deadlineAt
+                  deadlineAt,
+                  question.once ?? false
                 )
               ),
             ({ ids }) =>
@@ -1650,12 +1691,13 @@ const makeClient = <L extends LinkAddress>(
     /**
      * Who-Is to `target`, or broadcast to each of `broadcasts` (the client's `broadcastAddress` when there are none).
      * One network that refuses the send (no route to its broadcast now) does not keep the others from being asked:
-     * it is logged, and the send fails only when every one failed.
+     * it is logged (not when `repeated`), and the send fails only when every one failed.
      */
     const sendWhoIsToAll = (
       whoIs: WhoIs,
       target: DeviceAddress | undefined,
-      broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined
+      broadcasts: ReadonlyArray<NetAddress.InetAddress> | undefined,
+      repeated: boolean
     ): Effect.Effect<void, BacnetSocketError> => {
       if (target !== undefined) return sendWhoIs(whoIs, target)
       // BACnet/SC has one broadcast, the hub's: IP broadcast addresses mean nothing there.
@@ -1674,6 +1716,7 @@ const makeClient = <L extends LinkAddress>(
         const [first] = failures
         if (first === undefined) return
         if (failures.length === sent.length) return yield* first.error
+        if (repeated) return
         yield* Effect.forEach(
           failures,
           ({ error, to }) =>
@@ -1695,7 +1738,39 @@ const makeClient = <L extends LinkAddress>(
       )
 
     /** `request`, observed in debug mode (`observed`). */
-    const ask = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
+    const askNow = <A>(...args: Parameters<typeof request<A>>) => observed(args[1], args[0], request(...args))
+
+    /** `askNow`, for a device behind a router when its network has a turn for it (`RouterTurns.ts`). */
+    const ask = <A>(...args: Parameters<typeof request<A>>): Effect.Effect<A, BacnetRequestError> => {
+      const [target, service, encode, decode, question] = args
+      if (target.network === undefined) return askNow(...args)
+      const { network, address } = target.network
+      const route = `${keyOf(target.address)} network ${network}`
+      return routerTurns.inTurn({
+        route,
+        station: address.join("."),
+        attemptMillis: requestTimeoutMillis,
+        request: (once) => (once ? askNow(target, service, encode, decode, { ...question, once }) : askNow(...args)),
+        heard: (error) => {
+          switch (error._tag) {
+            case "BacnetDeviceError":
+            case "BacnetCodecError":
+              return "answered"
+            case "BacnetTimeout":
+              // Without a `peer` it had no invoke ID in time, and was never sent. A device may leave a subscription
+              // unanswered and still answer reads.
+              return error.peer === undefined || service === ConfirmedService.SubscribeCov ? "unknown" : "silent"
+            case "BacnetSocketError":
+            case "BacnetEncodeError":
+              return "unknown"
+          }
+        },
+        noTurn: (): BacnetRequestError =>
+          new BacnetTimeout({
+            message: `not asked: the requests to other devices on ${route} took more than ${Duration.toMinutes(TURN_WITHIN)} min`
+          })
+      })
+    }
 
     const client: BacnetClient<L> = {
       confirmed: (target, service, body) => ask(target, service, () => body, Result.succeed),
@@ -1757,6 +1832,17 @@ const makeClient = <L extends LinkAddress>(
               )
             })
           const behind = target !== undefined && discoverOptions.everyNetworkBehind === true
+          const askAll = (repeated: boolean) =>
+            behind
+              ? send(
+                  frameFor(
+                    { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
+                    { destination: GLOBAL_BROADCAST }
+                  ),
+                  target.address
+                )
+              : sendWhoIsToAll(whoIs, target, discoverOptions.broadcastAddresses, repeated)
+          const halfway = Effect.sleep(Duration.millis(within / 2))
           return listening(
             (device) => {
               // Asked one address: an I-Am from anywhere else answers someone else's Who-Is.
@@ -1766,20 +1852,24 @@ const makeClient = <L extends LinkAddress>(
               }
               if (whoIsMatches(whoIs, device.instance)) found.add(device)
             },
-            (behind
-              ? send(
-                  frameFor(
-                    { _tag: "UnconfirmedRequest", service: UnconfirmedService.WhoIs, body: encodeWhoIs(whoIs) },
-                    { destination: GLOBAL_BROADCAST }
-                  ),
-                  target.address
+            askAll(false).pipe(
+              Effect.andThen(halfway),
+              // The first one went out, so a send that fails now does not end the search.
+              Effect.andThen(
+                Effect.catch(askAll(true), (error) =>
+                  Effect.logDebug("could not send the search's second Who-Is").pipe(
+                    Effect.annotateLogs({ error: error.message })
+                  )
                 )
-              : sendWhoIsToAll(whoIs, discoverOptions.target, discoverOptions.broadcastAddresses)
-            ).pipe(Effect.andThen(Effect.sleep(Duration.millis(within))), Effect.andThen(settle(within)))
+              ),
+              Effect.andThen(halfway),
+              Effect.andThen(settle(within))
+            )
           ).pipe(Effect.map(found.devices), observedDiscovery)
         }),
+      // A command does not wait behind the polls of a router's other devices.
       writeProperty: (target, writeRequest) =>
-        ask(
+        askNow(
           target,
           ConfirmedService.WriteProperty,
           () => encodeWriteProperty(writeRequest),
@@ -1788,8 +1878,9 @@ const makeClient = <L extends LinkAddress>(
               ? Result.succeed(undefined)
               : Result.fail(new BacnetCodecError({ message: "WriteProperty was answered with data, not a simple ack" }))
         ),
+      // Neither does a cancellation: it has two seconds when the gateway stops.
       subscribeCov: (target, subscription) =>
-        ask(
+        (subscription.confirmed === undefined && subscription.lifetime === undefined ? askNow : ask)(
           target,
           ConfirmedService.SubscribeCov,
           () => encodeSubscribeCov(subscription),
@@ -1810,6 +1901,7 @@ const makeClient = <L extends LinkAddress>(
       foreignDevice: Effect.as(foreign === undefined ? Effect.void : Deferred.await(firstRegistration), undefined).pipe(
         Effect.map(() => foreignState)
       ),
+      hubSession: link._tag === "ip" ? Effect.succeed(0) : link.connector.session,
       onCovNotification: (processId, listener) =>
         Effect.acquireRelease(
           Effect.sync(() => covListeners.set(processId, listener)),
@@ -1819,7 +1911,8 @@ const makeClient = <L extends LinkAddress>(
         observedLocate(
           instance,
           Effect.suspend(() => {
-            const found = Deferred.makeUnsafe<DiscoveredDevice<L>>()
+            const found = Deferred.makeUnsafe<void>()
+            const answers = makeDiscoveryCollector<L>({ maxDevices: 1 })
             const whoIs: WhoIs = { range: { low: instance, high: instance } }
             const attempt = (
               locateOptions.target === undefined
@@ -1833,13 +1926,23 @@ const makeClient = <L extends LinkAddress>(
                   Effect.fail(
                     new BacnetTimeout({ message: `device ${instance} did not answer Who-Is within ${timeoutText}` })
                   )
+              }),
+              // Every host that has the instance answers a broadcast: the first one in is no more it than the next.
+              Effect.andThen(locateOptions.target === undefined ? Effect.sleep(CONFLICT_WINDOW) : Effect.void),
+              Effect.flatMap(() => {
+                const [device] = answers.devices()
+                return device === undefined
+                  ? Effect.die(new Error("an answered Who-Is without a device"))
+                  : Effect.succeed(device)
               })
             )
             return listening(
               (device) => {
                 const target = locateOptions.target
                 const fromTarget = target === undefined || sameDevice(device, target)
-                if (device.instance === instance && fromTarget) Deferred.doneUnsafe(found, Effect.succeed(device))
+                if (device.instance !== instance || !fromTarget) return
+                answers.add(device)
+                Deferred.doneUnsafe(found, Effect.void)
               },
               attempt.pipe(Effect.retry({ times: retries, while: (error) => error._tag === "BacnetTimeout" }))
             )

@@ -59,14 +59,14 @@ Yes, one point at a time and only after you allow it with limits. Every command 
 ### What does a message look like?
 
 ```text
-v1/site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
+v1/site-1/building-a/heat-pump-1/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
 ```
 
 `ts` is when the device was read, in Unix milliseconds. Units are [QUDT](https://qudt.org) names. [The MQTT contract](mqtt-contract.md) has every topic and field, and a JSON Schema for each message.
 
 ### What happens when the broker or the internet connection is down?
 
-The gateway keeps reading. With `buffer` in the config, which `init` writes by default, values wait in a SQLite file on the gateway and go out in order when the broker is back, also after a restart. Each keeps the time it was read. The buffer holds up to 1,000,000 messages by default and drops the oldest first when it is full. Commands are never buffered.
+The gateway keeps reading. With `buffer` in the config, which `init` writes by default, values wait in a SQLite file on the gateway and go out in order when the broker is back, also after a restart. Each keeps the time it was read. The buffer holds up to 1,000,000 messages by default and drops the oldest first when it is full. Commands are never buffered. [What the gateway guarantees](guarantees.md) says what survives a crash, a power cut and a full disk, and what can be lost.
 
 ### Does the gateway store my data?
 
@@ -96,7 +96,17 @@ For a trial, yes. On macOS `ot-gateway start` runs it in the background. On Wind
 
 ### Does it need internet access?
 
-It needs to reach your broker and nothing else. If the broker is on site, the gateway runs with no internet at all. The gateway contacts nobody else, unless you point its telemetry at an OpenTelemetry backend. [Security](security.md#what-it-opens-on-the-network) lists every connection.
+Yes, plan for a connection: a site that never has internet is [not supported today](#can-i-run-it-at-a-site-that-never-has-internet). A short outage is fine: the gateway keeps reading, and [values wait until the broker is back](#what-happens-when-the-broker-or-the-internet-connection-is-down). The site needs no inbound rule: every connection to the internet goes out from the gateway's machine. [Security](security.md#what-it-opens-on-the-network) lists what the gateway opens.
+
+### Can I run it at a site that never has internet?
+
+Not as a supported setup today, even with the broker and everything else on site. Reading devices and publishing to a local broker do not use the internet themselves, but the rest of the setup counts on it:
+
+- **The time.** Every value carries the time it was read, from the machine's clock. Many small machines, most Raspberry Pis among them, have no battery-backed clock. After a power cut they start with the wrong time until a time server corrects it, and values read before that carry wrong timestamps. That server is usually on the internet; without one, the site needs its own, or a machine with a battery-backed clock.
+- **Install and upgrades.** Both download the release. An image can be carried over by hand with `docker load` ([Install and upgrade](operations.md#upgrade)), but we do not test a whole site run that way.
+- **Help from outside.** Remote access, and an AI agent that runs in the cloud, need a connection.
+
+We have not tested a site that never has internet. Support may come later if sites need it: [open an issue](https://github.com/phocal-ai/ot-gateway/issues) and describe yours.
 
 ### How do I upgrade?
 

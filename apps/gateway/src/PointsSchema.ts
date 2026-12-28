@@ -45,7 +45,14 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
     name: "name",
     scope: "any",
     required: false,
-    description: "The name shown on the status page and in $meta, when point is an id (active-power)"
+    description:
+      "What the site calls the point, shown on the status page and in $meta: its own key (an AKS code) or plain words, when point is an id (active-power)"
+  },
+  {
+    name: "description",
+    scope: "any",
+    required: false,
+    description: "What the point is, in a sentence, for people (Duct sensor after the heating coil); in $meta"
   },
   { name: "unit", scope: "any", required: false, description: "kW, kWh, °C, %, … or a QUDT name such as unit:KiloW" },
   {
@@ -86,6 +93,20 @@ export const pointsListColumns: ReadonlyArray<PointsListColumn> = [
   },
   { name: "scale", scope: "any", required: false, description: "value = raw × scale + offset" },
   { name: "offset", scope: "any", required: false, description: "value = raw × scale + offset" },
+  {
+    name: "brick",
+    scope: "any",
+    required: false,
+    description:
+      "What the point is, as a Brick class (Supply_Air_Temperature_Sensor); empty on every row: import works it out from the name, description, unit and object type where they say it for certain; - keeps the point untagged"
+  },
+  {
+    name: "haystack",
+    scope: "any",
+    required: false,
+    description:
+      "The point's Haystack tags, separated by spaces (point sensor temp air discharge); empty on every row: worked out as brick is"
+  },
   {
     name: "equip",
     scope: "any",

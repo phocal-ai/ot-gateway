@@ -12,11 +12,14 @@
     "start": "node --max-semi-space-size=4 --env-file-if-exists=${OT_GATEWAY_ENV_FILE:-$HOME/.config/phocal/ot-gateway.env} src/main.ts ../../examples/gateway.json",
     "bench": "node src/bench.ts ../../examples/gateway.json",
     "sim": "vitest run test/Simulation --silent=false",
+    "sim:mutants": "vitest run --config test/sim/mutants.config.ts --silent=false",
+    "sim:small": "vitest run test/ConfigSaves.test.ts test/Upgrades.test.ts test/HubConnection.test.ts --silent=false",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
     "@effect/platform-node": "4.2.1",
+    "@effect/sql-sqlite-node": "4.2.1",
     "@ot-gateway/api": "workspace:*",
     "@ot-gateway/bacnet": "workspace:*",
     "@ot-gateway/buffer": "workspace:*",

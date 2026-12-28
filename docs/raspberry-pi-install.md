@@ -180,7 +180,7 @@ The first start downloads the image, about a minute on Wi-Fi. The Compose file p
 After half a minute, the log should say it connected to the broker and found the devices, without warnings:
 
 ```bash
-ot-gateway logs --since 5m    # --level warn: only warnings and errors; docker logs ot-gateway --tail 30 works too
+ot-gateway logs --since 5m    # --level warn: only warnings and errors; docker compose logs gateway --tail 30 works too
 ```
 
 After a restart of the Pi you may see one expected warning, `wall clock stepped`: the Pi has no battery-backed clock, and the time jumps when it is set from the network a few seconds after boot. The gateway's deadlines do not jump with it.

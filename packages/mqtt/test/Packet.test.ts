@@ -60,6 +60,23 @@ describe("takePacket", () => {
 })
 
 describe("makeFrameReader", () => {
+  it("reads packets that come in small pieces, and leaves the ones it has given out alone", () => {
+    const payload = Uint8Array.from({ length: 50_000 }, (_, index) => index % 251)
+    // PUBLISH, remaining length 50,000 (§1.5.5: 0xd0 0x86 0x03), then the body.
+    const packet = Uint8Array.of(0x30, 0xd0, 0x86, 0x03, ...payload)
+    const frames = makeFrameReader()
+    const bodies: Array<Uint8Array> = []
+    // Two packets in pieces of 7 bytes, so the second begins in the middle of the pieces of the first.
+    const stream = Uint8Array.of(...packet, ...packet)
+    for (let at = 0; at < stream.length; at += 7) {
+      frames.push(stream.slice(at, at + 7))
+      const frame = frames.next()
+      if (frame._tag === "Packet") bodies.push(frame.body)
+    }
+    expect(bodies).toHaveLength(2)
+    for (const body of bodies) expect(Buffer.compare(body, payload)).toBe(0)
+  })
+
   it("reassembles packets split across chunks and keeps what follows", () => {
     const stream = new Uint8Array([...encodePuback(7), ...encodePingresp()])
     const frames = makeFrameReader()
@@ -103,6 +120,33 @@ describe("makeFrameReader", () => {
     const fits = makeFrameReader(4)
     fits.push(encodePuback(1).subarray(0, 4))
     expect(fits.next()._tag).toBe("TooLarge")
+  })
+
+  it("drops a PUBLISH above the limit when told to, however it is split, and reads what follows", () => {
+    const large = encodePublish({ topic: "a/b", payload: new Uint8Array(5000), qos: 1, retain: true, packetId: 0x1234 })
+    const stream = new Uint8Array([...large, ...encodePingresp()])
+    for (const size of [1, 7, 4096, stream.length]) {
+      const frames = makeFrameReader(1024, { discardLargePublishes: true })
+      const seen: Array<unknown> = []
+      for (let at = 0; at < stream.length; at += size) {
+        frames.push(stream.subarray(at, at + size))
+        for (let frame = frames.next(); frame._tag !== "Incomplete"; frame = frames.next()) {
+          seen.push(frame._tag === "Discarded" ? frame : frame._tag)
+        }
+      }
+      expect([size, seen]).toEqual([size, [{ _tag: "Discarded", size: large.length, packetId: 0x1234 }, "Packet"]])
+      expect(frames.discarding()).toBe(false)
+    }
+    // QoS 0 has nothing to acknowledge; anything but a PUBLISH is still the broker's error.
+    const plain = makeFrameReader(1024, { discardLargePublishes: true })
+    plain.push(encodePublish({ topic: "a/b", payload: new Uint8Array(5000), qos: 0, retain: false }))
+    expect(plain.next()).toEqual({ _tag: "Discarded", size: expect.any(Number) })
+    plain.push(bytes(0x90, 0x80, 0x10))
+    expect(plain.next()._tag).toBe("TooLarge")
+    // A topic longer than the packet that holds it.
+    const lying = makeFrameReader(4, { discardLargePublishes: true })
+    lying.push(bytes(0x32, 0x06, 0xff, 0xff, 0, 0, 0, 0))
+    expect(lying.next()._tag).toBe("Invalid")
   })
 
   it("rejects a remaining length longer than four bytes (§1.5.5)", () => {

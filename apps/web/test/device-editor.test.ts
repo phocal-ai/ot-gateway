@@ -454,6 +454,7 @@ describe("discoveredDevice", () => {
         instance: 1,
         name: "Flow",
         id: "flow",
+        description: "Heating water leaving the heat pump",
         unit: "unit:DEG_C",
         value: 41.5,
         publish: { mode: "aggregate" as const, intervalMs: 60_000 },
@@ -477,7 +478,7 @@ describe("discoveredDevice", () => {
     expect(found.objects.filter(pickedByDefault).map((object) => object.id)).toEqual(["flow", "fault"])
   })
 
-  it("makes a new BACnet device of the objects picked, with their names, units and publish modes, none writable", () => {
+  it("makes a new BACnet device of the objects picked, with their names, descriptions, units and publish modes, none writable", () => {
     const draft = discoveredDevice(found, new Set(["analog-input:1", "analog-output:3"]))
     expect(draft).toMatchObject({
       protocol: "bacnet-ip",
@@ -499,6 +500,7 @@ describe("discoveredDevice", () => {
         {
           id: "flow",
           name: "Flow",
+          description: "Heating water leaving the heat pump",
           unit: "unit:DEG_C",
           objectType: "analog-input",
           instance: 1,

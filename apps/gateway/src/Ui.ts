@@ -7,6 +7,7 @@
 import { Console, Context, Effect, Fiber, References } from "effect"
 import { Prompt } from "effect/cli"
 import { stripVTControlCharacters } from "node:util"
+import { terminalText } from "./Output.ts"
 import { WhoIsProgress, type WhoIsShown } from "./Discover.ts"
 
 /** Whether to color: a terminal on stdout and no `NO_COLOR`, as the prompts decide. */
@@ -116,7 +117,9 @@ export const spinning =
           let frame = 0
           const draw = Effect.sync(() => {
             const line = typeof text === "string" ? text : text()
-            process.stderr.write(`\r\u001b[2K${ui.command(frames[frame % frames.length] ?? "")} ${ui.dim(line)}`)
+            process.stderr.write(
+              `\r\u001b[2K${ui.command(frames[frame % frames.length] ?? "")} ${ui.dim(terminalText(line))}`
+            )
             frame += 1
           })
           const spinner = yield* Effect.forkChild(Effect.forever(Effect.andThen(draw, Effect.sleep("80 millis"))))

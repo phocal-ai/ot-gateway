@@ -25,6 +25,8 @@ export const fromHex = (text: string): Uint8Array | undefined => {
 const ADDRESS_TABLES = new Set([0x01, 0x03, 0x07])
 const FORWARDED_NPDU = 0x04
 const DELETE_FDT_ENTRY = 0x08
+/** BVLC functions of 2 bytes: a result code (0x00), a registration's time to live (0x05), a read of a table (none). */
+const SHORT_FUNCTIONS = new Set([0x00, 0x02, 0x05, 0x06])
 /** BVLC functions that carry an NPDU. */
 const NPDU_FUNCTIONS = new Set([0x04, 0x09, 0x0a, 0x0b])
 
@@ -36,6 +38,11 @@ export interface FrameLayout {
   readonly npdu: number | undefined
   /** Where the APDU starts, when there is one. */
   readonly apdu: number | undefined
+  /**
+   * Where what this layout does not know starts: a BVLC function with no list of addresses and no NPDU, or a
+   * proprietary network layer message (clause 6.2.4: X'80' and up), whose content is a vendor's own.
+   */
+  readonly unknown: number | undefined
   /** The NPDU's destination (DNET and DADR) as hex, for a device behind a router: `undefined` on the local network. */
   readonly destination: string | undefined
   /** The NPDU's source (SNET and SADR) as hex, for an answer from a device behind a router. */
@@ -49,8 +56,18 @@ export const frameLayout = (payload: Uint8Array): FrameLayout | undefined => {
   const addresses: Array<number> = []
   if (ADDRESS_TABLES.has(fn)) for (let at = 4; at + 4 <= payload.length; at += 10) addresses.push(at)
   if (fn === DELETE_FDT_ENTRY && payload.length >= 8) addresses.push(4)
-  const none = { npdu: undefined, apdu: undefined, destination: undefined, source: undefined }
-  if (!NPDU_FUNCTIONS.has(fn)) return { bvlcFunction: fn, addresses, ...none }
+  const none = { npdu: undefined, apdu: undefined, unknown: undefined, destination: undefined, source: undefined }
+  if (!NPDU_FUNCTIONS.has(fn)) {
+    // A result, a registration and a deletion say 2, 2 and 6 bytes; the lists are entries from the first to the last.
+    const known = ADDRESS_TABLES.has(fn)
+      ? payload.length
+      : fn === DELETE_FDT_ENTRY
+        ? 10
+        : SHORT_FUNCTIONS.has(fn)
+          ? 6
+          : 4
+    return { bvlcFunction: fn, addresses, ...none, unknown: payload.length > known ? known : undefined }
+  }
   if (fn === FORWARDED_NPDU) addresses.push(4)
   const npdu = fn === FORWARDED_NPDU ? 10 : 4
   if (payload.length < npdu + 2) return { bvlcFunction: fn, addresses, ...none }
@@ -69,12 +86,15 @@ export const frameLayout = (payload: Uint8Array): FrameLayout | undefined => {
   const destination = (control & 0x20) !== 0 ? remote() : undefined
   const source = (control & 0x08) !== 0 ? remote() : undefined
   if ((control & 0x20) !== 0) at += 1
-  const apdu = (control & 0x80) !== 0 || at >= payload.length ? undefined : at
+  const message = (control & 0x80) !== 0
+  const apdu = message || at >= payload.length ? undefined : at
+  const unknown = message && (payload[at] ?? 0) >= 0x80 && at + 1 < payload.length ? at + 1 : undefined
   return {
     bvlcFunction: fn,
     addresses: addresses.filter((offset) => offset + 4 <= payload.length),
     npdu,
     apdu,
+    unknown,
     destination,
     source
   }
@@ -142,7 +162,7 @@ export const apduLayout = (payload: Uint8Array, at: number): ApduLayout | undefi
 /** Application tag 7 (clause 20.2.9): a character string, its first content byte the character set. */
 const CHARACTER_STRING = 7
 /** What a blanked character goes to: `*`, one byte, so lengths and the codec's reading stay as they were. */
-const BLANK = 0x2a
+export const BLANK = 0x2a
 
 /**
  * Whether a context-tagged value reads as a character string (clause 20.2.9): a character set this codec knows

@@ -124,6 +124,20 @@ describe("withUpdateNotice", () => {
     }).pipe(Effect.provide([NodeServices.layer, TestConsole.layer]))
   )
 
+  it.effect("takes only a release's version for an answer, and replaces its file rather than what a link names", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const other = `${folder}/other.txt`
+      yield* fs.writeFileString(other, "mine")
+      yield* fs.symlink(other, `${folder}/update-check.json`)
+      const latest = Effect.succeed("0.17.0 && more")
+      yield* Effect.void.pipe(withUpdateNotice({ current: "v0.16.3", folder, now: Date.UTC(2026, 10, 27), latest }))
+      expect(yield* errors).toEqual([])
+      expect(yield* fs.readFileString(other)).toBe("mine")
+    }).pipe(Effect.provide([NodeServices.layer, TestConsole.layer]))
+  )
+
   it.effect("stays quiet when the registry cannot be asked, and asks again only a day later", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

@@ -80,6 +80,12 @@ describe("watch", () => {
     expect(JSON.parse(messageRecord(old, at, "from gateway old-pi"))).toMatchObject({ stale: "from gateway old-pi" })
   })
 
+  it("keeps a payload nested too deep to write again as the text it is", () => {
+    const payload = `${"[".repeat(200_000)}${"]".repeat(200_000)}`
+    const at = new Date(0)
+    expect(JSON.parse(messageRecord({ topic: "t", payload, retain: false }, at))).toMatchObject({ payload })
+  })
+
   it("keeps a publisher's control characters off the terminal: tabs become a space, the rest ?", () => {
     const at = new Date(2026, 10, 5, 9, 4, 7)
     const line = formatMessage(
@@ -131,7 +137,7 @@ const buildingFor = (port: number, quarterHour = false) =>
           ]
         },
         {
-          id: "heat-pump",
+          id: "heat-pump-1",
           protocol: "bacnet-ip",
           address: "127.0.0.1",
           deviceInstance: 2001,
@@ -161,7 +167,7 @@ describe("watch: which points sent a value", () => {
       expect(arrivals.record(value("v1/s/b/meter/power"))).toBe(false)
       expect(arrivals.devices()).toEqual([
         { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"], later: [] },
-        { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"], later: [] }
+        { id: "heat-pump-1", arrived: [], missing: [], onChange: ["flow"], later: [] }
       ])
       // The last point on a timer: done, though the ones on change only stay quiet.
       expect(arrivals.record(value("v1/s/b/meter/energy"))).toBe(true)
@@ -188,7 +194,7 @@ describe("watch: which points sent a value", () => {
       const summary = watchSummary(arrivals.devices(), 12, 2)
       expect(summary).toMatchObject({ points: 5, arrived: 2, missing: 0, later: 1 })
       expect(formatSummary(summary)).toBe(
-        "-- 2 of 5 points sent a value in 12 s (2 messages); on change only, unchanged so far: meter: tripped; heat-pump: flow; sent less often than the watch lasted, not due yet: meter: demand"
+        "-- 2 of 5 points sent a value in 12 s (2 messages); on change only, unchanged so far: meter: tripped; heat-pump-1: flow; sent less often than the watch lasted, not due yet: meter: demand"
       )
       // A watch long enough for it (--seconds) waits for it.
       expect(pointArrivals(config, watchFilter(config), 905_000).devices()[0]?.missing).toContain("demand")
@@ -198,9 +204,9 @@ describe("watch: which points sent a value", () => {
   it.effect("with only points that send on change, waits for the first value of any", () =>
     Effect.gen(function* () {
       const config = yield* buildingFor(1883)
-      const arrivals = pointArrivals(config, "v1/s/b/heat-pump/#")
+      const arrivals = pointArrivals(config, "v1/s/b/heat-pump-1/#")
       expect(arrivals.promptDueMs).toBeUndefined()
-      expect(arrivals.record({ topic: "v1/s/b/heat-pump/flow", payload: "21", retain: false })).toBe(true)
+      expect(arrivals.record({ topic: "v1/s/b/heat-pump-1/flow", payload: "21", retain: false })).toBe(true)
       expect(pointArrivals(config, "other/#").expects).toBe(false)
     })
   )
@@ -217,11 +223,11 @@ describe("watch: which points sent a value", () => {
         later: 0,
         devices: [
           { id: "meter", arrived: ["power"], missing: ["energy"], onChange: ["tripped"], later: [] },
-          { id: "heat-pump", arrived: [], missing: [], onChange: ["flow"], later: [] }
+          { id: "heat-pump-1", arrived: [], missing: [], onChange: ["flow"], later: [] }
         ]
       })
     ).toBe(
-      "-- 1 of 4 points sent a value in 10 s (20 messages); none from meter: energy; on change only, unchanged so far: meter: tripped; heat-pump: flow"
+      "-- 1 of 4 points sent a value in 10 s (20 messages); none from meter: energy; on change only, unchanged so far: meter: tripped; heat-pump-1: flow"
     )
   })
 })
@@ -255,9 +261,9 @@ describe("watch --until-values", () => {
         missing: ["meter/energy"]
       })
       // Only points that send on change, and none did: nothing shows the gateway works.
-      const quiet = yield* Effect.flip(watch(config, { untilValues: true, topic: "v1/s/b/heat-pump/#", seconds: 1 }))
+      const quiet = yield* Effect.flip(watch(config, { untilValues: true, topic: "v1/s/b/heat-pump-1/#", seconds: 1 }))
       expect(quiet).toMatchObject({ code: "values-missing", message: "no point sent a value within 1 s" })
-      expect(quiet).toMatchObject({ missing: ["heat-pump/flow"] })
+      expect(quiet).toMatchObject({ missing: ["heat-pump-1/flow"] })
       const failed = yield* Effect.flip(watch(config, { untilValues: true, topic: "other/#", seconds: 1 }))
       expect(failed).toMatchObject({ code: "nothing-to-wait-for" })
       // Only a 15-minute value under the filter, and a watch far shorter: nothing failed, and nothing is shown.
@@ -392,7 +398,7 @@ describe("watch --check", () => {
       yield* publishOnce(config, "v1/s/b/$gateway/main/check/1", "anything", retained)
       const error = yield* Effect.flip(watch(config, { seconds: 1, json: true, check: true }))
       expect(error).toMatchObject({ _tag: "WatchError", code: "off-contract" })
-      expect(error.message).toBe("1 of 2 messages under v1/s/b were off the MQTT contract 2.1")
+      expect(error.message).toBe("1 of 2 messages under v1/s/b were off the MQTT contract 2.2")
       const records = (yield* TestConsole.logLines)
         .map(String)
         .filter((line) => line.startsWith("{"))
@@ -402,7 +408,7 @@ describe("watch --check", () => {
           topic: "v1/s/b/meter/energy",
           contract: expect.objectContaining({ message: "value" })
         }),
-        { event: "contract", version: "2.1", checked: 2, off: 1 }
+        { event: "contract", version: "2.2", checked: 2, off: 1 }
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
@@ -420,8 +426,8 @@ describe("watch --check", () => {
         .map(String)
         .filter((line) => line.includes("v1/s/b/") || line.startsWith("--"))
       expect(lines).toEqual([
-        "-- 0 messages checked against the MQTT contract 2.1: all on it",
-        "-- 1 message checked against the MQTT contract 2.1: all on it"
+        "-- 0 messages checked against the MQTT contract 2.2: all on it",
+        "-- 1 message checked against the MQTT contract 2.2: all on it"
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )
@@ -433,14 +439,14 @@ describe("watch --check", () => {
       yield* publishOnce(config, "v1/s/b/meter/power", '{"value":1,"ts":0.5}', { retain: true, qos: 1 })
       const error = yield* Effect.flip(watch(config, { seconds: 1, json: true, check: true, untilValues: true }))
       expect(error).toMatchObject({ code: "values-missing" })
-      expect(error.message).toMatch(/; and 1 of 1 message under v1\/s\/b were off the MQTT contract 2\.1$/)
+      expect(error.message).toMatch(/; and 1 of 1 message under v1\/s\/b were off the MQTT contract 2\.2$/)
       const events = (yield* TestConsole.logLines)
         .map(String)
         .filter((line) => line.startsWith('{"event"'))
         .map((line): unknown => JSON.parse(line))
       expect(events).toEqual([
         expect.objectContaining({ event: "summary" }),
-        { event: "contract", version: "2.1", checked: 1, off: 1 }
+        { event: "contract", version: "2.2", checked: 1, off: 1 }
       ])
     }).pipe(Effect.scoped, Effect.provide(TestConsole.layer))
   )

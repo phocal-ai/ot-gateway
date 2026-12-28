@@ -27,7 +27,13 @@
  * `ot_gateway_bacnet_sc_connects` by hub and outcome, and `ot_gateway_bacnet_sc_connected` is 1 while a hub holds
  * the node. test/tla/sc-hub models the connection's life.
  */
-import { bacnetScConnected, bacnetScConnects, bacnetScReceivedDropped, monotonicMillis } from "@ot-gateway/core"
+import {
+  bacnetScConnected,
+  bacnetScConnects,
+  bacnetScReceivedDropped,
+  monotonicMillis,
+  peerText
+} from "@ot-gateway/core"
 import { Duration, Effect, Exit, Fiber, Metric, Option, Queue, Random, Result, Schema, Scope } from "effect"
 import {
   answerWithNak,
@@ -48,7 +54,6 @@ import {
   VMAC_LENGTH
 } from "./BvlcSc.ts"
 import { tryEncode } from "./Encoding.ts"
-import { peerText } from "./WebSocketCodec.ts"
 import type { WebSocketConnection, WebSocketError } from "./WebSocket.ts"
 
 export type ScHubRole = "primary" | "failover"
@@ -131,6 +136,8 @@ export interface ScHubConnectorOptions {
 
 export interface ScHubConnector {
   readonly status: Effect.Effect<ScHubStatus>
+  /** How many times a hub has taken the node: it goes up with every new connection, whose VMAC may be another. */
+  readonly session: Effect.Effect<number>
   /** Send an NPDU to a node's VMAC, or to `BROADCAST_VMAC`. Fails at once while no hub holds the node. */
   readonly send: (destination: Uint8Array, npdu: Uint8Array) => Effect.Effect<void, ScNotConnected | ScSendRefused>
   /** NPDUs from other nodes, oldest first. */
@@ -198,6 +205,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   const countConnect = (hub: ScHubRole, outcome: string) => (counts ? count(hub, outcome) : Effect.void)
   const markConnected = (hub: ScHubRole, connected: boolean) => (counts ? setConnected(hub, connected) : Effect.void)
   let current: Session | undefined
+  let sessionsStarted = 0
   let vmac = options.vmac ?? (yield* randomVmac)
   let messageId = yield* Random.nextIntBetween(0, 0xff_ff)
   const nextMessageId = () => {
@@ -536,6 +544,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   const connected = (session: Session, quiet: boolean, primaryFailure?: string) =>
     Effect.gen(function* () {
       current = session
+      sessionsStarted++
       vmac = session.vmac
       const since = yield* monotonicMillis
       status = {
@@ -556,7 +565,11 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
   /** A session that ended on its own: its socket is closed at once. */
   const lost = (session: Session, why: string, quiet: boolean) =>
     Effect.gen(function* () {
-      if (current === session) current = undefined
+      if (current === session) {
+        current = undefined
+        // Before the socket is closed, which a hub that reads nothing can hold up.
+        status = { _tag: "Connecting", ...(why === "" ? {} : { lastFailure: why }) }
+      }
       yield* markConnected(session.hub, false)
       const line = `lost the ${session.hub} BACnet/SC hub: ${why}`
       yield* quiet ? Effect.logDebug(line) : Effect.logWarning(line)
@@ -624,7 +637,6 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
             // The hub kept the node a while: the next round starts at once, with the shortest wait.
             delay = minimumReconnect
             flapping = false
-            status = { _tag: "Connecting", ...(why === undefined ? {} : { lastFailure: why }) }
           } else {
             // The hub dropped the node right after taking it (another gateway with the same UUID, a hub that
             // turns it away): wait the reconnect time, as after a round that found no hub, so this does not spin.
@@ -660,14 +672,14 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
         yield* Effect.logError("the BACnet/SC hub connector failed; starting it again", defect)
         const session = current
         current = undefined
-        if (session !== undefined) {
-          yield* markConnected(session.hub, false)
-          yield* Scope.close(session.scope, Exit.void)
-        }
         status = {
           _tag: "Disconnected",
           lastFailure: "the connector failed",
           retryAt: (yield* monotonicMillis) + maximumReconnect
+        }
+        if (session !== undefined) {
+          yield* markConnected(session.hub, false)
+          yield* Scope.close(session.scope, Exit.void)
         }
         yield* Effect.sleep(Duration.millis(maximumReconnect))
       })
@@ -683,6 +695,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
       yield* Fiber.interrupt(fiber)
       const session = current
       current = undefined
+      status = { _tag: "Connecting", lastFailure: "the connector was stopped" }
       if (session !== undefined) {
         yield* markConnected(session.hub, false)
         yield* disconnect(session)
@@ -694,6 +707,7 @@ export const makeScHubConnector = Effect.fn("makeScHubConnector")(function* (opt
 
   return {
     status: Effect.sync(() => status),
+    session: Effect.sync(() => sessionsStarted),
     send: (destination, npdu) =>
       Effect.suspend(() => {
         const session = current

@@ -70,6 +70,10 @@ describe("parseDelimited", () => {
     ]
     expect(parseDelimited(`${csvLine(fields)}\n`)).toEqual([fields])
     expect(csvLine(["=1+1", "-5", 7])).toBe("'=1+1,-5,7")
+    // A semicolon is another spreadsheet's separator: what follows one inside a field is guarded too.
+    const inner = ["Pump; =1+1", "a;'=1", "a,-5;x", "=1;=2", "'=1;'=2"]
+    expect(parseDelimited(`a,b,c,d,e,f,g,h\n${csvLine(inner)}\n`)[1]).toEqual(inner)
+    expect(csvLine(["Pump; =1+1"])).toBe(`"Pump; '=1+1"`)
   })
 })
 
@@ -132,6 +136,24 @@ describe("devicesFromPointsList", () => {
     })
   )
 
+  it.effect("keeps a site's own key as the name, makes the id from it, and reads a description", () =>
+    Effect.gen(function* () {
+      const [device] = yield* devicesFromPointsList(
+        [
+          "device,point,description,device_instance,address,object_type,object_instance",
+          "ahu-controller,=B01+L02-AHU01-B11,Duct sensor after the heating coil,2001,10.0.0.5,analog-input,1",
+          "ahu-controller,=B01+L02-AHU01-M01,,2001,10.0.0.5,binary-input,1"
+        ].join("\n")
+      )
+      expect(device?.points.map((point) => [point.id, point.name, point.description])).toEqual([
+        ["b01-l02-ahu01-b11", "=B01+L02-AHU01-B11", "Duct sensor after the heating coil"],
+        ["b01-l02-ahu01-m01", "=B01+L02-AHU01-M01", undefined]
+      ])
+      const config = yield* parseConfig(JSON.stringify({ ...minimalConfig, devices: [device] }))
+      expect(config.devices[0]?.points[0]?.description).toBe("Duct sensor after the heating coil")
+    })
+  )
+
   it.effect("refuses an alarm that is neither on nor off, and reads an old list's name column as the point", () =>
     Effect.gen(function* () {
       expect(yield* mistake("device,point,alarm,host,register,table\nm,p,yes,1.2.3.4,0,coil")).toBe(
@@ -146,7 +168,7 @@ describe("devicesFromPointsList", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const devices = yield* devicesFromPointsList(yield* fs.readFileString(examplePoints))
-      expect(devices.map((device) => device.id)).toEqual(["energy-meter", "pv-inverter", "heat-pump"])
+      expect(devices.map((device) => device.id)).toEqual(["energy-meter-1", "pv-inverter-1", "heat-pump-1"])
       expect(devices[0]).toMatchObject({
         protocol: "modbus-tcp",
         host: "192.168.1.50",
@@ -450,7 +472,11 @@ describe("importPointsList", () => {
       yield* fs.writeFileString(configPath, JSON.stringify(original))
 
       const result = yield* importPointsList(examplePoints, configPath, { dryRun: false })
-      expect(result.config?.devices.map((device) => device.id)).toEqual(["energy-meter", "pv-inverter", "heat-pump"])
+      expect(result.config?.devices.map((device) => device.id)).toEqual([
+        "energy-meter-1",
+        "pv-inverter-1",
+        "heat-pump-1"
+      ])
       const written = yield* fs.readFileString(configPath)
       expect(written).toContain('"healthIntervalMs": 30000')
 
@@ -476,7 +502,7 @@ describe("importPointsList", () => {
       const list = yield* fs.readFileString(examplePoints)
 
       const checked = yield* importPointsList("-", configPath, { dryRun: true, text: list })
-      expect(checked.added.map((device) => device.id)).toEqual(["energy-meter", "pv-inverter", "heat-pump"])
+      expect(checked.added.map((device) => device.id)).toEqual(["energy-meter-1", "pv-inverter-1", "heat-pump-1"])
       const rows = JSON.stringify([
         { device: "Meter 2", point: "Power", host: "192.168.1.20", register: 100, type: "float32" }
       ])
@@ -528,6 +554,14 @@ describe("importPointsList", () => {
 const meterList = (register: number) =>
   ["device,point,unit,host,register,type", `Meter,Active power,kW,10.0.0.1,${register},float32`].join("\n")
 
+/** The meter with a second point, the second's Brick class given in the list or not. */
+const twoPoints = (register: number, brick = "") =>
+  [
+    "device,point,unit,host,register,type,brick",
+    `Meter,Active power,kW,10.0.0.1,${register},float32,`,
+    `Meter,Energy,kWh,10.0.0.1,${register + 10},float32,${brick}`
+  ].join("\n")
+
 describe("importPointsList with replace", () => {
   it.effect("refuses a list imported again and names --replace; with it the device is as the list says now", () =>
     Effect.gen(function* () {
@@ -552,13 +586,56 @@ describe("importPointsList with replace", () => {
       // In its old place, the other devices untouched.
       expect(result.config?.devices.map((device) => device.id)).toEqual([
         "meter",
-        "energy-meter",
-        "pv-inverter",
-        "heat-pump"
+        "energy-meter-1",
+        "pv-inverter-1",
+        "heat-pump-1"
       ])
       const written = yield* fs.readFileString(configPath)
       expect(written).toContain('"address": 4200')
       expect(written).not.toContain('"address": 4100')
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("keeps the semantics set in the config where the list gives none, and the list's own where it does", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const configPath = `${directory}/gateway.json`
+      yield* fs.writeFileString(configPath, JSON.stringify(initConfig(answers, [])))
+      yield* importPointsList("-", configPath, { dryRun: false, text: twoPoints(4100) })
+      // Set by hand (or by an agent) after the import: one class, one point kept untagged.
+      const edited = JSON.parse(yield* fs.readFileString(configPath))
+      const meter = edited.devices.find((device: { id: string }) => device.id === "meter")
+      meter.points[0].semantics = { brick: "Electric_Power_Sensor", haystack: ["elec", "power", "sensor"] }
+      meter.points[1].semantics = {}
+      yield* fs.writeFileString(configPath, JSON.stringify(edited))
+
+      const result = yield* importPointsList("-", configPath, { dryRun: false, text: twoPoints(4200), replace: true })
+      expect(result.keptSemantics).toBe(2)
+      expect(result.tagging.tagged).toEqual([])
+      const points = result.decoded[0]?.points ?? []
+      expect(points.map((point) => point.semantics)).toEqual([
+        { brick: "Electric_Power_Sensor", haystack: ["elec", "power", "sensor"] },
+        {}
+      ])
+
+      // A class in the list wins over the one in the config.
+      const listed = yield* importPointsList("-", configPath, {
+        dryRun: false,
+        text: twoPoints(4200, "Energy_Sensor"),
+        replace: true
+      })
+      expect(listed.keptSemantics).toBe(1)
+      expect(listed.decoded[0]?.points[1]?.semantics?.brick).toBe("Energy_Sensor")
+
+      // A point whose unit changed is another thing now: drafted again from the list, not kept.
+      const changed = yield* importPointsList("-", configPath, {
+        dryRun: true,
+        text: twoPoints(4200).replace("Active power,kW", "Active power,°C"),
+        replace: true
+      })
+      expect(changed.keptSemantics).toBe(1)
+      expect(changed.decoded[0]?.points[0]?.semantics?.brick).not.toBe("Electric_Power_Sensor")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

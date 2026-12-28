@@ -36,7 +36,7 @@ Follow the heat pump's flow temperature:
 4. **Send.** It publishes on a topic named after where the value comes from:
 
    ```text
-   v1/site-1/building-a/heat-pump/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
+   v1/site-1/building-a/heat-pump-1/flow-temp   {"value":35.4,"ts":1793631666939,"unit":"unit:DEG_C"}
    ```
 
 5. **Keep it if the line is down.** If the broker can't be reached, the value waits in a small database on the gateway and goes out, in order, once the connection is back.
@@ -62,7 +62,7 @@ All of the above is one file, the config. It says, in plain JSON, which broker t
 
 ## What it won't do by accident
 
-Reading is all a gateway does unless you say otherwise. A point accepts commands from MQTT (a new setpoint, say) only when you allow it, one point at a time (`ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25`, or "Allow commands…" on the status page), with limits, and every command is checked, written once and logged. A command is never replayed later from the buffer.
+Reading is all a gateway does unless you say otherwise. A point accepts commands from MQTT (a new setpoint, say) only when you allow it, one point at a time (`ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25`, or "Allow commands…" on the status page), with limits, and every command is checked, written once and logged. A command is never replayed later from the buffer.
 
 ## Next
 
@@ -70,4 +70,5 @@ Reading is all a gateway does unless you say otherwise. A point accepts commands
 - [Your first building](first-building.md): from your list of points to values on your broker.
 - [Recommended setup](recommended-setup.md): how to run one gateway per building, unattended.
 - [Set it up with any agent](agents.md): let an AI agent do it with the `ot-gateway` MCP server.
+- [What the gateway guarantees](guarantees.md): what survives a crash, a power cut or a broker outage, and what can be lost.
 - [How it is verified](verification.md): why it keeps running unattended, from model-checked designs to soaks on a Pi.

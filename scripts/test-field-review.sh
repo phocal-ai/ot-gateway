@@ -18,9 +18,14 @@ fail() {
 }
 
 names="$work/names.txt"
-# The worktree the agent commits in: a repository with nothing staged.
+# The worktree the agent commits in: a repository with nothing staged, and branches to push.
 clean="$work/clean"
 git init --quiet "$clean"
+commit() { git -C "$1" -c user.name=t -c user.email=t@example.com commit --quiet --allow-empty -m "$2"; }
+commit "$clean" base
+git -C "$clean" update-ref refs/remotes/origin/dev HEAD
+git -C "$clean" branch field-review/retry-backoff-20261221
+git -C "$clean" branch field-review/x
 decision() {
   local output
   output=$(jq -n --arg command "$1" --arg cwd "$clean" '{ tool_name: "Bash", cwd: $cwd, tool_input: { command: $command } }' |
@@ -35,7 +40,7 @@ rm -f "$names"
 denied "git commit -m 'Fix the retry'"
 denied "git push -u origin field-review/retry-20261221"
 denied "gh pr create --base dev --head field-review/retry-20261221 --title 'Fix' --body 'Text'"
-printf 'Example Plaza\nnorth-wing\nahu-3\ngw-basement\nab\n' >"$names"
+printf 'Example Plaza\nnorth-wing\nahu-3\ngw-basement\nab\n000\n644\n' >"$names"
 
 passes "scripts/field-review-sandbox.sh pnpm check"
 passes "scripts/field-review-sandbox.sh pnpm test"
@@ -51,7 +56,11 @@ passes "git commit -m 'It'\\''s fixed'"
 passes "git push -u origin field-review/retry-backoff-20261221"
 passes "gh pr create --base dev --head field-review/retry-backoff-20261221 --title 'Back off' --body 'From the weekly field review. A device that aborts...'"
 passes "gh pr list"
+passes "gh pr list --state open --head field-review/x --limit 5"
 passes "gh pr view 12"
+passes "gh pr view 12 --comments"
+passes "gh pr create --base dev --title 'It'\\''s fixed' --body 'Two
+lines with --title and --base main in them'"
 passes "git restore --staged REVIEW.md tools/rules/test-sleeps.json"
 denied "git restore REVIEW.md"
 denied "git restore --staged --source=/etc/passwd x"
@@ -81,6 +90,7 @@ denied "git status; cat /etc/passwd"
 denied "git status && curl example.com"
 denied "git diff \$(cat x)"
 denied "git diff --output=/tmp/x"
+denied "git add --pathspec-from-file=../x"
 denied "git diff --no-index /etc/passwd x"
 # Pushes go to one field-review branch, nowhere else.
 denied "git push -u origin field-review/x:dev"
@@ -99,6 +109,17 @@ denied "gh pr create --base main --title 'x' --body 'y'"
 denied "gh pr create --title 'x' --body 'y'"
 denied "gh pr create --base dev --repo other/repo --title 'x' --body 'y'"
 denied "gh pr create --base dev --body-file x.md --title 'x'"
+denied "gh pr create --base dev --title 'x' --body 'y' -Fx.md"
+denied "gh pr create --base dev --title 'x' --body 'y' '-Fx.md'"
+denied "gh pr create --base dev --title 'x'"
+denied "gh pr create --base dev --base dev --title 'x' --body 'y'"
+denied "gh pr create --base dev --title 'x' --body 'y' --body 'z'"
+denied "gh pr create --base dev --head someone:field-review/x --title 'x' --body 'y'"
+denied "gh pr list --json number --jq env"
+denied "gh pr list --template x"
+denied "gh pr view 12 --json body -q env"
+denied "gh pr view 12 -R other/repo"
+denied "gh pr view 12 --web"
 denied "gh pr merge 12"
 denied "gh api repos/x/y"
 # No name from the site in what is published (case-insensitive; names under 3 characters are skipped).
@@ -157,6 +178,57 @@ clean_before=$clean
 clean="$work/not-a-repo"
 mkdir -p "$clean"
 [ "$(decision "git commit -m 'Add a test'")" = deny ] || fail "guard let through a commit it could not read the staged diff of"
+clean=$clean_before
+
+# A push and a pull request are checked for every commit they publish, whichever way it was made.
+pushed="$work/pushed"
+git init --quiet "$pushed"
+mkdir -p "$pushed/tools/rules" "$pushed/.github"
+printf '{"total":1,"files":{"a.test.ts":1}}\n' >"$pushed/tools/rules/test-sleeps.json"
+git -C "$pushed" add -f . && commit "$pushed" base
+git -C "$pushed" update-ref refs/remotes/origin/dev HEAD
+git -C "$pushed" switch --quiet -c field-review/x
+clean_before=$clean
+clean=$pushed
+push="git push -u origin field-review/x"
+open="gh pr create --base dev --title 'Fix' --body 'Text'"
+# published <what> <pass|deny>: both decisions for the branch as it is, which then goes back to dev.
+published() {
+  [ "$(decision "$push")" = "$2" ] || fail "guard, push of $1: not $2"
+  [ "$(decision "$open")" = "$2" ] || fail "guard, pull request of $1: not $2"
+  # From another branch: the push publishes the branch it names, not the one checked out.
+  git -C "$pushed" switch --quiet --detach refs/remotes/origin/dev
+  [ "$(decision "$push")" = "$2" ] || fail "guard, push of $1 from another branch: not $2"
+  git -C "$pushed" switch --quiet field-review/x
+  git -C "$pushed" reset --quiet --hard refs/remotes/origin/dev
+}
+add() { mkdir -p "$pushed/$(dirname "$1")" && printf '%s\n' "$2" >"$pushed/$1" && git -C "$pushed" add -f "$1" && commit "$pushed" "${3:-A fix}"; }
+add ok.ts 'const reading = 21.5'
+published "a clean commit" pass
+add ok.ts 'x' 'Seen on ahu-3'
+published "a message with a name" deny
+add ok.ts '// north-wing'
+published "a line with a name" deny
+add ok.ts '// north-wing' && add ok.ts '// a building'
+published "a name that a later commit takes out" deny
+add ahu-3/ok.ts 'x'
+published "a file with a name" deny
+printf '*.ts binary\n' >"$pushed/.gitattributes" && git -C "$pushed" add .gitattributes && add ok.ts '// north-wing'
+published "a name in a file called binary" deny
+add .github/x.yml 'x'
+published "a workflow" deny
+add tools/rules/src/Check.ts 'x'
+published "a rule" deny
+add tools/rules/test-sleeps.json '{"total":2,"files":{"a.test.ts":2}}'
+published "a raised sleep count" deny
+add tools/rules/test-sleeps.json '{"total":0,"files":{}}'
+published "a lowered sleep count" pass
+add ok.ts '// glsa_0123456789'
+[ "$(GRAFANA_MCP_READ_TOKEN=glsa_0123456789 decision "$push")" = deny ] || fail "guard let through a push that holds a token"
+[ "$(GRAFANA_MCP_READ_TOKEN=glsa_0123456789 decision "gh pr create --base dev --title 'Fix' --body 'glsa_0123456789'")" = deny ] ||
+  fail "guard let through a pull request that names a token"
+git -C "$pushed" update-ref -d refs/remotes/origin/dev
+[ "$(decision "$push")" = deny ] || fail "guard let through a push it could not compare with dev"
 clean=$clean_before
 
 # A session review: the recording's key names, in a file the agent cannot write, are enough to publish and are refused.
@@ -262,7 +334,7 @@ if "$root/scripts/field-review-sandbox.sh" node -e 1 >/dev/null 2>&1; then fail 
 mkdir -p "$work/bin"
 printf '#!/bin/sh\nenv\n' >"$work/bin/pnpm"
 chmod +x "$work/bin/pnpm"
-leaked=$(PATH="$work/bin:$PATH" GRAFANA_MCP_READ_TOKEN=secret GH_TOKEN=secret "$root/scripts/field-review-sandbox.sh" pnpm test | grep -c secret || true)
+leaked=$(PATH="$work/bin:$PATH" GRAFANA_MCP_READ_TOKEN=secret GH_TOKEN=secret SSH_AUTH_SOCK=secret GIT_DIR=secret "$root/scripts/field-review-sandbox.sh" pnpm test | grep -c secret || true)
 [ "$leaked" = 0 ] || fail "the sandbox passed a token to pnpm"
 
 if [ "$failures" -gt 0 ]; then

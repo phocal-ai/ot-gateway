@@ -19,7 +19,20 @@ import {
   readBrokerPassword
 } from "@ot-gateway/mqtt"
 import { Deferred, Effect, Option, Random, Result, Schema } from "effect"
+import { dirname, resolve } from "node:path"
+import { envSource } from "./EnvFile.ts"
+import { composeFolderOf } from "./Folder.ts"
+import { configFileOf } from "./LoadConfig.ts"
 import { plural } from "./Words.ts"
+
+/** Where `--broker` takes the password from, as the config's `mqtt.passwordEnv` would name it. */
+export const BROKER_PASSWORD_ENV = "OT_GATEWAY_BROKER_PASSWORD"
+
+/** The broker `OT_GATEWAY_BROKER_PASSWORD` is kept for: `--broker` sends it to that broker and no other. */
+export const BROKER_URL_ENV = "OT_GATEWAY_BROKER_URL"
+
+/** The variable a config names for the broker password unless a person chose another (`init`). */
+export const DEFAULT_PASSWORD_ENV = "MQTT_PASSWORD"
 
 /** How long the first dial may take, past the client's own connect timeout, before the command gives up. */
 const DIAL_TIMEOUT = "15 seconds"
@@ -31,7 +44,7 @@ const ROUND_TRIP_TIMEOUT = "5 seconds"
  * (`broker-unreachable`), something did but not in time (`broker-timeout`), the broker turned the login away
  * (`broker-login-refused`) or the connection (`broker-refused`), the round trip's message did not come back
  * (`no-round-trip`), the broker went away during a `watch` (`broker-lost`), or the password variable the config
- * names is not set (`password-unset`) or a file of `mqtt.tls` cannot be used (`tls-file-unusable`), so nothing was
+ * names is not set (`password-unset`) or holds something not kept for this broker (`broker-password-held`), or a file of `mqtt.tls` cannot be used (`tls-file-unusable`), so nothing was
  * sent. Over TLS, the broker's certificate did not pass (`broker-certificate`), or the broker asked for a client
  * certificate and did not get one it accepts (`client-certificate`).
  */
@@ -59,6 +72,7 @@ export const BrokerFailureCode = Schema.Literals([
   "no-round-trip",
   "broker-lost",
   "password-unset",
+  "broker-password-held",
   "tls-file-unusable",
   "broker-certificate",
   "client-certificate",
@@ -72,6 +86,47 @@ export class BrokerCommandError extends Schema.TaggedError<BrokerCommandError>()
   /** What to check next, one sentence. */
   hint: Schema.optionalKey(Schema.String)
 }) {}
+
+/**
+ * Why the variable `settings.passwordEnv` names is not sent to the broker, or undefined when it may be. The gateway's
+ * own container may write the config, which names both, so the file alone does not decide which of a shell's variables
+ * goes where: the value comes from the env file beside the config (or the one `OT_GATEWAY_ENV_FILE` names), or the
+ * shell set a variable that is there for a broker password (`MQTT_PASSWORD`, `OT_GATEWAY_BROKER_PASSWORD`), or bound
+ * another to this broker with `OT_GATEWAY_BROKER_URL`. Settings that come from no config file are the caller's own.
+ */
+export const configPasswordHeld = (
+  settings: MqttSettings,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  sources: (name: string) => string | undefined = envSource
+): BrokerCommandError | undefined => {
+  const name = settings.passwordEnv
+  const config = configFileOf(settings)
+  if (name === undefined || config === undefined || (env[name] ?? "") === "") return undefined
+  const file = sources(name)
+  if (file === undefined) {
+    if (name === DEFAULT_PASSWORD_ENV || name === BROKER_PASSWORD_ENV) return undefined
+    const bound = env[BROKER_URL_ENV]
+    if (bound !== undefined && sources(BROKER_URL_ENV) === undefined && sameBroker(bound, settings.url))
+      return undefined
+    return new BrokerCommandError({
+      code: "broker-password-held",
+      message: `${name} is not sent to the broker of ${config}: it is a variable of this shell, not of the gateway's env file`,
+      hint: `put the broker password in ot-gateway.env next to the config (ot-gateway secret set broker-password), or set ${BROKER_URL_ENV} to the broker ${name} is for`
+    })
+  }
+  const named = env["OT_GATEWAY_ENV_FILE"]
+  const beside =
+    dirname(file) === dirname(config) ||
+    dirname(file) === composeFolderOf(config) ||
+    (named !== undefined && named !== "" && resolve(named) === file)
+  return beside
+    ? undefined
+    : new BrokerCommandError({
+        code: "broker-password-held",
+        message: `${name} is not sent to the broker of ${config}: its value is from ${file}, another gateway's folder`,
+        hint: "put this gateway's broker password in ot-gateway.env next to its config: ot-gateway secret set broker-password"
+      })
+}
 
 /** Six hex digits, so two commands at once never share a client id. */
 const randomSuffix = Effect.map(Random.nextIntBetween(0, 0xffffff), (value) => value.toString(16).padStart(6, "0"))
@@ -87,6 +142,8 @@ export const brokerClient = Effect.fn("brokerClient")(function* (
   /** Connect through this network instead of Node's (a simulation); TLS is then the network's business. */
   network?: Pick<Network, "tcp">
 ) {
+  const held = configPasswordHeld(settings)
+  if (held !== undefined) return yield* held
   const password = yield* readBrokerPassword(settings).pipe(
     // The message already says where the password goes, for the status page, which shows only the message.
     Effect.catchTag("MqttSettingsError", (error) =>

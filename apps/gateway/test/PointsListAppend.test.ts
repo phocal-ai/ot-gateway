@@ -148,7 +148,9 @@ describe("appendToPointsList", () => {
   it("starts a list in an empty file, and refuses text that is not a points list", () => {
     expect(append("", heatPump()).text.split("\n")[0]).toBe(draftColumns.join(","))
     expect(appendToPointsList("name,value\nx,1\n", draftColumns, [])).toEqual(
-      Result.fail("its header has no device and point columns (it has name, value); is it a points list?")
+      Result.fail(
+        "it has no device and point columns: its header has name and 1 column the list does not read; is it a points list?"
+      )
     )
     expect(appendToPointsList('device,point\n"open,x\n', draftColumns, [])).toEqual(
       Result.fail("line 2: a quote opened here is never closed")

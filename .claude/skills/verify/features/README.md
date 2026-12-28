@@ -4,8 +4,8 @@ This directory is the maintained source for verifying what a person sees of OT G
 
 ## Baseline preconditions
 
-- A run started with `$S launch` from `examples/gateway.json` (plus a writable `heat-pump/setpoint` for commands): the MQTT test broker, the simulated devices and the gateway as three processes on ports and a data dir this run owns (`.verify/<run-id>/run.env` names them).
-- `$S doctor` passes: the three PIDs alive, the status page on this run's port answering as this run's gateway, the broker connected, `pv-inverter`, `energy-meter`, `heat-pump` and `ahu-controller` ok.
+- A run started with `$S launch` from `examples/gateway.json` (plus a writable `heat-pump-1/setpoint` for commands): the MQTT test broker, the simulated devices and the gateway as three processes on ports and a data dir this run owns (`.verify/<run-id>/run.env` names them).
+- `$S doctor` passes: the three PIDs alive, the status page on this run's port answering as this run's gateway, the broker connected, `pv-inverter-1`, `pv-inverter-2`, `energy-meter-1`, `heat-pump-1` and `ahu-controller` ok.
 - A minute after launch for anything that counts value topics: the aggregated points publish once a minute.
 - Never drive a gateway this run did not start, and never stop a process by name.
 
@@ -13,7 +13,7 @@ This directory is the maintained source for verifying what a person sees of OT G
 
 - Start every recipe from the baseline. A journey that ends with a fault undone (`$S start …`) leaves the baseline again; check with `$S doctor`.
 - CLI steps go through `$S cli <command>` (or `$S check`), which point at this run's gateway with `--url` and keep the transcript; commands that take a config (`write`, `publish`, `read`, `config`) go through `$S cfg <command>`, which names the run's config.
-- Status page steps go through `$S page` (Playwright, `scripts/page.mjs`): ARIA roles and accessible names (`button "Broker: connected…"`, `dialog "heat-pump"`, `searchbox "Search points"`), never coordinates or CSS classes. Not the Chrome tools.
+- Status page steps go through `$S page` (Playwright, `scripts/page.mjs`): ARIA roles and accessible names (`button "Broker: connected…"`, `dialog "heat-pump-1"`, `searchbox "Search points"`), never coordinates or CSS classes. Not the Chrome tools.
 - Faults only through `$S stop|start broker|devices`, which use the recorded PIDs.
 - `$S cleanup` at the end, also after a failure. It keeps `evidence/` and `logs/`.
 

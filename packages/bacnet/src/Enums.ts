@@ -102,6 +102,7 @@ export const ErrorCode = {
   "invalid-data-type": 9,
   "missing-required-parameter": 16,
   "no-space-for-object": 18,
+  "no-space-to-add-list-element": 19,
   "read-access-denied": 27,
   "service-request-denied": 29,
   timeout: 30,

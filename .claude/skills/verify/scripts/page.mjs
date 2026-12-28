@@ -8,7 +8,7 @@
 //    connected and values waiting in the Buffer card), the Devices card all answering, one row per device. Then the
 //    Alarms badge opens its dialog, the Devices card its dialog (all answering), and Recent events' "Show all" the
 //    Events dialog, whose search says when nothing matches.
-// 2. A device: opening heat-pump (the config's last device when it has none) shows its dialog, Answering, with its points; Esc closes it.
+// 2. A device: opening heat-pump-1 (the config's last device when it has none) shows its dialog, Answering, with its points; Esc closes it.
 // 3. Points: the nav link opens the points table with a row per point of the config.
 // 4. Messages: the nav link opens the topics table with the retained health topic and every $meta.
 //
@@ -140,16 +140,16 @@ try {
     `Answering ${answeringCount ?? "not shown"} of ${deviceIds.length}`
   )
 
-  // "Show all" comes with the first incident: the bench's breaker raises its first alarm within 30 s of launch, so a
-  // drive right after launch waits for it (35 s at most) rather than skip the dialog.
+  // "Show all" comes with the first incident: the bench's breaker trips within 30 s of launch, is read
+  // every 10 s and shown 2 s later, so a drive right after launch waits for it (45 s at most), not skips the dialog.
   const showAll = page.getByRole("button", { name: /^Show all \(\d+\)$/ })
   const incident = await showAll
     .first()
-    .waitFor({ timeout: 35_000 })
+    .waitFor({ timeout: 45_000 })
     .then(() => true)
     .catch(() => false)
   if (!incident)
-    step("events dialog", false, "no Show all on Recent events 35 s in: no incident, not even the breaker's alarm")
+    step("events dialog", false, "no Show all on Recent events 45 s in: no incident, not even the breaker's alarm")
   if (await showAll.isVisible()) {
     const total = Number(/\d+/.exec((await showAll.textContent()) ?? "")?.[0] ?? 0)
     await showAll.click()
@@ -171,8 +171,8 @@ try {
   } else step("events dialog", false, "no Show all button on Recent events")
 
   // 2. A device's dialog
-  // heat-pump, which the run's config gives a writable setpoint; the config's last device when it has none.
-  const opening = config.devices.find((device) => device.id === "heat-pump") ?? config.devices.at(-1)
+  // heat-pump-1, which the run's config gives a writable setpoint; the config's last device when it has none.
+  const opening = config.devices.find((device) => device.id === "heat-pump-1") ?? config.devices.at(-1)
   await page.getByRole("button", { name: new RegExp(`^${opening.id} `) }).click()
   const dialog = page.getByRole("dialog", { name: opening.id })
   const opened = await visible(dialog)
@@ -203,9 +203,9 @@ try {
   // 3. Points
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Points" }).click()
   await page.getByRole("searchbox", { name: "Search points" }).waitFor({ timeout: 10_000 })
-  // A row's name has the point's id, then its Brick class after " · " or, without one, its device.
+  // A row's name has the point's name and description, then its id (the ID column) and its device.
   const rows = await Promise.all(
-    points.map(({ id, device }) => visible(page.getByRole("row", { name: new RegExp(`\\s${id} (· |${device} )`) })))
+    points.map(({ id, device }) => visible(page.getByRole("row", { name: new RegExp(`\\s${id}\\s+${device}\\s`) })))
   )
   const missingPoints = pointIds.filter((_, index) => !rows[index])
   step(

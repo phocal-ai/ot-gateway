@@ -1,5 +1,5 @@
 {
-  "version": "2.9.0",
+  "version": "2.10.1",
   "profiles": ["base", "effect", "node", "react", "next", "tailwind"],
   "check": {
     "runtime": {
@@ -8,12 +8,12 @@
     },
     "files": [".editorconfig", ".nvmrc"],
     "devDependencies": {
-      "oxlint": "^1.96.0",
+      "oxlint": "^1.98.0",
       "oxlint-tsgolint": "^7.0.2009",
-      "oxfmt": "^0.75.0",
+      "oxfmt": "^0.83.0",
       "typescript": "^7.0.2",
       "vitest": "^5.1.2",
-      "@effect/tsgo": "~0.76.0"
+      "@effect/tsgo": "~0.78.0"
     },
     "scripts": {
       "lint": ["oxlint", "--type-aware", "--deny-warnings"],

@@ -30,4 +30,4 @@ Preconditions: the baseline.
 ## Gotchas
 
 - `alarm-raised` and `alarm-cleared` are the bench flipping the breaker every 30 s, not failures; after six changes in 15 minutes the gateway records `alarm-flapping` (and later `alarm-settled`), expected too.
-- The simulator device runs inside the gateway, so a device outage never fails `pv-inverter`; a `device-failing` for it is a real failure.
+- The simulator device runs inside the gateway, so a device outage never fails `pv-inverter-1`; a `device-failing` for it is a real failure.

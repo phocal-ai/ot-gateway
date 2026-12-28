@@ -4,8 +4,8 @@
  * every `bacnet-sc` device.
  */
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import type { BacnetScSettings, Network } from "@ot-gateway/core"
-import { Duration, Effect, FileSystem, Schedule, Schema } from "effect"
+import { readCertificateFile, type BacnetScSettings, type Network } from "@ot-gateway/core"
+import { Duration, Effect, Schedule, Schema } from "effect"
 import { createHash, X509Certificate } from "node:crypto"
 import { createSecureContext } from "node:tls"
 import { BvlcScSubprotocol } from "./BvlcSc.ts"
@@ -42,6 +42,22 @@ const isCertificate = (block: string) => {
   }
 }
 
+/** One of them, or which config key names a file that cannot be read, and why. */
+const readScFile = (setting: "caFile" | "certFile" | "keyFile", path: string) =>
+  readCertificateFile(path).pipe(
+    Effect.mapError((error) =>
+      settingError(
+        setting,
+        path,
+        error.reason._tag === "NotFound"
+          ? "does not exist. A relative path starts at the config's folder; under Docker Compose that folder is the one mounted into the container"
+          : error.reason._tag === "PermissionDenied"
+            ? "may not be read by the user the gateway runs as (user 1000 in the container)"
+            : `could not be read: ${error.message}`
+      )
+    )
+  )
+
 /**
  * The files `bacnet.sc` names, read once and checked: the site's CA, the gateway's certificate and its key. Each
  * problem names the config key and the file, because Node's own errors for them name neither and would come only
@@ -50,24 +66,7 @@ const isCertificate = (block: string) => {
 export const readScTls = Effect.fn("readScTls")(function* (
   sc: Pick<BacnetScSettings, "caFile" | "certFile" | "keyFile">
 ) {
-  const fs = yield* FileSystem.FileSystem
-  const read = (setting: "caFile" | "certFile" | "keyFile", path: string) =>
-    fs
-      .readFileString(path)
-      .pipe(
-        Effect.mapError((error) =>
-          settingError(
-            setting,
-            path,
-            error.reason._tag === "NotFound"
-              ? "does not exist. A relative path starts at the config's folder; under Docker Compose that folder is the one mounted into the container"
-              : error.reason._tag === "PermissionDenied"
-                ? "may not be read by the user the gateway runs as (user 1000 in the container)"
-                : `could not be read: ${error.message}`
-          )
-        )
-      )
-  const ca = yield* read("caFile", sc.caFile)
+  const ca = yield* readScFile("caFile", sc.caFile)
   const caBlocks = certificates(ca)
   if (caBlocks.length === 0) {
     return yield* settingError("caFile", sc.caFile, "holds no certificate in PEM (-----BEGIN CERTIFICATE-----)")
@@ -75,7 +74,7 @@ export const readScTls = Effect.fn("readScTls")(function* (
   if (!caBlocks.every(isCertificate)) {
     return yield* settingError("caFile", sc.caFile, "holds a certificate that cannot be read: is the file whole?")
   }
-  const cert = yield* read("certFile", sc.certFile)
+  const cert = yield* readScFile("certFile", sc.certFile)
   const certBlocks = certificates(cert)
   if (certBlocks.length === 0) {
     return yield* settingError("certFile", sc.certFile, "holds no certificate in PEM (-----BEGIN CERTIFICATE-----)")
@@ -84,7 +83,7 @@ export const readScTls = Effect.fn("readScTls")(function* (
     return yield* settingError("certFile", sc.certFile, "holds a certificate that cannot be read: is the file whole?")
   }
   // Without a keyFile the key is in the certificate's file, as one PEM file with both.
-  const key = sc.keyFile === undefined ? cert : yield* read("keyFile", sc.keyFile)
+  const key = sc.keyFile === undefined ? cert : yield* readScFile("keyFile", sc.keyFile)
   const [keySetting, keyPath] = sc.keyFile === undefined ? ["certFile", sc.certFile] : ["keyFile", sc.keyFile]
   if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(key)) {
     return yield* settingError(
@@ -125,13 +124,17 @@ export interface ScIdentity {
   readonly gateway: string
 }
 
+/** The 16 octets of a UUID written as text. */
+const uuidOctets = (uuid: string): Uint8Array =>
+  Uint8Array.from(uuid.replaceAll("-", "").match(/../g) ?? [], (h) => parseInt(h, 16))
+
 /**
  * The device UUID (AB.1.5.3): the configured one, or one made from the gateway's identity, the same on every start.
  * Made ones are RFC 9562 version 8 (custom): the first 16 octets of SHA-256 over the identity, with the version and
  * variant bits set.
  */
 export const scUuidFor = (uuid: string | undefined, identity: ScIdentity): Uint8Array => {
-  if (uuid !== undefined) return Uint8Array.from(uuid.replaceAll("-", "").match(/../g) ?? [], (h) => parseInt(h, 16))
+  if (uuid !== undefined) return uuidOctets(uuid)
   const bytes = createHash("sha256")
     .update(`ot-gateway/bacnet-sc/${identity.site}/${identity.building}/${identity.gateway}`)
     .digest()
@@ -149,7 +152,8 @@ export const formatUuid = (uuid: Uint8Array): string => {
 }
 
 export interface BacnetScNetworkOptions {
-  readonly identity: ScIdentity
+  /** The node's device UUID when `sc.uuid` names none. A node of its own beside the gateway draws a new one each time. */
+  readonly uuid: string
   readonly requestTimeoutMs: number
   readonly retries: number
   /**
@@ -201,7 +205,7 @@ export const makeBacnetScNetwork = Effect.fn("makeBacnetScNetwork")(function* (
   const connector = yield* makeScHubConnector({
     dial,
     hasFailover: failover !== undefined,
-    uuid: scUuidFor(sc.uuid, options.identity),
+    uuid: uuidOctets(sc.uuid ?? options.uuid),
     ...(sc.vmac === undefined ? {} : { vmac: vmacOf(sc.vmac) }),
     maxBvlcLength: MAX_BVLC_LENGTH,
     maxNpduLength: MAX_NPDU_LENGTH,

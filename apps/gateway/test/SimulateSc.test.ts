@@ -125,6 +125,14 @@ describe("simulate sc --certs", () => {
       yield* writeDemoCertificates(folder, true)
       yield* writeDemoCertificates(folder, false)
       expect(yield* fs.readFileString(`${folder}/${DEMO_FILES.caFile}`)).toBe(DEMO_CA)
+      // A link at a file's name is replaced, not written through; a folder that is a link is refused.
+      yield* fs.writeFileString(`${folder}/mine.txt`, "mine")
+      yield* fs.remove(`${folder}/${DEMO_FILES.caFile}`)
+      yield* fs.symlink(`${folder}/mine.txt`, `${folder}/${DEMO_FILES.caFile}`)
+      yield* writeDemoCertificates(folder, true)
+      expect(yield* fs.readFileString(`${folder}/mine.txt`)).toBe("mine")
+      yield* fs.symlink(folder, `${folder}/alias`)
+      expect((yield* Effect.flip(writeDemoCertificates(`${folder}/alias`, true))).message).toContain("is a link")
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

@@ -9,10 +9,12 @@ name: Health
 # told its time limit and reports a broken task or environment with
 # .github/scripts/routine-problem.sh, posted on the `routine-problems` issue.
 #
-# Secrets (the job skips with a warning until all three exist):
+# Secrets (the job skips with a warning until all four exist):
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token`
 #   GRAFANA_MCP_URL          the Grafana stack URL
 #   GRAFANA_MCP_READ_TOKEN   a Viewer service-account token, used only here
+#   HEALTH_KEY_SECRET        any long random text (`openssl rand -hex 32`): the public keys
+#                            that stand for a site's gateways are made with it
 #
 # Cost: public repo, so Actions minutes are free; about 3 min a day. Grafana
 # query volume is a few MB of Loki and Prometheus reads per run. Nothing here
@@ -47,9 +49,10 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GRAFANA_MCP_URL: ${{ secrets.GRAFANA_MCP_URL }}
           GRAFANA_MCP_READ_TOKEN: ${{ secrets.GRAFANA_MCP_READ_TOKEN }}
+          HEALTH_KEY_SECRET: ${{ secrets.HEALTH_KEY_SECRET }}
         run: |
           missing=""
-          for name in CLAUDE_CODE_OAUTH_TOKEN GRAFANA_MCP_URL GRAFANA_MCP_READ_TOKEN; do
+          for name in CLAUDE_CODE_OAUTH_TOKEN GRAFANA_MCP_URL GRAFANA_MCP_READ_TOKEN HEALTH_KEY_SECRET; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
@@ -113,8 +116,7 @@ jobs:
       - name: Run health check
         if: steps.secrets.outputs.ready == 'true'
         env:
-          # Optional: the secret the public keys of gateways are made with (health-gh.sh
-          # gateway key). Without it the Grafana URL is used.
+          # The public keys of gateways are made with it (health-gh.sh gateway key).
           HEALTH_KEY_SECRET: ${{ secrets.HEALTH_KEY_SECRET }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GRAFANA_MCP_URL: ${{ secrets.GRAFANA_MCP_URL }}
@@ -134,6 +136,8 @@ jobs:
           # - The denies cover the checkout's .git and, as a second layer, a few system paths.
           #   In a rule, `//` starts an absolute path and `~/` the home directory.
           # - dontAsk denies whatever would need approval.
+          # - With local settings only (a fresh checkout has none), no plugin or hook of the
+          #   project's .claude/settings.json loads next to the tokens.
           tools="Read,Grep,Glob,Bash"
           allowed=(
             "Read(./**)" Grep Glob
@@ -163,7 +167,7 @@ jobs:
             -p "$(.github/scripts/routine-prompt.sh .github/prompts/health.md "$ROUTINE_MINUTES")" \
             --model "$CLAUDE_MODEL" \
             --mcp-config "$RUNNER_TEMP/mcp.json" --strict-mcp-config \
-            --settings "$settings" \
+            --setting-sources local --settings "$settings" \
             --permission-mode dontAsk \
             --tools "$tools" \
             --allowedTools "${allowed[@]}" \

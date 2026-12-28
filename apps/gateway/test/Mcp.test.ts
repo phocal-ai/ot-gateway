@@ -11,6 +11,7 @@ import {
   boundedLines,
   lineConsole,
   type McpPrompt,
+  MAX_RESULT_CHARS,
   PROTOCOL_VERSIONS,
   runTool,
   serveMcp,
@@ -21,6 +22,12 @@ import { printJson } from "../src/Output.ts"
 import { mcpPreface, readSetupGuide, withoutFrontmatter } from "../src/SetupGuide.ts"
 
 const silent = lineConsole(() => {})
+
+const endless: RunCommand<never> = () =>
+  Effect.gen(function* () {
+    const line = "x".repeat(MAX_RESULT_CHARS / 4)
+    for (let index = 0; index < 8; index++) yield* printJson({ index, line })
+  })
 
 const toolNamed = (name: string) => {
   const tool = mcpTools.find((each) => each.name === name)
@@ -150,6 +157,12 @@ describe("mcp tools", () => {
     expect(argvOf("otg", { args: ["check", "--json"] })).toEqual(Exit.succeed(["check"]))
     expect(argvOf("otg", { args: ["points", "from-ede", "-", "--text=#EDE"] })).toEqual(
       Exit.succeed(["points", "from-ede", "-", "--text=#EDE"])
+    )
+    expect(argvOf("otg", { args: ["points", "match", "found.csv", "mapping.csv"] })).toEqual(
+      Exit.succeed(["points", "match", "found.csv", "mapping.csv"])
+    )
+    expect(argvOf("otg", { args: ["points", "vocabulary", "hot", "water"] })).toEqual(
+      Exit.succeed(["points", "vocabulary", "hot", "water"])
     )
     expect(argvOf("otg", { args: ["profiles", "get", "eastron-sdm630"] })).toEqual(
       Exit.succeed(["profiles", "get", "eastron-sdm630"])
@@ -301,6 +314,9 @@ describe("mcp tools", () => {
       "report_send",
       "init",
       "clear_retained",
+      // They run the folder named in place of the gateway there; with debug it takes no commands.
+      "up",
+      "start",
       "stop",
       "restart",
       "down",
@@ -357,19 +373,19 @@ describe("mcp tools", () => {
   })
 
   it("points_allow_commands only checks unless told otherwise, and passes limits as flags, negative ones too", () => {
-    expect(argvOf("points_allow_commands", { point: "heat-pump/setpoint", min: -5, max: 25 })).toEqual(
-      Exit.succeed(["points", "allow-commands", "heat-pump/setpoint", "--min=-5", "--max=25", "--dry-run"])
+    expect(argvOf("points_allow_commands", { point: "heat-pump-1/setpoint", min: -5, max: 25 })).toEqual(
+      Exit.succeed(["points", "allow-commands", "heat-pump-1/setpoint", "--min=-5", "--max=25", "--dry-run"])
     )
     expect(
       argvOf("points_allow_commands", { point: "plant/enable", config: "site/ot-gateway.json", dryRun: false })
     ).toEqual(Exit.succeed(["points", "allow-commands", "plant/enable", "site/ot-gateway.json"]))
     expect(Exit.isFailure(argvOf("points_allow_commands", { point: "--config=/etc/passwd" }))).toBe(true)
     // A dry run unless asked otherwise, as points_allow_commands is.
-    expect(argvOf("points_read_only", { point: "heat-pump/setpoint" })).toEqual(
-      Exit.succeed(["points", "read-only", "heat-pump/setpoint", "--dry-run"])
+    expect(argvOf("points_read_only", { point: "heat-pump-1/setpoint" })).toEqual(
+      Exit.succeed(["points", "read-only", "heat-pump-1/setpoint", "--dry-run"])
     )
-    expect(argvOf("points_read_only", { point: "heat-pump/setpoint", dryRun: false })).toEqual(
-      Exit.succeed(["points", "read-only", "heat-pump/setpoint"])
+    expect(argvOf("points_read_only", { point: "heat-pump-1/setpoint", dryRun: false })).toEqual(
+      Exit.succeed(["points", "read-only", "heat-pump-1/setpoint"])
     )
   })
 
@@ -584,6 +600,16 @@ describe("mcp tool calls through the CLI", () => {
         expect(result.structuredContent).toMatchObject({ $id: expect.stringContaining("health.schema.json") })
       })
     )
+  )
+
+  it.effect("ends a result that is too long with a line that says it was cut", () =>
+    Effect.gen(function* () {
+      const result = yield* runTool(endless, ["events"], silent)
+      expect(result.isError).toBe(true)
+      const [content] = result.content
+      expect(content?.text.length).toBeLessThan(MAX_RESULT_CHARS + 1_000)
+      expect(content?.text).toContain('"code":"output-too-large"')
+    })
   )
 
   it.effect("setup_guide: the guide, starting with which tool each command is; guide setup without --mcp too", () =>

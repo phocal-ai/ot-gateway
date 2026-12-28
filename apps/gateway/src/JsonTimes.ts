@@ -7,7 +7,7 @@
  *
  * Only this CLI output: the gateway's HTTP API (`/api/*`) answers Unix ms alone, as before.
  */
-import { localIsoTime, localTimeZone, printJson } from "./Output.ts"
+import { jsonText, localIsoTime, localTimeZone, printJson } from "./Output.ts"
 
 /**
  * The keys that hold a time (Unix ms) in the answers, wherever they are. Explicit, never guessed from a number's
@@ -93,4 +93,4 @@ export const printJsonWithLocalTimes = (value: object) => {
 }
 
 /** One NDJSON line (`events --follow --json`): its times with their local strings; every one carries its offset. */
-export const jsonLineWithLocalTimes = (value: object) => JSON.stringify(withLocalTimes(value))
+export const jsonLineWithLocalTimes = (value: object) => jsonText(withLocalTimes(value))

@@ -123,6 +123,10 @@ describe("discover modbus --save", () => {
       const drafts = yield* modbusDrafts(report, yield* parseConfig(configText()))
       const named = Result.getOrThrow(selectModbusDrafts(drafts, "modbus-10-0-0-21-unit-1"))
       expect(named.picked.map((draft) => draft.device.id)).toEqual(["modbus-10-0-0-21-unit-1"])
+      // Tied to its address, the id takes no other device that gives the same name.
+      const at = (address: string) => selectModbusDrafts(drafts, `demo-room-modbus@${address}:502/1`)
+      expect(Result.getOrThrow(at("10.0.0.20")).picked).toHaveLength(1)
+      expect(Result.isFailure(at("10.0.0.21"))).toBe(true)
       const typo = selectModbusDrafts(drafts, "demo-rom-modbus")
       expect(Result.isFailure(typo) && typo.failure).toContain(
         "no unit found as demo-rom-modbus; found: demo-room-modbus (10.0.0.20:502 unit 1), modbus-10-0-0-21-unit-1 (10.0.0.21:502 unit 1)"

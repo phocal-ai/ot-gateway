@@ -13,6 +13,7 @@ import { configIssues, describeIssues, etagOf, makeConfigStore } from "./ConfigS
 import { defaultConfigPath } from "./Import.ts"
 import { ConfigFileIssue, loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { closestMatch } from "./Suggest.ts"
 
 /** Why the config was not changed; nothing was written. */
@@ -36,7 +37,7 @@ export const configArgument = (path: string) => (path === defaultConfigPath ? ""
 export interface ConfigEdit<A> {
   /** The command as typed, to run again: `ot-gateway config set mqtt.url …`. */
   readonly again: string
-  /** What the change is called in a refusal: `heat-pump/setpoint cannot take commands`. */
+  /** What the change is called in a refusal: `heat-pump-1/setpoint cannot take commands`. */
   readonly refused: string
   /**
    * The new raw object and what the command reports about the config it makes, or why not. The report is made
@@ -72,7 +73,7 @@ const childOf = (value: unknown, key: string | number): unknown =>
 
 /**
  * An issue's path as `config set` takes it: a device or a point by its id, where the schema counts them
- * (`devices.1.points.0.unit` is `devices.heat-pump.points.setpoint.unit`). An entry without an id keeps its number.
+ * (`devices.1.points.0.unit` is `devices.heat-pump-1.points.setpoint.unit`). An entry without an id keeps its number.
  */
 export const pathByIds = (raw: unknown, path: IssuePath): IssuePath => {
   let at: unknown = raw
@@ -110,6 +111,10 @@ export const editConfigFile = Effect.fn("editConfigFile")(function* <A>(
   const cli = options.command ?? "ot-gateway"
   // The config's own failures first, as every command reports them (no-config, invalid-config with its issues).
   yield* loadConfig(path)
+  // The config is written back into its folder, with the old one beside it, so it is a file of that folder.
+  yield* ownFilesOnly(fs)
+    .readFileString(path)
+    .pipe(Effect.mapError((error) => new ConfigEditFailed({ message: error.message, code: "config-not-saved" })))
   // Then one read: the text that is judged, changed and whose ETag the save checks, so a change in between is refused.
   const changedMeanwhile = new ConfigEditFailed({
     message: `${path} changed while this ran (saved from the status page, or edited): nothing was written`,

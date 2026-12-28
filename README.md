@@ -29,11 +29,11 @@ docker run --rm -it -p 127.0.0.1:8080:8080 ghcr.io/phocal-ai/ot-gateway demo
 
 Or with Node.js 22.18 or newer: `npx ot-gateway demo`.
 
-The demo simulates an energy meter, a heat pump, a controller running two air handlers and a PV inverter, runs the gateway against them and prints every message a test broker receives:
+The demo simulates an energy meter, a heat pump, a controller running two air handlers and two PV inverters, runs the gateway against them and prints every message a test broker receives:
 
 ```text
-v1/demo-site/building-a/heat-pump/flow-temp {"value":35.44,"ts":1793631666939,"unit":"unit:DEG_C"}
-v1/demo-site/building-a/energy-meter/breaker-tripped {"value":true,"ts":1793631666942}
+v1/demo-site/building-a/heat-pump-1/flow-temp {"value":35.44,"ts":1793631666939,"unit":"unit:DEG_C"}
+v1/demo-site/building-a/energy-meter-1/breaker-tripped {"value":true,"ts":1793631666942}
 ```
 
 Open the status page at <http://localhost:8080> to see every device and point.
@@ -67,7 +67,7 @@ npx ot-gateway run          # starts the gateway
 | Run it for good                     | [Recommended setup](docs/recommended-setup.md), [Install and upgrade](docs/operations.md), [Install on a Raspberry Pi](docs/raspberry-pi-install.md) |
 | Fix something                       | [Troubleshooting](docs/troubleshooting.md)                                                                                                           |
 | Look up a config key or a topic     | [Configuration](docs/configuration.md), [The MQTT contract](docs/mqtt-contract.md)                                                                   |
-| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md)                                                                         |
+| Check devices, brokers and security | [Supported devices](docs/supported-devices.md), [Security](docs/security.md), [Audit log](docs/audit-log.md)                                         |
 
 ## How it is built
 

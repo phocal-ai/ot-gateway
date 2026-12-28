@@ -84,7 +84,10 @@ export type Limits = typeof Limits.Type
 
 export const PointFields = {
   id: Slug,
+  /** What the site calls the point: its own key (an AKS code, a BACnet object name) or plain words. */
   name: Schema.String,
+  /** What the point is, in a sentence, for people: free text, never parsed (a BACnet object's Description). */
+  description: Schema.optionalKey(Schema.String),
   /** QUDT unit identifier, e.g. `unit:DEG_C`. */
   unit: Schema.optionalKey(Schema.String),
   /** Writing is opt-in per point. */
@@ -234,8 +237,9 @@ export const isPresentValue = (point: { readonly property: string }) => names(po
 /**
  * What a BACnet point's present value takes when written: true or false
  * (binary objects, clause 12.6-12.8), a whole number from 1 (multi-state
- * objects, an Unsigned state index, clause 12.18-12.20) or a REAL. Any other
- * property is a REAL too. Names and numbers count alike, as the driver
+ * objects, an Unsigned state index, clause 12.18-12.20) or any other number
+ * ("real"; the driver knows which objects take a whole one or a Double). Any
+ * other property is a number too. Names and numbers count alike, as the driver
  * resolves both, so the config, the guard and the driver always agree.
  */
 export const bacnetValueKind = (point: {
@@ -306,6 +310,7 @@ export type SimulatedPoint = typeof SimulatedPoint.Type
 export interface AnyPoint {
   readonly id: Slug
   readonly name: string
+  readonly description?: string
   readonly unit?: string
   readonly writable: boolean
   readonly limits?: Limits

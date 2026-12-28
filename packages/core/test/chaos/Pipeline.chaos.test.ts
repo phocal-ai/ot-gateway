@@ -15,7 +15,8 @@ import {
   PublishError,
   publishFailures,
   readFailures,
-  runDevice
+  runDevice,
+  waitingForTurn
 } from "../../src/index.ts"
 import type { AnyPoint, Driver, PointValue, Reading } from "../../src/index.ts"
 
@@ -188,6 +189,41 @@ describe("chaos: hangs", () => {
       yield* TestClock.adjust("40 seconds")
       yield* Fiber.interrupt(fiber)
       expect(health.devices.get("hang-read")?.status).toBe("ok")
+    })
+  )
+
+  it.effect("a cycle's deadline leaves out the time it waited for a turn, and still ends a read that hangs", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeMemoryPublisher
+      const health = makeHealthRegistry(["turns"])
+      let reads = 0
+      const driver: Driver = {
+        deviceId: "turns",
+        points: [pointNamed("temp")],
+        readAll: Effect.gen(function* () {
+          reads++
+          // Two waits side by side: a minute, counted once.
+          yield* Effect.all([waitingForTurn(Effect.sleep("40 seconds")), waitingForTurn(Effect.sleep("1 minute"))], {
+            concurrency: "unbounded"
+          })
+          if (reads > 1) return yield* Effect.never
+          return [{ pointId: "temp", value: reads, timestamp: yield* Clock.currentTimeMillis }]
+        }),
+        write: () => Effect.void
+      }
+      const fiber = yield* runDevice(
+        { site: "s", building: "b", pollIntervalMs: 1000, cycleTimeoutMs: 5000, health },
+        driver
+      ).pipe(Effect.provide(layer), Effect.forkChild)
+      yield* TestClock.adjust("60500 millis")
+      expect(health.devices.get("turns")?.status).toBe("ok")
+      // The second cycle starts at 61 s, waits until 121 s and has its 5 s from there.
+      yield* TestClock.adjust("65 seconds")
+      expect(yield* countOf(pollCycles, { device: "turns", outcome: "timed_out" })).toBe(0)
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.interrupt(fiber)
+      expect(yield* countOf(pollCycles, { device: "turns", outcome: "timed_out" })).toBe(1)
+      expect(health.devices.get("turns")).toMatchObject({ status: "failing", reason: "cycle-timeout" })
     })
   )
 

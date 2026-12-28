@@ -70,11 +70,12 @@ const configCommands = [
   "discover",
   "import",
   ...pointCommands,
+  "points tag",
   "config get",
   ...configEditCommands
 ]
 /** Commands that ask the running gateway at its status page. */
-const gatewayCommands = ["status", "events", "history", "messages", "logs", "doctor"]
+const gatewayCommands = ["status", "events", "history", "messages", "logs", "audit", "doctor"]
 /** Commands that run the gateway under Docker Compose. */
 const deployCommands = ["up", "down", "restart", "upgrade"]
 /** Commands that ask a broker about the gateways it knows. */
@@ -157,7 +158,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "The change would make a point writable, set the limits of what a command may write, or move a point that takes commands (another id, register, object, scaling or device address), which config set never does.",
     fix: "Allow commands on one named point with points allow-commands, on purpose; to rename or move a device or point that takes commands, make it read-only first, change it, and allow commands again.",
-    next: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25"
+    next: "ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25"
   },
   {
     code: "path-not-here",
@@ -466,6 +467,31 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway secret list"
   },
   {
+    code: "audit-off",
+    area: "gateway",
+    reportedBy: ["audit"],
+    meaning:
+      "The gateway keeps no audit log: OT_GATEWAY_AUDIT=off turns it off, or its file could not be opened or read (the message says which).",
+    fix: "Take OT_GATEWAY_AUDIT=off out of ot-gateway.env and restart the gateway. When the file could not be opened, the gateway's log says why: a full or read-only disk, or a second gateway in the same folder.",
+    next: "ot-gateway logs --level warn --since all"
+  },
+  {
+    code: "audit-unsupported",
+    area: "gateway",
+    reportedBy: ["audit"],
+    meaning: "The running gateway is from a release before the audit log and keeps none.",
+    fix: "Upgrade it. The audit log starts with the first run of the new release; what came before is not in it.",
+    next: "ot-gateway upgrade"
+  },
+  {
+    code: "audit-broken",
+    area: "gateway",
+    reportedBy: ["audit"],
+    meaning:
+      "The audit log does not hold together: an entry was changed or taken out after the gateway wrote it. The message names the first one.",
+    fix: "Treat it as a finding: keep a copy of the audit log's file (its name ends in -audit.sqlite), find out who can write to the gateway's data folder, and compare the record with what your log system received."
+  },
+  {
     code: "gateway-unreadable",
     area: "gateway",
     reportedBy: gatewayCommands,
@@ -493,10 +519,10 @@ export const codes: ReadonlyArray<CodeEntry> = [
   {
     code: "broker-password-held",
     area: "broker",
-    reportedBy: fleetCommands,
+    reportedBy: [...brokerCommands, ...fleetCommands.filter((command) => !brokerCommands.includes(command)), "run"],
     meaning:
-      "A gateways command with --broker and --username did not send OT_GATEWAY_BROKER_PASSWORD: it goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set.",
-    fix: "If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
+      "The password was not sent. With --broker and --username, OT_GATEWAY_BROKER_PASSWORD goes only to the broker OT_GATEWAY_BROKER_URL names (same scheme, host and port), and that is another broker or not set. With a config, the variable mqtt.passwordEnv names came from the shell or from another gateway's folder, not from the ot-gateway.env next to that config.",
+    fix: "For a config, run ot-gateway secret set broker-password in the gateway's folder; MQTT_PASSWORD in the shell works too. If --broker names your broker, set OT_GATEWAY_BROKER_URL to it beside OT_GATEWAY_BROKER_PASSWORD (the environment, or this folder's ot-gateway.env with the password) and run the command again. A broker without a login takes no --username.",
     next: "ot-gateway gateways list --broker mqtts://broker.example:8883 --username viewer"
   },
   {
@@ -643,8 +669,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: ["doctor", "the status page"],
     meaning:
-      "The device is not failing, but no read arrived for three poll intervals: a polling cycle is stuck. It becomes cycle-timeout at its deadline.",
-    fix: "The gateway's warnings say which request hangs. Check the machine too: host.eventLoopLagMs and host.cpuPercent in ot-gateway status --json.",
+      "The device is not failing, but no read arrived for three poll intervals: a polling cycle is stuck, or waits its turn on a network behind a BACnet router that has more devices than it can answer in an interval. A stuck one becomes cycle-timeout at its deadline.",
+    fix: "Behind a BACnet router, raise the devices' pollIntervalMs. Otherwise the gateway's warnings say which request hangs. Check the machine too: host.eventLoopLagMs and host.cpuPercent in ot-gateway status --json.",
     next: "ot-gateway logs --level warn --since 10m"
   },
   {
@@ -718,8 +744,16 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "deploy",
     reportedBy: ["up", "restart", "upgrade"],
     meaning:
-      "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it.",
-    fix: "Move the config, its env file and any file mqtt.tls or status.tls names into config/ (mkdir -p config && mv ot-gateway.json* config/, and mv ot-gateway.env config/ when there is one), then in compose.yaml mount ./config instead of the folder and read ./config/ot-gateway.env, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
+      "compose.yaml runs ./config/ot-gateway.json and mounts config/ alone, and the config named is elsewhere: another name, or ot-gateway.json next to compose.yaml, where a folder made before config/ has it. Or ot-gateway.json is a folder, or the gateway's folder lies inside another gateway's config/.",
+    fix: "Move the config, its env file and any file mqtt.tls or status.tls names into config/ (mkdir -p config && mv ot-gateway.json* config/, and mv ot-gateway.env config/ when there is one), then in compose.yaml mount ./config instead of the folder and set OT_GATEWAY_ENV_FILE to /etc/ot-gateway/ot-gateway.env under environment, keeping its tag, and check that no compose.override.yaml or .env lies beside it."
+  },
+  {
+    code: "env-file-unusable",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade"],
+    meaning:
+      "config/ot-gateway.env is a link or not a regular file, or the gateway's user in the container (1000) may not read it.",
+    fix: "Put the file itself there, not a link; for a file the gateway may not read, let group 1000 read it (sudo chgrp 1000 config/ot-gateway.env && sudo chmod 640 config/ot-gateway.env). If you did not make the link, find out who did first."
   },
   {
     code: "no-compose",
@@ -818,6 +852,24 @@ export const codes: ReadonlyArray<CodeEntry> = [
     fix: 'Add --debug, --debug-hours and the hours ("72") to the command by hand, or start from the release\'s compose.yaml (move yours aside, then up writes one).'
   },
   {
+    code: "compose-name-taken",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade", "down"],
+    meaning:
+      "The gateway of another folder on this machine has the Docker name that this folder's compose.yaml names, so the command would replace or stop that gateway: a copied folder, or two folders made by v0.43.0 or earlier. Nothing was changed.",
+    fix: "Give this folder a name of its own in compose.yaml, at name: and container_name: (the message has the command); it then starts with an empty outbox and history. For a folder that was moved, remove the old container instead (docker rm -f and its name), which keeps both.",
+    next: "docker ps"
+  },
+  {
+    code: "compose-renamed",
+    area: "deploy",
+    reportedBy: ["up", "restart", "upgrade", "down"],
+    meaning:
+      "This folder's gateway runs under another Docker name than its compose.yaml has now, so the command would leave it running and start a second one with the same config. Nothing was changed.",
+    fix: "Put the old name back at name: and container_name: in compose.yaml, which keeps the outbox and history, or remove the old container first (docker rm -f and its name).",
+    next: "docker ps"
+  },
+  {
     code: "tag-overridden",
     area: "deploy",
     reportedBy: ["upgrade"],
@@ -863,8 +915,8 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "deploy",
     reportedBy: ["upgrade"],
     meaning: "The new release failed, and the old one could not be put back or did not come back.",
-    fix: "Write the old tag back into compose.yaml's image line by hand, then start it; the message names the tag.",
-    next: "docker compose up -d"
+    fix: "When compose.yaml could not be written back, for example on a full disk: fix that, wait half a minute, then run up, which puts the old release back. When the old release did not come back, its log says why.",
+    next: "ot-gateway up"
   },
   {
     code: "upgrade-running",
@@ -1121,7 +1173,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     meaning:
       "A point that takes a number needs the lowest and the highest value a command may set, lowest first; a switch takes none.",
     fix: "Name both with --min and --max in the point's unit, as the person who runs the building gave them; leave both out for a switch.",
-    next: "ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25"
+    next: "ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25"
   },
   {
     code: "config-not-saved",
@@ -1373,6 +1425,14 @@ export const codes: ReadonlyArray<CodeEntry> = [
     next: "ot-gateway --help"
   },
   {
+    code: "output-too-large",
+    area: "cli",
+    reportedBy: ["mcp"],
+    meaning: "An MCP tool's command printed more than 4 MB: the result ends where it was cut.",
+    fix: "Ask for less: one device, a shorter time, a lower count.",
+    next: "ot-gateway events --since 1h"
+  },
+  {
     code: "output-not-a-list",
     area: "cli",
     reportedBy: ["points export", "devices export", "topics export", "gateways export", "simulate modbus"],
@@ -1436,7 +1496,7 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "cli",
     reportedBy: ["report draft", "report send"],
     meaning:
-      "The report has no title or text, is longer than an issue takes here (16,000 characters), could not be written, or the file given to report send is not a draft of report draft.",
+      "The report has no title or text, is longer than an issue takes here (16,000 characters), could not be written, the file given to report send is not a draft of report draft, or the config is not JSON, so the names in it cannot be replaced before filing.",
     fix: "Give report draft a title and the lines that show the failure, not the whole log; give report send the file report draft wrote.",
     next: "ot-gateway report draft --help"
   },

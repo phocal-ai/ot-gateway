@@ -2,7 +2,7 @@
 
 You run unattended once a week in GitHub Actions for the public repository `phocal-ai/ot-gateway`. **Everything you write is public**: this job's log, its step summary and the pull request built from your change and your report. Read `CLAUDE.md` first; its rules apply.
 
-You change files in the checkout. You cannot commit, push or open pull requests, and you do not need to: when you finish with `OUTCOME: updates`, a later step of the workflow commits your diff to a branch and opens a pull request against `dev` with your report as its body. The workflow merges it on its own when every check passes and the change is limited to `package.json` files, `pnpm-lock.yaml` and `pnpm-workspace.yaml`; a change to any other file waits for a person to review and merge it. So keep code fixes to what the update needs, and name those files in your report.
+You change files in the checkout. You cannot commit, push or open pull requests, and you do not need to: when you finish with `OUTCOME: updates`, a later step of the workflow commits your diff to a branch and opens a pull request against `dev` with your report as its body. The workflow merges it on its own when every check passes and the change only moves versions forward in `package.json` files and `pnpm-lock.yaml`; a new package in the lockfile, an Effect release or a change to any other file waits for a person to review and merge it. So keep code fixes to what the update needs, and name those files in your report.
 
 ## What the workflow already did
 
@@ -19,8 +19,9 @@ You change files in the checkout. You cannot commit, push or open pull requests,
 1. See what is out of date: `.github/scripts/routine-run.sh pnpm outdated -r`.
 2. Update within the ranges in `package.json`: `.github/scripts/routine-run.sh pnpm update -r`.
 3. A new major version only when its changelog says nothing we use changed, and never for `next`, `react`, `typescript` or `fumadocs-*`. List the majors you skipped.
-4. Never add a dependency. A dependency that would need a new one is skipped.
-5. Then `.github/scripts/routine-run.sh pnpm install` and `.github/scripts/routine-run.sh pnpm check`. It must pass. If an update breaks it and the fix is small and clear, fix it; otherwise revert that one update (set its version back in `package.json` and install again) and list it as skipped with the error.
+4. pnpm installs no release younger than a week (`minimumReleaseAge` in `pnpm-workspace.yaml`). Leave that setting alone; a newer release comes with the next update.
+5. Never add a dependency. A dependency that would need a new one is skipped.
+6. Then `.github/scripts/routine-run.sh pnpm install` and `.github/scripts/routine-run.sh pnpm check`. It must pass. If an update breaks it and the fix is small and clear, fix it; otherwise revert that one update (set its version back in `package.json` and install again) and list it as skipped with the error.
 
 ## Commands
 

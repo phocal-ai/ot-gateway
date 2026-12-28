@@ -10,7 +10,7 @@ type Status = "online" | "failing" | "offline"
 
 const gateways: ReadonlyArray<{ readonly name: string; readonly status: Status; readonly detail: string }> = [
   { name: "v1/site-1/building-a/main", status: "online", detail: "3 devices ok" },
-  { name: "v1/site-1/building-b/main", status: "failing", detail: "heat-pump failing: timeout" },
+  { name: "v1/site-1/building-b/main", status: "failing", detail: "heat-pump-1 failing: timeout" },
   { name: "v1/site-2/plant/main", status: "offline", detail: "last will: connection-lost" }
 ]
 

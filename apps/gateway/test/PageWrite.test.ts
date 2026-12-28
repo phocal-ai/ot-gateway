@@ -29,7 +29,7 @@ const configText = (writable: boolean) =>
     devices: [
       {
         protocol: "modbus-tcp",
-        id: "heat-pump",
+        id: "heat-pump-1",
         host: "10.0.1.1",
         points: [
           {
@@ -102,7 +102,7 @@ const setup = Effect.fnUntraced(function* (writable = true) {
   yield* Effect.yieldNow
   const { testWrite } = makePageWrite({ gate: yield* makeTestGate(), running: () => config, routing: () => routing })
   const write = (point: string, value: number | boolean) =>
-    testWrite("heat-pump", point, value).pipe(Effect.provide(logger))
+    testWrite("heat-pump-1", point, value).pipe(Effect.provide(logger))
   return { write, ...recorded, messages, logs, run, hangs }
 })
 
@@ -112,8 +112,8 @@ describe("the status page's test write", () => {
       const { write, writes, messages, logs } = yield* setup()
       const result = yield* write("setpoint", 21.5)
       expect(result).toEqual({
-        target: "heat-pump/setpoint",
-        topic: "v1/s/b/heat-pump/setpoint/$set",
+        target: "heat-pump-1/setpoint",
+        topic: "v1/s/b/heat-pump-1/setpoint/$set",
         status: "written",
         value: 21.5,
         written: true
@@ -122,7 +122,7 @@ describe("the status page's test write", () => {
       expect(writes).toEqual([["setpoint", 215]])
       // The result goes to the broker after the page has its answer.
       yield* TestClock.adjust("10 millis")
-      expect(messages.map((message) => message.topic)).toEqual(["v1/s/b/heat-pump/setpoint/$set/result"])
+      expect(messages.map((message) => message.topic)).toEqual(["v1/s/b/heat-pump-1/setpoint/$set/result"])
       expect(logs).toContain("command from the status page")
       expect(logs).toContain("command written")
     }).pipe(Effect.scoped)
@@ -164,7 +164,7 @@ describe("the status page's test write", () => {
       const silent = yield* Fiber.join(hanging)
       expect([silent.status, silent.reason, silent.written]).toEqual(["failed", "timeout", "unknown"])
       state.hang = false
-      state.fail = new DriverError({ device: "heat-pump", reason: "configuration", message: "no such register" })
+      state.fail = new DriverError({ device: "heat-pump-1", reason: "configuration", message: "no such register" })
       yield* TestClock.adjust("2 seconds")
       const refused = yield* write("setpoint", 20)
       expect([refused.status, refused.reason, refused.written]).toEqual(["failed", "configuration", false])

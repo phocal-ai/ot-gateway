@@ -27,7 +27,7 @@ import { Publish } from "./Publish.ts"
  * consumer may ignore); anything else is a major version. Not the gateway's release version: most releases change
  * no topic or payload at all.
  */
-export const contractVersion = "2.1"
+export const contractVersion = "2.2"
 
 /** Where the project site serves the JSON Schemas (`apps/site/scripts/content.ts` copies them): each one's `$id`. */
 export const contractSchemaBaseUrl = "https://ot-gateway.vercel.app/mqtt-contract"
@@ -171,7 +171,13 @@ const Equip = Schema.Struct({
 })
 
 export const MetaPayload = Schema.Struct({
-  name: Schema.String.annotate({ description: "The point's name, for people." }),
+  name: Schema.String.annotate({
+    description:
+      "The point's name, as the site calls it: its own key (an AKS code, a BACnet object name) or plain words."
+  }),
+  description: Schema.optionalKey(
+    Schema.String.annotate({ description: "What the point is, in a sentence, for people: free text. Since 2.2." })
+  ),
   unit: Schema.optionalKey(Unit),
   writable: Schema.Boolean.annotate({ description: "Whether the point takes commands on its $set topic." }),
   publish: Publish.annotate({ description: "How the point's values go out: sample, aggregate or change." }),

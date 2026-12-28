@@ -34,6 +34,10 @@
 # - SOAK_DISK_FAULT=1 puts the buffer on a 16 MB disk (a disk image on macOS,
 #   a tmpfs on Linux, which needs root or passwordless sudo) and fills the disk
 #   during every third outage.
+# - After the first outage, once the first values from the buffer reach the
+#   broker, the gateway is killed (SIGKILL) and started again on the same files.
+#   Only then: the growth checks need one process that lives for the rest of the
+#   run. The simulation kills it many times (docs/verification.md).
 # - Every SAMPLE_EVERY seconds (default 10 min / SOAK_SPEED, at least 5 s) it
 #   records memory, CPU, open files and the buffer size of the gateway in
 #   samples.csv. The buffer's rows are counted once the gateway has stopped
@@ -48,9 +52,10 @@
 #   The summary reports both either way.
 #
 # The run fails (exit 1) when the gateway exits or logs FATAL, when the last
-# health message does not show every device ok, when more than SOAK_MAX_BACKLOG
+# health message does not show every device ok, when no value arrived for a kill
+# to interrupt, when more than SOAK_MAX_BACKLOG
 # rows (default 1000) are still buffered when it stops, or when memory or open
-# files grow from the first half of the run to the second by more than
+# files grow from the first half of the last gateway process's life to the second by more than
 # SOAK_MAX_RSS_GROWTH (default 1.5 times) or SOAK_MAX_FD_GROWTH (default 16).
 #
 # Processes are tracked by PID and only those are stopped. Results go to
@@ -205,6 +210,20 @@ start_devices() {
   node "$repo/apps/gateway/src/bench.ts" --only devices --speed "$speed" "$config" >>"$dir/devices.log" 2>&1 &
   devices=$!
 }
+start_gateway() {
+  node --max-semi-space-size=4 --env-file-if-exists="$env_file" "$repo/apps/gateway/src/main.ts" "$config" >>"$dir/gateway.log" 2>&1 &
+  gateway=$!
+}
+# Waits until a value has reached the broker after line $1 of its log: the gateway is connected and drains.
+await_values() {
+  local deadline=$(($(date +%s) + 60))
+  while (($(date +%s) < deadline)); do
+    # Values only: health and $meta are retained, or carry a $ in their topic.
+    if tail -n "+$(($1 + 1))" "$dir/broker.log" | awk '$1 !~ /[$[]/ && $2 ~ /^{"value"/ { found = 1 } END { exit !found }'; then return 0; fi
+    sleep 0.1
+  done
+  return 1
+}
 stop_pid() {
   local pid=$1 signal=${2:-TERM}
   [[ -z $pid ]] && return 0
@@ -250,7 +269,7 @@ sample() {
     files=$( (lsof -p "$gateway" 2>/dev/null || true) | wc -l | tr -d ' ')
   fi
   bytes=$( (cat "$buffer_dir"/buffer.sqlite* 2>/dev/null || true) | wc -c | tr -d ' ')
-  echo "$(date +%FT%T),$rss,$cpu,$files,$bytes" >>"$dir/samples.csv"
+  echo "$(date +%FT%T),$rss,$cpu,$files,$bytes,$gateway" >>"$dir/samples.csv"
 }
 # Pass or fail, from the samples, the logs, the last health message and the rows left in the buffer
 # (the argument); writes verdict.txt.
@@ -266,7 +285,9 @@ check() {
     const samples = fs.readFileSync(`${dir}/samples.csv`, "utf8").trim().split("\n").slice(1)
       .map((line) => line.split(","))
       .filter((row) => row[1] !== "")
-      .map(([time, rss, cpu, files]) => ({ time, rss: Number(rss), files: Number(files) }))
+      .map(([time, rss, cpu, files, buffer, pid]) => ({ time, rss: Number(rss), files: Number(files), pid }))
+      // A killed gateway took its growth with it: only the process that ran to the end is compared with itself.
+      .filter((row, index, rows) => row.pid === rows.at(-1).pid)
     // The first fifth is warm-up (caches, connections, JIT); the rest is compared half against half.
     const steady = samples.slice(Math.max(1, Math.floor(samples.length / 5)))
     if (steady.length < 4) {
@@ -332,7 +353,7 @@ cleanup() {
 }
 summary() {
   {
-    echo "events:   $outages outage(s) in $(($(date +%s) - started)) s at speed $speed"
+    echo "events:   $outages outage(s) and $kills kill(s) of the gateway in $(($(date +%s) - started)) s at speed $speed"
     echo "warnings: $(grep -cF '] WARN (' "$dir/gateway.log" || true)"
     echo "errors:   $(grep -cF '] ERROR (' "$dir/gateway.log" || true)"
     echo "fatal:    $(grep -cF '] FATAL (' "$dir/gateway.log" || true)"
@@ -341,17 +362,20 @@ summary() {
 }
 started=$(date +%s)
 outages=0
+kills=0
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# An earlier run in the same SOAK_DIR is not this one's: its FATAL lines and verdict would count here.
+rm -f "$dir/verdict.txt"
+for name in broker devices gateway; do : >"$dir/$name.log"; done
 start_broker
 start_devices
 sleep 3
-node --max-semi-space-size=4 --env-file-if-exists="$env_file" "$repo/apps/gateway/src/main.ts" "$config" >"$dir/gateway.log" 2>&1 &
-gateway=$!
+start_gateway
 log "soak started for $seconds s at speed $speed with $copies copy(ies) of every device in $dir (gateway $gateway, broker $broker, devices $devices)"
 log "outage every $outage_every s for $outage_for s, sample every $sample_every s, the last $drain s without outages"
-echo "time,rss_kb,cpu,open_files,buffer_bytes" >"$dir/samples.csv"
+echo "time,rss_kb,cpu,open_files,buffer_bytes,pid" >"$dir/samples.csv"
 
 started=$(date +%s)
 end=$((started + seconds))
@@ -370,16 +394,34 @@ while (($(date +%s) < end)); do
   fi
   with_devices=$(((outages + 1) % 2 == 0))
   with_disk=$((${SOAK_DISK_FAULT:-0} == 1 && (outages + 1) % 3 == 0))
+  with_kill=$((outages + 1 == 1))
   if ((now >= next_outage && now + outage_for * (1 + with_disk) + drain <= end)); then
     outages=$((outages + 1))
-    log "outage $outages start (devices: $with_devices, disk full: $with_disk)"
+    log "outage $outages start (devices: $with_devices, disk full: $with_disk, gateway killed: $with_kill)"
     if ((with_disk)); then dd if=/dev/zero of="$buffer_dir/fill" bs=1048576 2>/dev/null || true; fi
     stop_pid "$broker"
     if ((with_devices)); then stop_pid "$devices"; fi
     sleep "$outage_for"
+    seen=$(wc -l <"$dir/broker.log")
     start_broker
     if ((with_devices)); then start_devices; fi
     log "outage $outages end (broker $broker, devices $devices)"
+    if ((with_kill)); then
+      # While the outbox hands over what it kept: no goodbye to the broker, no clean close of the files.
+      if ! await_values "$seen"; then
+        log "no value reached the broker within 60 s of its return"
+        exit 1
+      fi
+      if ! kill -0 "$gateway" 2>/dev/null; then
+        log "gateway exited"
+        exit 1
+      fi
+      kill -KILL "$gateway"
+      wait "$gateway" 2>/dev/null || true
+      kills=$((kills + 1))
+      start_gateway
+      log "gateway killed, started again ($gateway)"
+    fi
     if ((with_disk)); then
       sleep "$outage_for"
       rm -f "$buffer_dir/fill"

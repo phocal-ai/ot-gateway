@@ -1,5 +1,5 @@
 /**
- * `/api/messages` and `/api/messages/window` from the topics the gateway keeps: every topic, or a page of the topics
+ * `/api/messages` and `/api/messages/window` from the topics the gateway keeps: a page of the topics
  * that match the Messages tab's search and kind filter, from an offset, with what the page is of (`MessagesPage`).
  * The status page asks for the rows on screen, so a site of 20,000 topics answers each poll with a few dozen rows.
  * Filtering and counting read the kept rows as they are; a `MessageStatus` (with its payload cut) is built only for
@@ -32,13 +32,6 @@ export interface TopicRow extends MessageCounts {
   readonly at: number
 }
 
-/** Whether a request asks for a page; without one, the answer lists every topic as before. */
-export const asksForPage = (request: PageRequest) =>
-  request.query !== undefined ||
-  request.kind !== undefined ||
-  request.offset !== undefined ||
-  request.limit !== undefined
-
 /** The words of a search, lower case; none matches everything. */
 const wordsOf = (query: string) =>
   query
@@ -56,22 +49,14 @@ const matches = (row: TopicRow, words: ReadonlyArray<string>) => {
 
 /**
  * The messages of `topics` (sorted), each read with `rowOf` (undefined: not listed) and built with `toMessage`:
- * every one when `request` asks for no page, otherwise the page it asks for and what the page is of.
+ * the page `request` asks for (the first when it names none) and what the page is of.
  */
 export const messagesOf = (
   topics: ReadonlyArray<string>,
   rowOf: (topic: string) => TopicRow | undefined,
   toMessage: (row: TopicRow) => MessageStatus,
   request: PageRequest
-): { readonly messages: ReadonlyArray<MessageStatus>; readonly page?: MessagesPage } => {
-  if (!asksForPage(request)) {
-    const messages: Array<MessageStatus> = []
-    for (const topic of topics) {
-      const row = rowOf(topic)
-      if (row !== undefined) messages.push(toMessage(row))
-    }
-    return { messages }
-  }
+): { readonly messages: ReadonlyArray<MessageStatus>; readonly page: MessagesPage } => {
   const words = wordsOf(request.query ?? "")
   const kinds: Record<string, number> = {}
   const matching: Array<TopicRow> = []

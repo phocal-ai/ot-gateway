@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { checkInvariants } from "./Invariants.ts"
+import { checkCoverage, checkInvariants } from "./Invariants.ts"
 import { simulate } from "./Simulation.ts"
 
 /** `SIM_SEEDS=7,8`: the seeds a `pnpm sim` run names; undefined in an ordinary test run. */
@@ -25,8 +25,9 @@ export const simulationSuite = (seeds: ReadonlyArray<number>, skipped = false) =
             const verdict = checkInvariants(run, hours * 3_600_000)
             console.log(`seed ${seed}: ${JSON.stringify(verdict.summary)}`)
             expect(verdict.violations).toEqual([])
+            expect(checkCoverage(run, hours * 3_600_000)).toEqual([])
           }),
-        { timeout: 600_000 }
+        { timeout: 1_500_000 }
       )
     }
   })

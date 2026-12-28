@@ -19,8 +19,8 @@ import {
 
 describe("topicKind", () => {
   it("tells values, metadata, health and command results apart", () => {
-    expect(topicKind("v1/demo-site/building-a/energy-meter/active-power")).toBe("value")
-    expect(topicKind("v1/demo-site/building-a/energy-meter/active-power/$meta")).toBe("metadata")
+    expect(topicKind("v1/demo-site/building-a/energy-meter-1/active-power")).toBe("value")
+    expect(topicKind("v1/demo-site/building-a/energy-meter-1/active-power/$meta")).toBe("metadata")
     expect(topicKind("v1/demo-site/building-a/$gateway/main/health")).toBe("health")
     expect(topicKind("v1/demo-site/building-a/ventilation-1/setpoint/$set/result")).toBe("command result")
     expect(topicKind("v1/demo-site/building-a/$gateway/main/check/abc")).toBe("other")
@@ -30,7 +30,7 @@ describe("topicKind", () => {
 })
 
 const device = (fields: Partial<DeviceStatus>): DeviceStatus => ({
-  id: "energy-meter",
+  id: "energy-meter-1",
   protocol: "modbus-tcp",
   status: "ok",
   pollIntervalMs: 5000,

@@ -76,8 +76,37 @@ describe("edeToPointsList", () => {
         "# a comment row",
         "x,analog-value,7,Setpoint,10,62"
       ].join("\n")
-      const { list } = yield* edeToPointsList(reordered)
-      expect(parseDelimited(list)[1]).toEqual(["device 10", "Setpoint", "unit:DEG_C", "10", "analog-value", "7"])
+      const { list } = yield* edeToPointsList(reordered, { semantics: true })
+      // A setpoint of °C: what the name and the unit say, in brick and haystack (points from-ede shows them).
+      expect(parseDelimited(list)[1]).toEqual([
+        "device 10",
+        "Setpoint",
+        "unit:DEG_C",
+        "Temperature_Setpoint",
+        "point sp temp",
+        "10",
+        "analog-value",
+        "7"
+      ])
+    })
+  )
+
+  it.effect("carries the objects' description into the list, and leaves the column out when none has one", () =>
+    Effect.gen(function* () {
+      const { list } = yield* edeToPointsList(
+        ede(
+          "D;1;Room;8;1;;;;;;;;;;",
+          "A1;1;Supply temp;0;1;Duct sensor after the heating coil;;;;;;;;;62",
+          "A2;1;Return temp;0;2;;;;;;;;;;62"
+        )
+      )
+      const [device] = yield* devicesFromPointsList(list)
+      expect(device?.points.map((point) => [point.name, point.description])).toEqual([
+        ["Supply temp", "Duct sensor after the heating coil"],
+        ["Return temp", undefined]
+      ])
+      const plain = yield* edeToPointsList(ede("D;1;Room;8;1;;;;;;;;;;", "A1;1;Supply temp;0;1;;;;;;;;;;62"))
+      expect(plain.list.split("\n")[0]).not.toContain("description")
     })
   )
 
@@ -110,6 +139,7 @@ describe("readPointsList", () => {
   it.effect("translates an EDE file, so import and init read it like a points list", () =>
     Effect.gen(function* () {
       const list = yield* readPointsList(exampleEde)
+      // No brick or haystack columns: import tags the points itself and names each one it tagged.
       expect(list.split("\n")[0]).toBe("device,point,unit,device_instance,object_type,object_instance")
     }).pipe(Effect.provide(NodeServices.layer))
   )

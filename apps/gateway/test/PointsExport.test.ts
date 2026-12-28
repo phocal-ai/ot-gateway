@@ -68,7 +68,7 @@ const bacnet = {
 /** A device as import makes it: every point read-only, nothing the list has no column for. */
 const asImported = (device: Device) => ({
   ...device,
-  points: device.points.map(({ semantics: _semantics, limits: _limits, ...point }) => ({ ...point, writable: false }))
+  points: device.points.map(({ limits: _limits, ...point }) => ({ ...point, writable: false }))
 })
 
 /** A config on a BACnet/SC hub, with these devices. */
@@ -183,11 +183,12 @@ describe("exportPointsList", () => {
       ])
       // The device's publish mode goes on each of its points.
       expect(list.rows[0]).toMatchObject({ publish: "change" })
+      // A point's own semantics go in brick and haystack, and come back with import.
+      expect(list.rows[0]).toMatchObject({ brick: "Setpoint" })
       expect(list.notCarried.map((note) => [note.kind, note.point ?? note.device, note.skipped])).toEqual([
         ["device-setting", "main-meter", false],
         ["device-publish", "main-meter", false],
         ["writable", "setpoint", false],
-        ["semantics", "setpoint", false],
         ["max-silence", "setpoint", false],
         ["bit", "flag", true],
         ["device-setting", "ahu-1", false],
@@ -347,6 +348,9 @@ describe("writeExport", () => {
         yield* fs.symlink(join(folder, "elsewhere.csv"), join(folder, "link.csv"))
         const link = yield* Effect.flip(writeExport(join(folder, "link.csv"), "c\n", { force: false }))
         expect(link).toMatchObject({ code: "output-exists" })
+        expect(yield* fs.exists(join(folder, "elsewhere.csv"))).toBe(false)
+        yield* writeExport(join(folder, "link.csv"), "c\n", { force: true })
+        expect(yield* fs.readFileString(join(folder, "link.csv"))).toBe("c\n")
         expect(yield* fs.exists(join(folder, "elsewhere.csv"))).toBe(false)
         const missing = yield* Effect.flip(writeExport(join(folder, "nope", "points.csv"), "c\n", { force: false }))
         expect(missing).toMatchObject({ _tag: "PointsExportError", code: "output-folder-missing" })

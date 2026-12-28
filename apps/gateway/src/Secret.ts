@@ -9,7 +9,7 @@
  * temporary one and is the owner's alone (0600).
  */
 import type { GatewayConfig } from "@ot-gateway/core"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { randomBytes } from "node:crypto"
 import { parseEnv } from "node:util"
 import { EDIT_TOKEN_VARIABLE, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
@@ -18,7 +18,9 @@ import { envFileName } from "./EnvFile.ts"
 import { defaultConfigPath } from "./Import.ts"
 import { loadConfig } from "./LoadConfig.ts"
 import { shellArgument } from "./Output.ts"
-import { temporaryBeside } from "./TempFile.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
+import { makeFileLock } from "./ConfigStore.ts"
+import { temporaryBeside, writeNewFile } from "./TempFile.ts"
 
 /** Why a secret was not set; the file is as it was. */
 export class SecretFailed extends Schema.TaggedError<SecretFailed>()("SecretFailed", {
@@ -90,7 +92,8 @@ export const envValue = (value: string): string | SecretFailed => {
  */
 export const envFileWith = (text: string, name: string, written: string) => {
   const lines = text.split("\n")
-  const own = new RegExp(`^\\s*(export\\s+)?${name}\\s*=`)
+  // `NAME: value` too, which Docker Compose reads as `NAME=value`: left there it would keep the old secret.
+  const own = new RegExp(`^\\s*(export\\s+)?${name}\\s*[=:]`)
   const commented = new RegExp(`^\\s*#\\s*${name}\\s*=`)
   const at = lines.findIndex((line) => own.test(line))
   const line = `${name}=${written}`
@@ -107,6 +110,16 @@ export const envFileWith = (text: string, name: string, written: string) => {
   return `${body}${line}\n`
 }
 
+/**
+ * The line of the env file (from 1) that names `name` and gives it no value: Docker Compose then takes the variable
+ * from its own environment, whatever another line sets, so nothing is written beside it.
+ */
+export const bareLineOf = (text: string, name: string): number | undefined => {
+  const bare = new RegExp(`^\\s*(export\\s+)?${name}\\s*(#.*)?$`)
+  const at = text.split("\n").findIndex((line) => bare.test(line.replace(/\r$/, "")))
+  return at < 0 ? undefined : at + 1
+}
+
 /** Where the env file of the config at `configPath` is. */
 export const envFileOf = Effect.fn("envFileOf")(function* (configPath: string) {
   const paths = yield* Path.Path
@@ -119,7 +132,7 @@ export const envFileOf = Effect.fn("envFileOf")(function* (configPath: string) {
  * `$` or double quotes in it may mean one thing to Compose and another to Node, so it has no value here.
  */
 export const envFileValue = (text: string, name: string): string | undefined => {
-  const own = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`)
+  const own = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*[=:](.*)$`)
   const raw = text
     .split("\n")
     .map((line) => own.exec(line.replace(/\r$/, ""))?.[1])
@@ -132,15 +145,6 @@ export const envFileValue = (text: string, name: string): string | undefined => 
 /** The variable's name as an env file takes it: letters, digits and _. */
 export const isVariableName = (name: string) => VARIABLE.test(name)
 
-/** What a write of one variable changed: whether the file had a value for it, and the file's text before. */
-export interface EnvFileWrite {
-  readonly replaced: boolean
-  /** The file's text before the write; undefined when there was no file. */
-  readonly previous: string | undefined
-  /** The text the file holds now. */
-  readonly text: string
-}
-
 const notWritten = (what: string, file: string) => (error: { readonly message: string }) =>
   new SecretFailed({
     message: `could not ${what} ${file}: ${error.message}`,
@@ -148,22 +152,35 @@ const notWritten = (what: string, file: string) => (error: { readonly message: s
     hint: `the user running this must be able to write ${file} and its folder`
   })
 
+/** The mode of a new env file: the owner's alone. */
+const OWNER_ONLY = 0o600
+
 /**
- * Replaces the env file's text: written beside it, the owner's alone from the first byte, then moved over it, so
+ * Replaces the env file's text, its owner, and its group and their reading of it, kept (a gateway in a container may
+ * read it by its group): written beside it, the owner's alone from the first byte, then moved over it, so
  * there is never half a file of secrets.
  */
 export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, text: string) {
   const fs = yield* FileSystem.FileSystem
   const temporary = temporaryBeside(file)
   yield* Effect.gen(function* () {
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* fs.open(temporary, { flag: "wx", mode: 0o600 })
-        yield* handle.writeAll(new TextEncoder().encode(text))
-        yield* handle.sync
-      })
-    )
-    yield* fs.chmod(temporary, 0o600)
+    const before = Option.getOrUndefined(yield* fs.stat(file).pipe(Effect.option))
+    yield* writeNewFile(temporary, text, {
+      mode: OWNER_ONLY,
+      prepare: async (handle) => {
+        const [uid, gid] = [
+          Option.getOrUndefined(before?.uid ?? Option.none()),
+          Option.getOrUndefined(before?.gid ?? Option.none())
+        ]
+        if (before === undefined || uid === undefined || gid === undefined) return
+        const kept = await handle.chown(uid, gid).then(
+          () => true,
+          () => false
+        )
+        // 640 is someone's choice of a group; a file every user could read is closed to the owner's alone.
+        if (kept && (before.mode & 0o044) === 0o040) await handle.chmod(OWNER_ONLY | 0o040)
+      }
+    })
     yield* fs.rename(temporary, file)
   }).pipe(
     Effect.mapError(notWritten("write", file)),
@@ -173,10 +190,61 @@ export const writeEnvFile = Effect.fn("writeEnvFile")(function* (file: string, t
 
 /** The env file's text, or undefined when there is no file. */
 export const readEnvFile = Effect.fn("readEnvFile")(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
   return yield* fs.readFileString(file).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
     Effect.mapError(notWritten("read", file))
+  )
+})
+
+/**
+ * `change` with the env file to itself (`ot-gateway.env.lock`, as a config save takes the config's): `secret set`,
+ * `telemetry grafana` and the page each read the file and write it back, and none may undo another's change.
+ */
+export const withEnvFileLock = <A, E, R>(file: string, change: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const services = yield* Effect.context<R>()
+    const { locked } = yield* makeFileLock(file)
+    return yield* locked(Effect.result(Effect.provideContext(change, services))).pipe(
+      Effect.catchTag("ConfigWriteFailed", (error) =>
+        Effect.fail(
+          new SecretFailed({
+            message: error.message,
+            code: "secret-not-writable",
+            hint: `the user running this must be able to write the folder of ${file}; a lock an ended command left goes by itself after a few seconds`
+          })
+        )
+      ),
+      Effect.flatMap(Effect.fromResult)
+    )
+  })
+
+/** Why `variable` cannot be set in an env file that holds `text`, or undefined when it can. */
+const bareLineProblem = (text: string, file: string, variable: string) => {
+  const bare = bareLineOf(text, variable)
+  return bare === undefined
+    ? undefined
+    : new SecretFailed({
+        message: `line ${bare} of ${file} names ${variable} without a value: nothing was written`,
+        code: "secret-not-writable",
+        hint: `take that line out, then run this again`
+      })
+}
+
+/**
+ * Whether `variable` can be set in the env file, found out by writing the file as it is (or, where there is none, with
+ * the variable empty), and the text it holds.
+ */
+export const tryEnvFile = Effect.fn("tryEnvFile")(function* (file: string, variable: string) {
+  return yield* withEnvFileLock(
+    file,
+    Effect.gen(function* () {
+      const text = (yield* readEnvFile(file)) ?? `${variable}=\n`
+      const problem = bareLineProblem(text, file, variable)
+      if (problem !== undefined) return yield* problem
+      yield* writeEnvFile(file, text)
+      return text
+    })
   )
 })
 
@@ -186,11 +254,16 @@ export const writeEnvVariable = Effect.fn("writeEnvVariable")(function* (
   variable: string,
   written: string
 ) {
-  const previous = yield* readEnvFile(file)
-  const before = previous ?? ""
-  const text = envFileWith(before, variable, written)
-  yield* writeEnvFile(file, text)
-  return { replaced: (parseEnv(before)[variable] ?? "") !== "", previous, text } satisfies EnvFileWrite
+  return yield* withEnvFileLock(
+    file,
+    Effect.gen(function* () {
+      const before = (yield* readEnvFile(file)) ?? ""
+      const problem = bareLineProblem(before, file, variable)
+      if (problem !== undefined) return yield* problem
+      yield* writeEnvFile(file, envFileWith(before, variable, written))
+      return { replaced: (parseEnv(before)[variable] ?? "") !== "" }
+    })
+  )
 })
 
 export interface SecretSetReport {
@@ -359,17 +432,19 @@ export const listSecrets = Effect.fn("listSecrets")(function* (
   const cli = options.command ?? "ot-gateway"
   const config = yield* loadConfig(configPath)
   const file = yield* envFileOf(configPath)
-  const text = yield* fs.readFileString(file).pipe(
-    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")),
-    Effect.mapError(
-      (error) =>
-        new SecretFailed({
-          message: `could not read ${file}: ${error.message}`,
-          code: "secret-not-writable",
-          hint: `the user running this must be able to read ${file}`
-        })
+  const text = yield* ownFilesOnly(fs)
+    .readFileString(file)
+    .pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")),
+      Effect.mapError(
+        (error) =>
+          new SecretFailed({
+            message: `could not read ${file}: ${error.message}`,
+            code: "secret-not-writable",
+            hint: `the user running this must be able to read ${file}`
+          })
+      )
     )
-  )
   const secrets = secretStatuses(config, text, process.env)
   const missing = secrets.filter((each) => each.needed && !each.set)
   const at = configPath === defaultConfigPath ? "" : ` --config=${shellArgument(configPath)}`

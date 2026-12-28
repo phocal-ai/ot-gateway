@@ -15,7 +15,7 @@ import {
 } from "@ot-gateway/bacnet"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
 import { Clock, Duration, Effect, type Scope } from "effect"
-import { X509Certificate } from "node:crypto"
+import { randomUUID, X509Certificate } from "node:crypto"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
 /** How many days before a certificate runs out doctor warns about it. */
@@ -203,7 +203,7 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
   if (sc === undefined) return { hub: [], devices: [] }
   const { uuid: _uuid, vmac: _vmac, ...own } = sc
   const opened = yield* makeBacnetScNetwork(own, {
-    identity: { site: config.site, building: config.building, gateway: `${config.id}/doctor` },
+    uuid: randomUUID(),
     requestTimeoutMs: config.bacnet.requestTimeoutMs,
     retries: config.bacnet.retries,
     ...(network === undefined ? {} : { network })
@@ -253,12 +253,23 @@ export const askBacnetSc = Effect.fn("askBacnetSc")(function* (
       const where = fixed === undefined ? "through the hub" : `at VMAC ${fixed.vmac}`
       const notFound = `device ${device.deviceInstance} not found ${where}: no I-Am answered`
       return client.locate(device.deviceInstance, fixed === undefined ? {} : { target: { address: fixed } }).pipe(
-        Effect.map((found): Finding => ({
-          check: "device",
-          status: "ok",
-          subject: device.id,
-          message: `bacnet-sc device ${device.deviceInstance}: answered from VMAC ${found.address.vmac}`
-        })),
+        Effect.map((found): Finding => {
+          if (found.conflicts.length > 0) {
+            const nodes = [found, ...found.conflicts].map((node) => node.address.vmac).join(", ")
+            return deviceFailure(
+              device,
+              "configuration",
+              `${found.conflicts.length + 1} nodes answer as device ${device.deviceInstance}: VMACs ${nodes}; set the device's vmac, or give one of them another instance`,
+              nextOf(device)
+            )
+          }
+          return {
+            check: "device",
+            status: "ok",
+            subject: device.id,
+            message: `bacnet-sc device ${device.deviceInstance}: answered from VMAC ${found.address.vmac}`
+          }
+        }),
         Effect.catchTags({
           BacnetTimeout: () => Effect.succeed(deviceFailure(device, "connection", notFound, nextOf(device))),
           BacnetSocketError: (error) =>

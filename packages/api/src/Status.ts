@@ -7,6 +7,7 @@
 import { Effect, Schema, SchemaGetter } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 import { ConfigEditGroup } from "./Editor.ts"
+import { AuditGroup } from "./Audit.ts"
 import { LogsGroup } from "./Logs.ts"
 import { SetupGroup } from "./Setup.ts"
 import { contractMessageOf, type ContractMessage } from "./Topics.ts"
@@ -397,14 +398,14 @@ export type MessagesPage = typeof MessagesPage.Type
 
 /**
  * The latest message per topic, sorted by topic; a separate endpoint, so the page asks only while it shows them.
- * Every topic kept, unless a page is asked for (`limit`, `query`, `kind`): then the topics matching, from `offset`,
- * and `page` says of what. The status page asks for the rows on screen: at 20,000 topics, all of them are some 6 MB.
+ * A page of the topics kept, the first unless another is asked for (`offset`, `limit`, `query`, `kind`); `page` says of
+ * what. The status page asks for the rows on screen: at 20,000 topics, all of them are some 6 MB.
  */
 export const Messages = Schema.Struct({
   messages: Schema.Array(MessageStatus),
   /** Topics left out because the gateway keeps at most this many. */
   droppedTopics: Schema.Number,
-  /** Present when a page was asked for. */
+  /** What this page is of; a gateway up to v0.42.0 leaves it out when no page is asked for. */
   page: Schema.optionalKey(MessagesPage),
   /**
    * Present in an answer for a window (`/api/messages/window`): the counts then run from `from` to `to` (Unix ms)
@@ -588,6 +589,8 @@ export const PointInfo = Schema.Struct({
   device: Schema.String,
   id: Schema.String,
   name: Schema.String,
+  /** What the point is, in a sentence: the config's `description`. Absent when it has none, and before v0.39. */
+  description: Schema.optionalKey(Schema.String),
   unit: Schema.optionalKey(Schema.String),
   writable: Schema.Boolean,
   /** The MQTT topic its values go to (`{prefix}/device/point`). */
@@ -1101,7 +1104,7 @@ export const MAX_MESSAGES_PER_PAGE = 500
 export const MAX_MESSAGES_QUERY = 200
 
 /**
- * A page of `/api/messages` and `/api/messages/window`; with none of these, every topic. `limit` is cut to
+ * A page of `/api/messages` and `/api/messages/window`; with none of these, the first. `limit` is cut to
  * `MAX_MESSAGES_PER_PAGE`, `offset` past the end lists none.
  */
 const messagesPageQuery = {
@@ -1201,4 +1204,5 @@ export class OtGatewayApi extends HttpApi.make("ot-gateway")
   .add(StatusGroup)
   .add(ConfigEditGroup)
   .add(SetupGroup)
-  .add(LogsGroup) {}
+  .add(LogsGroup)
+  .add(AuditGroup) {}

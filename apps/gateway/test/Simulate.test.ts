@@ -3,6 +3,7 @@
  * network as a gateway on another host meets it: found by a broadcast, read, and a written setpoint that switches
  * the heating and moves the temperature.
  */
+import { runHeatPump } from "../src/SimulateHeatPump.ts"
 import { describe, expect, it } from "@effect/vitest"
 import { makeBacnetDriverFromClient, makeBacnetNetwork, ObjectType } from "@ot-gateway/bacnet"
 import { type BacnetDevice, makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
@@ -24,6 +25,7 @@ import {
   stepEnergy,
   startBanner,
   stepRoom,
+  fewLines,
   takeWrites,
   WARMEST
 } from "../src/Simulate.ts"
@@ -148,6 +150,33 @@ describe("takeWrites", () => {
     expect(takeWrites(device)).toEqual(["write: Temperature setpoint set to 24 °C (priority 8)"])
     expect(takeWrites(device)).toEqual([])
   })
+
+  it("prints the first few of many, and how many more", () => {
+    expect(fewLines(["a", "b"])).toEqual(["a", "b"])
+    expect(fewLines(Array.from({ length: 12 }, (_, index) => `${index}`))).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "… and 7 more writes in the same moment"
+    ])
+  })
+
+  it.effect("empties the heat pump's too", () =>
+    Effect.gen(function* () {
+      const device = makeRoomDevice(1001)
+      const written = {
+        object: { objectType: ObjectType["analog-value"], instance: 2 },
+        value: { type: "real", value: 24 }
+      } as const
+      device.writes.push(written)
+      expect(fewLines(["a"], 3)).toEqual(["a", "… and 3 more writes in the same moment"])
+      yield* runHeatPump(device, () => takeWrites(device)).pipe(Effect.forkScoped)
+      yield* TestClock.adjust("5 seconds")
+      expect(device.writes).toEqual([])
+    })
+  )
 })
 
 const room: BacnetDevice = {

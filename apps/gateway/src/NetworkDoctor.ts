@@ -5,7 +5,7 @@
  *   config       the config, when there is one (`./ot-gateway.json` or the one named): its bacnet block is checked too
  *   network      each LAN with its subnet and broadcast (a link-local one is a direct cable, not a fault), each
  *                point-to-point link (a VPN: addresses, no broadcast), and none at all is a failure; then one
- *                read-only Who-Is to every LAN's broadcast in one short window, and how many BACnet devices answered
+ *                read-only Who-Is, sent twice, to every LAN's broadcast in one short window, and how many BACnet devices answered
  *                on each; then, with a config, bacnet.broadcastAddress against these networks
  *
  * It works without a config (a fresh box, a demo kit). Nothing is written anywhere; the only traffic is the Who-Is,
@@ -119,7 +119,7 @@ const portHeld = Effect.fnUntraced(function* (
   } satisfies Finding
 })
 
-/** One Who-Is to every LAN's broadcast, in one window: the devices that answered, or the finding that says why none. */
+/** Who-Is to every LAN's broadcast, in one window: the devices that answered, or the finding that says why none. */
 const askNetworks = Effect.fnUntraced(function* (
   settings: GatewayConfig["bacnet"],
   lans: ReadonlyArray<LanInterface>,

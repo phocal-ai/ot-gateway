@@ -95,11 +95,22 @@ export const signIn = async (password: string): Promise<SignIn> => {
   }
 }
 
-/** Clears the session cookie; the page shows the sign-in again whatever the gateway answered. */
-export const signOut = async (): Promise<void> => {
+/** What to say when a sign-out did not reach its end: the browser still holds the session. */
+export const signOutProblem = (status: number | undefined) =>
+  status !== undefined && status >= 200 && status < 300
+    ? undefined
+    : `Not signed out: the gateway ${status === undefined ? "did not answer" : `answered ${status}`}. This browser is still signed in; try again.`
+
+/** Ends the session at the gateway, which clears the cookie; why not, when it did not. */
+export const signOut = async (): Promise<string | undefined> => {
   try {
-    await fetch(LOGOUT_PATH, { method: "POST", headers: pageHeaders, signal: AbortSignal.timeout(5000) })
+    const response = await fetch(LOGOUT_PATH, {
+      method: "POST",
+      headers: pageHeaders,
+      signal: AbortSignal.timeout(5000)
+    })
+    return signOutProblem(response.status)
   } catch {
-    // Not reached: the cookie stays until it ends, and the next check says so.
+    return signOutProblem(undefined)
   }
 }

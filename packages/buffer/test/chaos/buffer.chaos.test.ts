@@ -21,7 +21,7 @@ import {
 } from "@ot-gateway/core"
 import { makeBrokerControl, MqttPublisher, serveMqtt } from "@ot-gateway/mqtt"
 import type { BrokerControl } from "@ot-gateway/mqtt"
-import { Context, Deferred, Effect, Exit, FileSystem, Layer, Metric, Scope } from "effect"
+import { Context, Deferred, Effect, Exit, FileSystem, Layer, Metric, Scope, Schedule } from "effect"
 import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { BufferedPublisher } from "../../src/index.ts"
@@ -375,8 +375,11 @@ describe("chaos: buffer", () => {
       // Once the file is gone, the next check creates the directory and opens the buffer.
       rmSync(`${directory}/sub`)
       yield* eventually(() => existsSync(`${directory}/sub/buffer.sqlite`))
-      yield* Effect.sleep("50 millis")
-      expect(yield* gauge(bufferDisabled, { test: "unopenable" })).toBe(0)
+      // The file is there a moment before the buffer runs on it.
+      const enabled = yield* gauge(bufferDisabled, { test: "unopenable" }).pipe(
+        Effect.repeat({ until: (value) => value === 0, schedule: Schedule.spaced("10 millis"), times: 300 })
+      )
+      expect(enabled).toBe(0)
     }).pipe(withMetricAttributes({ test: "unopenable" }))
   )
 

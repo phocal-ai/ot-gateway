@@ -141,6 +141,12 @@ export const pages: ReadonlyArray<PageSource> = [
       "Read the gateway's log with or without Docker, write a redacted bundle for an issue report, and file a bug in ot-gateway itself."
   },
   {
+    source: "docs/audit-log.md",
+    slug: "audit-log",
+    description:
+      "Who signed in, what changed the config and which commands were written: on by default, kept on the gateway across restarts, and checked for changes each time it is read."
+  },
+  {
     source: "docs/health-and-machine.md",
     slug: "health-and-machine",
     description:
@@ -212,6 +218,12 @@ export const pages: ReadonlyArray<PageSource> = [
     title: "Vision",
     description: "Why OT Gateway exists, who it is for, its design principles and the path to v1.0.",
     group: "Background"
+  },
+  {
+    source: "docs/guarantees.md",
+    slug: "guarantees",
+    description:
+      "What survives a crash, a power cut, a broker outage or a full disk, what can arrive twice, and what is lost."
   },
   {
     source: "docs/verification.md",

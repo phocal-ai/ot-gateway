@@ -51,6 +51,11 @@ describe("webAssets", () => {
       yield* fs.writeFile(`${root}/_next/static/chunks/a.js.br`, brotliCompressSync(script))
       yield* fs.writeFile(`${root}/_next/static/chunks/a.js.gz`, gzipSync(script))
       yield* fs.writeFileString(`${root}/_next/static/chunks/plain.js`, "1")
+      // Links out of the page's folder: not part of the page.
+      const outside = `${yield* fs.makeTempDirectoryScoped()}/mine.js`
+      yield* fs.writeFileString(outside, "mine")
+      yield* fs.symlink(outside, `${root}/_next/static/chunks/link.js`)
+      yield* fs.symlink(outside, `${root}/link.txt`)
       const port = yield* freePort
       const server = yield* Layer.launch(
         HttpRouter.serve(webAssets(root), { disableLogger: true, disableListenLog: true }).pipe(
@@ -88,6 +93,8 @@ describe("webAssets", () => {
       const plain = yield* get("/_next/static/chunks/plain.js", "br")
       expect([plain.headers.get("content-encoding"), plain.body]).toEqual([null, "1"])
       expect((yield* get("/_next/static/chunks/missing.js", "br")).status).toBe(404)
+      expect((yield* get("/_next/static/chunks/link.js", "identity")).status).toBe(404)
+      expect((yield* get("/link.txt", "identity")).body).not.toContain("mine")
       // A folder is no file: a 404, not a response cut off while it is read.
       expect((yield* get("/_next/static/chunks", "br")).status).toBe(404)
       expect((yield* get("/_next/static/chunks/", "identity")).status).toBe(404)

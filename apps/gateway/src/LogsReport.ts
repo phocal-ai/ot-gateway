@@ -54,7 +54,7 @@ export const fetchGatewayLogs = (
     })
   )
 
-/** `device=energy-meter error="connection refused"`: a value with a space or a quote is quoted. */
+/** `device=energy-meter-1 error="connection refused"`: a value with a space or a quote is quoted. */
 const annotationText = (annotations: LogLine["annotations"]) =>
   Object.entries(annotations ?? {})
     .map(([key, value]) => `${key}=${/[\s"=]/.test(value) || value === "" ? JSON.stringify(value) : value}`)

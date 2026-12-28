@@ -5,6 +5,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Option, Redacted } from "effect"
 import {
+  FORGET_MS,
   FREE_ATTEMPTS,
   isLocalRequest,
   issueSession,
@@ -26,9 +27,13 @@ const now = 1_800_000_000_000
 const key = new Uint8Array(32).fill(7)
 
 describe("pageAccess", () => {
-  it("is open on loopback, asks for a secret on the network, and is closed there without one", () => {
-    expect(pageAccess("127.0.0.1", none, none)).toEqual({ _tag: "open" })
-    expect(pageAccess("127.0.0.1", Option.some(password), none)).toEqual({ _tag: "open" })
+  it("asks nothing of its own machine on loopback, asks for a secret on the network, and is closed there without one", () => {
+    // A loopback page too: its own machine reads without signing in, what a proxy forwards does not.
+    const proxied = pageAccess("127.0.0.1", none, none)
+    expect(proxied).toMatchObject({ _tag: "closed", message: expect.stringContaining("through a proxy") })
+    expect(readRefusal(proxied, { local: true }, 0)).toBeUndefined()
+    expect(readRefusal(proxied, { local: false }, 0)).toMatchObject({ _tag: "PageClosed" })
+    expect(pageAccess("127.0.0.1", Option.some(password), none)).toMatchObject({ _tag: "login", secrets: [password] })
     expect(pageAccess("0.0.0.0", Option.some(password), none, key)).toEqual({
       _tag: "login",
       secrets: [password],
@@ -168,5 +173,19 @@ describe("the sign-in's throttle", () => {
     expect(throttle.attempt("wrong", secrets, 3099)).toEqual({ _tag: "throttled", waitMs: 1 })
     expect(throttle.attempt("an-edit-token-long-enough", secrets, 3100)).toEqual({ _tag: "right", secret: token })
     expect(throttle.attempt("wrong", secrets, 3100)).toEqual({ _tag: "wrong", lockMs: 0 })
+  })
+
+  it("starts the count over after the edit token, and with time, not after the page password", () => {
+    const throttle = makeLoginThrottle()
+    const secrets = [password, token]
+    for (let attempt = 0; attempt < FREE_ATTEMPTS; attempt++) throttle.attempt("wrong", secrets, 0)
+    expect(throttle.attempt("a-page-password", secrets, 1000)).toEqual({ _tag: "right", secret: password })
+    expect(throttle.attempt("wrong", secrets, 1000)).toEqual({ _tag: "wrong", lockMs: 2000 })
+    expect(throttle.attempt("wrong", secrets, 1000 + 10 * FORGET_MS)).toEqual({ _tag: "wrong", lockMs: 0 })
+    // With no edit token there is nothing else to guess.
+    const alone = makeLoginThrottle()
+    for (let attempt = 0; attempt < FREE_ATTEMPTS; attempt++) alone.attempt("wrong", [password], 0)
+    alone.attempt("a-page-password", [password], 1000)
+    expect(alone.attempt("wrong", [password], 1000)).toEqual({ _tag: "wrong", lockMs: 0 })
   })
 })

@@ -131,7 +131,7 @@ const bacnetConfig = (device: Record<string, unknown>) =>
       devices: [
         {
           protocol: "bacnet-ip",
-          id: "heat-pump",
+          id: "heat-pump-1",
           deviceInstance: 2001,
           address: "127.0.0.1:47809",
           points: [
@@ -158,11 +158,11 @@ describe("check", () => {
     Effect.gen(function* () {
       const config = yield* bacnetConfig({})
       expect(describeConfig(config)).toContain(
-        "heat-pump  bacnet-ip device 2001 at 127.0.0.1:47809, 3 points, 2 by COV, else every 5 s"
+        "heat-pump-1  bacnet-ip device 2001 at 127.0.0.1:47809, 3 points, 2 by COV, else every 5 s"
       )
       expect(configSummary(config).devices).toEqual([
         {
-          id: "heat-pump",
+          id: "heat-pump-1",
           protocol: "bacnet-ip",
           points: 3,
           writable: 0,
@@ -233,7 +233,7 @@ describe("demo", () => {
       expect(config.devices).toEqual(example.devices)
       const banner = demoBanner(config, { listen: "0.0.0.0" })
       expect(banner).toContain("http://localhost:8080")
-      expect(banner).toContain("energy-meter (Modbus TCP)")
+      expect(banner).toContain("energy-meter-1 (Modbus TCP)")
       expect(banner).toContain("init to describe your own building")
       expect(describeConfig(config)).toContain("✓ config     demo-site/building-a gateway")
       expect(describeConfig(config)).toContain(

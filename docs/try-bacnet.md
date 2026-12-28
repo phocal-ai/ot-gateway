@@ -18,6 +18,8 @@ Left alone, the heating runs for about a minute and a half and rests for about t
 
 `--read-property-only` makes it an older device, as many controllers in existing buildings are: it answers Who-Is, ReadProperty and WriteProperty, and rejects ReadPropertyMultiple and SubscribeCOV as services it does not know. The gateway then logs once that the device does not support ReadPropertyMultiple and reads its points one at a time. It warns once that the device refused change-of-value subscriptions for the setpoint and the heating, and polls those too, so a written setpoint and the heating's switch show at the next poll (every 10 s by default), not within a second. It asks again after an hour. `discover` finds and lists the device the same way.
 
+`--plant heat-pump` makes it a heat pump plant's controller instead, named "HZG01 Heizzentrale", with 27 objects named as a building's automation names them (`HZG01_WP01_VL_T`, with German descriptions): a heat pump with its meters, a heating buffer tank feeding floor heating, and a hot water tank, temperatures that swing slowly and meters that count. It is there to rehearse a site that hands over a mapping file: `ot-gateway simulate bacnet --plant heat-pump --mapping plant-mapping.csv` writes the mapping such a site would (object name, AKS key, description, equipment), then `discover --points-list found.csv`, `points match found.csv plant-mapping.csv > points.csv` and `import points.csv` give tagged points on their equipment ([configuration](configuration.md#points)).
+
 ## 1. Start the device
 
 On the machine that plays the device (the Pi), with Docker:
@@ -170,7 +172,7 @@ The device's machine and the laptop need no network of their own: a cable straig
 To have the device answer whenever the Pi is on, run it in the background and let Docker start it again after a reboot:
 
 ```bash
-docker run -d --restart unless-stopped --network host --name ot-gateway-simulate ghcr.io/phocal-ai/ot-gateway simulate bacnet
+docker run -d --restart unless-stopped --log-opt max-size=10m --network host --name ot-gateway-simulate ghcr.io/phocal-ai/ot-gateway simulate bacnet
 ```
 
 Do not run a DHCP server on the Pi for this. It is not needed, and it would hand out addresses on any network the Pi is plugged into later, a building's included. The Pi's Wi-Fi works as a second way in at the same time: the device listens on every interface, so the laptop finds it on whichever network they share.

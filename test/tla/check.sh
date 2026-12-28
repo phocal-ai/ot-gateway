@@ -43,6 +43,9 @@ upgrade Upgrade upgrade-mutation-no-lock WritesOverOwn
 upgrade Upgrade upgrade-mutation-no-recovery FileNamesWhatRuns
 upgrade Upgrade upgrade-mutation-beat-only WritesOverOwn
 upgrade Upgrade upgrade-mutation-lose-on-full FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-forget-aside FileNamesWhatRuns
+upgrade Upgrade upgrade-mutation-let-go NoUncheckedRelease
+upgrade Upgrade upgrade-mutation-no-sync FileNamesWhatRuns
 config-save ConfigSave config-save -
 config-save ConfigSave config-save-mutation-no-etag NoSilentOverwrite
 config-save ConfigSave config-save-mutation-no-lock NoSilentOverwrite
@@ -60,13 +63,14 @@ cov Cov cov-deep - deep
 cov Cov cov-mutation-no-probe PolledOrPushed
 cov Cov cov-mutation-live-without-heard BlindBounded
 cov Cov cov-mutation-resync-keeps-heard BlindBounded
+cov Cov cov-mutation-session-keeps-heard BlindBounded
 cov Cov cov-mutation-refused-keeps-sub RefusedIsPolled
-cov Cov cov-mutation-accept-keeps-heard MovedNotLive
+cov Cov cov-mutation-move-keeps-heard MovedNotLive
 cov Cov cov-mutation-no-pushed-check NewestWins
 cov Cov cov-mutation-no-push-drop NewestWins
 cov Cov cov-mutation-stamp-on-handle PolledKept
 cov Cov cov-mutation-stop-before-interrupt StopClears
-cov Cov cov-mutation-silent-keeps-sub BacksOff
+cov Cov cov-mutation-move-keeps-sub BacksOff
 config-save ConfigSave config-save-mutation-no-pending StartsAfterRestart
 sc-hub ScHub sc-hub -
 sc-hub ScHub sc-hub-mutation-no-heartbeat ClaimIsHeld
@@ -91,6 +95,13 @@ foreign-device ForeignDevice foreign-device -
 foreign-device ForeignDevice foreign-device-mutation-renew-at-expiry ClaimedIsHeld
 foreign-device ForeignDevice foreign-device-mutation-wait-long ClaimedIsHeld
 foreign-device ForeignDevice foreign-device-mutation-keep-claim RestartNoticed
+router-turns RouterTurns router-turns -
+router-turns RouterTurns router-turns-mutation-early-return AtMostMax
+router-turns RouterTurns router-turns-mutation-silent-turn-kept OneSilentTurn
+router-turns RouterTurns router-turns-mutation-one-queue SilentAside
+router-turns RouterTurns router-turns-mutation-lost-on-interrupt TurnsReturned
+router-turns RouterTurns router-turns-mutation-unsent-is-silent SilentWasAsked
+router-turns RouterTurns router-turns-mutation-shrink-to-none TurnsLeft
 '
 
 quick=false

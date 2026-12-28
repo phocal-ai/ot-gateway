@@ -12,7 +12,13 @@ import {
   makeBacnetNetwork,
   makeBacnetScNetwork
 } from "@ot-gateway/bacnet"
-import { BufferedPublisher, type BufferedPublisherOptions, openDatabase, type OutboxDatabase } from "@ot-gateway/buffer"
+import {
+  BufferedPublisher,
+  type BufferedPublisherOptions,
+  openDatabase,
+  type OutboxDatabase,
+  putBack
+} from "@ot-gateway/buffer"
 import {
   commandFilter,
   DebugMode,
@@ -28,6 +34,7 @@ import {
   type GatewayConfig,
   type HealthRegistry,
   healthTopic,
+  isPublicTestBroker,
   topicPrefixOf,
   type HistorySink,
   makeHealthRegistry,
@@ -49,7 +56,7 @@ import {
 import { endpointOf, makeModbusDriverFromClient, makeModbusLinks, type ModbusLink } from "@ot-gateway/modbus"
 import { MqttPublisher, readBrokerPassword } from "@ot-gateway/mqtt"
 import { makeSimulatorDriver } from "@ot-gateway/simulator"
-import { bacnetPortFailure, ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
+import { type AuditSource, bacnetPortFailure, ConfigApplyFailed, type ConfigChange } from "@ot-gateway/api"
 import { type History, openHistory } from "@ot-gateway/history"
 import {
   Cause,
@@ -57,6 +64,7 @@ import {
   Deferred,
   Effect,
   Exit,
+  FileSystem,
   Layer,
   Metric,
   Option,
@@ -70,7 +78,7 @@ import {
 } from "effect"
 import { describeConfigChange, withPasswordChange } from "./ConfigChange.ts"
 import { type ConfigFileSource, makeConfigEditor } from "./ConfigEditor.ts"
-import { EDIT_TOKEN_VARIABLE, editToken, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
+import { EDIT_TOKEN_VARIABLE, editToken, isLoopbackAddress, MIN_EDIT_TOKEN_LENGTH } from "./EditGuard.ts"
 import {
   isUsablePassword,
   MIN_PAGE_PASSWORD_LENGTH,
@@ -86,6 +94,7 @@ import { type CounterTracker, makeCounterTracker } from "./Counters.ts"
 import { gatewayEventsLayer, GatewayEvents, type GatewayEventsShape } from "./Events.ts"
 import { keepRunning } from "./KeepRunning.ts"
 import { readDeployRecord } from "./DeployRecord.ts"
+import { gatewayScUuid } from "./ScUuid.ts"
 import { runFilePath, trackRun } from "./PreviousRun.ts"
 import { GatewayLogs, gatewayLogsLayer, knownSecrets } from "./LogRing.ts"
 import { type HeldSecret, PageSecrets, withPageSecrets } from "./PageSecrets.ts"
@@ -101,7 +110,18 @@ import {
   type StatusState,
   switchableStatus
 } from "./Status.ts"
+import {
+  AUDIT_VARIABLE,
+  type AuditLog,
+  commandEntry,
+  noAuditLog,
+  openAuditLog,
+  recordAuditOff,
+  RequestSource
+} from "./Audit.ts"
+import { configText, recordStart } from "./AuditStart.ts"
 import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
+import { servedWebRoot } from "./WebAssets.ts"
 import { plural } from "./Words.ts"
 
 export interface GatewayOptions {
@@ -113,6 +133,8 @@ export interface GatewayOptions {
   readonly onAccepted?: (topic: string, payload: string, options: PublishOptions | undefined) => void
   /** Watch the process and the machine through these (`liveHostSources`); without them, nothing is sampled. */
   readonly host?: HostSources
+  /** Told about every config the status page applies, before it runs (a recording keeps its names). */
+  readonly onApply?: (config: GatewayConfig) => void
   /** The gateway's version, for telemetry. */
   readonly version?: string
   /**
@@ -124,6 +146,8 @@ export interface GatewayOptions {
   readonly recovered?: string
   /** `.ot-gateway-deploy.json` next to the config: what started this release, told in the started event. */
   readonly deployFile?: string
+  /** Where the audit log is kept (`auditFilePath`), or that it is turned off there. Without it (the demo, a test) none is kept. */
+  readonly audit?: { readonly file: string; readonly off: boolean }
   /**
    * Run next to the gateway, in its scope, with its events and its status (when it has a status page): what a person
    * at a terminal sees of `run` (RunView.ts).
@@ -222,10 +246,11 @@ const openBacnetSc = Effect.fn("openBacnetSc")(function* (
   if (sc === undefined) return
   const gatewayScope = yield* Effect.scope
   const scDevices = config.devices.filter((device) => device.protocol === "bacnet-sc")
+  const uuid = yield* gatewayScUuid(config)
   const attempt = Effect.gen(function* () {
     const scope = yield* Scope.fork(gatewayScope)
     return yield* makeBacnetScNetwork(sc, {
-      identity: { site: config.site, building: config.building, gateway: config.id },
+      uuid,
       requestTimeoutMs: config.bacnet.requestTimeoutMs,
       retries: config.bacnet.retries,
       ...(network === undefined ? {} : { network })
@@ -580,6 +605,7 @@ class StartFailed extends Schema.TaggedError<StartFailed>()("StartFailed", { mes
 interface Shared {
   readonly options: GatewayOptions
   readonly events: GatewayEventsShape
+  readonly audit: AuditLog
   readonly startedAt: number
   readonly host: HostMonitor | undefined
   readonly history: History | undefined
@@ -609,7 +635,18 @@ interface Running {
   readonly status: StatusState | undefined
   /** Its command routing, for the status page's test write; none while no point takes commands. */
   readonly routing: CommandRouting | undefined
+  /**
+   * Ends once the config has done all that one applied from the page must do to count as started: its outbox opened,
+   * the broker took the connection, and its BACnet/IP port opened. Never while one of them does not.
+   */
+  readonly proven: Effect.Effect<void>
 }
+
+/**
+ * How large the outbox file may get: 512 bytes for each row it may hold, about twice what a value takes, and never less
+ * than 16 MiB. A device with long texts would otherwise fill the disk long before `buffer.maxRows` is reached.
+ */
+const bufferBytes = (maxRows: number) => Math.max(16_777_216, maxRows * 512)
 
 /**
  * Open the outbox at `path` now, and hand it to the buffer when the buffer asks for its first database; later asks
@@ -617,10 +654,10 @@ interface Running {
  */
 const openBufferFirst = Effect.fnUntraced(function* (
   path: string,
-  bufferOptions: BufferedPublisherOptions | undefined,
+  bufferOptions: BufferedPublisherOptions & { readonly openDatabase: typeof openDatabase },
   scope: Scope.Scope
 ) {
-  const open = bufferOptions?.openDatabase ?? openDatabase
+  const open = bufferOptions.openDatabase
   let waiting: OutboxDatabase | undefined = yield* open(path)
   yield* Scope.addFinalizer(
     scope,
@@ -695,9 +732,10 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     ...(config.topicPrefix === undefined ? {} : { topicPrefix: config.topicPrefix }),
     devices: config.devices,
     drivers,
-    ...(status === undefined
-      ? {}
-      : { onOutcome: (command, outcome) => status.recordCommand(clock.currentTimeMillisUnsafe(), command, outcome) })
+    onOutcome: (target, outcome, command) => {
+      status?.recordCommand(clock.currentTimeMillisUnsafe(), target, outcome)
+      shared.audit.record(commandEntry(target, outcome, command))
+    }
   })
   const writable = config.devices.some((device) => device.points.some((point) => point.writable))
   const commands: Commands = {
@@ -732,20 +770,55 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     brokerError: undefined
   }
   const scope = yield* Scope.fork(shared.scope)
+  // A config that does not start leaves the outbox as it found it: registered first, so it runs once the file is closed.
+  let movedAside: string | undefined
+  let applied = false
+  const fs = yield* FileSystem.FileSystem
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.suspend(() =>
+      applied || movedAside === undefined || config.buffer === undefined
+        ? Effect.void
+        : putBack(config.buffer.path, movedAside).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.catchTag("PlatformError", (error) =>
+              Effect.logError("could not put the buffer file back").pipe(
+                Effect.annotateLogs({ file: movedAside, error: error.message })
+              )
+            )
+          )
+    )
+  )
+  const maxRows = config.buffer?.maxRows ?? 0
+  const bufferOpened = yield* Deferred.make<void>()
+  const openOwn =
+    options.buffer?.openDatabase ??
+    ((path: string) =>
+      openDatabase(path, {
+        maxBytes: bufferBytes(maxRows),
+        publicBroker: isPublicTestBroker(config.mqtt.url),
+        onMovedAside: (aside) => {
+          movedAside = aside
+        }
+      }))
+  const ownBuffer = {
+    ...options.buffer,
+    openDatabase: (path: string) => Effect.tap(openOwn(path), () => Deferred.succeed(bufferOpened, undefined))
+  }
   // A config from the page opens its outbox before it dials the broker: one whose file cannot open never connects,
   // so it leaves no will message (a retained "offline") behind under a site that never ran.
   const buffer =
     watch.requireBuffer && config.buffer !== undefined
-      ? yield* openBufferFirst(config.buffer.path, options.buffer, scope).pipe(
+      ? yield* openBufferFirst(config.buffer.path, ownBuffer, scope).pipe(
           Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
         )
-      : options.buffer
+      : ownBuffer
   const northboundServices = yield* Layer.buildWithScope(
     Layer.fresh(
       northbound(
         config,
         health,
-        buffer === undefined ? options : { ...options, buffer },
+        { ...options, buffer },
         commands.routing,
         status,
         staleMeta,
@@ -797,7 +870,13 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
       return yield* new StartFailed({ message: failure })
     }
   }
-  return { config, scope, status, routing: commands.routing } satisfies Running
+  applied = true
+  const proven = Effect.gen(function* () {
+    if (config.buffer !== undefined) yield* Deferred.await(bufferOpened)
+    yield* Deferred.await(start.brokerConnected)
+    if (usesBacnet(config)) yield* Deferred.await(bacnetOpened).pipe(Effect.catch(() => Effect.never))
+  })
+  return { config, scope, status, routing: commands.routing, proven } satisfies Running
 })
 
 /**
@@ -816,6 +895,8 @@ interface ApplyRequest {
   readonly config: GatewayConfig
   /** A broker password set with it: applied even when the config is the same, and taken back when it does not start. */
   readonly secret: HeldSecret | undefined
+  /** Who saved it, for the audit log. */
+  readonly source: AuditSource
   readonly done: Deferred.Deferred<ConfigChange, ConfigApplyFailed>
 }
 
@@ -844,6 +925,30 @@ export const runGateway = Effect.fn("Gateway")(
       Option.getOrUndefined(previousRun),
       Option.getOrUndefined(deploy)
     )
+    const audit =
+      options.audit === undefined
+        ? noAuditLog("this gateway runs without a config file")
+        : options.audit.off
+          ? yield* recordAuditOff(options.audit.file).pipe(
+              Effect.as(noAuditLog(`it is turned off (${AUDIT_VARIABLE}=off in ot-gateway.env)`))
+            )
+          : yield* openAuditLog(options.audit.file)
+    yield* recordStart(audit, config, {
+      version: options.version ?? "unknown",
+      previousRun: Option.getOrUndefined(previousRun),
+      deploy: Option.getOrUndefined(deploy),
+      recovered: options.recovered
+    })
+    yield* Effect.addFinalizer((exit) =>
+      Effect.sync(() =>
+        audit.record({
+          category: "system",
+          type: "gateway-stopped",
+          result: Exit.hasInterrupts(exit) ? "ok" : "failed",
+          source: { via: "gateway" }
+        })
+      )
+    )
     if (options.recovered !== undefined) {
       events.configApplyFailed(options.recovered)
       yield* Effect.logWarning(options.recovered)
@@ -867,6 +972,7 @@ export const runGateway = Effect.fn("Gateway")(
     const shared: Shared = {
       options,
       events,
+      audit,
       startedAt,
       host,
       history,
@@ -890,7 +996,11 @@ export const runGateway = Effect.fn("Gateway")(
     // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartApply, Applied, ApplyFailed, PreviousFails)
     // Configs saved from the page, applied here, one at a time, in the gateway's own fiber and scope.
     const requests = yield* Queue.bounded<ApplyRequest>(1)
-    const apply = Effect.fn("Gateway.applyConfig")(function* (next: GatewayConfig, secret?: HeldSecret) {
+    const apply = Effect.fn("Gateway.applyConfig")(function* (
+      next: GatewayConfig,
+      secret: HeldSecret | undefined,
+      source: AuditSource
+    ) {
       const previous = running
       const described = describeConfigChange(previous.config, next)
       const change = secret === undefined ? described : withPasswordChange(described)
@@ -909,6 +1019,8 @@ export const runGateway = Effect.fn("Gateway")(
         running = started.success
         if (running.status !== undefined) status?.switchTo(running.status)
         events.configApplied(change.summary)
+        audit.record({ category: "config", type: "config-changed", result: "ok", source, detail: change.summary })
+        yield* audit.keepConfig(configText(next))
         yield* Metric.update(Metric.withAttributes(configApplies, { outcome: "applied" }), 1).pipe(
           withMetricAttributes({ site: next.site, building: next.building })
         )
@@ -919,6 +1031,13 @@ export const runGateway = Effect.fn("Gateway")(
       }
       const reason = started.failure
       events.configApplyFailed(reason)
+      audit.record({
+        category: "config",
+        type: "config-changed",
+        result: "failed",
+        source,
+        detail: `did not start, so the previous config was put back: ${change.summary}`
+      })
       yield* Metric.update(Metric.withAttributes(configApplies, { outcome: "rolled-back" }), 1).pipe(
         withMetricAttributes({ site: previous.config.site, building: previous.config.building })
       )
@@ -943,7 +1062,9 @@ export const runGateway = Effect.fn("Gateway")(
     })
     const applyLoop = Effect.forever(
       Effect.flatMap(Queue.take(requests), (request) =>
-        Effect.flatMap(Effect.exit(apply(request.config, request.secret)), (exit) => Deferred.done(request.done, exit))
+        Effect.flatMap(Effect.exit(apply(request.config, request.secret, request.source)), (exit) =>
+          Deferred.done(request.done, exit)
+        )
       )
     )
     // tla:config-save end
@@ -960,10 +1081,17 @@ export const runGateway = Effect.fn("Gateway")(
               apply: (next, secret) =>
                 Effect.gen(function* () {
                   const done = yield* Deferred.make<ConfigChange, ConfigApplyFailed>()
-                  yield* Queue.offer(requests, { config: next, done, secret })
+                  yield* Effect.sync(() => options.onApply?.(next))
+                  yield* Queue.offer(requests, { config: next, done, secret, source: yield* RequestSource })
                   return yield* Deferred.await(done)
                 })
             })
+      // tla:config-save begin (test/tla/config-save/ConfigSave.tla: StartBak, for a start that could not do it)
+      // Not before it is proven: this start asks less of a config than an apply does.
+      if (editor !== undefined) {
+        yield* running.proven.pipe(Effect.andThen(editor.forgetCutOffSave), Effect.forkScoped)
+      }
+      // tla:config-save end
       const setup =
         editor === undefined || options.configFile === undefined
           ? undefined
@@ -983,7 +1111,7 @@ export const runGateway = Effect.fn("Gateway")(
               yield* Effect.orElseSucceed(pagePassword, () => Option.none<Redacted.Redacted>()),
               yield* Effect.orElseSucceed(editToken, () => Option.none<Redacted.Redacted>())
             )
-      if (page._tag === "closed") {
+      if (page._tag === "closed" && !isLoopbackAddress(config.status.bindAddress)) {
         yield* Effect.logWarning("the status page is closed to other machines until it has a password").pipe(
           Effect.annotateLogs({ bindAddress: config.status.bindAddress, fix: page.message })
         )
@@ -1002,13 +1130,16 @@ export const runGateway = Effect.fn("Gateway")(
           )
         }
       }
+      const { webRoot: namedRoot, ...settings } = config.status
+      const webRoot = yield* servedWebRoot(namedRoot, options.configFile?.path)
       yield* serveStatus(
-        config.status,
+        { ...settings, ...(webRoot === undefined ? {} : { webRoot }) },
         status.state,
         historyHandler(() => running.config, history),
         editor,
         setup,
-        page
+        page,
+        audit
       ).pipe(Effect.forkScoped)
     }
     if (options.watch !== undefined) {

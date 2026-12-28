@@ -314,6 +314,7 @@ export const makePageDiscovery = (deps: {
         instance: point.instance,
         name: point.name,
         id: point.id,
+        ...(point.description === undefined ? {} : { description: point.description }),
         ...(point.unit === undefined ? {} : { unit: point.unit }),
         ...(typeof value === "number" || typeof value === "boolean" ? { value } : {}),
         ...(point.publish === undefined

@@ -70,6 +70,7 @@ export const matches = (point: PointInfo, filter: PointFilter) => {
       point.device,
       point.id,
       point.name,
+      point.description ?? "",
       point.topic,
       point.source,
       point.unit ?? "",

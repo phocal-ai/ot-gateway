@@ -9,7 +9,7 @@ const clock = (hours: number, minutes: number) => new Date(2026, 10, 11, hours, 
 const now = clock(16, 10)
 
 const device = (fields: Partial<DeviceStatus>): DeviceStatus => ({
-  id: "energy-meter",
+  id: "energy-meter-1",
   protocol: "modbus-tcp",
   status: "ok",
   pollIntervalMs: 5000,
@@ -20,7 +20,7 @@ const device = (fields: Partial<DeviceStatus>): DeviceStatus => ({
 })
 
 const alarm = (fields: Partial<AlarmStatus>): AlarmStatus => ({
-  device: "energy-meter",
+  device: "energy-meter-1",
   point: "breaker",
   alarmWhen: "on",
   raised: 1,

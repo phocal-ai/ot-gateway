@@ -16,6 +16,8 @@
  *   `alarm-flapping` event, and from then on its changes are counted, not listed, until it has kept still for
  *   `ALARM_SETTLE_MS` (5 min). Its next read then records `alarm-settled`: how it stays, since when, and how many
  *   changes went unlisted. A chattering contact thus costs at most eight events per episode, however long it lasts.
+ * - the alarm points of one device list at most `ALARM_EVENTS_PER_DEVICE` events in 15 minutes, so one device that
+ *   chatters on many points leaves room for the first alarm of another.
  * - all alarm points together list at most `ALARM_EVENTS_PER_GATEWAY` events in 15 minutes, so many points flapping
  *   at once cannot push the devices' failures out of the ring either. A point over that budget counts its changes
  *   as unlisted and settles like a flapping one.
@@ -58,6 +60,9 @@ export const ALARM_EVENTS_PER_POINT = 6
 
 /** Alarm events all points together list in 15 minutes: an eighth of the ring, so device failures stay in it. */
 export const ALARM_EVENTS_PER_GATEWAY = 60
+
+/** Alarm events the points of one device list in 15 minutes: the rest of the gateway's budget is the other devices'. */
+export const ALARM_EVENTS_PER_DEVICE = 40
 
 const MINUTE_MS = 60_000
 const WINDOW_MINUTES = ALARM_WINDOW_MS / MINUTE_MS
@@ -216,6 +221,8 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
   let byDevice = new Map<string, Map<string, AlarmPoint>>()
   let ordered: ReadonlyArray<AlarmPoint> = []
   const listedByGateway = makeWindowCount()
+  /** Kept over a new config, as the gateway's count is; a device that is gone from the config goes with it. */
+  let listedByDevice = new Map<string, WindowCount>()
   let activeCount = 0
   let context: Context.Context<never> | undefined
   const raisedMetric = Metric.withAttributes(alarmChanges, { transition: "raised" })
@@ -225,10 +232,13 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
     if (context !== undefined) alarmsActive.updateUnsafe(activeCount, context)
   }
 
-  /** Lists `event` when the gateway's budget allows (and counts it against the point's, unless not `perPoint`). */
+  /** Lists `event` when the gateway's and the device's budgets allow (and counts it against the point's, unless not `perPoint`). */
   const list = (state: AlarmPoint, event: AlarmEventInput, now: number, perPoint = true) => {
+    const ofDevice = listedByDevice.get(state.device)
     if (listedByGateway.total(now) >= ALARM_EVENTS_PER_GATEWAY) return false
+    if (ofDevice !== undefined && ofDevice.total(now) >= ALARM_EVENTS_PER_DEVICE) return false
     listedByGateway.add(now)
+    ofDevice?.add(now)
     if (perPoint) state.listed.add(now)
     record(event)
     return true
@@ -329,7 +339,10 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
           afterOutage: true,
           unknownMs
         }
-    list(state, event, now, false)
+    if (!list(state, event, now, false)) {
+      state.flapping = true
+      state.unlisted++
+    }
   }
 
   const first = (state: AlarmPoint, active: boolean, value: number | boolean, ts: number, now: number) => {
@@ -416,6 +429,7 @@ export const makeAlarmTracker = (clock: Clock.Clock, record: (event: AlarmEventI
           }
         }
         byDevice = next
+        listedByDevice = new Map([...next.keys()].map((id) => [id, listedByDevice.get(id) ?? makeWindowCount()]))
         ordered = all
         activeCount = all.filter((state) => state.active === true).length
         updateGauge()

@@ -83,7 +83,12 @@ const status =
 
 /** Processes that record what happens: `running` holds the live pids and their command lines. */
 const scripted = (
-  options: { readonly exitsWith?: number; readonly running?: Map<number, string>; readonly ps?: false } = {}
+  options: {
+    readonly exitsWith?: number
+    readonly running?: Map<number, string>
+    readonly ps?: false
+    readonly container?: true
+  } = {}
 ) =>
   Effect.gen(function* () {
     const running = options.running ?? new Map<number, string>()
@@ -102,6 +107,7 @@ const scripted = (
         alive: (pid) => Effect.sync(() => running.has(pid)),
         commandLine: (pid) =>
           Effect.sync(() => (options.ps === false ? Option.none() : Option.fromUndefinedOr(running.get(pid)))),
+        inContainer: (pid) => Effect.sync(() => options.container === true && running.has(pid)),
         signal: (pid, name) =>
           Effect.sync(() => {
             signals.push(`${name} ${pid}`)
@@ -166,6 +172,20 @@ describe("start", () => {
       )
       expect(stopped.stopped).toBe(true)
       expect(processes.signals).toContain("SIGTERM 4242")
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("leaves a container's process alone, whatever the pid file says, and names down", () =>
+    Effect.gen(function* () {
+      const directory = folder()
+      const processes = yield* scripted({ container: true })
+      yield* startBackground(directory, options(status(snapshot()))).pipe(Effect.provide(processes.layer))
+      const failure = yield* deployFailure(
+        stopBackground(directory, { cli: "ot-gateway", cwd: directory }).pipe(Effect.provide(processes.layer))
+      )
+      expect(failure).toMatchObject({ code: "pid-unconfirmed", next: "ot-gateway down" })
+      expect(processes.signals).toEqual([])
+      expect(yield* backgroundRuns(directory).pipe(Effect.provide(processes.layer))).toBe(false)
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

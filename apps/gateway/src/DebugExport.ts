@@ -6,8 +6,8 @@
  *
  * What the copy changes, in every file:
  *
- *   names      the site, the building, the broker's host, every device's and point's id, name and MAC from the
- *              config: `site-1`, `device-2`, `point-7`, `name-3` (whole words in any case, in values, never in a
+ *   names      the site, the building, the gateway's id, the broker's host and login, every device's and point's id,
+ *              name, host and MAC, from the config and those applied while it recorded: `site-1`, `device-2`, `point-7`, `name-3` (whole words in any case, in values, never in a
  *              record's keys)
  *   addresses  every IPv4 address, to 198.18.0.0/15 (RFC 2544) with its last byte kept: one /24 of the site
  *              becomes one /24 of the copy, so which devices share a subnet still shows (0.0.0.0, broadcast,
@@ -15,7 +15,7 @@
  *              device's MAC too, where a BVLC or NPDU carries one
  *   text       every character string in a BACnet frame (object names, descriptions, locations, a vendor's name,
  *              text under a service's own context tag), as `*` of the same length, so the frames still decode; a
- *              segment of a segmented answer whole
+ *              segment of a segmented answer whole; and all of a datagram the layout cannot follow
  *   host       the machine's name and IPv6 addresses, and in a path under a home folder the user's name and
  *              every folder but the last (`/Users/user/…/data/history.sqlite`)
  *   secrets    what the recording redacted already (the config's, a URL's login), once more
@@ -24,13 +24,16 @@
  * before it goes; the command ends by looking for every name and address it replaced in what it wrote (any case,
  * keys too, and the pcap's headers), and fails when one is left.
  */
+import { topicPrefixOf } from "@ot-gateway/core"
 import { Effect, FileSystem } from "effect"
 import { randomBytes } from "node:crypto"
 import { basename, join } from "node:path"
-import { apduLayout, blankCharacterStrings, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
+import { apduLayout, BLANK, blankCharacterStrings, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
 import { DebugFailed, parseLines, readManifest } from "./DebugAnalyze.ts"
 import { localIsoTime } from "./Output.ts"
+import { appendOwnFile, ownFilesOnly } from "./SafeFile.ts"
 import { redactText } from "./Support.ts"
+import { writeAtomically } from "./TempFile.ts"
 
 const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d]|\.\d)/g
 
@@ -76,15 +79,28 @@ export const makeAddressMap = () => {
 
 export type AddressMap = ReturnType<typeof makeAddressMap>
 
-/** A datagram as the shared copy holds it: its addresses moved, its character strings blanked. */
+/**
+ * A datagram as the shared copy holds it: its addresses moved, its character strings blanked. What its layout does
+ * not reach (not BACnet/IP, a vendor's own message, a reserved PDU type) may hold anything, so it is blanked whole,
+ * and `unread` says so.
+ */
 export const sharePayload = (payload: Uint8Array, addresses: AddressMap) => {
   const copy = Uint8Array.from(payload)
+  const blankFrom = (at: number, strings = 0) => {
+    const unread = at < copy.length
+    copy.fill(BLANK, Math.min(at, copy.length))
+    return { payload: copy, strings, unread }
+  }
   const layout = frameLayout(copy)
-  if (layout === undefined) return { payload: copy, strings: 0 }
+  if (layout === undefined) return blankFrom(0)
   for (const at of layout.addresses) copy.set(addresses.map(Array.from(copy.subarray(at, at + 4))), at)
-  const apdu = layout.apdu === undefined ? undefined : apduLayout(copy, layout.apdu)
-  if (apdu?.tags === undefined) return { payload: copy, strings: 0 }
-  return { payload: copy, strings: blankCharacterStrings(copy, apdu.tags, apdu.segmented).strings }
+  if (layout.unknown !== undefined) return blankFrom(layout.unknown)
+  if (layout.apdu === undefined) return { payload: copy, strings: 0, unread: false }
+  const apdu = apduLayout(copy, layout.apdu)
+  if (apdu === undefined) return blankFrom(layout.apdu + 1)
+  // The PDUs without values are 3 bytes, a segment's acknowledgement 4.
+  if (apdu.tags === undefined) return blankFrom(layout.apdu + (apdu.kind === "SegmentAck" ? 4 : 3))
+  return { payload: copy, strings: blankCharacterStrings(copy, apdu.tags, apdu.segmented).strings, unread: false }
 }
 
 /**
@@ -154,40 +170,99 @@ const NAMED: Readonly<Record<string, string>> = {
   location: "name",
   objectName: "name",
   mac: "mac",
+  // A BACnet/SC node's address and its device's UUID.
+  vmac: "mac",
+  uuid: "mac",
   // `init` builds it from the site and the building (`ot-gateway-<site>-<building>`), so it is replaced whole.
-  clientId: "client"
+  clientId: "client",
+  username: "login",
+  // A Modbus device's, the name a broker's certificate is checked against, and the status page's own.
+  host: "host",
+  serverName: "host",
+  hostNames: "host"
 }
 
 /**
- * Host names and client ids that name no site: the host name the Raspberry Pi install suggests, and the defaults of
- * the usual images. They are also words of the gateway's own (`/var/lib/ot-gateway`), which replacing them would break.
+ * Host names, logins and client ids that name no site: the host name the Raspberry Pi install suggests, the defaults of
+ * the usual images and brokers. They are also words of the gateway's own (`/var/lib/ot-gateway`), which replacing them
+ * would break.
  */
-const GENERIC_NAMES = new Set(["ot-gateway", "gateway", "raspberrypi", "localhost", "ubuntu", "debian"])
+const GENERIC_NAMES = new Set([
+  "ot-gateway",
+  "gateway",
+  "raspberrypi",
+  "localhost",
+  "ubuntu",
+  "debian",
+  "main",
+  "mqtt",
+  "modbus",
+  "bacnet",
+  "broker",
+  "admin",
+  "user",
+  "guest"
+])
+/** The kinds a generic word may be of: a site, a device or a point called `gateway` is still replaced. */
+const GENERIC_KINDS = new Set(["host", "client", "login", "gateway", "prefix"])
 
 /** A term worth replacing: long enough not to hit ordinary words by chance, and not a number. */
 const worthReplacing = (term: string) => term.length >= 3 && !/^[\d.]+$/.test(term)
+const isIpv4 = (term: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(term)
 
-/** The host name of a URL, when it names a machine of the site: not an address, not this machine. */
+/** The host name of a URL, when it names a machine of the site: not an IPv4 address (those move), not this machine. */
 const urlHost = (url: string) => {
   try {
     const host = new URL(url).hostname
-    return host === "localhost" || /^[\d.]+$/.test(host) || host.startsWith("[") ? undefined : host
+    return host === "localhost" || host === "[::1]" || isIpv4(host) ? undefined : host.replace(/^\[|\]$/g, "")
   } catch {
     return undefined
   }
 }
 
+/** A name of the site and what it names (`device`, `host`): how a recording keeps those of a config applied later. */
+export interface NameOfKind {
+  readonly kind: string
+  readonly name: string
+}
+
+/** The names of `config` with their kinds. */
+export const kindsOf = (config: unknown): ReadonlyArray<NameOfKind> => {
+  const { names, short } = siteNamesOf(config)
+  return [...names, ...short].map(([name, placeholder]) => ({ kind: placeholder.replace(/-\d+$/, ""), name }))
+}
+
+/** `appliedNames` of a manifest: what it holds that is a name with its kind. */
+const laterNames = (value: unknown): ReadonlyArray<NameOfKind> =>
+  Array.isArray(value)
+    ? value.flatMap((each: unknown) =>
+        typeof each === "object" && each !== null && "kind" in each && "name" in each
+          ? typeof each.kind === "string" && typeof each.name === "string"
+            ? [{ kind: each.kind, name: each.name }]
+            : []
+          : []
+      )
+    : []
+
 /**
- * The site's own names in a (redacted) config, each with its placeholder: the site and the building, every device's
- * and point's id, and every name, description and location.
+ * The site's own names in one (redacted) config or several, each with its placeholder: the site and the building,
+ * the gateway's id, the topic prefix's levels, every device's, piece of equipment's and point's id, every name,
+ * description and location, host names, the broker's login. Report.ts' `identifiersOf` is the same list for a public
+ * report; a test holds the two together. `short` are the ids and names too short, or too much a number, to look for
+ * in a sentence: they are replaced where they stand alone (`makeNameReplacer`).
  */
-export const namesOf = (config: unknown) => {
+export const siteNamesOf = (config: unknown, later: ReadonlyArray<NameOfKind> = []) => {
   const names = new Map<string, string>()
+  const short = new Map<string, string>()
   const counts: Record<string, number> = {}
   const add = (term: unknown, kind: string) => {
-    if (typeof term !== "string" || !worthReplacing(term) || names.has(term)) return
+    if (typeof term !== "string" || term === "" || isIpv4(term) || names.has(term) || short.has(term)) return
+    if (GENERIC_KINDS.has(kind) && GENERIC_NAMES.has(term.toLowerCase())) return
+    const worth = worthReplacing(term)
+    // A station number on an MS/TP line says nothing about the site.
+    if (!worth && kind === "mac") return
     counts[kind] = (counts[kind] ?? 0) + 1
-    names.set(term, `${kind}-${counts[kind]}`)
+    ;(worth ? names : short).set(term, `${kind}-${counts[kind]}`)
   }
   const walk = (value: unknown, kind: string | undefined) => {
     if (Array.isArray(value)) {
@@ -196,29 +271,81 @@ export const namesOf = (config: unknown) => {
     }
     if (typeof value !== "object" || value === null) return
     for (const [key, item] of Object.entries(value)) {
-      if (key === "id" && kind !== undefined) add(item, kind)
+      if (key === "id") add(item, kind ?? "gateway")
       // The broker's url, and the BACnet/SC hubs (bacnet.sc.primaryHubUri, failoverHubUri), name hosts of the site.
       if ((key === "url" || key.endsWith("HubUri")) && typeof item === "string") add(urlHost(item), "host")
       const named = NAMED[key]
-      // A client id that is a generic word (`ot-gateway`) names no site, and replacing it would break the gateway's own.
-      if (named === "client" && typeof item === "string" && GENERIC_NAMES.has(item.toLowerCase())) continue
-      if (named !== undefined) add(item, named)
+      if (named !== undefined) for (const each of Array.isArray(item) ? item : [item]) add(each, named)
       walk(item, key === "devices" ? "device" : key === "points" ? "point" : kind)
+    }
+    // After the site and the building, which a level may be or hold (`{site}-{building}`): the level goes whole.
+    if (kind === undefined && "topicPrefix" in value && typeof value.topicPrefix === "string") {
+      const site = "site" in value && typeof value.site === "string" ? value.site : ""
+      const building = "building" in value && typeof value.building === "string" ? value.building : ""
+      const prefix = topicPrefixOf({ site, building, topicPrefix: value.topicPrefix })
+      for (const level of prefix.split("/")) if (level !== "v1") add(level, "prefix")
     }
   }
   walk(config, undefined)
-  return names
+  for (const { kind, name } of later) add(name, kind)
+  return { names, short }
 }
+
+/** The names of `siteNamesOf` that are replaced anywhere in a text. */
+export const namesOf = (config: unknown) => siteNamesOf(config).names
 
 const escape = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/** A replacer for whole terms: a term counts only between characters that cannot be part of an id. */
-export const makeNameReplacer = (names: ReadonlyMap<string, string>) => {
-  if (names.size === 0) return (text: string) => text
-  const terms = [...names.keys()].toSorted((a, b) => b.length - a.length).map(escape)
-  const byLower = new Map([...names].map(([term, placeholder]) => [term.toLowerCase(), placeholder]))
-  const pattern = new RegExp(`(?<![A-Za-z0-9_.-])(${terms.join("|")})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "gi")
-  return (text: string) => text.replace(pattern, (term) => byLower.get(term.toLowerCase()) ?? term)
+/** Keys whose whole value may be an id or a name of the config: in a log line's annotations, a span or a metric. */
+const NAME_KEY =
+  /(?:^|[._])(?:id|site|building|device|point|name|description|location|objectName|equip|equipment|gateway)$/i
+
+/** Text without spaces, quotes and brackets that holds a slash: a topic, a `device/point`, a path. */
+const SEGMENTS = /(?<![^\s"'(),:;])[^\s"'(),:;/]*\/[^\s"'(),:;]*/g
+
+/** The placeholders by their term in lower case. */
+const byLower = (terms: ReadonlyMap<string, string>) =>
+  new Map([...terms].map(([term, placeholder]) => [term.toLowerCase(), placeholder]))
+
+/** A pattern of any of the terms, the longest first. */
+const anyOf = (terms: ReadonlyMap<string, string>) =>
+  [...terms.keys()]
+    .toSorted((a, b) => b.length - a.length)
+    .map(escape)
+    .join("|")
+
+/**
+ * A replacer for whole terms: a term counts only between characters that cannot be part of an id. The `short` ones
+ * count only as a level of a topic (`v1/a/b/7/t1`) or as the whole value of a key that holds a name.
+ */
+export const makeNameReplacer = (
+  names: ReadonlyMap<string, string>,
+  short: ReadonlyMap<string, string> = new Map()
+) => {
+  const long = byLower(names)
+  const pattern = new RegExp(`(?<![A-Za-z0-9_.-])(${anyOf(names)})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "gi")
+  const replaceLong = (text: string) =>
+    names.size === 0 ? text : text.replace(pattern, (term) => long.get(term.toLowerCase()) ?? term)
+  if (short.size === 0) return (text: string, _key?: string) => replaceLong(text)
+  const brief = byLower(short)
+  const known = (segment: string) => brief.has(segment.toLowerCase()) || long.has(segment.toLowerCase())
+  // A run of segments is a topic from its third on; `device/point` when it names two, not both numbers (`1/2`).
+  const inTopic = (run: string) => {
+    const segments = run.split("/")
+    const isTopic =
+      !run.startsWith("/") &&
+      (segments.length > 2 || (segments.every(known) && segments.some((segment) => !/^\d+$/.test(segment)))) &&
+      segments.some(known)
+    if (!isTopic || /^\d+(?:\.\d+){3}\//.test(run)) return run
+    return segments.map((segment) => brief.get(segment.toLowerCase()) ?? segment).join("/")
+  }
+  return (text: string, key?: string) => {
+    if (key !== undefined && NAME_KEY.test(key)) {
+      const whole = brief.get(text.toLowerCase())
+      if (whole !== undefined) return whole
+    }
+    return replaceLong(text.replace(SEGMENTS, inTopic))
+  }
 }
 
 /** A home folder with its user's name: `/Users/<name>`, `/home/<name>`, `C:\Users\<name>`. */
@@ -307,6 +434,10 @@ export interface ExportReport {
   readonly names: number
   readonly addresses: number
   readonly strings: number
+  /** Datagrams, or their ends, that the export could not read as BACnet and blanked. */
+  readonly unread: number
+  /** Names of one or two characters or of digits: replaced in topics and as a whole value, not looked for in text. */
+  readonly short: ReadonlyArray<string>
   readonly files: ReadonlyArray<string>
   /** Original names or addresses still found in the copy: it is not ready to share while there are any. */
   readonly leftovers: ReadonlyArray<string>
@@ -322,7 +453,7 @@ const NDJSON = ["frames.ndjson", "log.ndjson", "spans.ndjson", "metrics.ndjson",
  */
 export const exportRecording = Effect.fn("exportRecording")(function* (folder: string, output?: string) {
   const fs = yield* FileSystem.FileSystem
-  const manifest = yield* readManifest(folder)
+  const manifest = pickKeys(yield* readManifest(folder), MANIFEST_KEYS)
   const shareAs = (output ?? `${folder.replace(/[/\\]+$/, "")}-shared`).replace(/[/\\]+$/, "")
   const notReady = `${shareAs}.not-ready`
   for (const taken of [shareAs, notReady]) {
@@ -340,6 +471,32 @@ export const exportRecording = Effect.fn("exportRecording")(function* (folder: s
   )
 })
 
+/** What a recording's manifest holds (DebugRecording.ts): a key of any other name is not copied. */
+export const MANIFEST_KEYS = [
+  "tool",
+  "version",
+  "startedAt",
+  "endedAt",
+  "debugHours",
+  "maxBytes",
+  "host",
+  "networks",
+  "configPath",
+  "config",
+  "appliedNames",
+  "environment",
+  "files",
+  "notes",
+  "totals",
+  "full",
+  "datagramsFull",
+  "endedWithDebugMode",
+  "stopped"
+] as const
+
+const pickKeys = (value: Readonly<Record<string, unknown>>, keys: ReadonlyArray<string>): Record<string, unknown> =>
+  Object.fromEntries(keys.flatMap((key) => (Object.hasOwn(value, key) ? [[key, value[key]]] : [])))
+
 const writeCopy = Effect.fn("writeCopy")(function* (
   folder: string,
   manifest: Record<string, unknown>,
@@ -347,25 +504,29 @@ const writeCopy = Effect.fn("writeCopy")(function* (
   shareAs: string,
   notReady: string
 ) {
-  const fs = yield* FileSystem.FileSystem
+  const fs = ownFilesOnly(yield* FileSystem.FileSystem)
 
-  const names = namesOf(manifest["config"])
+  const { names, short } = siteNamesOf(manifest["config"], laterNames(manifest["appliedNames"]))
   const host = manifest["host"]
   const hostName = typeof host === "object" && host !== null && "hostname" in host ? host.hostname : undefined
   if (typeof hostName === "string" && worthReplacing(hostName) && !GENERIC_NAMES.has(hostName.toLowerCase())) {
     names.set(hostName, "host")
   }
-  const replaceNames = makeNameReplacer(names)
+  const replaceNames = makeNameReplacer(names, short)
   const addresses = makeAddressMap()
-  const text = (value: string, key?: string) => shareHomePaths(redactText(addresses.text(replaceNames(value)), []), key)
+  const text = (value: string, key?: string) =>
+    shareHomePaths(redactText(addresses.text(replaceNames(value, key)), []), key)
 
   yield* fs.makeDirectory(shared, { recursive: true })
   let strings = 0
+  let unread = 0
   const files: Array<string> = []
 
   const sharedManifest = mapStrings(
     {
       ...manifest,
+      // Only a list of names, which the copy is to be without.
+      appliedNames: undefined,
       ...(typeof manifest["configPath"] === "string" ? { configPath: basename(manifest["configPath"]) } : {}),
       // IPv6 addresses say where the machine was (a prefix is often global): left out, the interface's name kept.
       ...(Array.isArray(manifest["networks"])
@@ -398,6 +559,7 @@ const writeCopy = Effect.fn("writeCopy")(function* (
           : (() => {
               const copy = sharePayload(bytes, addresses)
               strings += copy.strings
+              if (copy.unread) unread++
               return { hex: toHex(copy.payload) }
             })()
       const mapped = Object.fromEntries(
@@ -427,9 +589,10 @@ const writeCopy = Effect.fn("writeCopy")(function* (
     shared: shareAs,
     exportedAt: localIsoTime(Date.now()),
     names: Object.fromEntries([...names].map(([original, placeholder]) => [placeholder, original])),
+    short: Object.fromEntries([...short].map(([original, placeholder]) => [placeholder, original])),
     addresses: Object.fromEntries([...addresses.used()].map(([original, placeholder]) => [placeholder, original]))
   }
-  yield* fs.writeFileString(map, `${JSON.stringify(key, null, 2)}\n`)
+  yield* writeAtomically(map, `${JSON.stringify(key, null, 2)}\n`)
 
   const leftovers = [
     ...(yield* findLeftovers(shared, files, [...names.keys(), ...addresses.used().keys()])),
@@ -445,6 +608,8 @@ const writeCopy = Effect.fn("writeCopy")(function* (
     names: names.size,
     addresses: addresses.used().size,
     strings,
+    unread,
+    short: [...short.keys()],
     files,
     leftovers
   } satisfies ExportReport
@@ -495,7 +660,7 @@ export const findLeftovers = Effect.fn("findLeftovers")(function* (
 export const formatExport = (report: ExportReport) => {
   const lines = [
     `${report.leftovers.length === 0 ? "Shared copy" : "Copy, not ready to share"}: ${report.shared}`,
-    `  ${report.names} names and ${report.addresses} addresses replaced, ${report.strings} BACnet text values blanked (${report.files.join(", ")})`,
+    `  ${report.names} names and ${report.addresses} addresses replaced, ${report.strings} BACnet text values blanked${report.unread === 0 ? "" : `, ${report.unread} datagrams that are not BACnet as the export reads it blanked too`} (${report.files.join(", ")})`,
     `  The key back to this site's names stays here: ${report.map}`
   ]
   if (report.leftovers.length > 0) {
@@ -508,6 +673,11 @@ export const formatExport = (report: ExportReport) => {
   } else {
     lines.push(
       "",
+      ...(report.short.length === 0
+        ? []
+        : [
+            `Too short to look for in a sentence, so replaced only in topics and as an id: ${report.short.slice(0, 20).join(", ")}${report.short.length > 20 ? ` and ${report.short.length - 20} more` : ""}. Search the log lines for them.`
+          ]),
       "Read it once before it leaves: a value a device sent as text, or a name in a note, is not replaced."
     )
   }
@@ -541,10 +711,9 @@ export const pickRecording = Effect.fn("pickRecording")(function* (parent: strin
  * router", "the AHU display shows 21.5"), so the analysis lines it up with what the gateway saw.
  */
 export const addNote = Effect.fn("addNote")(function* (parent: string, text: string, folder?: string) {
-  const fs = yield* FileSystem.FileSystem
   const target = yield* pickRecording(parent, folder)
   yield* readManifest(target)
   const note = { t: localIsoTime(Date.now()), text }
-  yield* fs.writeFileString(join(target, "notes.ndjson"), `${JSON.stringify(note)}\n`, { flag: "a" })
+  yield* appendOwnFile(join(target, "notes.ndjson"), `${JSON.stringify(note)}\n`)
   return { folder: target, ...note }
 })

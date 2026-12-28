@@ -196,6 +196,25 @@ export const mqttSubscribes = Metric.counter("ot_gateway_mqtt_subscribes", {
 })
 
 /**
+ * Values a device pushed that a newer one replaced before they were handled, because the point pushed faster than
+ * the limit (`PushLimit.ts`). No series until a device does that.
+ */
+export const valuesMerged = Metric.counter("ot_gateway_values_merged", {
+  description: "Pushed values replaced by a newer one because the point pushed too fast",
+  incremental: true
+})
+
+/**
+ * Messages another client published that the gateway received and dropped unread, by `reason`: `too-large` (above
+ * its limit, which MQTT 3.1.1 cannot tell the broker) or `unreadable` (a field that does not decode). The
+ * connection stays up.
+ */
+export const mqttDiscarded = Metric.counter("ot_gateway_mqtt_messages_discarded", {
+  description: "Messages from the MQTT broker dropped unread, by reason",
+  incremental: true
+})
+
+/**
  * 1 while the gateway holds a broker connection, else 0. The unit is a UCUM
  * annotation, which Grafana's OTLP translation drops, so the name gets no
  * `_ratio` suffix.
@@ -262,8 +281,8 @@ export const bufferDropped = Metric.counter("ot_gateway_buffer_dropped", {
 })
 
 /**
- * Outbox operations that failed, by `operation`: `insert`, `delete`, `read`
- * or `open`. A full or locked disk shows up here first.
+ * Outbox operations that failed, by `operation`: `insert`, `delete`, `read`,
+ * `open` or `flush` (to the disk; one that takes over 30 s counts too). A full or locked disk shows up here first.
  */
 export const bufferFailures = Metric.counter("ot_gateway_buffer_failures", {
   description: "Outbox operations that failed, by operation",
@@ -306,6 +325,24 @@ export const historyFailures = Metric.counter("ot_gateway_history_failures", {
 /** 1 while the gateway runs without its history because the file could not be opened, else 0. */
 export const historyDisabled = Metric.gauge("ot_gateway_history_disabled", {
   description: "Whether the gateway runs without its on-device history",
+  attributes: { unit: "{state}" }
+})
+
+/** Audit log operations that failed, by `operation`: `write`, `read` or `flush`. A full disk shows up here first. */
+export const auditFailures = Metric.counter("ot_gateway_audit_failures", {
+  description: "Audit log operations that failed, by operation",
+  incremental: true
+})
+
+/** Audit log entries that could not be kept: more waited while its file could not be written than fit in memory. */
+export const auditDropped = Metric.counter("ot_gateway_audit_dropped", {
+  description: "Audit log entries that could not be kept",
+  incremental: true
+})
+
+/** 1 while the gateway keeps no audit log because its file could not be opened, else 0 (0 too when it is turned off). */
+export const auditDisabled = Metric.gauge("ot_gateway_audit_disabled", {
+  description: "Whether the gateway runs without its audit log although it is on",
   attributes: { unit: "{state}" }
 })
 

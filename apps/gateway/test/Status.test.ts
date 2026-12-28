@@ -24,6 +24,7 @@ import { runGateway } from "../src/Gateway.ts"
 import { Clock, Effect, FileSystem, Fiber, Layer, Metric, Schedule } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
+import { EventEmitter } from "node:events"
 import { get } from "node:http"
 import { createServer } from "node:net"
 import type { HostSnapshot } from "../src/Host.ts"
@@ -31,6 +32,7 @@ import { configView } from "../src/ConfigView.ts"
 import {
   historyHandler,
   isServedHost,
+  limitPerAddress,
   machineHostNames,
   makeStatusState,
   serveStatus,
@@ -78,14 +80,17 @@ const eventually = <A, E, R>(ask: Effect.Effect<A, E, R>, done: (answer: A) => b
   )
 
 /** The status code of GET /api/status with the Host header set to `host`. */
-const statusCodeFor = (port: number, host: string) =>
+const statusCodeFor = (port: number, host: string, headers: Record<string, string> = {}) =>
   Effect.promise(
     () =>
       new Promise<number>((resolve, reject) => {
-        const request = get({ host: "127.0.0.1", port, path: "/api/status", headers: { host } }, (response) => {
-          response.resume()
-          resolve(response.statusCode ?? 0)
-        })
+        const request = get(
+          { host: "127.0.0.1", port, path: "/api/status", headers: { host, ...headers } },
+          (response) => {
+            response.resume()
+            resolve(response.statusCode ?? 0)
+          }
+        )
         request.on("error", reject)
       })
   )
@@ -418,7 +423,9 @@ describe("status", () => {
         state.recordUnsent("v1/s/b/meter/power", "lost")
         state.recordUnsent("other/site/meter/power", "lost")
         state.recordPublish("other/site/meter/power", '{"value":99,"ts":1}', { retained: false, at: 14 })
-        expect(yield* state.messages()).toEqual({
+        const { page, ...answer } = yield* state.messages()
+        expect(page).toMatchObject({ offset: 0, matching: 3, topics: 3 })
+        expect(answer).toEqual({
           messages: [
             {
               topic: "v1/s/b/$gateway/main/health",
@@ -575,8 +582,8 @@ describe("status", () => {
       state.recordPublish("v1/s/b/$gateway/main/health", "{}", { retained: true, at: 1 })
       // A topic already kept is still updated once the cap is reached.
       state.recordPublish("v1/s/b/meter/p0", "y".repeat(2_500), { retained: false, at: 9_999 })
-      const { messages, droppedTopics } = yield* state.messages()
-      expect(messages).toHaveLength(20_001)
+      const { messages, page, droppedTopics } = yield* state.messages()
+      expect(page?.matching).toBe(20_001)
       expect(messages.some((message) => message.topic === "v1/s/b/$gateway/main/health")).toBe(true)
       expect(droppedTopics).toBe(20_000)
       const first = messages.find((message) => message.topic === "v1/s/b/meter/p0")
@@ -602,6 +609,18 @@ describe("status", () => {
     })
   )
 
+  it.effect("lists the answers to commands on its points, not on made-up ones", () =>
+    Effect.gen(function* () {
+      const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
+      for (const point of ["meter/power", "meter/made-up", "nobody/power"]) {
+        state.recordPublish(`v1/s/b/${point}/$set/result`, "{}", { retained: false, at: 1 })
+      }
+      expect((yield* state.messages()).messages.map((message) => message.topic)).toEqual([
+        "v1/s/b/meter/power/$set/result"
+      ])
+    })
+  )
+
   it.effect("ignores a topic longer than any the gateway publishes", () =>
     Effect.gen(function* () {
       const state = makeStatusState(yield* config, makeHealthRegistry(["meter"]), 500)
@@ -613,8 +632,8 @@ describe("status", () => {
       }
       // At the cap: not counted as a dropped topic either.
       state.recordPublish(`v1/s/b/meter/p0/${"y".repeat(600)}`, "{}", { retained: false, at: 3_001 })
-      const { messages, droppedTopics } = yield* state.messages()
-      expect(messages).toHaveLength(2_000)
+      const { messages, page, droppedTopics } = yield* state.messages()
+      expect(page?.matching).toBe(2_000)
       expect(messages.every((message) => message.topic.length <= 512)).toBe(true)
       expect(droppedTopics).toBe(0)
     })
@@ -692,9 +711,32 @@ describe("status", () => {
       // Another host name on a loopback-bound page is a DNS-rebinding attempt: refused.
       expect(yield* statusCodeFor(port, `rebind.example:${port}`)).toBe(421)
       expect(yield* statusCodeFor(port, `localhost:${port}`)).toBe(200)
+      // Another website's page has no reason to ask the API; a link the person follows does.
+      const asked = (mode: string) =>
+        statusCodeFor(port, `localhost:${port}`, { "sec-fetch-site": "cross-site", "sec-fetch-mode": mode })
+      expect(yield* asked("no-cors")).toBe(403)
+      expect(yield* asked("navigate")).toBe(200)
       yield* Fiber.interrupt(server)
     }).pipe(Effect.provide(FetchHttpClient.layer))
   )
+
+  it("leaves room for others when one address holds many connections, and none for this machine to run out of", () => {
+    const server = new EventEmitter()
+    limitPerAddress(server, 2)
+    const connect = (remoteAddress: string) => {
+      const socket = Object.assign(new EventEmitter(), { remoteAddress, destroyed: false, destroy: () => {} })
+      socket.destroy = () => void (socket.destroyed = true)
+      server.emit("connection", socket)
+      return socket
+    }
+    const first = connect("10.0.0.7")
+    connect("10.0.0.7")
+    expect(connect("10.0.0.7").destroyed).toBe(true)
+    expect(connect("10.0.0.8").destroyed).toBe(false)
+    first.emit("close")
+    expect(connect("10.0.0.7").destroyed).toBe(false)
+    for (let index = 0; index < 5; index++) expect(connect("127.0.0.1").destroyed).toBe(false)
+  })
 
   it.live("on loopback, answers a loopback host name on any port, and refuses other names", () =>
     Effect.gen(function* () {

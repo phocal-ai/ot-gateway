@@ -20,8 +20,10 @@ import {
 } from "./PointsList.ts"
 import { unknownColumns } from "./PointsSchema.ts"
 import { describeTranslation, edeToPointsList, isEde } from "./Ede.ts"
+import { tagDevices, type Tagging } from "./AutoTag.ts"
 import { resolveProfile } from "./Profile.ts"
 import { dirname } from "node:path"
+import { shellArgument } from "./Output.ts"
 import { nounFor } from "./Words.ts"
 
 /** The devices of the points list at `path`, with the profiles it names (Profile.ts) loaded. */
@@ -176,6 +178,76 @@ const devicesReplaced = (
   }
 }
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const recordOf = (value: unknown) => (isRecord(value) ? value : undefined)
+
+/** Each entry of the config file's raw array of points or equipment by its `id`. */
+const entriesById = (entries: unknown): ReadonlyMap<string, Readonly<Record<string, unknown>>> =>
+  new Map(
+    (Array.isArray(entries) ? entries : []).flatMap((entry) => {
+      const fields = recordOf(entry)
+      const id = fields?.["id"]
+      return typeof id === "string" && fields !== undefined ? [[id, fields] as const] : []
+    })
+  )
+
+/** What a point's semantics were judged from besides its words: a point whose one of these changed is drafted again. */
+const measures = ["unit", "objectType", "table", "dataType"] as const
+
+const sameMeasure = (entry: Readonly<Record<string, unknown>>, old: Readonly<Record<string, unknown>>) =>
+  measures.every((key) => JSON.stringify(entry[key]) === JSON.stringify(old[key]))
+
+/**
+ * The list's devices with the semantics the config has for the same device, equipment and point ids filled in where
+ * the list gives none, and how many it filled. A point keeps them only while its unit, object type, table and data
+ * type are as they were (else the list says it is another thing now, and it is drafted again), and a device keeps
+ * its own only while the list gives it no equipment (which then carries them). The config's values were checked when
+ * they were written; `check` judges them again with the rest.
+ */
+const keepSemantics = <
+  D extends {
+    readonly id: string
+    readonly semantics?: unknown
+    readonly points: ReadonlyArray<{ readonly id: string; readonly semantics?: unknown }>
+    readonly equipment?: ReadonlyArray<{ readonly id: string; readonly semantics?: unknown }> | undefined
+  }
+>(
+  listed: ReadonlyArray<D>,
+  raw: Readonly<Record<string, unknown>>
+): { readonly devices: ReadonlyArray<D>; readonly count: number } => {
+  const before = entriesById(raw["devices"])
+  let count = 0
+  const fill = <E extends { readonly id: string; readonly semantics?: unknown }>(
+    entries: ReadonlyArray<E>,
+    known: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+    alike: (entry: E, old: Readonly<Record<string, unknown>>) => boolean
+  ): ReadonlyArray<E> =>
+    entries.map((entry) => {
+      const old = known.get(entry.id)
+      const semantics = old?.["semantics"]
+      if (entry.semantics !== undefined || old === undefined || semantics === undefined || !alike(entry, old))
+        return entry
+      count += 1
+      return { ...entry, semantics }
+    })
+  const devices = listed.map((device) => {
+    const old = before.get(device.id)
+    if (old === undefined) return device
+    const keepOwn = device.semantics === undefined && device.equipment === undefined && old["semantics"] !== undefined
+    if (keepOwn) count += 1
+    return {
+      ...device,
+      ...(keepOwn ? { semantics: old["semantics"] } : {}),
+      points: fill(device.points, entriesById(old["points"]), (point, was) => sameMeasure({ ...point }, was)),
+      ...(device.equipment === undefined
+        ? {}
+        : { equipment: fill(device.equipment, entriesById(old["equipment"]), () => true) })
+    }
+  })
+  return { devices, count }
+}
+
 export interface ImportResult {
   readonly added: ReadonlyArray<PointsListDevice>
   /** The same devices as the gateway reads them, with every default filled in. */
@@ -188,6 +260,10 @@ export interface ImportResult {
   readonly units: ReadonlyArray<UnitMapping>
   /** The ids of the devices that took the place of one in the config (`replace`); empty otherwise. */
   readonly replaced: ReadonlyArray<string>
+  /** With `replace`: how many points, equipment and devices kept the semantics the config gave them, the list giving none. */
+  readonly keptSemantics: number
+  /** The points that got Brick and Haystack semantics from their own words (AutoTag.ts), and those that did not. */
+  readonly tagging: Pick<Tagging<unknown>, "tagged" | "untagged">
 }
 
 /**
@@ -242,7 +318,8 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
     readonly text?: string | undefined
     /**
      * A device of the list whose id the config has takes that device's place, as the list says it: for a list
-     * that was changed after its import. What a list cannot carry (a writable point and its limits) goes with it.
+     * that was changed after its import. What a list cannot carry (a writable point and its limits) goes with it;
+     * semantics the list gives none of stay as the config has them.
      */
     readonly replace?: boolean | undefined
   }
@@ -251,34 +328,40 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const cli = options.command ?? "ot-gateway"
   const path = configPath ?? defaultConfigPath
   const exists = yield* fs.exists(path)
+  const listArgument = shellArgument(listPath)
   const checkOnly = options.dryRun && configPath === undefined && !exists
   if (!exists && !checkOnly) {
     return yield* new PointsListError({
-      message: `no config at ${path}; import adds to one and never makes one. ${cli} init <folder>${listPath === givenAsText ? "" : ` --points ${listPath}`} writes the gateway's folder${listPath === givenAsText ? "" : " with this list's devices"}; or name the config that is there: ${cli} import ${listPath} <config>`
+      message: `no config at ${path}; import adds to one and never makes one. ${cli} init <folder>${listPath === givenAsText ? "" : ` --points ${listArgument}`} writes the gateway's folder${listPath === givenAsText ? "" : " with this list's devices"}; or name the config that is there: ${cli} import ${listArgument} <config>`
     })
   }
   const existing = checkOnly ? [] : (yield* loadConfig(path)).devices.map((device) => device.id)
   const listText = yield* readPointsList(listPath, options.text)
   const replace = options.replace === true
-  const added = yield* devicesFromText(listText, listPath, replace ? [] : existing).pipe(
+  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliRead, the ETag of the text import read)
+  // One read: the text the devices are appended to and the ETag the save checks, so a change in between is refused.
+  const fileText = checkOnly ? "" : yield* fs.readFileString(path)
+  const etag = etagOf(fileText)
+  // tla:config-save end
+  const listed = yield* devicesFromText(listText, listPath, replace ? [] : existing).pipe(
     Effect.catchTag("PointsListError", (error) =>
       Effect.fail(
         error.message.endsWith("is already in the config")
           ? new PointsListError({
-              message: `${error.message}. For a list that changed since its import: ${cli} import ${listPath} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device> takes it out`,
+              message: `${error.message}. For a list that changed since its import: ${cli} import ${listArgument}${configPath === undefined ? "" : ` ${shellArgument(configPath)}`} --replace puts the device in as the list says it now (--dry-run shows it first); ${cli} config remove <device>${configPath === undefined ? "" : ` --config ${shellArgument(configPath)}`} takes it out`,
               ...(error.issues === undefined ? {} : { issues: error.issues })
             })
           : error
       )
     )
   )
-  const units = unitsWritten(listText)
-  // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliRead, the ETag of the text import read)
-  // One read: the text the devices are appended to and the ETag the save checks, so a change in between is refused.
-  const fileText = checkOnly ? "" : yield* fs.readFileString(path)
-  const etag = etagOf(fileText)
-  // tla:config-save end
   const raw = checkOnly ? checkOnlyConfig : yield* Schema.decodeUnknownEffect(ConfigObject)(fileText)
+  // A replaced device keeps the semantics its points and equipment have (set by hand, or by an agent) where the list
+  // gives none; the points still without get what their own words say for certain.
+  const kept = replace ? keepSemantics(listed, raw) : { devices: listed, count: 0 }
+  const tagging = tagDevices(kept.devices)
+  const added = tagging.devices
+  const units = unitsWritten(listText)
   const {
     text,
     existing: devices,
@@ -299,7 +382,17 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
   const addedIds = new Set(added.map((device) => device.id))
   const decoded = replace ? config.devices.filter((device) => addedIds.has(device.id)) : config.devices.slice(devices)
   const against = checkOnly ? undefined : path
-  if (options.dryRun) return { added, decoded, config: undefined, against, units, replaced } satisfies ImportResult
+  if (options.dryRun)
+    return {
+      added,
+      decoded,
+      config: undefined,
+      against,
+      units,
+      replaced,
+      tagging,
+      keptSemantics: kept.count
+    } satisfies ImportResult
   // tla:config-save begin (test/tla/config-save/ConfigSave.tla: CliSave, CliWriteBak, CliWriteFile)
   const store = yield* makeConfigStore(path)
   yield* store.save(text, etag).pipe(
@@ -317,5 +410,14 @@ export const importPointsList = Effect.fn("importPointsList")(function* (
     })
   )
   // tla:config-save end
-  return { added, decoded, config, against, units, replaced } satisfies ImportResult
+  return {
+    added,
+    decoded,
+    config,
+    against,
+    units,
+    replaced,
+    tagging,
+    keptSemantics: kept.count
+  } satisfies ImportResult
 })

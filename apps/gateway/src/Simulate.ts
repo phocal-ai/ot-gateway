@@ -30,12 +30,13 @@ import {
   serveSimulatedDevice,
   setPresentValue
 } from "@ot-gateway/bacnet"
-import type { SimulatedDevice } from "@ot-gateway/bacnet"
+import type { BacnetValue, SimulatedDevice, SimulatedObjectConfig } from "@ot-gateway/bacnet"
 import { describeDatagramSocketError, monotonicMillis, type Network } from "@ot-gateway/core"
 import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket"
 import { Console, Deferred, Effect, Result, Schedule, Schema } from "effect"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
 import { networkInterfaces } from "node:os"
+import { HEAT_PUMP_DEVICE_NAME, HEAT_PUMP_OBJECTS, runHeatPump } from "./SimulateHeatPump.ts"
 
 /** The room's temperature and whether its heating runs. */
 export interface RoomState {
@@ -161,16 +162,47 @@ export const showRoom = (device: SimulatedDevice, state: RoomState, energyKWh: n
   setPresentValue(device, ROOM_OBJECTS.energy, { type: "real", value: Math.round(energyKWh * 1000) / 1000 })
 }
 
+/** Write lines printed at once: a device that runs for days does not fill its log with what a client writes. */
+const MAX_WRITE_LINES = 5
+
+/** The first few of `lines`, and how many more there are, with `unlisted` that have no line. */
+export const fewLines = (lines: ReadonlyArray<string>, unlisted = 0): ReadonlyArray<string> => {
+  const more = Math.max(0, lines.length - MAX_WRITE_LINES) + unlisted
+  return more === 0 ? lines : [...lines.slice(0, MAX_WRITE_LINES), `… and ${more} more writes in the same moment`]
+}
+
+/** BACnetEngineeringUnits the simulated devices use, as a line shows them. */
+const UNIT_SIGNS = new Map([
+  [DEGREES_CELSIUS, " °C"],
+  [KILOWATTS, " kW"],
+  [KILOWATT_HOURS, " kWh"],
+  [98, " %"],
+  [71, " h"]
+])
+
+const writtenText = (value: BacnetValue, units: number | undefined) =>
+  value.type === "real"
+    ? `${Math.round(value.value * 100) / 100}${units === undefined ? "" : (UNIT_SIGNS.get(units) ?? "")}`
+    : value.type === "enumerated" || value.type === "unsigned" || value.type === "boolean"
+      ? String(value.value)
+      : value.type
+
+/** The objects a write may name. */
+type NamedObjects = ReadonlyArray<Pick<SimulatedObjectConfig, "objectType" | "instance" | "name" | "units">>
+
+const WRITABLE_ROOM_OBJECTS: NamedObjects = [{ ...ROOM_OBJECTS.setpoint, units: DEGREES_CELSIUS }]
+
 /** A line for each write the device took since the last call, which it then forgets (it runs for days). */
-export const takeWrites = (device: SimulatedDevice): ReadonlyArray<string> =>
+export const takeWrites = (
+  device: SimulatedDevice,
+  objects: NamedObjects = WRITABLE_ROOM_OBJECTS
+): ReadonlyArray<string> =>
   device.writes.splice(0).map((write) => {
-    const name =
-      Object.values(ROOM_OBJECTS).find(
-        (object) =>
-          ObjectType[object.objectType] === write.object.objectType && object.instance === write.object.instance
-      )?.name ?? `object ${write.object.objectType}:${write.object.instance}`
-    const value = write.value.type === "real" ? `${Math.round(write.value.value * 100) / 100} °C` : write.value.type
-    return `write: ${name} set to ${value}${write.priority === undefined ? "" : ` (priority ${write.priority})`}`
+    const object = objects.find(
+      (each) => ObjectType[each.objectType] === write.object.objectType && each.instance === write.object.instance
+    )
+    const name = object?.name ?? `object ${write.object.objectType}:${write.object.instance}`
+    return `write: ${name} set to ${writtenText(write.value, object?.units)}${write.priority === undefined ? "" : ` (priority ${write.priority})`}`
   })
 
 /** The simulated device could not start: its port is taken, or the address is not this machine's. */
@@ -194,6 +226,8 @@ export interface SimulateOptions {
   readonly behindRouter?: { readonly network: number; readonly mac: string }
   /** Also be a BBMD that takes foreign devices: Register-Foreign-Device is accepted and their broadcasts answered. */
   readonly bbmd?: boolean
+  /** What the device is: the demo room (the default), or a heat pump plant's controller (SimulateHeatPump.ts). */
+  readonly plant?: "room" | "heat-pump"
 }
 
 /** A network of this machine as the banner names it. */
@@ -217,13 +251,21 @@ export const startBanner = (options: SimulateOptions, lans: ReadonlyArray<Banner
   const everyInterface = options.listen === "0.0.0.0"
   const here = everyInterface ? first?.address : options.listen
   const loopback = options.listen.startsWith("127.")
+  const objects =
+    options.plant === "heat-pump"
+      ? [
+          `Simulated BACnet/IP device ${options.instance} "${HEAT_PUMP_DEVICE_NAME}" on UDP ${options.listen}:${options.port}`
+        ]
+      : [
+          `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
+          `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
+          `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
+          `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
+          `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
+          `  analog-input 3   Heating energy         kWh, a meter's counter`
+        ]
   return [
-    `Simulated BACnet/IP device ${options.instance} "Demo room" on UDP ${options.listen}:${options.port}, 5 objects:`,
-    `  analog-input 1   Room temperature       °C, moves towards the setpoint`,
-    `  analog-value 1   Temperature setpoint   °C, writable, ${SETPOINT_PROGRAM.join(", ")} in turn every ${SETPOINT_PERIOD_MS / 60_000} min (a write holds ${WRITTEN_HOLD_MS / 60_000})`,
-    `  binary-input 1   Heating                on while the room is below the setpoint, switches every few minutes`,
-    `  analog-input 2   Heating power          kW, ${HEATING_POWER_KW} while the heating runs`,
-    `  analog-input 3   Heating energy         kWh, a meter's counter`,
+    ...objects,
     ...(options.readPropertyOnly === true
       ? [`It answers like an older device: ReadProperty and WriteProperty only (no ReadPropertyMultiple, no COV)`]
       : []),
@@ -272,7 +314,12 @@ export interface RoomDevice {
   /** Put the room and the energy counter into the device. */
   readonly show: (state: RoomState, energyKWh: number) => void
   /** Whether a client wrote the setpoint since the last call, and a line for each write it took (or refused). */
-  readonly takeWrites: () => { readonly setpointWritten: boolean; readonly lines: ReadonlyArray<string> }
+  readonly takeWrites: () => {
+    readonly setpointWritten: boolean
+    readonly lines: ReadonlyArray<string>
+    /** Writes beside `lines` that have no line. */
+    readonly unlisted?: number
+  }
 }
 
 /**
@@ -291,7 +338,7 @@ export const runRoom = Effect.fn("runRoom")(function* (device: RoomDevice) {
     // A written setpoint holds a while; otherwise the schedule moves on.
     const writes = device.takeWrites()
     if (writes.setpointWritten) setpointUntil = now + WRITTEN_HOLD_MS
-    for (const line of writes.lines) yield* Console.log(line)
+    for (const line of fewLines(writes.lines, writes.unlisted)) yield* Console.log(line)
     if (now >= setpointUntil) {
       const setpoint = nextScheduledSetpoint(device.setpoint())
       device.setSetpoint(setpoint)
@@ -332,7 +379,15 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
   network?: Pick<Network, "udp">,
   lans: () => ReadonlyArray<BannerNetwork> = () => lanInterfaces(networkInterfaces())
 ) {
-  const device = makeRoomDevice(options.instance, options.readPropertyOnly)
+  const heatPump = options.plant === "heat-pump"
+  const device = heatPump
+    ? makeSimulatedDevice({
+        instance: options.instance,
+        name: HEAT_PUMP_DEVICE_NAME,
+        readPropertyOnly: options.readPropertyOnly ?? false,
+        objects: HEAT_PUMP_OBJECTS
+      })
+    : makeRoomDevice(options.instance, options.readPropertyOnly)
   const mac = options.behindRouter === undefined ? undefined : parseMac(options.behindRouter.mac)
   if (mac !== undefined && Result.isFailure(mac)) return yield* new SimulateError({ message: `--mac: ${mac.failure}` })
   const stopped = yield* Deferred.make<never, DatagramSocket.DatagramSocketError>()
@@ -358,8 +413,15 @@ export const simulateBacnet = Effect.fn("simulateBacnet")(function* (
     )
   )
   for (const line of startBanner(options, lans())) yield* Console.log(line)
+  if (heatPump) {
+    yield* Console.log(
+      `It is a heat pump plant's controller, ${HEAT_PUMP_DEVICE_NAME}: ${HEAT_PUMP_OBJECTS.length} objects (heat pump, heating buffer tank, floor heating, hot water tank); simulate bacnet --plant heat-pump --mapping <file> writes the mapping a site would hand over`
+    )
+  }
 
-  yield* runRoom(bacnetRoom(device)).pipe(
+  yield* (
+    heatPump ? runHeatPump(device, () => fewLines(takeWrites(device, HEAT_PUMP_OBJECTS))) : runRoom(bacnetRoom(device))
+  ).pipe(
     // A device that no longer answers must not look alive: the command ends, and Docker or systemd sees it.
     Effect.raceFirst(
       Deferred.await(stopped).pipe(

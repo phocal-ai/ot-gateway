@@ -28,6 +28,10 @@ export interface PointCommandsReport {
   readonly name: string
   /** Where the point is on its device, in the config's words. */
   readonly source: string
+  /** The device commands go to, as the config finds it: its address, and its instance or unit id. */
+  readonly device: string
+  /** What to check before commands are allowed; absent for read-only. */
+  readonly confirm?: string
   /** Where its values arrive. */
   readonly topic: string
   /** Where it takes commands, when it does. */
@@ -42,6 +46,16 @@ export interface PointCommandsReport {
   readonly backup?: string
   readonly next: ReadonlyArray<{ readonly command: string; readonly description: string }>
 }
+
+/** Where a device is, in words: what a person compares with the device in front of them. */
+const deviceAddress = (device: Device) =>
+  device.protocol === "modbus-tcp"
+    ? `Modbus TCP ${device.host}:${device.port ?? 502}, unit ${device.unitId ?? 1}`
+    : device.protocol === "bacnet-sc"
+      ? `BACnet device ${device.deviceInstance} at VMAC ${device.vmac} on the hub`
+      : device.protocol === "simulator"
+        ? "simulated"
+        : `BACnet device ${device.deviceInstance}${device.address === undefined ? ", found by broadcast" : ` at ${device.address}`}`
 
 const hasId = (value: unknown, id: string): value is Readonly<Record<string, unknown>> =>
   Predicate.isObject(value) && Predicate.hasProperty(value, "id") && value.id === id
@@ -216,6 +230,13 @@ export const setPointCommands = Effect.fn("setPointCommands")(function* (
     point: name,
     name: after.point.name,
     source: after.source,
+    device: deviceAddress(after.device),
+    ...(after.point.writable
+      ? {
+          confirm:
+            "check that this is the device meant (its display or label, the commissioning sheet): a scan takes the address and the name from whoever answers"
+        }
+      : {}),
     topic: after.topic,
     ...(after.point.writable ? { setTopic: `${after.topic}/$set` } : {}),
     writable: after.point.writable,
@@ -238,7 +259,8 @@ export const formatPointCommands = (report: PointCommandsReport) => {
     : `${would ? "would be" : "is"} read-only${report.changed ? (would ? "" : " now") : " already"}: commands are refused`
   return [
     `${would ? "–" : "✓"} ${report.point} (${report.name}) ${state}`,
-    `  on the device: ${report.source}`,
+    `  on the device: ${report.source}, ${report.device}`,
+    ...(report.confirm === undefined ? [] : [`  before a command: ${report.confirm}`]),
     ...(report.setTopic === undefined ? [] : [`  commands on:   ${report.setTopic}`]),
     ...(report.backup === undefined ? [] : [`  saved ${report.path}; the previous one is ${report.backup}`]),
     ...(report.changed ? [] : [`  ${report.path} said so, nothing was written`]),

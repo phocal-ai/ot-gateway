@@ -7,7 +7,12 @@ import { describe, expect, it } from "@effect/vitest"
 import { counterImplausible, type GatewayConfig, parseConfig, withMetricAttributes } from "@ot-gateway/core"
 import { Clock, Effect, Metric } from "effect"
 import { TestClock } from "effect/testing"
-import { COUNTER_EPISODE_MS, type CounterTracker, makeCounterTracker } from "../src/Counters.ts"
+import {
+  COUNTER_EPISODE_MS,
+  COUNTER_EVENTS_PER_DEVICE,
+  type CounterTracker,
+  makeCounterTracker
+} from "../src/Counters.ts"
 import type { ValueEventInput } from "../src/Events.ts"
 
 const configWith = (points: ReadonlyArray<Record<string, unknown>>) =>
@@ -96,6 +101,31 @@ describe("energy counters", () => {
       yield* TestClock.adjust("10 seconds")
       yield* read(counters, "energy-total", 10)
       expect(recorded).toHaveLength(2)
+    })
+  )
+
+  it.effect("leaves room for the other meters' events when one meter's counters all go back", () =>
+    Effect.gen(function* () {
+      const points = Array.from({ length: 40 }, (_, index) => counter(`energy-${index}`, `Energy total ${index}`))
+      const config = yield* parseConfig(
+        JSON.stringify({
+          site: "s",
+          building: "b",
+          mqtt: { url: "mqtt://broker" },
+          devices: [
+            { protocol: "simulator", id: "meter", points },
+            { protocol: "simulator", id: "other", points: [total] }
+          ]
+        })
+      )
+      const { counters, recorded } = yield* tracker(config)
+      for (const value of [12_000, 4_000]) {
+        for (const { id } of points) yield* read(counters, id, value)
+        counters.sink.record("other", "energy-total", value, 0)
+        yield* TestClock.adjust("10 seconds")
+      }
+      expect(recorded.filter((event) => event.device === "meter")).toHaveLength(COUNTER_EVENTS_PER_DEVICE)
+      expect(recorded.filter((event) => event.device === "other")).toHaveLength(1)
     })
   )
 

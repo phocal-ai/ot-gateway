@@ -46,6 +46,9 @@ const decodeHealth = Schema.decodeUnknownOption(
   )
 )
 
+/** The longest health message that is read, in characters: about 2,000 devices, decoded in a few milliseconds. */
+export const MAX_HEALTH_LENGTH = 256 * 1024
+
 /**
  * Another gateway online in the building with devices of the same ids as this one's, or (`sameId`) with this
  * gateway's own id.
@@ -69,6 +72,7 @@ export const overlapOf = (
   if (marker !== "$gateway" || last !== "health" || rest.length > 0 || gateway === undefined) return undefined
   // A gateway's id is a slug: any other level (escape sequences, a flood of made-up names) is no gateway of ours.
   if (!isSlug(gateway)) return undefined
+  if (message.payload.length > MAX_HEALTH_LENGTH) return undefined
   const health = Option.getOrUndefined(decodeHealth(message.payload))
   if (health?.status !== "online") return undefined
   if (gateway === config.id) {
@@ -108,10 +112,12 @@ export const makeOtherGatewaysCheck = (
   return {
     subscription: healthSubscription(config),
     onMessage: (message) => {
+      // Told already, or past the limit: not decoded again.
+      const gateway = levelsUnder(topicPrefixOf(config), message.topic)?.[1] ?? ""
+      if (reported.has(gateway) || (full && gateway !== config.id)) return Effect.void
       const overlap = overlapOf(config, startedAt, message)
-      if (overlap === undefined || reported.has(overlap.gateway)) return Effect.void
+      if (overlap === undefined) return Effect.void
       // A copy with this gateway's own id is always reported: a flood of made-up ids does not hide it.
-      if (!overlap.sameId && full) return Effect.void
       if (!overlap.sameId && reported.size >= MAX_REPORTED_GATEWAYS) {
         full = true
         return Effect.logWarning(

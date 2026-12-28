@@ -238,6 +238,25 @@ const briefLines = (
 export const MESSAGE_WINDOW_MS = MESSAGE_WINDOW_MINUTES * 60_000
 
 /**
+ * Every topic of the pages `ask` gets, as one answer: the first page's, with the rows of the others. A topic first
+ * published meanwhile moves the ones after it, so each is taken once.
+ */
+const everyPage = <E, R>(ask: (offset: number) => Effect.Effect<Messages, E, R>) =>
+  Effect.gen(function* () {
+    const { page, ...first } = yield* ask(0)
+    const rows = new Map(first.messages.map((message) => [message.topic, message]))
+    const matching = page?.matching ?? 0
+    let offset = first.messages.length
+    while (offset < matching) {
+      const { messages } = yield* ask(offset)
+      if (messages.length === 0) break
+      offset += messages.length
+      for (const message of messages) rows.set(message.topic, message)
+    }
+    return { ...first, messages: [...rows.values()] }
+  })
+
+/**
  * Prints the messages the gateway `target` expects published, per topic, since it started or in the last
  * `options.sinceMs`: all under its topic prefix, or the ones `selections` name.
  */
@@ -250,10 +269,12 @@ export const messagesReport = Effect.fn("messagesReport")(function* (
   yield* checkIdentity(target, status)
   const sinceMs = options.sinceMs
   if (sinceMs !== undefined) yield* requireEvents(target, status, "messages --since")
-  const answer = yield* askGateway(target.url, (client) =>
-    sinceMs === undefined
-      ? client.status.messages({ query: {} })
-      : client.status.messagesWindow({ query: { since: status.now - sinceMs } })
+  const answer = yield* everyPage((offset) =>
+    askGateway(target.url, (client) =>
+      sinceMs === undefined
+        ? client.status.messages({ query: { offset } })
+        : client.status.messagesWindow({ query: { since: status.now - sinceMs, offset } })
+    )
   )
   const catalog = yield* askGateway(target.url, (client) => client.status.points())
   const modes: PublishModes = new Map(catalog.points.map((point) => [point.topic, point.publish]))

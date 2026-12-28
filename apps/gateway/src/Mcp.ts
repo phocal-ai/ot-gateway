@@ -158,6 +158,17 @@ const noWait: Turn = (effect) => effect
 /** What a call that ran out of time ends with: not an error of the command's own. */
 const deadlineReached = Symbol("deadlineReached")
 
+/** The most of a command's output one result holds: far more than a client reads, and all a call keeps in memory. */
+export const MAX_RESULT_CHARS = 4 * 1024 * 1024
+
+/** The last line of a result that was cut. */
+const cutFailure = (argv: ReadonlyArray<string>) => ({
+  ok: false,
+  code: "output-too-large",
+  error: `${argv.join(" ")} printed more than ${MAX_RESULT_CHARS / 1024 / 1024} MB: the rest was left out`,
+  hint: "ask for less: one device, a shorter time, a lower count"
+})
+
 /** The JSON for a call stopped at the deadline. */
 const deadlineFailure = (argv: ReadonlyArray<string>) => ({
   ok: false,
@@ -179,22 +190,29 @@ export const runTool = <R>(
 ): Effect.Effect<ToolResult, never, R> =>
   Effect.suspend(() => {
     const out: Array<string> = []
+    let size = 0
+    let cut = false
+    const collect = (line: string) => {
+      if (cut) return
+      size += line.length + 1
+      // The first lines stay whole; what a broker or a gateway sends without end is not kept in memory.
+      if (size > MAX_RESULT_CHARS) cut = true
+      else out.push(line)
+    }
     return turn(
       run([...argv, "--json"]).pipe(
-        Effect.provideService(
-          ResultConsole,
-          lineConsole((line) => out.push(line))
-        ),
+        Effect.provideService(ResultConsole, lineConsole(collect)),
         Effect.provideService(Console.Console, log)
       )
     ).pipe(
       Effect.timeoutOrElse({ duration: CALL_DEADLINE, orElse: () => Effect.succeed(deadlineReached) }),
       Effect.exit,
       Effect.map((exit) => {
+        if (cut) out.push(JSON.stringify(cutFailure(argv)))
         if (Exit.isSuccess(exit) && exit.value === deadlineReached) {
           return toolResult([...out, JSON.stringify(deadlineFailure(argv))].join("\n"), true)
         }
-        if (out.length > 0) return toolResult(out.join("\n"), Exit.isFailure(exit))
+        if (out.length > 0) return toolResult(out.join("\n"), cut || Exit.isFailure(exit))
         if (Exit.isSuccess(exit)) return toolResult(JSON.stringify({ ok: true }), false)
         return toolResult(JSON.stringify(silentFailure(exit.cause)), true)
       })

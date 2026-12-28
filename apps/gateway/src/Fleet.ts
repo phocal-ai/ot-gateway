@@ -17,6 +17,7 @@
  * Retained messages come right after the subscription, so a command connects, waits `--wait` seconds (2 by default)
  * and answers from what arrived; `status` answers as soon as the one health message is in.
  */
+import { shellArgument } from "./Output.ts"
 import {
   type DeviceHealthPayload,
   HealthPayload,
@@ -29,19 +30,22 @@ import {
 } from "@ot-gateway/core"
 import type { InboundMessage } from "@ot-gateway/mqtt"
 import { Deferred, type Duration, Effect, Option, Schema } from "effect"
-import { BrokerCommandError, brokerClient, brokerEndpoint, firstDialOf, sameBroker } from "./Broker.ts"
+import { redactGivenUrl } from "./Support.ts"
+import {
+  BROKER_PASSWORD_ENV,
+  BROKER_URL_ENV,
+  BrokerCommandError,
+  brokerClient,
+  brokerEndpoint,
+  firstDialOf,
+  sameBroker
+} from "./Broker.ts"
 import { envSource } from "./EnvFile.ts"
 import { withoutControls } from "./Discover.ts"
 import { type ConfigFileError, loadConfig } from "./LoadConfig.ts"
 import { localTime, UsageMistake } from "./Output.ts"
 import { ago } from "./StatusReport.ts"
 import { count, firstOf, LISTED, named, plural } from "./Words.ts"
-
-/** Where `--broker` takes the password from, as the config's `mqtt.passwordEnv` would name it. */
-export const BROKER_PASSWORD_ENV = "OT_GATEWAY_BROKER_PASSWORD"
-
-/** The broker `OT_GATEWAY_BROKER_PASSWORD` is kept for: `--broker` sends it to that broker and no other. */
-export const BROKER_URL_ENV = "OT_GATEWAY_BROKER_URL"
 
 /** How long a command waits for retained messages after the broker accepted its subscription, by default. */
 export const DEFAULT_WAIT_SECONDS = 2
@@ -82,7 +86,7 @@ export const brokerSettings = (url: string, username: string | undefined) =>
       (error) =>
         new FleetError({
           code: "no-broker",
-          message: `--broker ${withoutControls(url)}: ${error.message}`,
+          message: `--broker ${withoutControls(redactGivenUrl(url))}: ${error.message}`,
           hint: `name the broker as mqtt://host:1883 or mqtts://host:8883, without credentials: --username, and the password in ${BROKER_PASSWORD_ENV}`
         })
     )
@@ -99,7 +103,7 @@ export const brokerPasswordHeld = (
   env: Readonly<Record<string, string | undefined>>,
   sources: (name: string) => string | undefined
 ): FleetError | undefined => {
-  const shown = withoutControls(broker)
+  const shown = withoutControls(redactGivenUrl(broker))
   // Asked first: with no password there is nothing to keep, and the second error after setting the URL is spared.
   if ((env[BROKER_PASSWORD_ENV] ?? "") === "") {
     return new FleetError({
@@ -288,7 +292,7 @@ export const pickGateway = (
       new FleetError({
         code: "gateway-ambiguous",
         message: `${matching.length} gateways have the id ${ref.id}: ${matching.map((gateway) => withoutControls(gateway.name)).join(", ")}`,
-        hint: `name one by its prefix and id, such as ot-gateway gateways status ${matching[0]?.name ?? ""}`
+        hint: `name one by its prefix and id, such as ot-gateway gateways status ${shellArgument(withoutControls(matching[0]?.name ?? ""))}`
       })
     )
   }

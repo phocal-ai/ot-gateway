@@ -20,6 +20,7 @@ import { DebugFailed, parseLines, readManifest } from "./DebugAnalyze.ts"
 import { findLeftovers } from "./DebugExport.ts"
 import { apduLayout, frameLayout, fromHex, toHex } from "./DebugFrames.ts"
 import { frameSummary } from "./DebugRecording.ts"
+import { ownFilesOnly } from "./SafeFile.ts"
 import { asUnicast, requestKey } from "./SimulateReplay.ts"
 
 /** The fixture folder's format, so a test can tell an old one from a new one. */
@@ -289,17 +290,19 @@ export const makeFixture = Effect.fn("makeFixture")(function* (
     })
   }
   const recorded = parseLines(
-    yield* fs.readFileString(join(shared, "frames.ndjson")).pipe(
-      Effect.catchTag("PlatformError", () =>
-        Effect.fail(
-          new DebugFailed({
-            message: `${shared} has no readable frames.ndjson: there is nothing to replay`,
-            code: "debug-fixture-empty",
-            hint: "make the shared copy again with ot-gateway debug export <recording>"
-          })
+    yield* ownFilesOnly(fs)
+      .readFileString(join(shared, "frames.ndjson"))
+      .pipe(
+        Effect.catchTag("PlatformError", () =>
+          Effect.fail(
+            new DebugFailed({
+              message: `${shared} has no readable frames.ndjson: there is nothing to replay`,
+              code: "debug-fixture-empty",
+              hint: "make the shared copy again with ot-gateway debug export <recording>"
+            })
+          )
         )
       )
-    )
   )
   const frames = trimFrames(recorded)
   if (!frames.some((line) => line["direction"] === "in" && line["invokeId"] !== undefined)) {
@@ -312,17 +315,19 @@ export const makeFixture = Effect.fn("makeFixture")(function* (
 
   // The key back to the site's names: every one of them is looked for in the fixture, so without it nothing is written.
   const keyPath = options.key ?? join(shared.replace(/[/\\]+$/, "").replace(/-shared$/, ""), "export-map.json")
-  const key = yield* fs.readFileString(keyPath).pipe(
-    Effect.catchTag("PlatformError", () =>
-      Effect.fail(
-        new DebugFailed({
-          message: `no key to the site's names at ${keyPath}, so the fixture cannot be checked for them: nothing was written`,
-          code: "debug-fixture-no-key",
-          hint: "name the recording's export-map.json with --key (debug export writes it into the recording)"
-        })
+  const key = yield* ownFilesOnly(fs)
+    .readFileString(keyPath)
+    .pipe(
+      Effect.catchTag("PlatformError", () =>
+        Effect.fail(
+          new DebugFailed({
+            message: `no key to the site's names at ${keyPath}, so the fixture cannot be checked for them: nothing was written`,
+            code: "debug-fixture-no-key",
+            hint: "name the recording's export-map.json with --key (debug export writes it into the recording)"
+          })
+        )
       )
     )
-  )
   const map = parseLines(key.replaceAll("\n", " "))[0] ?? {}
   const originals = [
     ...Object.values(typeof map["names"] === "object" && map["names"] !== null ? map["names"] : {}),

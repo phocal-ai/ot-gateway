@@ -8,6 +8,7 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodeSocket from "@effect/platform-node/NodeSocket"
 import {
+  readCertificateFile,
   type MqttSettings,
   mqttPasswordWarning,
   type Network,
@@ -15,7 +16,7 @@ import {
   Publisher,
   PublishError
 } from "@ot-gateway/core"
-import { Config, type Duration, Effect, FileSystem, Layer, type Redacted, Schema } from "effect"
+import { Config, type Duration, Effect, Layer, type Redacted, Schema } from "effect"
 import { isIP } from "node:net"
 import { X509Certificate } from "node:crypto"
 import { hostname } from "node:os"
@@ -103,6 +104,22 @@ const isCertificate = (block: string) => {
 const tlsFileError = (key: string, path: string, problem: string) =>
   new MqttSettingsError({ setting: "tls", message: `mqtt.tls.${key}: ${path} ${problem}` })
 
+/** One of them, or which config key names a file that cannot be read, and why. */
+const readTlsFile = (key: "caFile" | "certFile" | "keyFile", path: string) =>
+  readCertificateFile(path).pipe(
+    Effect.mapError((error) =>
+      tlsFileError(
+        key,
+        path,
+        error.reason._tag === "NotFound"
+          ? "does not exist. A relative path starts at the config's folder; under Docker Compose that folder is the one mounted into the container"
+          : error.reason._tag === "PermissionDenied"
+            ? "may not be read by the user the gateway runs as (user 1000 in the container)"
+            : `could not be read: ${error.message}`
+      )
+    )
+  )
+
 /**
  * The files `mqtt.tls` names, read once: the CA certificates, and the client certificate with its key. Each
  * problem names the config key and the file, because Node's own errors for them (`error:1E08010C:DECODER
@@ -112,35 +129,18 @@ const tlsFileError = (key: string, path: string, problem: string) =>
 export const readBrokerTls = Effect.fn("readBrokerTls")(function* (settings: Pick<MqttSettings, "tls">) {
   const tls = settings.tls
   if (tls === undefined) return {} satisfies BrokerTlsOptions
-  const fs = yield* FileSystem.FileSystem
-  const read = (key: "caFile" | "certFile" | "keyFile", path: string) =>
-    fs
-      .readFileString(path)
-      .pipe(
-        Effect.mapError((error) =>
-          tlsFileError(
-            key,
-            path,
-            error.reason._tag === "NotFound"
-              ? "does not exist. A relative path starts at the config's folder; under Docker Compose that folder is the one mounted into the container"
-              : error.reason._tag === "PermissionDenied"
-                ? "may not be read by the user the gateway runs as (user 1000 in the container)"
-                : `could not be read: ${error.message}`
-          )
-        )
-      )
   const certificateBlock = /-----BEGIN CERTIFICATE-----/
   const keyBlock = /-----BEGIN [A-Z ]*PRIVATE KEY-----/
-  const ca = tls.caFile === undefined ? undefined : yield* read("caFile", tls.caFile)
+  const ca = tls.caFile === undefined ? undefined : yield* readTlsFile("caFile", tls.caFile)
   if (tls.caFile !== undefined && ca !== undefined && !certificateBlock.test(ca)) {
     return yield* tlsFileError("caFile", tls.caFile, "holds no certificate in PEM (-----BEGIN CERTIFICATE-----)")
   }
-  const cert = tls.certFile === undefined ? undefined : yield* read("certFile", tls.certFile)
+  const cert = tls.certFile === undefined ? undefined : yield* readTlsFile("certFile", tls.certFile)
   if (tls.certFile !== undefined && cert !== undefined && !certificateBlock.test(cert)) {
     return yield* tlsFileError("certFile", tls.certFile, "holds no certificate in PEM (-----BEGIN CERTIFICATE-----)")
   }
   // Without a keyFile the key is in the certificate's file, as one PEM file with both.
-  const key = tls.keyFile === undefined ? cert : yield* read("keyFile", tls.keyFile)
+  const key = tls.keyFile === undefined ? cert : yield* readTlsFile("keyFile", tls.keyFile)
   if (tls.certFile !== undefined && key !== undefined) {
     const [setting, path] =
       tls.keyFile === undefined ? (["certFile", tls.certFile] as const) : (["keyFile", tls.keyFile] as const)

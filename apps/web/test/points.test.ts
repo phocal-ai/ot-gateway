@@ -46,6 +46,12 @@ describe("matches", () => {
     expect(matches(supply, { ...noFilter, query: "   " })).toBe(true)
   })
 
+  it("finds a point by its description", () => {
+    const described = point({ name: "=B01+L02-AHU01-B11", description: "Duct sensor after the heating coil" })
+    expect(matches(described, { ...noFilter, query: "duct coil" })).toBe(true)
+    expect(matches(point({}), { ...noFilter, query: "duct" })).toBe(false)
+  })
+
   it("narrows by device", () => {
     expect(matches(point({}), { ...noFilter, device: "ahu-1" })).toBe(true)
     expect(matches(point({}), { ...noFilter, device: "meter" })).toBe(false)
@@ -152,8 +158,8 @@ describe("devicesOf", () => {
 
 describe("matchesWords", () => {
   it("needs every word somewhere in the text, in any order and case", () => {
-    expect(matchesWords("heat-pump BACnet/IP", "bacnet heat")).toBe(true)
-    expect(matchesWords("heat-pump BACnet/IP", "modbus")).toBe(false)
+    expect(matchesWords("heat-pump-1 BACnet/IP", "bacnet heat")).toBe(true)
+    expect(matchesWords("heat-pump-1 BACnet/IP", "modbus")).toBe(false)
     expect(matchesWords("anything", "")).toBe(true)
   })
 })

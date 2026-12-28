@@ -6,6 +6,7 @@ import {
   configText,
   formatSupportSummary,
   REDACTED,
+  redactGivenUrl,
   redactJson,
   redactText,
   secretsOf,
@@ -26,9 +27,35 @@ describe("redaction", () => {
       tokens: REDACTED,
       credentials: REDACTED
     })
-    expect(configText('{"mqtt": {"password": "hunter22", "passwordEnv": "P", "token": 1234,},}')).toBe(
-      `{"mqtt": {"password": "${REDACTED}", "passwordEnv": "P", "token": "${REDACTED}",},}`
+    // Not JSON: where a value ends is not known, so the rest of the line goes, and the next one after an open key.
+    expect(configText('{"mqtt": {"passwordEnv": "P", "password": "hunter22", "token": 1234,},}')).toBe(
+      `{"mqtt": {"passwordEnv": "P", "password": ${REDACTED}`
     )
+    expect(
+      configText(`{\n  'pass': 'hun"ter, 22',\n  psk: hunter 22\n  "secret":\n    "hunter22"\n  "site": "s"\n}`)
+    ).toBe(`{\n  'pass': ${REDACTED}\n  psk: ${REDACTED}\n  "secret": ${REDACTED}\n${REDACTED}\n  "site": "s"\n}`)
+    // A value on several lines, and a key whose colon is on the next one.
+    const spread = `{\n  "privateKey": [\n    "s1",\n  "s2"\n  ],\n  "password"\n  : "s3", }\n  "token": "s4\ns5",\n  "headers": {\n    "a": "s6"\n  },\nkey_secret: |\n  s7\n  s8\nsite: here`
+    const cleaned = configText(spread)
+    expect(cleaned).not.toMatch(/s\d/)
+    expect(cleaned).toContain("site: here")
+    expect(
+      redactJson({
+        pass: "a",
+        passphrase: "b",
+        privateKey: "c",
+        psk: "d",
+        headers: { a: "e" },
+        keyFile: "k.pem"
+      })
+    ).toEqual({
+      pass: REDACTED,
+      passphrase: REDACTED,
+      privateKey: REDACTED,
+      psk: REDACTED,
+      headers: REDACTED,
+      keyFile: "k.pem"
+    })
   })
 
   it("redacts a URL's credentials whole, with an @ or a / in the password", () => {
@@ -41,11 +68,17 @@ describe("redaction", () => {
     expect(redactText("mqtts://user:pass@broker:8883 and hunter22 and hunter2245", ["hunter22", "hunter2245"])).toBe(
       `mqtts://${REDACTED}@broker:8883 and ${REDACTED} and ${REDACTED}`
     )
+    for (const given of ["mqtt://u:hunter22@h:1", "u:hunter22@h:1", " mqtt://u:hunter22@h", "mqtt//u:hunter22@h"]) {
+      expect(redactGivenUrl(given)).not.toContain("hunter22")
+    }
+    expect(redactGivenUrl("mqtt://broker:x")).toBe("mqtt://broker:x")
     // Too short to replace without mangling the text.
     expect(redactText("a 1 b", ["1"])).toBe("a 1 b")
     expect(redactText("mqtt://u:pa\\@host:1883", [])).toBe(`mqtt://${REDACTED}@host:1883`)
     // A password with a quote, as JSON escapes it, and a URL's login under a key that names no secret.
     expect(redactText(String.raw`{"url":"mqtt://u:pa\"ss@host"}`, [])).toBe(`{"url":"mqtt://${REDACTED}@host"}`)
+    expect(redactText("mqtt://u:it's<so>@host 'mqtt://b:1' x@y", [])).toBe(`mqtt://${REDACTED}@host 'mqtt://b:1' x@y`)
+    expect(redactJson({ url: 'mqtt://u:a b"c@host' })).toEqual({ url: `mqtt://${REDACTED}@host` })
     expect(redactJson({ broker: "mqtts://gw:hunter22@broker:8883", list: ["http://a:b@c"] })).toEqual({
       broker: `mqtts://${REDACTED}@broker:8883`,
       list: [`http://${REDACTED}@c`]

@@ -174,6 +174,25 @@ describe("ConfigStore", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 
+  it.effect("gives up on a lock it cannot read as on one that is held", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("before"))
+      const { etag } = yield* store.read
+      yield* fs.makeDirectory(`${path}.lock`)
+      const exit = yield* untilDone(yield* Effect.forkChild(store.save(withDevice("page"), etag)))
+      expect((yield* Effect.flip(exit)).message).toContain("another save holds")
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("saves a file every user may write as one they may read", () =>
+    Effect.gen(function* () {
+      const { path, store } = yield* folderWithConfig(withDevice("before"))
+      chmodSync(path, 0o666)
+      yield* store.save(withDevice("after"), (yield* store.read).etag)
+      expect(statSync(path).mode & 0o777).toBe(0o664)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
   it.effect("breaks a lock left by a process that ended, and saves", () =>
     Effect.gen(function* () {
       const { fs, folder, path, store } = yield* folderWithConfig(withDevice("before"))
@@ -365,6 +384,54 @@ describe.skipIf(process.getuid?.() === 0)("ConfigStore, as a user the mode bits 
         writable: false,
         reason: expect.stringContaining("keeps the previous one as a backup")
       })
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+})
+
+describe("ConfigStore after a process that ended in the middle of a save", () => {
+  it.effect("a save from the CLI is not taken for the page's that was cut off, even with the same text", () =>
+    Effect.gen(function* () {
+      const { fs, path, store } = yield* folderWithConfig(withDevice("first"))
+      yield* store.save(withDevice("second"), (yield* store.read).etag)
+      // The page's Undo back to "first" ended after its .pending; then `config undo` did the same, and said so.
+      yield* fs.writeFileString(
+        `${path}.pending`,
+        JSON.stringify({
+          etag: etagOf(withDevice("first")),
+          previous: withDevice("second"),
+          backup: withDevice("first")
+        })
+      )
+      yield* store.save(withDevice("first"), (yield* store.read).etag)
+      expect(Option.isNone(yield* (yield* makeConfigStore(path)).recoverPending)).toBe(true)
+      expect(yield* fs.readFileString(path)).toBe(withDevice("first"))
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("a new lock without its text yet is not taken for the empty one a dead process left", () =>
+    Effect.gen(function* () {
+      const real = yield* FileSystem.FileSystem
+      const { path } = yield* folderWithConfig(withDevice("before"))
+      const lock = `${path}.lock`
+      yield* real.writeFileString(lock, "")
+      yield* real.utimes(lock, 60, 60)
+      // Just before this save sets the old lock aside, another one breaks it and makes its own, still empty.
+      const raced: FileSystem.FileSystem = {
+        ...real,
+        rename: (from, to) =>
+          (from === lock
+            ? real
+                .remove(lock)
+                .pipe(Effect.andThen(real.writeFileString(lock, "")), Effect.andThen(real.utimes(lock, 0, 0)))
+            : Effect.void
+          ).pipe(Effect.andThen(real.rename(from, to)))
+      }
+      const store = yield* makeConfigStore(path).pipe(Effect.provideService(FileSystem.FileSystem, raced))
+      const save = yield* Effect.forkChild(store.save(withDevice("after"), (yield* store.read).etag))
+      const exit = yield* untilDone(save)
+      expect(String(exit)).toContain("another save holds")
+      expect(yield* real.exists(lock)).toBe(true)
+      expect(yield* real.readFileString(path)).toBe(withDevice("before"))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 })

@@ -62,6 +62,22 @@ describe("discoverScFound", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("does not read a configured device at another VMAC than its own", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryNetwork()
+      yield* startSite(memory)
+      const config = yield* configWith({ sc }, [{ ...room(), vmac: "02:00:00:00:00:77" }])
+      const finding = yield* discoverScFound(config, { wait: 3, network: memory.host("10.0.0.1") }).pipe(
+        Effect.forkChild
+      )
+      yield* settle
+      const { drafts, leftOut } = yield* Fiber.join(finding)
+      expect(drafts).toEqual([])
+      expect(leftOut).toMatchObject([{ deviceInstance: 2001, vmac: DEVICE_VMAC }])
+      expect(leftOut[0]?.reason).toContain("02:00:00:00:00:77")
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("leaves out a device that answers from two VMACs, and names both", () =>
     Effect.gen(function* () {
       const memory = makeMemoryNetwork()

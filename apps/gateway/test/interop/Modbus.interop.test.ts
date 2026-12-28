@@ -103,7 +103,7 @@ describe.runIf(enabled)("interop: Modbus TCP against pymodbus", () => {
           ]
         })
         const error = yield* Effect.flip(driver.write("nowhere", 1))
-        expect(error.reason).toBe("protocol")
+        expect(error).toMatchObject({ reason: "protocol" })
       }).pipe(Effect.scoped),
     30_000
   )

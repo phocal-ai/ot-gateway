@@ -222,7 +222,7 @@ describe("chaos: Modbus TCP connection handling", () => {
     }).pipe(Effect.scoped)
   )
 
-  it.live("times out while a device floods frames for other transactions", () =>
+  it.live("drops the connection of a device that floods frames for other transactions", () =>
     Effect.gen(function* () {
       const { port } = yield* startRawDevice({
         onRequest: (socket, request) => {
@@ -238,7 +238,25 @@ describe("chaos: Modbus TCP connection handling", () => {
       })
       const results = yield* readRepeatedly(port, [point("a", "holding", 0)], { times: 2 })
 
-      expect(outcomes(results)).toEqual(["timeout", "timeout"])
+      expect(outcomes(results)).toEqual(["connection", "connection"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.live("drops the connection of a device that keeps sending while nothing is asked, and dials again", () =>
+    Effect.gen(function* () {
+      const asked = new Set<unknown>()
+      const { port } = yield* startRawDevice({
+        onRequest: (socket, request) => {
+          const first = asked.size === 0
+          asked.add(socket)
+          socket.write(first ? Buffer.concat([answer(request), Buffer.alloc(300_000, 1)]) : answer(request))
+        }
+      })
+      const results = yield* readRepeatedly(port, [point("a", "holding", 0)], { times: 2, gap: "200 millis" })
+
+      expect(outcomes(results)).toEqual(["ok", "ok"])
+      // Two requests over two connections.
+      expect(asked.size).toBe(2)
     }).pipe(Effect.scoped)
   )
 

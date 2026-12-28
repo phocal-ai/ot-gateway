@@ -31,7 +31,7 @@ Any device that speaks Modbus TCP as a server works, whatever it is: an energy m
 
 Limits worth knowing:
 
-- A 64-bit integer is exact up to 2^53. Above that the published number loses precision.
+- A whole number beyond ±(2^53 - 1), from a 64-bit integer, is not published, since it would come out rounded.
 - A register holds numbers only. The gateway does not read text from registers.
 - There is no Modbus over TLS and no Modbus RTU over TCP framing.
 
@@ -45,11 +45,11 @@ Any device that speaks BACnet/IP over UDP on the gateway's network works: a buil
 
 | What            | Supported                                                                                                                                                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Discovery       | Who-Is and I-Am, sent to every network of the machine, or to one address                                                                                                                                                           |
+| Discovery       | Who-Is (sent twice, since a broadcast can get lost) and I-Am, sent to every network of the machine, or to one address                                                                                                              |
 | Reads           | ReadPropertyMultiple in batches, and ReadProperty for devices that lack it                                                                                                                                                         |
 | Change of value | SubscribeCOV with unconfirmed notifications. Objects that refuse it are polled instead                                                                                                                                             |
 | Writes          | WriteProperty with a priority from 1 to 16, except 6. `null` releases the gateway's slot                                                                                                                                           |
-| Objects         | `discover` drafts analog, binary and multi-state inputs, outputs and values. The config takes any object type and any property, by name or number                                                                                  |
+| Objects         | `discover` drafts analog, binary and multi-state inputs, outputs and values, and integer and large analog values. The config takes any object type and any property, by name or number                                             |
 | Values          | numbers, `true` or `false` for binary objects, and text for a character string. A multi-state object sends its state number, from 1, with the state's name. A value says when its object is in fault, overridden or out of service |
 | Other subnets   | a device at a fixed `address`, a BBMD that `bacnet.bbmdAddress` names, or registration with it as a foreign device (`bacnet.foreignDevice`)                                                                                        |
 | Behind a router | MS/TP controllers and devices on another BACnet network, by the router's `address`, the `network` and the device's `mac`                                                                                                           |

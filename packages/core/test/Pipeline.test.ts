@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Clock, Effect, Exit, Fiber, Layer, Metric, Queue, Stream, Tracer } from "effect"
+import { Clock, Effect, Exit, Fiber, Layer, Metric, Queue, Semaphore, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   DebugMode,
@@ -18,6 +18,7 @@ import {
   valuesPublished,
   valuesSuppressed
 } from "../src/index.ts"
+import { PUSH_BURST } from "../src/PushLimit.ts"
 import type { AnyPoint, DeviceHealth, Driver, EquipOf, HealthRegistry, Reading } from "../src/index.ts"
 
 const point: AnyPoint = {
@@ -93,6 +94,20 @@ describe("runDevice", () => {
     })
   )
 
+  it.effect("publishes a point's description when it has one", () =>
+    Effect.gen(function* () {
+      const described = {
+        ...scriptedDriver([0]),
+        points: [{ ...point, description: "Wall sensor by the door" }]
+      }
+      expect(yield* metaOf({}, described)).toMatchObject({
+        name: "Zone temperature",
+        description: "Wall sensor by the door"
+      })
+      expect(yield* metaOf()).not.toHaveProperty("description")
+    })
+  )
+
   it.effect("names the gateway that published the metadata", () =>
     Effect.gen(function* () {
       expect(yield* metaOf({ gateway: "roof" })).toMatchObject({ name: "Zone temperature", gateway: "roof" })
@@ -115,12 +130,16 @@ describe("runDevice", () => {
       expect(Exit.isSuccess(decodeContractMessage("meta", JSON.stringify(named)))).toBe(true)
       const itself = yield* metaOf({
         equip: equipOfPoints({
-          id: "heat-pump",
+          id: "heat-pump-1",
           semantics: { brick: "Packaged_Heat_Pump" },
           points: [{ id: "zone-temp" }]
         })
       })
-      expect(itself.equip).toEqual({ id: "heat-pump", name: "heat-pump", semantics: { brick: "Packaged_Heat_Pump" } })
+      expect(itself.equip).toEqual({
+        id: "heat-pump-1",
+        name: "heat-pump-1",
+        semantics: { brick: "Packaged_Heat_Pump" }
+      })
       expect(Exit.isSuccess(decodeContractMessage("meta", JSON.stringify(itself)))).toBe(true)
       // Without equipment (a gateway before 2.1, a test): no equip, and still valid for 2.0 and 2.1 consumers.
       expect(yield* metaOf()).not.toHaveProperty("equip")
@@ -449,6 +468,78 @@ describe("runDevice with pushed values", () => {
         { value: 19, unit: "unit:DEG_C", ts: 4000 }
       ])
       expect(yield* countOf(pushedReadings, { device: "pushing" })).toBe(3)
+    })
+  )
+
+  it.effect("sends the newest of a storm of pushed values once a second, after the first few", () =>
+    Effect.gen(function* () {
+      const { messages, layer } = yield* makeMemoryPublisher
+      const pushes = yield* Queue.unbounded<Reading>()
+      const driver: Driver = { ...scriptedDriver([200], "storm"), changes: Stream.fromQueue(pushes) }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 600_000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("1 second")
+      let value = 0
+      for (let step = 0; step < 200; step++) {
+        // 100 values a second, each far from the last.
+        for (let i = 0; i < 5; i++) {
+          value += 100
+          yield* Queue.offer(pushes, { pointId: point.id, value, timestamp: value })
+        }
+        yield* TestClock.adjust("50 millis")
+      }
+      yield* TestClock.adjust("2 seconds")
+      yield* Fiber.interrupt(fiber)
+      const sent = messages.slice(2).map((message) => JSON.parse(message.payload).ts)
+      expect(sent.length).toBeGreaterThanOrEqual(18)
+      expect(sent.length).toBeLessThanOrEqual(PUSH_BURST + 12)
+      expect(sent).toEqual(sent.toSorted((left, right) => left - right))
+      expect(sent.at(-1)).toBe(value)
+    })
+  )
+
+  it.effect("never lets a held pushed value overtake a newer one of its point, however slow the broker is", () =>
+    Effect.gen(function* () {
+      const sent: Array<readonly [topic: string, value: number]> = []
+      const slow = Layer.succeed(Publisher, {
+        publish: (topic, payload) =>
+          topic.endsWith("$meta")
+            ? Effect.void
+            : Effect.delay(
+                Effect.sync(() => sent.push([topic, JSON.parse(payload).value])),
+                topic.endsWith("/a") && sent.length >= 2 * PUSH_BURST ? "1200 millis" : 0
+              )
+      })
+      const pushes = yield* Queue.unbounded<Reading>()
+      const driver: Driver = {
+        deviceId: "two",
+        points: [
+          { id: "a", name: "A", writable: false },
+          { id: "b", name: "B", writable: false }
+        ],
+        readAll: Effect.succeed([]),
+        write: () => Effect.void,
+        changes: Stream.fromQueue(pushes)
+      }
+      const push = (pointId: string, value: number) => Queue.offer(pushes, { pointId, value, timestamp: value })
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 600_000 }, driver).pipe(
+        Effect.provide(slow),
+        Effect.forkChild
+      )
+      for (let value = 1; value <= PUSH_BURST + 1; value++) {
+        yield* push("a", value)
+        yield* push("b", value)
+      }
+      // Both are due; a's publish takes 1.2 s, and b changes again meanwhile.
+      yield* TestClock.adjust("1100 millis")
+      yield* TestClock.adjust("1 second")
+      yield* push("b", 200)
+      for (let step = 0; step < 30; step++) yield* TestClock.adjust("250 millis")
+      yield* Fiber.interrupt(fiber)
+      const last = (id: string) => sent.findLast(([topic]) => topic.endsWith(`/${id}`))?.[1]
+      expect([last("a"), last("b")]).toEqual([PUSH_BURST + 1, 200])
     })
   )
 
@@ -853,6 +944,102 @@ describe("runDevice publishing a cycle concurrently", () => {
 })
 
 describe("runDevice closing aggregate windows", () => {
+  for (const mode of ["aggregate", "sample"] as const) {
+    it.effect(`sends all of a large device's ${mode} values over a slow uplink`, () =>
+      Effect.gen(function* () {
+        const { delivered, layer } = slowPublisher({ delayMs: () => 400 })
+        const fiber = yield* runDevice(
+          { site: "s", building: "b", pollIntervalMs: 5000 },
+          constantDriver("slow-uplink", manyPoints(200, { publish: { mode, intervalMs: 60_000 } }))
+        ).pipe(Effect.provide(layer), Effect.forkChild)
+        yield* TestClock.adjust("100 seconds")
+        yield* Fiber.interrupt(fiber)
+
+        // One at a time they would take 80 s, and the device's deadline ends them after 35 s.
+        expect(new Set(valuesOf(delivered).map((value) => value.topic)).size).toBe(200)
+      })
+    )
+  }
+
+  // One value at a time per device delivers all of these; the second needs 34 s of the device's 35 s for it.
+  for (const [devices, count] of [
+    [40, 20],
+    [20, 85]
+  ] as const) {
+    it.effect(
+      `loses no value when ${devices} devices with ${count} points close at once and the broker takes few at a time`,
+      () =>
+        Effect.gen(function* () {
+          const { delivered, layer } = slowPublisher({ delayMs: () => 400 })
+          const { publish } = yield* Publisher.pipe(Effect.provide(layer))
+          // As the MQTT client does: 20 in flight (Receive Maximum), and waiting for a slot counts against 10 s.
+          const inflight = yield* Semaphore.make(20)
+          const limited = Layer.succeed(Publisher, {
+            publish: (topic, payload) =>
+              inflight.withPermit(publish(topic, payload)).pipe(
+                Effect.timeoutOrElse({
+                  duration: "10 seconds",
+                  orElse: () =>
+                    Effect.fail(new PublishError({ topic, reason: "unavailable", message: "no free inflight slot" }))
+                })
+              )
+          })
+          const points = manyPoints(count, { publish: { mode: "aggregate", intervalMs: 60_000 } })
+          const fibers = yield* Effect.forEach(
+            Array.from({ length: devices }, (_, index) => `device-${index}`),
+            (id) =>
+              runDevice({ site: "s", building: "b", pollIntervalMs: 20_000 }, constantDriver(id, points)).pipe(
+                Effect.provide(limited),
+                Effect.forkChild
+              )
+          )
+          yield* TestClock.adjust("100 seconds")
+          yield* Effect.forEach(fibers, Fiber.interrupt, { discard: true })
+
+          expect(new Set(valuesOf(delivered).map((value) => value.topic)).size).toBe(devices * count)
+        }),
+      // The clock is virtual, but 1,700 points go through the pipeline on the real CPU: about 0.4 s alone and
+      // over 5 s on a runner busy with every package's tests. The limit only guards against a hang.
+      60_000
+    )
+  }
+
+  it.effect("offers a sample the broker did not take again at the next boundary, and a taken one only once", () =>
+    Effect.gen(function* () {
+      let refusing = true
+      const { attempts, delivered, layer } = slowPublisher({
+        failWith: (topic) => (refusing && topic.endsWith("p-1") ? "unavailable" : undefined)
+      })
+      const points = manyPoints(2, { publish: { mode: "sample", intervalMs: 5000 } })
+      let read = false
+      const driver: Driver = {
+        ...constantDriver("sample-outage", points),
+        // Read once, so nothing but the kept value can be sent after the outage.
+        readAll: Effect.sync(() => {
+          if (read) return []
+          read = true
+          return points.map((sampled): Reading => ({ pointId: sampled.id, value: 1, timestamp: 0 }))
+        })
+      }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 1000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("6 seconds")
+      const refused = valuesOf(attempts).filter((attempt) => attempt.topic.endsWith("p-1")).length
+      refusing = false
+      yield* TestClock.adjust("10 seconds")
+      yield* Fiber.interrupt(fiber)
+
+      expect(refused).toBe(1)
+      expect(
+        valuesOf(delivered)
+          .map((value) => value.topic)
+          .toSorted()
+      ).toEqual(["v1/s/b/sample-outage/p-0", "v1/s/b/sample-outage/p-1"])
+    })
+  )
+
   it.effect("closes every window at a boundary the broker is down for, and asks it once", () =>
     Effect.gen(function* () {
       const device = "windows-outage"

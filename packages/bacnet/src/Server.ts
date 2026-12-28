@@ -48,7 +48,7 @@ import type { ObjectId } from "./Encoding.ts"
 import { decodeFrame, type EncodeOptions, encodeFrame } from "./Frame.ts"
 import type { NetworkAddress } from "./Npdu.ts"
 import { decodeSubscribeCov } from "./Services.ts"
-import { answer, covNotifications, type SimulatedDevice } from "./Simulator.ts"
+import { answer, covNotifications, forgetSubscribers, type SimulatedDevice } from "./Simulator.ts"
 
 /** Where to reach a requester again, and how to route to it. */
 interface Peer {
@@ -75,6 +75,9 @@ export interface ServeOptions {
 
 const sameBytes = (left: Uint8Array, right: Uint8Array) =>
   left.length === right.length && left.every((byte, index) => byte === right[index])
+
+/** Foreign devices a BBMD takes at once; more are answered with a NAK, as a full table is (Annex J.5.2). */
+export const MAX_FOREIGN_DEVICES = 128
 
 /** Every network, in an NPDU destination (clause 6.2.2). */
 const EVERY_NETWORK = 0xffff
@@ -124,7 +127,8 @@ export const serveSimulatedDevice = Effect.fn("serveSimulatedDevice")(function* 
     switch (bvlc.fn) {
       case BvlcFunction.RegisterForeignDevice: {
         const ttl = decodeRegisterForeignDevice(bvlc.payload)
-        if (typeof ttl !== "number" || bbmd.acceptForeignDevices === false) {
+        const full = !foreignDevices.has(from) && foreignDevices.size >= MAX_FOREIGN_DEVICES
+        if (typeof ttl !== "number" || bbmd.acceptForeignDevices === false || full) {
           yield* sendRaw(encodeBvlcResult(BvlcResultCode.RegisterForeignDeviceNak), datagram.address)
           return true
         }
@@ -223,6 +227,7 @@ export const serveSimulatedDevice = Effect.fn("serveSimulatedDevice")(function* 
     ) {
       // Only subscribers are remembered, so other requesters cost nothing.
       peers.set(subscriber, peer)
+      forgetSubscribers(device, peers)
       const subscription = decodeSubscribeCov(apdu.body)
       if (Result.isSuccess(subscription)) yield* notify(subscription.success.object, subscriber)
     }
@@ -237,10 +242,20 @@ export const serveSimulatedDevice = Effect.fn("serveSimulatedDevice")(function* 
     Effect.sync(() => device.onChange.add(listener)),
     () => Effect.sync(() => device.onChange.delete(listener))
   )
-  yield* Effect.forever(Effect.flatMap(Queue.take(changed), (object) => notify(object))).pipe(Effect.forkScoped)
+  // A defect in one datagram is a bug: logged, and the device goes on with the next.
+  const goOn = Effect.catchDefect((defect: unknown) =>
+    Effect.logError("simulated BACnet device could not handle a message", defect).pipe(
+      Effect.annotateLogs({ device: device.instance })
+    )
+  )
+  yield* Effect.forever(Effect.flatMap(Queue.take(changed), (object) => notify(object).pipe(goOn))).pipe(
+    Effect.forkScoped
+  )
 
   yield* Effect.forever(
-    Effect.flatMap(reader.pull, (datagrams) => Effect.forEach(datagrams, reply, { discard: true }))
+    Effect.flatMap(reader.pull, (datagrams) =>
+      Effect.forEach(datagrams, (datagram) => reply(datagram).pipe(goOn), { discard: true })
+    )
   ).pipe(
     Effect.catch((error) =>
       Effect.logWarning("simulated BACnet device stopped").pipe(

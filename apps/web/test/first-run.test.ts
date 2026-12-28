@@ -6,7 +6,7 @@ import type { DeviceStatus, GatewayStatus, PointInfo, PointReading } from "@ot-g
 import { FIRST_VALUES, firstRunView, firstValuePoints, showsGuide } from "../src/lib/first-run.ts"
 
 const device = (fields: Partial<DeviceStatus> = {}): DeviceStatus => ({
-  id: "heat-pump",
+  id: "heat-pump-1",
   protocol: "bacnet-ip",
   status: "starting",
   pollIntervalMs: 5000,
@@ -28,11 +28,11 @@ const gateway = (connected: boolean, devices: ReadonlyArray<DeviceStatus>): Gate
 })
 
 const point = (id: string): PointInfo => ({
-  device: "heat-pump",
+  device: "heat-pump-1",
   id,
   name: id,
   writable: false,
-  topic: `site/b/heat-pump/${id}`,
+  topic: `site/b/heat-pump-1/${id}`,
   source: "analog-input 1",
   read: "polled every 5 s",
   cov: false,
@@ -41,7 +41,7 @@ const point = (id: string): PointInfo => ({
 
 const flow = point("flow")
 const reading = (value: number): ReadonlyMap<string, PointReading> =>
-  new Map([["heat-pump/flow", { device: "heat-pump", point: "flow", value, ts: 1 }]])
+  new Map([["heat-pump-1/flow", { device: "heat-pump-1", point: "flow", value, ts: 1 }]])
 
 describe("firstRunView", () => {
   it("starts with the broker while it is not connected", () => {

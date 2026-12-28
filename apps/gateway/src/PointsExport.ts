@@ -3,8 +3,7 @@
  * point, the same columns (PointsSchema.ts), so a config changed on the status page or by hand goes back to the
  * spreadsheet it started from instead of drifting away from it. `import` of the list gives the same devices.
  *
- * A points list says less than a config, by design: nothing in it is writable, and it has no columns for a point's own
- * semantics (equipment has: `equip`, `equip_name`, `equip_brick`, `equip_haystack`),
+ * A points list says less than a config, by design: nothing in it is writable, and it has no columns for
  * a register's bit, a BACnet property other than the present value, or the settings a device rarely needs
  * (`requestGapMs`, `cov`, …). What the list cannot carry is named, device and point, so nobody re-imports a list
  * and loses a writable setpoint without being told. A point the list would describe wrongly (a bit of a register
@@ -38,6 +37,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path"
 import { csvLine } from "./Csv.ts"
 import { qudtUnit, readableName, readColumns } from "./PointsList.ts"
 import { slugify } from "./Slug.ts"
+import { writeAtomically } from "./TempFile.ts"
 
 /** One row of the list, as the JSON form has it: the columns that have a value, numbers as numbers. */
 export type ExportRow = Readonly<Record<string, string | number>>
@@ -50,7 +50,6 @@ export type NotCarriedKind =
   | "property"
   | "writable"
   | "limits"
-  | "semantics"
   | "equipment"
   | "max-silence"
   | "priority"
@@ -101,6 +100,7 @@ export const commonColumnNames: ReadonlyArray<string> = [
   "device",
   "point",
   "name",
+  "description",
   "protocol",
   "unit",
   "writable",
@@ -161,7 +161,6 @@ const commonColumns = (
   if (point.unit !== undefined && qudtUnit(point.unit) !== point.unit) {
     notes.push({ ...at, kind: "unit", detail: `${point.unit} imports as ${qudtUnit(point.unit)}` })
   }
-  if (point.semantics !== undefined) notes.push({ ...at, kind: "semantics", detail: "semantics (brick, haystack)" })
   if (slugify(point.id) !== point.id) {
     notes.push({ ...at, kind: "id", detail: `the id ${point.id} reads back as ${slugify(point.id)}` })
   }
@@ -178,6 +177,7 @@ const commonColumns = (
     device: device.id,
     point: point.id,
     ...(!details && point.name === readableName(point.id) ? {} : { name: point.name }),
+    ...(point.description === undefined ? {} : { description: point.description }),
     ...(point.unit === undefined ? {} : { unit: point.unit }),
     ...(!details && device.pollIntervalMs === DEFAULT_POLL_MS ? {} : { interval_s: seconds(device.pollIntervalMs) }),
     ...(publish === undefined
@@ -187,7 +187,18 @@ const commonColumns = (
         : publishColumns(publish)),
     ...(point.alarmWhen === undefined ? {} : { alarm: point.alarmWhen }),
     ...(factor === 1 ? {} : { scale: factor }),
-    ...(offset === 0 ? {} : { offset })
+    ...(offset === 0 ? {} : { offset }),
+    // Semantics with neither: a point a person keeps untagged, written as `-` so an import keeps it so.
+    ...(point.semantics === undefined
+      ? {}
+      : point.semantics.brick === undefined && (point.semantics.haystack ?? []).length === 0
+        ? { brick: "-" }
+        : point.semantics.brick === undefined
+          ? {}
+          : { brick: point.semantics.brick }),
+    ...(point.semantics?.haystack === undefined || point.semantics.haystack.length === 0
+      ? {}
+      : { haystack: point.semantics.haystack.join(" ") })
   }
 }
 
@@ -443,7 +454,6 @@ const kindText: Readonly<Record<NotCarriedKind, string>> = {
   property: "a property other than present-value has no column; left out, as the row would read the present value",
   writable: "import never makes a point writable: set writable and limits in the config again",
   limits: "limits have no column",
-  semantics: "a point's own semantics have no column (its equipment's do: equip_brick, equip_haystack)",
   equipment: "equipment that no point names has no row to go on; left out",
   "max-silence": "maxSilenceMs has no column",
   priority: "the write priority has no column",
@@ -537,25 +547,24 @@ export const writeExport = Effect.fn("writeExport")(function* (
       "name a folder that exists, such as ~/Downloads"
     )
   }
-  yield* fs
-    .writeFileString(absolute, text, { flag: options.force ? "w" : "wx" })
-    .pipe(
-      Effect.catchTag("PlatformError", (error) =>
-        Effect.fail(
-          error.reason._tag === "AlreadyExists"
-            ? failure(
-                "output-exists",
-                `${absolute} exists. Nothing was written.`,
-                "add --force to write over it, or name another file"
-              )
-            : failure(
-                "output-unwritable",
-                `${absolute} cannot be written: ${error.message}`,
-                "name a file in a folder you can write to, not a folder itself"
-              )
-        )
+  // With --force, the file named is replaced, never what a link of that name leads to.
+  yield* (options.force ? writeAtomically(absolute, text) : fs.writeFileString(absolute, text, { flag: "wx" })).pipe(
+    Effect.catchTag("PlatformError", (error) =>
+      Effect.fail(
+        error.reason._tag === "AlreadyExists"
+          ? failure(
+              "output-exists",
+              `${absolute} exists. Nothing was written.`,
+              "add --force to write over it, or name another file"
+            )
+          : failure(
+              "output-unwritable",
+              `${absolute} cannot be written: ${error.message}`,
+              "name a file in a folder you can write to, not a folder itself"
+            )
       )
     )
+  )
   return { path: absolute, bytes: Buffer.byteLength(text) }
 })
 

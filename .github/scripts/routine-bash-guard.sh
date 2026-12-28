@@ -98,6 +98,20 @@ if [[ $command =~ ^git ]]; then
   set +f
 fi
 
+# A setting on the command line wins over pnpm-workspace.yaml's (the age a release needs, the registry), and a folder
+# would name another workspace.
+if [[ $command =~ routine-run\.sh ]]; then
+  set -f
+  for arg in ${command//\'/}; do
+    case $arg in
+      --config.* | --registry* | --minimum-release-age* | --dir | --dir=* | -C*)
+        deny "pnpm $arg is not allowed: the settings are pnpm-workspace.yaml's."
+        ;;
+    esac
+  done
+  set +f
+fi
+
 for pattern in "${patterns[@]}"; do
   [[ $command =~ $pattern ]] && exit 0
 done

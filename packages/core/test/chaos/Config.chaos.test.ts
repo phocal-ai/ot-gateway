@@ -95,7 +95,7 @@ describe("chaos: config", () => {
 
   it("says where a JSON syntax error is", () => {
     const message = rejection('{"site": "s",\n "building": "b" "mqtt": {}}')
-    expect(message).toMatch(/invalid JSON: .*position \d+/)
+    expect(message).toContain("line 2 column 18")
   })
 
   it("parses a 2,000-device × 100-point config in reasonable time", () => {

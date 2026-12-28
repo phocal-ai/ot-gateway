@@ -7,3 +7,8 @@ packages:
 # it stays off and pnpm install stays quiet.
 allowBuilds:
   esbuild: false
+
+# A release is installed a week after it came out at the earliest (in minutes), so one that is found to be bad is gone
+# before it gets here, also through the weekly update (.github/workflows/deps.yml), which merges on its own. A fix
+# that cannot wait goes into minimumReleaseAgeExclude, by hand.
+minimumReleaseAge: 10080

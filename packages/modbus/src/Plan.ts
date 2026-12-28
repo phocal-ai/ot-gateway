@@ -94,6 +94,51 @@ export const planReads = (points: ReadonlyArray<ModbusPoint>, options: PlanOptio
   return blocks
 }
 
+/** The read for `points`, which are some of `block`'s. */
+const partOf = (block: ReadBlock, points: ReadonlyArray<ModbusPoint>): ReadBlock => {
+  const address = Math.min(...points.map((point) => point.address))
+  const quantity = Math.max(...points.map((point) => point.address + pointWidth(point))) - address
+  return { ...block, address, quantity, points }
+}
+
+/**
+ * The two halves of a block, or undefined when all its points start at one address: that is as small as a read gets.
+ * Points sharing an address stay together.
+ */
+export const halvesOf = (block: ReadBlock): readonly [ReadBlock, ReadBlock] | undefined => {
+  const addresses = [...new Set(block.points.map((point) => point.address))].toSorted((a, b) => a - b)
+  const middle = addresses[Math.ceil(addresses.length / 2)]
+  if (middle === undefined) return undefined
+  const lower = block.points.filter((point) => point.address < middle)
+  const upper = block.points.filter((point) => point.address >= middle)
+  return [partOf(block, lower), partOf(block, upper)]
+}
+
+/** Neighbouring `parts` as one read. */
+export const joined = (block: ReadBlock, parts: ReadonlyArray<ReadBlock>): ReadBlock =>
+  partOf(
+    block,
+    parts.flatMap((part) => part.points)
+  )
+
+/** The parts that could be one read: runs of two or more neighbours with none of the `refused` points between them. */
+export const runsOf = (
+  parts: ReadonlyArray<ReadBlock>,
+  refused: ReadonlyArray<ModbusPoint>
+): ReadonlyArray<ReadonlyArray<ReadBlock>> => {
+  const runs: Array<Array<ReadBlock>> = []
+  for (const part of parts.toSorted((a, b) => a.address - b.address)) {
+    const run = runs.at(-1)
+    const last = run?.at(-1)
+    const apart = refused.some(
+      ({ address }) => last !== undefined && address >= last.address && address <= part.address
+    )
+    if (run === undefined || apart) runs.push([part])
+    else run.push(part)
+  }
+  return runs.filter((run) => run.length > 1)
+}
+
 /** The value of `point` inside a register block read starting at `blockAddress`. */
 export const valueFromRegisters = (
   point: ModbusPoint,

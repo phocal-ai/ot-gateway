@@ -16,16 +16,44 @@ import {
   agentHint,
   failureFields,
   isUsageError,
+  jsonText,
   printJson,
   reportFailure,
   ResultConsole,
   stderrConsole,
   stdoutClosed,
+  terminalConsole,
+  terminalText,
   usageFailure,
   withHint
 } from "../src/Output.ts"
 import { gatewayTeardown } from "../src/Shutdown.ts"
 import { messageRecord } from "../src/Watch.ts"
+
+describe("text from devices and brokers on a terminal", () => {
+  it("keeps the CLI's own colours and lines, and shows any other control character as ?", () => {
+    expect(terminalText("\u001b[31mred\u001b[39m\tok\nnext")).toBe("\u001b[31mred\u001b[39m\tok\nnext")
+    // Hidden text, a cleared screen, a title, a carriage return over the line, a C1 sequence, reversed text.
+    const hostile = terminalText("a\u001b[8mb\u001b[2Jc\u001b]0;t\u0007d\re\u009b2Jf\u202eg")
+    // oxlint-disable-next-line no-control-regex -- the characters under test
+    expect(hostile).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/u)
+    expect(hostile).toContain("a?[8mb")
+  })
+
+  it("cleans what goes through the console, objects left alone", () => {
+    const seen: Array<unknown> = []
+    const base = { ...globalThis.console, log: (...args: ReadonlyArray<unknown>) => void seen.push(...args) }
+    terminalConsole(base).log("x\u001b[2J", 5)
+    expect(seen).toEqual(["x?[2J", 5])
+  })
+
+  it("prints JSON that reads back as the same value, control characters escaped", () => {
+    const value = { name: "a\u009b2J\u202e\u007f\nb", list: ["\u001b"] }
+    const text = jsonText(value)
+    expect(JSON.parse(text)).toEqual(value)
+    expect(text.replaceAll("\n", "")).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  })
+})
 
 const exitCodeOf = (exit: Exit.Exit<unknown, unknown>) => {
   const codes: Array<number> = []

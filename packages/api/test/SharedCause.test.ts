@@ -33,25 +33,25 @@ describe("sharedCauses", () => {
   it("groups devices whose data stopped together, though one is called failing later than the window", () => {
     // A refused Modbus connection fails at its first poll; a silent BACnet device after its timeouts, 15 s later.
     const found = sharedCauses([
-      { id: 1, device: "energy-meter", at: 21_000, lastReadAt: 12_000 },
-      { id: 2, device: "heat-pump", at: 36_000, lastReadAt: 18_000 }
+      { id: 1, device: "energy-meter-1", at: 21_000, lastReadAt: 12_000 },
+      { id: 2, device: "heat-pump-1", at: 36_000, lastReadAt: 18_000 }
     ])
-    expect(found.map((shared) => shared.devices)).toEqual([["energy-meter", "heat-pump"]])
-    expect(found[0]?.line).toMatch(/^2 devices \(energy-meter, heat-pump\) stopped answering within 15 s/)
+    expect(found.map((shared) => shared.devices)).toEqual([["energy-meter-1", "heat-pump-1"]])
+    expect(found[0]?.line).toMatch(/^2 devices \(energy-meter-1, heat-pump-1\) stopped answering within 15 s/)
   })
 
   it("keeps apart devices whose data stopped at different times, or that never read", () => {
-    // heat-pump still read after energy-meter was called failing: its outage began later.
+    // heat-pump-1 still read after energy-meter-1 was called failing: its outage began later.
     expect(
       sharedCauses([
-        { id: 1, device: "energy-meter", at: 21_000, lastReadAt: 12_000 },
-        { id: 2, device: "heat-pump", at: 50_000, lastReadAt: 30_000 }
+        { id: 1, device: "energy-meter-1", at: 21_000, lastReadAt: 12_000 },
+        { id: 2, device: "heat-pump-1", at: 50_000, lastReadAt: 30_000 }
       ])
     ).toEqual([])
     expect(
       sharedCauses([
-        { id: 1, device: "energy-meter", at: 21_000 },
-        { id: 2, device: "heat-pump", at: 36_000, lastReadAt: 18_000 }
+        { id: 1, device: "energy-meter-1", at: 21_000 },
+        { id: 2, device: "heat-pump-1", at: 36_000, lastReadAt: 18_000 }
       ])
     ).toEqual([])
     // A device read once a minute or less: its last read says little about when its data stopped.
@@ -63,7 +63,7 @@ describe("sharedCauses", () => {
     ).toEqual([])
     expect(
       sharedCauses([
-        { id: 1, device: "energy-meter", at: 0, lastReadAt: -1_000 },
+        { id: 1, device: "energy-meter-1", at: 0, lastReadAt: -1_000 },
         { id: 2, device: "hourly", at: SHARED_CAUSE_DETECTION_MS + 1, lastReadAt: -3_000_000 }
       ])
     ).toEqual([])
@@ -83,7 +83,7 @@ describe("sharedCauses", () => {
       sharedCauses([
         {
           id: 1,
-          device: "heat-pump",
+          device: "heat-pump-1",
           at: 1_000,
           error: "the gateway's BACnet/IP port 47808 cannot be opened: 0.0.0.0:47808 is in use by another program"
         },
@@ -140,8 +140,8 @@ describe("sharedCauses", () => {
 
   it("adds a broker on the devices' host that went away with them, loopback in any spelling", () => {
     const failures = [
-      { id: 2, device: "energy-meter", at: 3_000 },
-      { id: 3, device: "heat-pump", at: 6_000 }
+      { id: 2, device: "energy-meter-1", at: 3_000 },
+      { id: 3, device: "heat-pump-1", at: 6_000 }
     ]
     const [withBroker] = sharedCauses(failures, onLoopback, {
       host: brokerHostOf("mqtt://localhost:1883"),
@@ -149,10 +149,10 @@ describe("sharedCauses", () => {
     })
     expect(withBroker).toEqual({
       ids: [2, 3],
-      devices: ["energy-meter", "heat-pump"],
+      devices: ["energy-meter-1", "heat-pump-1"],
       host: "127.0.0.1",
       broker: 1,
-      line: "2 devices (energy-meter, heat-pump) and the broker stopped answering within 6 s of each other, all on 127.0.0.1: likely the host itself, its power or its network link"
+      line: "2 devices (energy-meter-1, heat-pump-1) and the broker stopped answering within 6 s of each other, all on 127.0.0.1: likely the host itself, its power or its network link"
     })
     // A broker elsewhere, or one lost long before, is no part of it.
     for (const broker of [
@@ -161,7 +161,7 @@ describe("sharedCauses", () => {
     ]) {
       const [without] = sharedCauses(failures, onLoopback, broker)
       expect(without).not.toHaveProperty("broker")
-      expect(without?.line).toMatch(/^2 devices \(energy-meter, heat-pump\) stopped answering within 3 s/)
+      expect(without?.line).toMatch(/^2 devices \(energy-meter-1, heat-pump-1\) stopped answering within 3 s/)
     }
     // Without one host for the devices, the broker is not said to share it.
     expect(

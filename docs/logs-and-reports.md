@@ -2,6 +2,8 @@
 
 The gateway's log says why something failed. Read it with `ot-gateway logs`, `docker compose logs` or `journalctl`. When you need help, `ot-gateway support` writes one file for an issue report, and `ot-gateway report` files a bug in ot-gateway itself.
 
+This log says what went wrong. Who signed in, changed the config or sent a command is in the [audit log](audit-log.md), which outlives a restart.
+
 ## The gateway's log
 
 The gateway logs transitions, not states: a device that stops answering logs once when it starts failing and once when it recovers, with the reason; a broker outage the same. A quiet log is a healthy gateway. Warnings and errors name the device or point.
@@ -12,7 +14,7 @@ The gateway logs transitions, not states: a device that stops answering logs onc
 
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080: warnings and errors
-14:18:20  WARN   device failing  device=energy-meter reason=connection error="could not connect: connection refused by 10.0.1.1:502"
+14:18:20  WARN   device failing  device=energy-meter-1 reason=connection error="could not connect: connection refused by 10.0.1.1:502"
 14:20:01  ERROR  config from the status page did not start, running the previous one again  error="the broker at mqtt://10.0.0.5:1883 did not accept the connection within 10 seconds"
 ```
 
@@ -37,7 +39,7 @@ The log the gateway writes to stdout, as far as Docker or journald kept it:
 
 ```bash
 docker compose logs -f gateway   # in the gateway's folder, under Docker Compose
-docker logs -f ot-gateway        # the container, with or without Compose
+docker logs -f ot-gateway        # the container by its name (docker ps lists them), with or without Compose
 journalctl -u ot-gateway -f      # under systemd
 ```
 
@@ -58,7 +60,7 @@ ot-gateway report draft --title "read fails on a float64 input register" \
   --what "$(cat output.txt)" --command "ot-gateway read meter/energy" --code invalid-response \
   --ruled-out "the same register reads correctly with probe"
 ot-gateway report send ot-gateway-report-20261127-101500.md         # what it would file, and how
-ot-gateway report send ot-gateway-report-20261127-101500.md --yes   # file it
+ot-gateway report send ot-gateway-report-20261127-101500.md --yes --digest 3f9a0c51d27be846   # file the text it showed
 ```
 
 `report draft` writes the issue text to `ot-gateway-report-<date>-<time>.md` and files nothing. Besides `--title` and `--what` (the lines that show the failure) it takes `--expected`, `--steps`, `--ruled-out`, the failing `--command` with its `--code` and `--error`, and for a bug about one device `--device <id>` (its protocol is added) and `--model` (vendor, model, firmware). It adds the versions of ot-gateway and Node and the OS, and tells you three things before you file: whether a newer release is out, what the code means when it is one `explain` covers (most failures on a site are wiring, an address or the config, not a bug), and which issues carry the same fingerprint already.
@@ -80,8 +82,8 @@ The fingerprint is twelve hex digits made from the code, the command and the err
 
 `report send` runs the same replacements over the draft once more, so a line you added by hand is covered, and then:
 
-- with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) it says what it would file, where and under which account, and with `--yes` files it (when `gh` does not finish within 30 seconds, the code is `report-unconfirmed`: look at the repository's issues before sending again);
+- with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) it says what it would file, where and under which account, and with `--yes` and the `--digest` it printed files it: the digest stands for the text you read, so a draft that changed since is shown again instead (when `gh` does not finish within 30 seconds, the code is `report-unconfirmed`: look at the repository's issues before sending again);
 - without it, or with `--link`, it prints a link that opens GitHub's issue form with the text filled in, for you to submit in a browser;
 - without a GitHub account, the file is the report: pass it on to whoever supports the gateway.
 
-The same two steps are the MCP tools `report_draft` and `report_send`, which files only with `confirmed: true`. The setup guide's "Report a bug" tells an agent when to offer a report and to ask first.
+The same two steps are the MCP tools `report_draft` and `report_send`, which files only with `confirmed: true` and the `digest` of the text you read. The setup guide's "Report a bug" tells an agent when to offer a report and to ask first.

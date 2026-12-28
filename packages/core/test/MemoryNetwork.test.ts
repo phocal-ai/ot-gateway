@@ -151,4 +151,40 @@ describe("MemoryNetwork, UDP", () => {
       expect(error.reason._tag).toBe("DatagramSocketOpenError")
     }).pipe(Effect.scoped)
   )
+
+  it.effect("ends a killed process's connections and frees its port, and nothing it still sends leaves the host", () =>
+    Effect.gen(function* () {
+      const network = makeMemoryNetwork()
+      const server = yield* serve(network, "10.0.0.2", 1883)
+      const socket = yield* network.host("10.0.0.1").tcp({ host: "10.0.0.2", port: 1883, openTimeout: "1 second" })
+      yield* socket.reader
+      const tcpWriter = yield* socket.writer
+      yield* tcpWriter.write("sent before")
+      const udp = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47808 })
+      const device = yield* network.host("10.0.0.5").udp({ address: "10.0.0.5", port: 47808 })
+      const udpReader = yield* udp.reader
+      const deviceReader = yield* device.reader
+      const udpWriter = yield* udp.writer
+      yield* settle
+
+      network.kill("10.0.0.1")
+      expect((yield* Effect.flip(udpReader.pull)).reason._tag).toBe("DatagramSocketClosedError")
+      expect((yield* Effect.flip(tcpWriter.write("goodbye"))).reason._tag).toBe("SocketWriteError")
+      const [peer] = server.accepted
+      if (peer === undefined) return expect.fail("not accepted")
+      expect(text(yield* peer.reader.pull)).toBe("sent before")
+      expect((yield* Effect.flip(peer.reader.pull)).reason._tag).toBe("SocketCloseError")
+
+      // The next process takes the port; what the dead one still sends does not arrive, what the new one sends does.
+      const next = yield* network.host("10.0.0.1").udp({ address: "10.0.0.1", port: 47808 })
+      yield* next.reader
+      const to = NetAddress.inetAddressFromIpStringUnsafe("10.0.0.5", 47808)
+      yield* udpWriter.write({ payload: "from the dead", address: to })
+      yield* (yield* next.writer).write({ payload: "from the living", address: to })
+      expect((yield* deviceReader.pull).map((datagram) => decoder.decode(datagram.payload))).toEqual([
+        "from the living"
+      ])
+      expect(network.stats().openEnds.get("10.0.0.1")).toBeUndefined()
+    }).pipe(Effect.scoped)
+  )
 })

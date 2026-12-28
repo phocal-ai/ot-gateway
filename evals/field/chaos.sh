@@ -49,7 +49,7 @@ labels_of() {
       devices)
         expected=$(jq -c '. + [
           { kind: "requests-failed" },
-          { kind: "cycles-failed", subject: "energy-meter" }, { kind: "cycles-failed", subject: "heat-pump" },
+          { kind: "cycles-failed", subject: "energy-meter-1" }, { kind: "cycles-failed", subject: "heat-pump-1" },
           { kind: "cycles-failed", subject: "ahu-controller" },
           { kind: "log", subject: "WARN BACnet device stopped answering" },
           { kind: "log", subject: "WARN device read failed" }]' <<<"$expected")

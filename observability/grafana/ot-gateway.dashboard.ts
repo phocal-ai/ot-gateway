@@ -474,6 +474,10 @@ timeseries(
     {
       expr: `sum by (outcome) (increase(ot_gateway_mqtt_subscribes_total{${sel}}[$__rate_interval]))`,
       legendFormat: "{{outcome}}"
+    },
+    {
+      expr: `sum by (reason) (increase(ot_gateway_mqtt_messages_discarded_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "message dropped: {{reason}}"
     }
   ],
   {
@@ -482,7 +486,7 @@ timeseries(
     w: 12,
     stack: true,
     description:
-      "The gateway subscribes to $set topics on every connect. granted is healthy; refused means the broker denied the filter (check its ACL); missing means no SUBACK came within 10 s. The connection is kept, but no command arrives on it until the next reconnect."
+      "The gateway subscribes to $set topics on every connect. granted is healthy; refused means the broker denied the filter (check its ACL); missing means no SUBACK came within 10 s. The connection is kept, but no command arrives on it until the next reconnect. message dropped counts messages of other clients that were too large or did not decode."
   }
 )
 timeseries(
@@ -660,6 +664,33 @@ timeseries(
     x: 12,
     w: 12,
     description: "1 while the history file could not be opened at start, so no reads are kept. The error log says why."
+  }
+)
+y += 8
+
+row("Audit log")
+timeseries(
+  "Audit log problems",
+  [
+    {
+      expr: `max by (service_instance_id) (ot_gateway_audit_disabled{${sel}})`,
+      legendFormat: "not kept: {{service_instance_id}}"
+    },
+    {
+      expr: `sum(increase(ot_gateway_audit_dropped_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "entries lost"
+    },
+    {
+      expr: `sum by (operation) (increase(ot_gateway_audit_failures_total{${sel}}[$__rate_interval]))`,
+      legendFormat: "failed: {{operation}}"
+    }
+  ],
+  {
+    unit: "short",
+    x: 0,
+    w: 24,
+    description:
+      "Flat at 0 when the record of sign-ins, config changes and commands is complete. Not kept: its file could not be opened at start. Failed writes keep 2,000 entries in memory; past that the oldest are lost, and the audit log says how many."
   }
 )
 y += 8

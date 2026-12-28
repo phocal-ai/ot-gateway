@@ -45,6 +45,8 @@ export interface SimulatedObjectConfig {
   readonly objectType: ObjectTypeName
   readonly instance: number
   readonly name: string
+  /** Its Description (property 28, optional in ASHRAE 135): left out when absent, as many devices do. */
+  readonly description?: string
   readonly presentValue: BacnetValue
   /** BACnetEngineeringUnits, for analog objects (e.g. 62 = degrees Celsius). */
   readonly units?: number
@@ -168,6 +170,9 @@ export const makeSimulatedDevice = (config: SimulatedDeviceConfig): SimulatedDev
       [PropertyId["out-of-service"], one({ type: "boolean", value: false })]
     ])
     if (object.withoutStatusFlags === true) properties.delete(PropertyId["status-flags"])
+    if (object.description !== undefined) {
+      properties.set(PropertyId.description, one({ type: "character-string", value: object.description }))
+    }
     if (object.units !== undefined) properties.set(PropertyId.units, one({ type: "enumerated", value: object.units }))
     if (object.stateText !== undefined) {
       properties.set(PropertyId["number-of-states"], one({ type: "unsigned", value: object.stateText.length }))
@@ -322,6 +327,25 @@ const expand = (
   return properties === undefined ? [reference] : [...properties.keys()].map((property) => ({ property }))
 }
 
+/** Bytes of the shortest ReadPropertyMultiple result: the property identifier (2), an opening and a closing tag. */
+const SHORTEST_RESULT = 4
+
+/** COV subscriptions a device holds at once, as a real one has room for so many: a refusal says there is none left. */
+export const MAX_COV_SUBSCRIPTIONS = 1024
+
+/** Drops the subscriptions that ended by `now`. */
+const dropExpired = (device: SimulatedDevice, now: number) => {
+  for (const [key, subscription] of device.subscriptions) {
+    if (subscription.expiresAt !== undefined && subscription.expiresAt <= now) device.subscriptions.delete(key)
+  }
+}
+
+/** Forgets in `known`, a server's addresses by subscriber, everyone who holds no subscription to `device` any more. */
+export const forgetSubscribers = (device: SimulatedDevice, known: Map<string, unknown>) => {
+  const holding = new Set([...device.subscriptions.values()].map((each) => each.subscriber))
+  for (const subscriber of known.keys()) if (!holding.has(subscriber)) known.delete(subscriber)
+}
+
 /**
  * The device's answer to `request`, or `undefined` when it stays silent
  * (an unconfirmed request it does not act on, or anything that is not a
@@ -358,12 +382,20 @@ export const answer = (
   if (device.readPropertyOnly && !readPropertyOnlyServices.has(service)) {
     return reject(RejectReason.UnrecognizedService)
   }
+  const longest = Math.min(request.maxApdu, device.maxApdu)
+  // Never segments: an answer that does not fit what either side accepts is aborted (clause 20.1.2.5).
+  const tooLong: Apdu = {
+    _tag: "Abort",
+    invokeId,
+    reason: AbortReason.SegmentationNotSupported,
+    fromServer: true
+  }
+  // A request longer than the device says it takes (Max_APDU_Length_Accepted) is not read: it would have to come in
+  // segments too.
+  if (request.body.length > device.maxApdu) return tooLong
   const ack = (body: Uint8Array): Apdu => {
     const response: Apdu = { _tag: "ComplexAck", invokeId, service, body }
-    // Never segments: an answer that does not fit what either side accepts is aborted (clause 20.1.2.5).
-    return encodeApdu(response).length > Math.min(request.maxApdu, device.maxApdu)
-      ? { _tag: "Abort", invokeId, reason: AbortReason.SegmentationNotSupported, fromServer: true }
-      : response
+    return encodeApdu(response).length > longest ? tooLong : response
   }
 
   switch (service) {
@@ -386,15 +418,19 @@ export const answer = (
     case ConfirmedService.ReadPropertyMultiple: {
       const decoded = decodeReadPropertyMultiple(request.body)
       if (Result.isFailure(decoded)) return reject(RejectReason.InvalidTag)
-      const results: Array<ReadAccessResult> = decoded.success.map((specification) => {
+      const results: Array<ReadAccessResult> = []
+      let count = 0
+      for (const specification of decoded.success) {
         const object = resolveWildcard(device, specification.object)
-        return {
-          object,
-          results: specification.properties
-            .flatMap((reference) => expand(device, object, reference))
-            .map((reference) => readOne(device, object, reference))
+        const read: Array<PropertyResult> = []
+        for (const reference of specification.properties) {
+          for (const each of expand(device, object, reference)) read.push(readOne(device, object, each))
+          // No result is shorter than its property and two tags around its value: past this, it cannot fit.
+          if ((count + read.length) * SHORTEST_RESULT > longest) return tooLong
         }
-      })
+        count += read.length
+        results.push({ object, results: read })
+      }
       return ack(encodeReadPropertyMultipleAck(results))
     }
     case ConfirmedService.SubscribeCov: {
@@ -419,6 +455,12 @@ export const answer = (
       } else if (subscription.confirmed === true) {
         return error(ErrorClass.services, ErrorCode["optional-functionality-not-supported"])
       } else {
+        if (!device.subscriptions.has(key) && device.subscriptions.size >= MAX_COV_SUBSCRIPTIONS) {
+          dropExpired(device, requester.now)
+          if (device.subscriptions.size >= MAX_COV_SUBSCRIPTIONS) {
+            return error(ErrorClass.resources, ErrorCode["no-space-to-add-list-element"])
+          }
+        }
         const lifetime = subscription.lifetime ?? 0
         device.subscriptions.set(key, {
           subscriber: requester.subscriber,
@@ -480,12 +522,13 @@ const writeOne = (
   const binary = objectTypeName?.startsWith("binary-") === true
   const multiState = objectTypeName?.startsWith("multi-state-") === true
   const { value } = request
-  // As a strict device checks it: binary takes BACnetBinaryPV, multi-state an Unsigned state from 1, analog a REAL.
+  // As a strict device checks it: binary takes BACnetBinaryPV, multi-state an Unsigned state from 1, the integer and
+  // large analog values their own type, analog a REAL.
   const typeMatches = binary
     ? value.type === "enumerated" && (value.value === 0 || value.value === 1)
     : multiState
       ? value.type === "unsigned" && value.value >= 1
-      : value.type === "real"
+      : value.type === (numberTypes.get(objectTypeName ?? "") ?? "real")
   const priorities = properties.get(PropertyId["priority-array"])
   if (priorities === undefined) {
     if (!typeMatches) return { errorClass: ErrorClass.property, errorCode: ErrorCode["invalid-data-type"] }
@@ -508,6 +551,13 @@ const writeOne = (
   return undefined
 }
 
+/** The present value's type of the numeric objects that hold no REAL. */
+const numberTypes = new Map<string, "double" | "signed" | "unsigned">([
+  ["large-analog-value", "double"],
+  ["integer-value", "signed"],
+  ["positive-integer-value", "unsigned"]
+])
+
 const binaryObjectTypes = new Set<string>(["binary-input", "binary-output", "binary-value"])
 const multiStateObjectTypes = new Set<string>(["multi-state-input", "multi-state-output", "multi-state-value"])
 
@@ -516,24 +566,26 @@ const isObjectTypeName = (name: string): name is ObjectTypeName => Object.hasOwn
 /**
  * A simulated device with an object for every point of `device` (named
  * object types only; proprietary numeric ones are left out). Binary objects
- * start `inactive`, multi-state ones in state 1, everything else at 0. Analog
- * objects carry the point's unit as BACnetEngineeringUnits when there is one.
+ * start `inactive`, multi-state ones in state 1, everything else at 0. Analog,
+ * large analog and integer objects carry the point's unit as BACnetEngineeringUnits when there is one.
  */
 export const simulatedDeviceFor = (device: BacnetDevice): SimulatedDevice => {
   const objects = new Map<string, SimulatedObjectConfig>()
   for (const point of device.points) {
     const objectType = point.objectType
     if (!isObjectTypeName(objectType)) continue
-    const units = objectType.startsWith("analog-") && point.unit !== undefined ? bacnetUnits.get(point.unit) : undefined
+    const holdsNumber = objectType.startsWith("analog-") || numberTypes.has(objectType)
+    const units = holdsNumber && point.unit !== undefined ? bacnetUnits.get(point.unit) : undefined
     objects.set(`${objectType}:${point.instance}`, {
       objectType,
       instance: point.instance,
       name: point.name,
+      ...(point.description === undefined ? {} : { description: point.description }),
       presentValue: binaryObjectTypes.has(objectType)
         ? { type: "enumerated", value: 0 }
         : multiStateObjectTypes.has(objectType)
           ? { type: "unsigned", value: 1 }
-          : { type: "real", value: 0 },
+          : { type: numberTypes.get(objectType) ?? "real", value: 0 },
       ...(units === undefined ? {} : { units })
     })
   }

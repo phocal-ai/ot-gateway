@@ -46,7 +46,7 @@ The rest of this page says why, part by part, and ends with a checklist for the 
 
 Modbus TCP and BACnet/IP are local protocols: no sign-in, no encryption, and BACnet finds devices by broadcast. So the gateway sits on the same network as the devices, and only MQTT over TLS leaves the site. Never poll a building's devices across the internet.
 
-A config has one `site` and one `building`, and every topic starts with them (`v1/site/building/device/point`). So a building gets a gateway of its own, and a site with three buildings gets three. Two gateways in one building each need their own `id`, their own `mqtt.clientId` and device ids the other does not use; a gateway notices another one publishing into its topics and says so.
+A config has one `site` and one `building`, and every topic starts with them (`v1/site/building/device/point`). So a building gets a gateway of its own, and a site with three buildings gets three. Two gateways in one building each need their own `id`, their own `mqtt.clientId` and device ids the other does not use; a gateway notices another one publishing into its topics and says so. They can share one machine: see [Two gateways on one machine](operations.md#two-gateways-on-one-machine).
 
 ## The machine
 
@@ -62,6 +62,7 @@ Use macOS or Windows only to try it. Docker Desktop there reaches no device on t
 Put the building's devices in a network or VLAN of their own, and give the gateway's machine two interfaces: one in that network (a second port, or a VLAN interface such as `eth0.20`) and one uplink toward the broker and to you. The gateway reads on one and publishes on the other, and does not route between them.
 
 - **Outbound only.** The gateway dials out to the broker, and commands come back on that connection. The site's firewall needs no inbound rule. [Security](security.md#what-it-opens-on-the-network) lists every port.
+- **Internet access.** The machine normally gets the right time from there, and downloads the install and upgrades. Short outages are fine, but a site that never has internet is [not supported today](faq.md#can-i-run-it-at-a-site-that-never-has-internet), even with the broker on site.
 - **Fixed BACnet addresses.** `ot-gateway discover` saves each device with its `address`, so the gateway reads it whichever network it is on. A device that takes commands needs one.
 - **Remote access over a VPN.** Reach the machine with SSH over your VPN, and run the CLI there: a broadcast does not cross a VPN, so `discover` from your laptop finds nothing. [A gateway on two networks](operations.md#a-gateway-on-two-networks-operated-over-a-vpn) has the commands.
 
@@ -109,7 +110,7 @@ Set the password with `ot-gateway secret set broker-password`. It asks without s
 A gateway reads and nothing else until you say otherwise. Leave it that way unless your software has to send setpoints. Then allow commands one point at a time, with limits:
 
 ```bash
-ot-gateway points allow-commands heat-pump/setpoint --min=15 --max=25
+ot-gateway points allow-commands heat-pump-1/setpoint --min=15 --max=25
 ot-gateway restart
 ```
 

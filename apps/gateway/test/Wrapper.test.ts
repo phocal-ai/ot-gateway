@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach } from "vitest"
+import { withComposeName } from "../src/Folder.ts"
 
 const wrapper = fileURLToPath(new URL("../../../packaging/ot-gateway", import.meta.url))
 const image = "ghcr.io/phocal-ai/ot-gateway:v9.9.9"
@@ -37,6 +38,7 @@ const fakeDocker = [
   "    esac",
   "    ;;",
   "  inspect)",
+  '    [ -z "${FAKE_OTHER_ONLY:-}" ] || case "$*" in *" ot-gateway") ;; *) exit 1 ;; esac',
   '    case "$*" in *Config.Image*) [ -n "${FAKE_RUNNING_IMAGE:-}" ] && { echo "$FAKE_RUNNING_IMAGE"; exit 0; } ;; esac',
   "    for last; do :; done",
   '    if [ -n "${FAKE_RUNNING:-}" ] && [ "$last" = "$FAKE_RUNNING" ]; then echo true; else exit 1; fi',
@@ -292,6 +294,25 @@ describe("packaging/ot-gateway", () => {
       ].join("\n")
     )
     expect(runCall(result.log)).toMatch(new RegExp(`-w /work ${moving} --version$`))
+  })
+
+  it("takes the release of this folder's gateway, not of another one on the machine", () => {
+    const template = readFileSync(new URL("../../../packaging/compose.yaml", import.meta.url), "utf8")
+    const compose = withComposeName(template, "ot-gateway-site-1-b").replace(
+      /\$\{OT_GATEWAY_TAG:-[^}]*/,
+      () => "${OT_GATEWAY_TAG:-v9.9.9"
+    )
+    const other = {
+      OT_GATEWAY_TAG: "",
+      FAKE_IMAGE_PRESENT: "1",
+      FAKE_RUNNING_IMAGE: "ghcr.io/phocal-ai/ot-gateway:v1.0.0"
+    }
+    // Only `ot-gateway` runs, another folder's: this folder's compose.yaml says the release.
+    const stopped = runWrapper(["--version"], { ...other, FAKE_OTHER_ONLY: "1" }, { "compose.yaml": compose })
+    expect(runCall(stopped.log)).toContain(`${image} --version`)
+    const running = runWrapper(["--version"], other, { "compose.yaml": compose })
+    expect(running.log.some((line) => line.endsWith("{{.Config.Image}} ot-gateway-site-1-b"))).toBe(true)
+    expect(runCall(running.log)).toContain("ot-gateway:v1.0.0 --version")
   })
 
   it("pulls a missing dev image like any other, with retries", () => {

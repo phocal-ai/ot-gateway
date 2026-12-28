@@ -5,7 +5,7 @@
  * always released, even when a fiber is interrupted.
  */
 import type { Effect, Stream } from "effect"
-import type { DriverError } from "./Errors.ts"
+import type { DriverError, WriteExpired } from "./Errors.ts"
 import type { AnyPoint } from "./Point.ts"
 
 /**
@@ -89,6 +89,13 @@ export interface Driver {
    * (`Command.ts`) has checked the point, the type and the range before.
    * `null` releases the gateway's command (BACnet relinquish); a driver
    * without that notion refuses it.
+   *
+   * `notAfter` (monotonic milliseconds) is when the command stops being good: a driver whose requests queue for a
+   * shared connection checks it once its turn has come, and fails with `WriteExpired` instead of sending late.
    */
-  readonly write: (pointId: string, value: WriteValue) => Effect.Effect<void, DriverError>
+  readonly write: (
+    pointId: string,
+    value: WriteValue,
+    notAfter?: number
+  ) => Effect.Effect<void, DriverError | WriteExpired>
 }
