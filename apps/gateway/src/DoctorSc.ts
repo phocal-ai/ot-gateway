@@ -13,25 +13,16 @@ import {
   type ScHubConnector,
   type ScHubStatus
 } from "@ot-gateway/bacnet"
+import { CERTIFICATE_WARNING_DAYS } from "@ot-gateway/api"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
 import { Clock, Duration, Effect, type Scope } from "effect"
-import { randomUUID, X509Certificate } from "node:crypto"
+import { randomUUID, type X509Certificate } from "node:crypto"
+import { certificatesIn } from "./Certificates.ts"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
-/** How many days before a certificate runs out doctor warns about it. */
-export const EXPIRY_WARNING_DAYS = 30
 const DAY_MS = 86_400_000
 /** How long one device may take to answer through the hub. */
 const DEVICE_DEADLINE = "8 seconds"
-
-const certificates = (text: string) =>
-  (text.match(/-----BEGIN CERTIFICATE-----[^]*?-----END CERTIFICATE-----/g) ?? []).flatMap((block) => {
-    try {
-      return [new X509Certificate(block)]
-    } catch {
-      return []
-    }
-  })
 
 /** Most certificates between the gateway's and the site's CA. */
 const MAX_CHAIN = 8
@@ -75,14 +66,14 @@ export const validityOf = (
   if (now < from) return { status: "fail", code: "sc-certificate-not-yet-valid", text: `valid only from ${day(from)}` }
   if (now >= to) return { status: "fail", code: "sc-certificate-expired", text: `expired on ${day(to)}` }
   const days = Math.floor((to - now) / DAY_MS)
-  return days < EXPIRY_WARNING_DAYS
+  return days < CERTIFICATE_WARNING_DAYS
     ? { status: "warn", code: "sc-certificate-expiring", text: `runs out on ${day(to)}, in ${days} days` }
     : { status: "ok", text: `valid until ${day(to)}` }
 }
 
 /**
  * The certificate files: readable and usable together, the gateway's certificate issued by the site's CA (or an
- * intermediate in its file), and both valid today and for `EXPIRY_WARNING_DAYS` more.
+ * intermediate in its file), and both valid today and for `CERTIFICATE_WARNING_DAYS` more.
  */
 export const certificateFindings = Effect.fn("certificateFindings")(function* (sc: BacnetScSettings) {
   const read = yield* readScTls(sc).pipe(Effect.provide(NodeFileSystem.layer), Effect.result)
@@ -99,8 +90,8 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
     ] satisfies ReadonlyArray<Finding>
   }
   const now = yield* Clock.currentTimeMillis
-  const [leaf, ...chain] = certificates(read.success.cert)
-  const authorities = certificates(read.success.ca)
+  const [leaf, ...chain] = certificatesIn(read.success.cert)
+  const authorities = certificatesIn(read.success.ca)
   const findings: Array<Finding> = []
   if (leaf === undefined) return findings
   const path = trustPath(leaf, chain, authorities)

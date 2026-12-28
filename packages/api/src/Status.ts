@@ -8,6 +8,7 @@ import { Effect, Schema, SchemaGetter } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
 import { ConfigEditGroup } from "./Editor.ts"
 import { AuditGroup } from "./Audit.ts"
+import { CertificateStatus } from "./Certificate.ts"
 import { LogsGroup } from "./Logs.ts"
 import { SetupGroup } from "./Setup.ts"
 import { contractMessageOf, type ContractMessage } from "./Topics.ts"
@@ -315,6 +316,11 @@ const gatewayStatusFields = {
   alarms: Schema.optionalKey(Schema.Array(AlarmStatus)),
   /** Absent outside debug mode, and from a gateway before v0.36.2. */
   debug: Schema.optionalKey(DebugStatus),
+  /**
+   * The TLS certificate files the config names, with their dates (Certificate.ts). Absent when it names none, and from a
+   * gateway before v0.46.
+   */
+  certificates: Schema.optionalKey(Schema.Array(CertificateStatus)),
   /** The most recent commands, newest first. */
   commands: Schema.Array(CommandStatus)
 }

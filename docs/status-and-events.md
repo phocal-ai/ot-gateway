@@ -88,6 +88,18 @@ In `/api/status` itself:
 - **A point's `ts`** can be newer than `lastSuccess`: a change-of-value notification or a pushed value arrives between cycles.
 - **The broker** has `disconnectedSince` and `lastError` while it is away, `connects` (successful connects) and `failedConnects` (dials that failed or were refused) since start. The broker line leaves `failedConnects` out when the outages `status` lists account for all of them (`retries` on their `broker-connected` events).
 
+## Certificates
+
+The gateway reads the dates of the certificate files its config names, and warns 30 days before one runs out: the broker's CA and the client certificate ([`mqtt.tls`](configuration.md#tls)), the BACnet/SC certificate and the site's CA ([`bacnet.sc`](configuration.md#bacnetsc)) and the status page's own ([`status.tls`](configuration.md#statustls)).
+
+- **`ot-gateway status`** has a line for each one that runs out soon, has expired or is not valid yet, with what to do. It does not make `status` exit with 1: what stops working because of it does.
+- **`--json` and `/api/status`** list every one in `certificates`: `use` (`broker-client`, `broker-ca`, `bacnet-sc`, `bacnet-sc-ca` or `status-page`), `setting` (the config key), `file`, `subject`, `issuer`, `validFrom` and `validTo`.
+- **The status page** warns above its cards, and the Settings tab lists them all.
+- **The log** says it once when one starts to run out and once when it has expired, and with [telemetry](telemetry.md) `ot_gateway_certificate_expires_timestamp_seconds` has the date.
+- **`ot-gateway doctor`** checks the files as they are on the disk. After a certificate was replaced, it says so while the running gateway still uses the old one: the files are read when the gateway starts, so restart it.
+
+Of a file with several certificates, the gateway's own is the first, and of a CA file the one that is valid longest counts. The certificate the broker itself shows is not in the list: its owner renews it.
+
 ## Events
 
 `ot-gateway events` prints what changed, oldest first, in this machine's clock time, after the gateway's name.

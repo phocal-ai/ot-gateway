@@ -39,7 +39,8 @@ import {
   SESSION_PATH,
   type SessionAnswer,
   type SessionRefusal,
-  ValuesQueryInvalid
+  ValuesQueryInvalid,
+  type CertificateStatus
 } from "@ot-gateway/api"
 import type { History } from "@ot-gateway/history"
 import { isIP } from "node:net"
@@ -290,7 +291,9 @@ export const makeStatusState = (
   /** The monotonic clock in ms, for the messages per minute: the gateway's `Clock`, a test's `TestClock`. */
   monotonicMs: () => number = () => performance.now(),
   /** Debug mode as the gateway runs it (`DebugMode`); its `until` is on `monotonicMs`'s clock. */
-  debugMode?: DebugModeShape
+  debugMode?: DebugModeShape,
+  /** The certificate files of the config, read when it started (Certificates.ts). */
+  certificates: ReadonlyArray<CertificateStatus> = []
 ): StatusState => {
   const prefix = `${topicPrefixOf(config)}/`
   /** The gateway's own health topic: kept past `MAX_TOPICS`, so a full site still shows that the gateway is up. */
@@ -505,6 +508,7 @@ export const makeStatusState = (
           devices,
           ...alarmsField(withAlarms, alarmPoints),
           ...debugField(debugMode, now, monotonicMs()),
+          ...(certificates.length === 0 ? {} : { certificates }),
           commands: [...commands]
         }
       }),

@@ -20,7 +20,17 @@
  *
  * Nothing is written to a device or the broker beyond `broker`'s own round-trip message.
  */
-import { type DeviceStatus, type GatewayStatus, gatewayPortHintFor, isDeviceLate, whatToCheck } from "@ot-gateway/api"
+import {
+  certificateHint,
+  certificateName,
+  certificateSentence,
+  certificateState,
+  type DeviceStatus,
+  type GatewayStatus,
+  gatewayPortHintFor,
+  isDeviceLate,
+  whatToCheck
+} from "@ot-gateway/api"
 import { makeBacnetNetwork, parseDeviceAddress, parseMac } from "@ot-gateway/bacnet"
 import type { Device, GatewayConfig, Network } from "@ot-gateway/core"
 import { pointWidth } from "@ot-gateway/modbus"
@@ -30,6 +40,7 @@ import { statfs } from "node:fs/promises"
 import { networkInterfaces } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
+import { readCertificates } from "./Certificates.ts"
 import { signalDestinations } from "./DebugRun.ts"
 import { askBacnetSc, certificateFindings } from "./DoctorSc.ts"
 import { grafanaCommand } from "./TelemetrySetup.ts"
@@ -60,6 +71,7 @@ export type DoctorCheck =
   | "device"
   | "bacnet-port"
   | "bacnet-sc"
+  | "certificate"
   | "disk"
   | "clock"
   | "telemetry"
@@ -1098,6 +1110,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
   }
   // The certificate files, whether a gateway runs or not: an expired one stops every BACnet/SC value.
   if (config.bacnet.sc !== undefined) findings.push(...(yield* certificateFindings(config.bacnet.sc)))
+  findings.push(...(yield* certificateFileFindings(config, gateway.status, command("restart"))))
   if (gateway.status !== undefined || gateway.mode === "other-release") {
     // A running gateway reads the devices and holds the port: doctor does not ask them a second time.
     findings.push(
@@ -1138,6 +1151,50 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
     ...semanticsFindings(config, cli, path)
   )
   return report(path, findings)
+})
+
+/**
+ * The certificate files for the broker and the status page: until when each is valid, and whether the running gateway
+ * still uses the one from before a file was replaced. `bacnet.sc`'s own dates are in `certificateFindings`, with whether
+ * the site's CA issued them; a file that cannot be read is the broker check's to say.
+ */
+export const certificateFileFindings = Effect.fnUntraced(function* (
+  config: GatewayConfig,
+  running: Pick<GatewayStatus, "certificates"> | undefined,
+  restart: string
+) {
+  const now = yield* Clock.currentTimeMillis
+  const files = yield* readCertificates(config)
+  return files.flatMap((certificate): ReadonlyArray<Finding> => {
+    const state = certificateState(certificate, now)
+    const sentence = `${certificateName(certificate.use)} ${certificateSentence(certificate, now)}`
+    const used = running?.certificates?.find((each) => each.use === certificate.use)
+    const waiting = used !== undefined && (used.validTo !== certificate.validTo || used.subject !== certificate.subject)
+    const dates: ReadonlyArray<Finding> = certificate.use.startsWith("bacnet-sc")
+      ? []
+      : [
+          {
+            check: "certificate",
+            status: state === "ok" ? "ok" : state === "expiring" ? "warn" : "fail",
+            subject: certificate.use,
+            message: sentence,
+            ...(state === "ok" ? {} : { code: `certificate-${state}`, hint: certificateHint(certificate, now) })
+          }
+        ]
+    if (!waiting) return dates
+    return [
+      ...dates,
+      {
+        check: "certificate",
+        status: "warn",
+        subject: certificate.use,
+        message: `the running gateway still uses the certificate from before ${certificate.setting}'s file was replaced, which ${certificateSentence(used, now)}`,
+        code: "certificate-not-in-use",
+        hint: "the gateway reads its certificates when it starts: restart it to take the new one",
+        next: restart
+      }
+    ]
+  })
 })
 
 /**

@@ -1,0 +1,151 @@
+/**
+ * The certificate files the config names: read from the test certificates, which of a file's counts, the warning as
+ * the days pass (under virtual time), and what `status` and `doctor` say about them.
+ */
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import { describe, expect, it } from "@effect/vitest"
+import { type CertificateStatus, certificateSentence, certificateState, certificatesToCheck } from "@ot-gateway/api"
+import { parseConfig } from "@ot-gateway/core"
+import { Effect, Fiber, Logger } from "effect"
+import { TestClock } from "effect/testing"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { readCertificates, watchCertificates } from "../src/Certificates.ts"
+import { certificateFileFindings } from "../src/Doctor.ts"
+import { certificateLines } from "../src/StatusReport.ts"
+
+const mqtt = fileURLToPath(new URL("../../../packages/mqtt/test/certs/", import.meta.url))
+const bacnet = fileURLToPath(new URL("../../../packages/bacnet/test/certs/", import.meta.url))
+const DAY = 86_400_000
+const at = (date: string) => Date.parse(date)
+
+const configWith = (caFile: string) =>
+  parseConfig(
+    JSON.stringify({
+      site: "site",
+      building: "b",
+      mqtt: {
+        url: "mqtts://broker.test",
+        tls: { caFile, certFile: join(mqtt, "client.pem"), keyFile: join(mqtt, "client.key") }
+      },
+      bacnet: {
+        sc: {
+          primaryHubUri: "wss://hub.test:47443",
+          caFile: join(bacnet, "ca.pem"),
+          certFile: join(bacnet, "node.pem"),
+          keyFile: join(bacnet, "node.key")
+        }
+      },
+      status: { tls: { certFile: "/nowhere.pem", keyFile: "/nowhere.key" } },
+      devices: []
+    })
+  )
+
+const temporary = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "certificates-"))),
+  (folder) => Effect.sync(() => rmSync(folder, { recursive: true }))
+)
+
+const certificate: CertificateStatus = {
+  use: "broker-client",
+  setting: "mqtt.tls.certFile",
+  file: "client.pem",
+  subject: "CN=gateway",
+  issuer: "CN=ca",
+  validFrom: at("2027-01-01"),
+  validTo: at("2028-01-01")
+}
+
+describe("a certificate's state", () => {
+  it("warns within 30 days, and says expired and not valid yet", () => {
+    expect(certificateState(certificate, certificate.validTo - 30 * DAY)).toBe("ok")
+    expect(certificateState(certificate, certificate.validTo - 30 * DAY + 1)).toBe("expiring")
+    expect(certificateState(certificate, certificate.validTo)).toBe("expired")
+    expect(certificateState(certificate, certificate.validFrom - 1)).toBe("not-yet-valid")
+    expect(certificateSentence(certificate, certificate.validTo - DAY)).toBe("runs out on 2028-01-01, in 1 day")
+    expect(certificateSentence(certificate, certificate.validTo - 1)).toBe("runs out on 2028-01-01, in less than a day")
+    expect(certificatesToCheck([certificate], at("2027-06-01"))).toEqual([])
+    expect(certificatesToCheck(undefined, 0)).toEqual([])
+  })
+})
+
+describe("readCertificates", () => {
+  it.effect("reads each file the config names once, and leaves out one that cannot be read", () =>
+    Effect.gen(function* () {
+      const folder = yield* temporary
+      // An old CA kept in front of its successor stops nothing: the successor counts.
+      const both = join(folder, "cas.pem")
+      writeFileSync(
+        both,
+        `${readFileSync(join(bacnet, "old-ca.pem"), "utf8")}\n${readFileSync(join(mqtt, "ca.pem"), "utf8")}`
+      )
+      const found = yield* readCertificates(yield* configWith(both))
+      expect(found.map(({ use, setting, subject }) => [use, setting, subject])).toEqual([
+        ["broker-client", "mqtt.tls.certFile", "CN=test-gateway"],
+        ["broker-ca", "mqtt.tls.caFile", "CN=OT Gateway test CA"],
+        ["bacnet-sc", "bacnet.sc.certFile", expect.stringContaining("CN=")],
+        ["bacnet-sc-ca", "bacnet.sc.caFile", "CN=OT Gateway test site CA"]
+      ])
+      expect(found[0]).toMatchObject({ issuer: "CN=OT Gateway test CA", validTo: at("2126-11-19T16:31:15Z") })
+    }).pipe(Effect.provide(NodeFileSystem.layer))
+  )
+})
+
+describe("watchCertificates", () => {
+  it.effect("says once when one starts to run out and once when it has expired", () =>
+    Effect.gen(function* () {
+      const lines: Array<string> = []
+      const logger = Logger.make(({ logLevel, message }) => {
+        lines.push(`${logLevel} ${String(message)}`)
+      })
+      yield* TestClock.setTime(certificate.validTo - 31 * DAY)
+      const fiber = yield* watchCertificates([certificate]).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("12 hours")
+      expect(lines).toEqual([])
+      yield* TestClock.adjust("3 days")
+      expect(lines).toEqual(["Warn the gateway's certificate for the broker runs out on 2028-01-01, in 29 days"])
+      yield* TestClock.adjust("40 days")
+      expect(lines.slice(1)).toEqual(["Error the gateway's certificate for the broker expired on 2028-01-01"])
+      yield* Fiber.interrupt(fiber)
+    })
+  )
+})
+
+describe("what the commands say", () => {
+  it("has a status line only for one that needs a look", () => {
+    expect(certificateLines({ now: at("2027-06-01"), certificates: [certificate] })).toEqual([])
+    expect(certificateLines({ now: certificate.validTo - 10 * DAY, certificates: [certificate] })).toEqual([
+      "  certificate: the gateway's certificate for the broker runs out on 2028-01-01, in 10 days",
+      "    check: put a new certificate in place of the file mqtt.tls.certFile names, with its key where it has one, and restart the gateway"
+    ])
+  })
+
+  it.effect("doctor fails an expired one, and says when the running gateway still uses the one before", () =>
+    Effect.gen(function* () {
+      const config = yield* configWith(join(bacnet, "old-ca.pem"))
+      yield* TestClock.setTime(at("2027-06-01"))
+      const alone = yield* certificateFileFindings(config, undefined, "ot-gateway restart")
+      // The BACnet/SC ones are the BACnet/SC check's.
+      expect(alone.map(({ subject, status, code }) => [subject, status, code])).toEqual([
+        ["broker-client", "ok", undefined],
+        ["broker-ca", "fail", "certificate-expired"]
+      ])
+      const running = yield* readCertificates(config)
+      const same = yield* certificateFileFindings(config, { certificates: running }, "ot-gateway restart")
+      expect(same).toEqual(alone)
+      const before = running.map((each) => (each.use === "bacnet-sc" ? { ...each, validTo: at("2027-06-20") } : each))
+      const replaced = yield* certificateFileFindings(config, { certificates: before }, "ot-gateway restart")
+      expect(replaced.find(({ code }) => code === "certificate-not-in-use")).toMatchObject({
+        status: "warn",
+        subject: "bacnet-sc",
+        message: expect.stringContaining("runs out on 2027-06-20, in 19 days"),
+        next: "ot-gateway restart"
+      })
+    }).pipe(Effect.provide(NodeFileSystem.layer))
+  )
+})

@@ -6,6 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
+- **The gateway lists its certificates and warns before one runs out.** Until now only `doctor` looked at the dates, only for BACnet/SC and only when somebody ran it. The gateway now warns 30 days ahead for the broker's CA and client certificate, the BACnet/SC certificate and CA and the status page's own: on the status page, in `ot-gateway status`, in the log and as a metric. `/api/status` lists them all with their dates, and `doctor` says when a replaced file still waits for a restart. [Certificates](docs/status-and-events.md#certificates) has the details.
 - **Values waiting for your broker survive a try of a public test broker.** The gateway used to move the outbox aside when the config named a public test broker, and only the running process knew where to. Killed in the middle of that switch, it started with the config from before and an empty outbox, and the values that had waited were never sent. A public test broker now gets an outbox of its own beside yours (`<buffer.path>-public-broker`), and yours stays where it is: its values are sent once the config names your broker again, also after the public one was in use for a while. A file an earlier release moved aside (`….other-broker-<time>`) is not picked up, and simulated values such a release still had waiting for a public broker are dropped.
 
 ## v0.45.0 (2026-12-28)

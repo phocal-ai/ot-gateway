@@ -82,6 +82,7 @@ import {
   pagePassword,
   pagePasswordAsSet
 } from "./PageLogin.ts"
+import { readCertificates, watchCertificates } from "./Certificates.ts"
 import { type CommandRouting, makeCommandRouting } from "./Commands.ts"
 import { type AlarmTracker, makeAlarmTracker } from "./Alarms.ts"
 import { type CounterTracker, makeCounterTracker } from "./Counters.ts"
@@ -711,6 +712,7 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   const configSince = Math.max(yield* Clock.currentTimeMillis, shared.configSince + 1)
   shared.configSince = configSince
   const clock = yield* Clock.clockWith(Effect.succeed)
+  const certificates = yield* readCertificates(config)
   const status = shared.serving
     ? makeStatusState(
         config,
@@ -720,7 +722,8 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
         configSince,
         shared.alarms,
         () => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n),
-        yield* DebugMode
+        yield* DebugMode,
+        certificates
       )
     : undefined
   const drivers = makeDriverRegistry()
@@ -825,6 +828,9 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     ),
     Effect.forkIn(scope)
   )
+  if (certificates.length > 0) {
+    yield* keepRunning("certificate check", watchCertificates(certificates)).pipe(attributes, Effect.forkIn(scope))
+  }
   if (watch.awaitBroker) {
     const connected = yield* Deferred.await(start.brokerConnected).pipe(Effect.timeoutOption(BROKER_START_TIMEOUT))
     if (Option.isNone(connected)) {
