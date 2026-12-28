@@ -6,8 +6,9 @@ import { Schema } from "effect"
 
 /**
  * One certificate file of the config, as the gateway read it when its config started. A file with several is one entry:
- * the gateway's own certificate is the first of its file; of a CA file it is the one that is valid longest, since an old
- * CA kept beside its successor stops nothing.
+ * the gateway's own certificate is the first of its file; of a CA file it is the one that is valid longest of those valid
+ * now, since neither an old CA beside its successor nor a successor before its first day stops anything. Of the site's
+ * BACnet/SC CA file it is the one that issued the gateway's certificate.
  */
 export const CertificateStatus = Schema.Struct({
   /**

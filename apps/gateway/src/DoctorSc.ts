@@ -17,42 +17,12 @@ import { CERTIFICATE_WARNING_DAYS } from "@ot-gateway/api"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
 import { Clock, Duration, Effect, type Scope } from "effect"
 import { randomUUID, type X509Certificate } from "node:crypto"
-import { certificatesIn } from "./Certificates.ts"
+import { certificatesIn, countingAt, trustPath } from "./Certificates.ts"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
 const DAY_MS = 86_400_000
 /** How long one device may take to answer through the hub. */
 const DEVICE_DEADLINE = "8 seconds"
-
-/** Most certificates between the gateway's and the site's CA. */
-const MAX_CHAIN = 8
-
-/** Whether `issuer` signed `subject`: its name as the issuer, and its key verifies the signature. */
-const issuedBy = (subject: X509Certificate) => (issuer: X509Certificate) =>
-  subject.checkIssued(issuer) && subject.verify(issuer.publicKey)
-
-/**
- * The certificates from the one above `leaf` up to an authority of `caFile`: intermediates from the certFile's own
- * chain, each issued by the next, the last by the site's CA. Undefined when the chain does not end at the site's CA,
- * however many certificates the certFile carries.
- */
-const trustPath = (
-  leaf: X509Certificate,
-  chain: ReadonlyArray<X509Certificate>,
-  authorities: ReadonlyArray<X509Certificate>
-): ReadonlyArray<X509Certificate> | undefined => {
-  const path: Array<X509Certificate> = []
-  let current = leaf
-  for (let hop = 0; hop < MAX_CHAIN; hop++) {
-    const anchor = authorities.find(issuedBy(current))
-    if (anchor !== undefined) return [...path, anchor]
-    const next = chain.find((candidate) => !path.includes(candidate) && issuedBy(current)(candidate))
-    if (next === undefined) return undefined
-    path.push(next)
-    current = next
-  }
-  return undefined
-}
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
@@ -122,7 +92,16 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
         })
   })
   // The authorities the certificate's chain goes through: an old CA left in the file for a rollover is not one.
-  for (const authority of path ?? []) {
+  for (const step of path ?? []) {
+    const authority = countingAt(
+      step.map((each) => ({
+        certificate: each,
+        validFrom: Date.parse(each.validFrom),
+        validTo: Date.parse(each.validTo)
+      })),
+      now
+    )?.certificate
+    if (authority === undefined) continue
     const validity = validityOf(authority, now)
     if (validity.status === "ok") continue
     findings.push({

@@ -9,7 +9,7 @@ import { EDIT_HEADER, EDIT_HEADER_VALUE } from "@ot-gateway/api"
 import { makeMemoryNetwork, parseConfig } from "@ot-gateway/core"
 import { makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Effect, Fiber, FileSystem, Result, Schema } from "effect"
-import { TestConsole } from "effect/testing"
+import { TestClock, TestConsole } from "effect/testing"
 import { createServer } from "node:net"
 import { DatabaseSync } from "node:sqlite"
 import { AUDIT_FILE } from "../src/Audit.ts"
@@ -133,6 +133,8 @@ describe("the audit log of a running gateway", () => {
       yield* settle(10)
       const refused = yield* send(port, "POST", "/api/test/write", { device: "ahu", point: "setpoint", value: 99 })
       expect(refused.body).toMatchObject({ status: "rejected", reason: "out-of-range" })
+      // Entries of one millisecond have no order between two of the logs.
+      yield* TestClock.adjust("1 second")
       expect((yield* send(port, "PUT", "/api/config/file", { text: "" }, "http://evil.example")).status).toBe(403)
       yield* Fiber.interrupt(first)
       yield* fs.writeFileString(path, configText(port, { max: 30 }))

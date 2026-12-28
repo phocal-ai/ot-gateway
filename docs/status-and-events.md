@@ -96,9 +96,9 @@ The gateway reads the dates of the certificate files its config names, and warns
 - **`--json` and `/api/status`** list every one in `certificates`: `use` (`broker-client`, `broker-ca`, `bacnet-sc`, `bacnet-sc-ca` or `status-page`), `setting` (the config key), `file`, `subject`, `issuer`, `validFrom` and `validTo`.
 - **The status page** warns above its cards, and the Settings tab lists them all.
 - **The log** says it once when one starts to run out and once when it has expired, and with [telemetry](telemetry.md) `ot_gateway_certificate_expires_timestamp_seconds` has the date.
-- **`ot-gateway doctor`** checks the files as they are on the disk. After a certificate was replaced, it says so while the running gateway still uses the old one: the files are read when the gateway starts, so restart it.
+- **`ot-gateway doctor`** checks the files as they are on the disk. After a certificate was replaced, it says so while the running gateway still uses the old one: the files are read when the gateway starts, so restart it. Under Docker Compose it compares only the files in the config's folder: the container sees no others of this machine.
 
-Of a file with several certificates, the gateway's own is the first, and of a CA file the one that is valid longest counts. The certificate the broker itself shows is not in the list: its owner renews it.
+Of a file with several certificates, the gateway's own is the first. Of a CA file the one that is valid longest counts, so an old CA can stay beside its successor, and a successor can be there before its first day. For BACnet/SC it is the CA that issued the gateway's certificate, whatever else the file holds. The certificate the broker itself shows is not in the list: its owner renews it.
 
 ## Events
 
