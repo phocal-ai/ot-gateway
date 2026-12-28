@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Report a vulnerability privately, through [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new) or by email to the address in [our imprint](https://ot-gateway.com/imprint), with "Security" in the subject. Only the maintainers see the report. Please do not put the details in a public issue, a pull request or a discussion.
+Report a vulnerability privately, through [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new) or by email to the address in [our imprint](https://ot-gateway.com/imprint), with "Security" in the subject. Please do not put the details in a public issue, a pull request or a discussion.
 
 We answer within 3 working days. [Report a vulnerability](docs/security.md#report-a-vulnerability) in the docs is our full policy: what to include, what we do with a report, when it is published, and testing in good faith.
 
