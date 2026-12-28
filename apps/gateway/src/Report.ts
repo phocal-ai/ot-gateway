@@ -1074,10 +1074,12 @@ export const sendReport = Effect.fn("sendReport")(function* (options: SendOption
 
   const status = options.link
     ? Option.none<GhResult>()
-    : yield* github
-        .gh(["auth", "status", "--hostname", "github.com"])
-        // A gh that does not answer whether it is signed in is not one to file with.
-        .pipe(Effect.catchTag("GhTimedOut", () => Effect.succeedNone))
+    : yield* (
+        github
+          .gh(["auth", "status", "--hostname", "github.com"])
+          // A gh that does not answer whether it is signed in is not one to file with.
+          .pipe(Effect.catchTag("GhTimedOut", () => Effect.succeedNone))
+      )
   const signedIn = Option.isSome(status) && status.value.exitCode === 0
   if (!signedIn) {
     const link =
