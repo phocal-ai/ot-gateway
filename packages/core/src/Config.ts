@@ -747,11 +747,14 @@ export const publicTestBrokers: ReadonlySet<string> = new Set([
   "mqtt.eclipseprojects.io"
 ])
 
-/** Whether an MQTT URL names a public test broker. */
-export const isPublicTestBroker = (url: string) => {
-  const host = URL.parse(url)?.hostname.toLowerCase()
-  return host !== undefined && publicTestBrokers.has(host)
+/** The public test broker an MQTT URL names, if it does, also as a full name with its final dot (`host.`). */
+const publicTestBrokerOf = (url: string): string | undefined => {
+  const host = URL.parse(url)?.hostname.toLowerCase().replace(/\.$/, "")
+  return host !== undefined && publicTestBrokers.has(host) ? host : undefined
 }
+
+/** What the outbox of a public test broker has behind the name of the site's own. */
+export const publicBrokerSuffix = "-public-broker"
 
 /**
  * The file the outbox is kept in: `buffer.path`, and beside it `<buffer.path>-public-broker` while the config names a
@@ -759,11 +762,11 @@ export const isPublicTestBroker = (url: string) => {
  * gateway finds it once the config names the own broker again, however the run before ended.
  */
 export const outboxPath = (url: string, path: string) => {
-  if (!isPublicTestBroker(url) || path.includes(":memory:")) return path
+  if (publicTestBrokerOf(url) === undefined || path === ":memory:" || path.startsWith("file::memory:")) return path
   // SQLite also takes a `file:` URI, whose parameters follow the name.
   const query = path.startsWith("file:") ? path.indexOf("?") : -1
   const end = query === -1 ? path.length : query
-  return `${path.slice(0, end)}-public-broker${path.slice(end)}`
+  return `${path.slice(0, end)}${publicBrokerSuffix}${path.slice(end)}`
 }
 
 const onThisMachine = (host: string) => host === "localhost" || host === "::1" || loopbackIpv4.test(host)
@@ -780,8 +783,8 @@ const publicBrokerOnlyForLocalDevices = Schema.makeFilter<{
   readonly mqtt: { readonly url: string }
   readonly devices: ReadonlyArray<Device>
 }>((config) => {
-  const host = URL.parse(config.mqtt.url)?.hostname.toLowerCase()
-  if (host === undefined || !publicTestBrokers.has(host)) return []
+  const host = publicTestBrokerOf(config.mqtt.url)
+  if (host === undefined) return []
   return config.devices.flatMap((device, index) =>
     isOnThisMachine(device)
       ? []

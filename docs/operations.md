@@ -226,6 +226,7 @@ and `http://127.0.0.1:8080`.
 - **Backup** is not needed for normal operation: an empty or missing file is fine, and the gateway recreates it.
 - **Disk full:** the gateway keeps publishing directly while the broker takes values, and buffers again once space is back. Delivered rows it could not delete meanwhile are deleted when it stops; if the disk is still full then, they are sent again after the restart (at least once, never lost), and the log says so.
 - **A corrupt file** is moved aside (`buffer.sqlite.corrupt-<time>`) and a new one started. Its rows were values the broker never got; delete it once you no longer need them. A file that never was a database (no SQLite header, no WAL beside it) is left as it is and the gateway runs unbuffered, saying why: `buffer.path` then names some other file.
+- **A public test broker** in the config has an outbox of its own beside it, `<buffer.path>-public-broker`. What waits for your own broker stays in `buffer.path` until the config names it again.
 - **Deleted while running:** the gateway restores it from its open connection, rows included.
 - **A power cut** takes at most about the last 5 seconds of it: the gateway flushes the file to the disk 5 seconds after it changed. When the disk does not take that, the log says `buffer cannot flush its file to the disk` and `ot_gateway_buffer_failures` counts it (`operation="flush"`). [What the gateway guarantees](guarantees.md) has the whole picture.
 - **Rows waiting** is on the status page and in `ot_gateway_buffer_rows`.

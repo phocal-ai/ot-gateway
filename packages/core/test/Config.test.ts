@@ -83,6 +83,9 @@ describe("parseConfig", () => {
     expect(outboxPath(open, "file:/data/buffer.sqlite?cache=private")).toBe(
       "file:/data/buffer.sqlite-public-broker?cache=private"
     )
+    expect(outboxPath("mqtt://test.mosquitto.org.:1883", "/data/buffer.sqlite")).toBe(
+      "/data/buffer.sqlite-public-broker"
+    )
     // Every connection to an in-memory database has its own already.
     expect(outboxPath(open, ":memory:")).toBe(":memory:")
   })

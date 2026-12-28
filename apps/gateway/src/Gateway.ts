@@ -774,7 +774,7 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     const fs = yield* FileSystem.FileSystem
     if (yield* fs.exists(config.buffer.path).pipe(Effect.orElseSucceed(() => false))) {
       yield* Effect.logInfo(
-        "the broker is a public test broker: values still waiting for your own broker stay in its outbox until the config names it again"
+        "the broker is a public test broker: any values still waiting for your own broker stay in its outbox until the config names it again"
       ).pipe(Effect.annotateLogs({ path: config.buffer.path }))
     }
   }

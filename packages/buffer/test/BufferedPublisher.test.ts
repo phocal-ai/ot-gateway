@@ -476,24 +476,31 @@ describe("BufferedPublisher", () => {
 })
 
 describe("openDatabase", () => {
-  it.live("marks a file as not for a public broker, also one an earlier release used for one", () =>
+  it.live("drops what an earlier release stored for a public broker, and nothing else", () =>
     Effect.gen(function* () {
       const path = yield* tempDatabase
-      const versionOf = Effect.sync(() => {
-        const file = new DatabaseSync(path)
-        const row = file.prepare("PRAGMA user_version").get()
-        file.close()
-        return row?.["user_version"]
-      })
-      yield* (yield* openDatabase(path)).close
-      expect(yield* versionOf).toBe(2)
-      yield* Effect.sync(() => {
-        const file = new DatabaseSync(path)
-        file.exec("PRAGMA user_version = 1")
-        file.close()
-      })
-      yield* (yield* openDatabase(path)).close
-      expect(yield* versionOf).toBe(2)
+      /** Marks the file as a release before this one did, then opens it, adds a row and says how many it holds. */
+      const appendTo = (mark: number | undefined) =>
+        Effect.gen(function* () {
+          if (mark !== undefined) {
+            const file = new DatabaseSync(path)
+            file.exec(`PRAGMA user_version = ${mark}`)
+            file.close()
+          }
+          const database = yield* openDatabase(path)
+          yield* database.outbox.append("t", "1", 1, 0)
+          const rows = yield* database.outbox.count()
+          yield* database.close
+          return rows
+        })
+      expect(yield* appendTo(undefined)).toBe(1)
+      expect(yield* appendTo(undefined)).toBe(2)
+      // 0: from before v0.43, which did not note whose rows they are. They may be the site's.
+      expect(yield* appendTo(0)).toBe(3)
+      expect(yield* appendTo(1)).toBe(1)
+      const file = new DatabaseSync(path)
+      expect(file.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 })
+      file.close()
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

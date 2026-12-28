@@ -121,12 +121,27 @@ const limitSize = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, maxByte
 })
 
 /**
- * `PRAGMA user_version` 2: the rows may be a real site's. v0.43 to v0.45 kept the rows of a public test broker in the
- * same file, marked 1, and send rows marked so to one: without this mark, going back to such a release could too.
+ * `PRAGMA user_version`: whose rows the file holds. v0.43 to v0.45 kept the rows of a public test broker, simulated
+ * values, in the same file and marked it 1. Those must not reach the site's own broker, so they go. Every file is then
+ * marked 2, a site's own: an older release sends the rows of one marked 1 to a public broker.
  */
-const markPrivate = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+const settleMark = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, path: string) {
   const [version] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
-  if (version?.user_version !== 2) yield* sql`PRAGMA user_version = 2`
+  if (version?.user_version === 2) return
+  let dropped = 0
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      if (version?.user_version === 1) {
+        dropped = (yield* sql`DELETE FROM outbox RETURNING id`).length
+      }
+      yield* sql`PRAGMA user_version = 2`
+    })
+  )
+  if (dropped > 0) {
+    yield* Effect.logWarning(
+      "dropped simulated values an earlier release had stored for a public test broker: they are not sent to another one"
+    ).pipe(Effect.annotateLogs({ path, rows: dropped }))
+  }
 })
 
 /** Open, configure and migrate the database at `path`, once. */
@@ -148,7 +163,7 @@ const openOnce = (
       yield* configure(sql)
       yield* SqliteMigrator.run({ loader: outboxMigrations }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
       if (options.maxBytes !== undefined) yield* limitSize(sql, options.maxBytes)
-      yield* markPrivate(sql)
+      yield* settleMark(sql, path)
       return sql
     }).pipe(
       Effect.catchTags({

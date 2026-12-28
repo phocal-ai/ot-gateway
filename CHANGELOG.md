@@ -6,7 +6,7 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **Values waiting for your broker survive a try of a public test broker.** The gateway used to move the outbox aside when the config named a public test broker, and only the running process knew where to. Killed in the middle of that switch, it started with the config from before and an empty outbox, and the values that had waited were never sent. A public test broker now gets an outbox of its own beside yours (`<buffer.path>-public-broker`), and yours stays where it is: its values are sent once the config names your broker again, also after the public one was in use for a while. A file an earlier release moved aside (`….other-broker-<time>`) is not picked up.
+- **Values waiting for your broker survive a try of a public test broker.** The gateway used to move the outbox aside when the config named a public test broker, and only the running process knew where to. Killed in the middle of that switch, it started with the config from before and an empty outbox, and the values that had waited were never sent. A public test broker now gets an outbox of its own beside yours (`<buffer.path>-public-broker`), and yours stays where it is: its values are sent once the config names your broker again, also after the public one was in use for a while. A file an earlier release moved aside (`….other-broker-<time>`) is not picked up, and simulated values such a release still had waiting for a public broker are dropped.
 
 ## v0.45.0 (2026-12-28)
 
