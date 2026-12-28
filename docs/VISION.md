@@ -191,6 +191,12 @@ OT Gateway's source is open to read, run and change, and a paid platform may one
 - **The open core** is everything needed to run one gateway securely and completely.
 - **A platform** is everything needed to run many gateways, as a team, without effort, and to show an auditor that it is done right.
 
+This is a working version. Nothing of the platform is built yet, and field tests decide what it becomes.
+
+**Who each is for.** The open core is for one site, or for a team that wants to run its gateways, broker and updates itself, also for its clients. The platform would be for a company with many sites that wants somebody else to look after that.
+
+**How they would fit together.** The gateway stays on the site's own machine and sends the same MQTT topics in both cases. On the platform it would send them to a broker we host, or the platform would read the broker a company already has. The first version would only read: no commands to devices.
+
 Three rules keep that line where it is.
 
 1. **Keeping a site safe is never a paid feature.** Whatever one site needs to be safe stays in the open core: the command guard, TLS to the broker with your own CA and client certificates, the status page's sign-in and the edit guard, secrets kept out of the config, the [audit log](audit-log.md) every gateway keeps of itself, and signed releases ([security](security.md)). What a company needs on top to prove it to others, such as exports for an auditor and accounts for each person, is for the platform.
@@ -198,6 +204,10 @@ Three rules keep that line where it is.
 3. **Nothing moves backwards.** A feature in the open core stays there. A platform adds to the core; it never takes a feature out of it.
 
 **No lock-in.** Running the open core in production, on your own broker and your own network, is fully supported and stays that way. Its license is the Functional Source License (FSL-1.1-ALv2): anyone may use, change and run it, also to manage their own gateways or a client's, but not make it available to others in a commercial product or service that competes with it or with another product or service we offer that is built on it. Two years after a release is published, that release becomes Apache 2.0 ([license](../LICENSE)).
+
+**Moving in both directions.** A gateway would join the platform by changing the address and login of its broker, and leave it the same way. Its devices, points and topics stay as they are. A company could always export what the platform keeps for it.
+
+**AI on both sides.** Setting up and debugging a gateway with an AI agent is part of the open core and stays free, without an account. On the platform, people would sign in, and its record would show who did something and whether they used an AI. An AI would never have more rights than the person using it.
 
 **Who self-hosting suits.** One site, or a team that wants to run its own broker, certificates, VPN and updates. For many gateways, keeping track of them, rolling out releases and managing access is then your own work. The public interfaces above are what you build it on.
 
@@ -213,9 +223,10 @@ What stays in the open core, for example:
 
 What a platform adds, for example:
 
-- Enrollment and identity for many gateways, and accounts for each person, with roles and single sign-on.
-- What regulations and audits ask of a company: exports of the audit log for an auditor, a complete copy of it away from the gateway, also across outages, keeping it for longer, and guides to the rules.
+- Enrollment and identity for many gateways, and accounts for each person, with roles and single sign-on, and a record of what people and their AI agents do on the platform.
+- What regulations and audits ask of a company: exports of the audit log for an auditor, a copy of it away from the gateway that shows every gap, keeping it for longer, and guides to the rules.
 - Rollouts of a release or a config change across a fleet, in stages.
+- A hosted broker with monitoring and alerts.
 - Every site on one page, with alerts when a gateway or a device goes silent, and later diagnosis from a distance.
 
 ## Roadmap
