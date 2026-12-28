@@ -591,23 +591,23 @@ export const codes: ReadonlyArray<CodeEntry> = [
     area: "gateway",
     reportedBy: ["doctor"],
     meaning:
-      "A certificate for the broker (mqtt.tls) or the status page (status.tls) runs out within 30 days; after that the broker refuses the gateway, the gateway refuses the broker, or browsers refuse the page.",
-    fix: "Get a new certificate from whoever issued this one, put it in place of the file the message names, with its key, and restart the gateway.",
+      "A certificate of mqtt.tls or status.tls runs out within 30 days; after that the broker connection fails, or browsers refuse the page.",
+    fix: "Put a new certificate in place of the file the message names, with its key, and restart the gateway.",
     next: "ot-gateway doctor"
   },
   {
     code: "certificate-expired",
     area: "gateway",
     reportedBy: ["doctor"],
-    meaning: "A certificate for the broker (mqtt.tls) or the status page (status.tls) has run out.",
-    fix: "Check this machine's clock first. Then put a new certificate in place of the file the message names, with its key, and restart the gateway.",
+    meaning: "A certificate of mqtt.tls or status.tls has run out.",
+    fix: "Check this machine's clock, then put a new certificate in place of the file the message names, with its key, and restart the gateway.",
     next: "ot-gateway doctor"
   },
   {
     code: "certificate-not-yet-valid",
     area: "gateway",
     reportedBy: ["doctor"],
-    meaning: "A certificate for the broker (mqtt.tls) or the status page (status.tls) is valid only from a later day.",
+    meaning: "A certificate of mqtt.tls or status.tls is valid only from a later day.",
     fix: "Check this machine's clock first; otherwise the certificate was issued for later.",
     next: "ot-gateway doctor"
   },

@@ -13,32 +13,28 @@ import {
   type ScHubConnector,
   type ScHubStatus
 } from "@ot-gateway/bacnet"
-import { CERTIFICATE_WARNING_DAYS } from "@ot-gateway/api"
+import { certificateSentence, certificateState } from "@ot-gateway/api"
 import type { BacnetScDevice, BacnetScSettings, GatewayConfig, Network } from "@ot-gateway/core"
 import { Clock, Duration, Effect, type Scope } from "effect"
 import { randomUUID, type X509Certificate } from "node:crypto"
-import { certificatesIn, countingAt, trustPath } from "./Certificates.ts"
+import { certificateFindingStatus, certificatesIn, countingAt, datesOf, trustPath } from "./Certificates.ts"
 import { deviceFailure, type Finding } from "./Doctor.ts"
 
-const DAY_MS = 86_400_000
 /** How long one device may take to answer through the hub. */
 const DEVICE_DEADLINE = "8 seconds"
-
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 /** How a certificate stands at `now` (wall-clock milliseconds): what a finding says about it. */
 export const validityOf = (
   certificate: Pick<X509Certificate, "validFrom" | "validTo">,
   now: number
 ): { readonly status: "ok" | "warn" | "fail"; readonly code?: string; readonly text: string } => {
-  const from = Date.parse(certificate.validFrom)
-  const to = Date.parse(certificate.validTo)
-  if (now < from) return { status: "fail", code: "sc-certificate-not-yet-valid", text: `valid only from ${day(from)}` }
-  if (now >= to) return { status: "fail", code: "sc-certificate-expired", text: `expired on ${day(to)}` }
-  const days = Math.floor((to - now) / DAY_MS)
-  return days < CERTIFICATE_WARNING_DAYS
-    ? { status: "warn", code: "sc-certificate-expiring", text: `runs out on ${day(to)}, in ${days} days` }
-    : { status: "ok", text: `valid until ${day(to)}` }
+  const dates = datesOf(certificate)
+  const state = certificateState(dates, now)
+  return {
+    status: certificateFindingStatus[state],
+    ...(state === "ok" ? {} : { code: `sc-certificate-${state}` }),
+    text: certificateSentence(dates, now).replace(/^is /, "")
+  }
 }
 
 /**
@@ -94,11 +90,7 @@ export const certificateFindings = Effect.fn("certificateFindings")(function* (s
   // The authorities the certificate's chain goes through: an old CA left in the file for a rollover is not one.
   for (const step of path ?? []) {
     const authority = countingAt(
-      step.map((each) => ({
-        certificate: each,
-        validFrom: Date.parse(each.validFrom),
-        validTo: Date.parse(each.validTo)
-      })),
+      step.map((certificate) => ({ certificate, ...datesOf(certificate) })),
       now
     )?.certificate
     if (authority === undefined) continue

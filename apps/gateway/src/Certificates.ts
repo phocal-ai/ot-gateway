@@ -123,12 +123,19 @@ const certificateFilesOf = (config: GatewayConfig): ReadonlyArray<CertificateFil
 /** A distinguished name on one line: Node puts each part on its own. */
 const nameLine = (name: string) => peerText(name.replaceAll("\n", ", "), 200)
 
-const datesOf = (certificate: X509Certificate) => ({
-  subject: nameLine(certificate.subject),
-  issuer: nameLine(certificate.issuer),
+/** A certificate's dates in Unix ms. */
+export const datesOf = (certificate: Pick<X509Certificate, "validFrom" | "validTo">): Dates => ({
   validFrom: Date.parse(certificate.validFrom),
   validTo: Date.parse(certificate.validTo)
 })
+
+/** What `doctor` makes of a certificate's state. */
+export const certificateFindingStatus = {
+  ok: "ok",
+  expiring: "warn",
+  expired: "fail",
+  "not-yet-valid": "fail"
+} as const satisfies Record<CertificateState, string>
 
 /** The certificates of a file; none when it cannot be read. */
 const certificatesOf = (file: string) =>
@@ -147,7 +154,16 @@ export const readCertificates = Effect.fn("readCertificates")(function* (config:
         use === "bacnet-sc-ca" && config.bacnet.sc !== undefined ? yield* certificatesOf(config.bacnet.sc.certFile) : []
       const path = leaf === undefined ? undefined : trustPath(leaf, chain, found)
       const steps = path ?? [authority ? found : found.slice(0, 1)]
-      return [{ use, setting, file, steps: steps.map((step) => step.map(datesOf)) } satisfies CertificatesRead]
+      return [
+        {
+          use,
+          setting,
+          file,
+          steps: steps.map((step) =>
+            step.map((each) => ({ subject: nameLine(each.subject), issuer: nameLine(each.issuer), ...datesOf(each) }))
+          )
+        } satisfies CertificatesRead
+      ]
     })
   )
   return read.flat()

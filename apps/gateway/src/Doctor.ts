@@ -40,7 +40,7 @@ import { statfs } from "node:fs/promises"
 import { networkInterfaces } from "node:os"
 import { dirname, join, resolve, sep } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
-import { certificatesAt, readCertificates } from "./Certificates.ts"
+import { certificateFindingStatus, certificatesAt, readCertificates } from "./Certificates.ts"
 import { signalDestinations } from "./DebugRun.ts"
 import { askBacnetSc, certificateFindings } from "./DoctorSc.ts"
 import { grafanaCommand } from "./TelemetrySetup.ts"
@@ -1187,7 +1187,7 @@ export const certificateFileFindings = Effect.fnUntraced(function* (
       : [
           {
             check: "certificate",
-            status: state === "ok" ? "ok" : state === "expiring" ? "warn" : "fail",
+            status: certificateFindingStatus[state],
             subject: certificate.use,
             message: sentence,
             ...(state === "ok" ? {} : { code: `certificate-${state}`, hint: certificateHint(certificate, now) })
