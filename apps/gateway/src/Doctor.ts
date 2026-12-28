@@ -33,7 +33,7 @@ import { checkBroker, roundTripFailure } from "./Broker.ts"
 import { signalDestinations } from "./DebugRun.ts"
 import { askBacnetSc, certificateFindings } from "./DoctorSc.ts"
 import { grafanaCommand } from "./TelemetrySetup.ts"
-import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
+import { type NoStatusPage, statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
 import {
   broadcastHost,
@@ -903,7 +903,11 @@ const gatewayCheck = Effect.fnUntraced(function* (
   config: GatewayConfig,
   command: (name: string, rest?: string) => string,
   platform: string
-) {
+): Effect.fn.Return<
+  { readonly finding: Finding; readonly status: GatewayStatus | undefined; readonly mode: GatewayMode },
+  NoStatusPage,
+  FileSystem.FileSystem
+> {
   const fs = yield* FileSystem.FileSystem
   if (config.status === undefined) {
     const finding: Finding = {
