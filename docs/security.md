@@ -143,6 +143,28 @@ What stays with you: the machine's operating system updates, its SSH access, the
 
 ## Report a vulnerability
 
-Report a vulnerability privately, through [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new). Only the maintainers see the report. Please do not put the details in a public issue, a pull request or a discussion.
+Tell us privately, in the way that suits you:
 
-Say which release you run, what an attacker needs to reach (the broker, the device network, the status page) and what they gain. The status page shows the running gateway's release, and `ot-gateway --version` prints the CLI's. A maintainer answers on the report.
+- [GitHub's private vulnerability reporting](https://github.com/phocal-ai/ot-gateway/security/advisories/new), which needs a GitHub account
+- an email to the address in [our imprint](https://ot-gateway.com/imprint), with "Security" in the subject, in English or German
+
+Only the maintainers see the report. Please do not put the details in a public issue, a pull request or a discussion.
+
+Say which release you run, what an attacker needs to reach (the broker, the device network, the status page) and what they gain. The status page shows the running gateway's release, and `ot-gateway --version` prints the CLI's. If somebody has already used the flaw in an attack, say so first. Leave out passwords and names of sites.
+
+**What we do with it**
+
+1. We answer within 3 working days.
+2. We check the report and tell you whether we can confirm it and what we plan.
+3. We fix it in a new release, which is free for everybody.
+4. Once the fix is out, we publish a [security advisory](https://github.com/phocal-ai/ot-gateway/security/advisories) that says which releases are affected, how serious it is and what to do. It names you if you want that.
+
+Please give us time to release the fix before you publish. We agree on a date with you, 90 days after your report at the latest unless we both want longer.
+
+If a flaw is used in attacks, we do not wait for the fix: we tell the users we know what they can do now, and report it to the authorities as the EU's Cyber Resilience Act asks.
+
+**Testing in good faith.** Test on your own gateway and your own devices, or with `ot-gateway demo`, never on somebody else's building or plant. Take no more data than you need to show the flaw. If you keep to this, we will take no legal action against you over your research.
+
+**Which releases get fixes.** The newest one. OT Gateway is before 1.0, so older releases get no fixes of their own, and [upgrading](operations.md#upgrade) is free. To hear of a security advisory, watch the [repository](https://github.com/phocal-ai/ot-gateway) on GitHub (Watch, Custom, Security alerts).
+
+**Who we are.** OT Gateway is made by the operator named in the [imprint](https://ot-gateway.com/imprint).
