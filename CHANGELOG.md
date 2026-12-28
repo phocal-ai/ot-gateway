@@ -4,6 +4,10 @@ What each release of OT Gateway changed, newest first. A release is a tag on `ma
 
 When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) in a way an existing setup notices, its entry says so. What is on `dev` and not released yet is under Unreleased, and the next release's entry takes it in.
 
+## Unreleased
+
+- **Values waiting for your broker survive a try of a public test broker.** The gateway used to move the outbox aside when the config named a public test broker, and only the running process knew where to. Killed in the middle of that switch, it started with the config from before and an empty outbox, and the values that had waited were never sent. A public test broker now gets an outbox of its own beside yours (`<buffer.path>-public-broker`), and yours stays where it is: its values are sent once the config names your broker again, also after the public one was in use for a while. A file an earlier release moved aside (`….other-broker-<time>`) is not picked up.
+
 ## v0.45.0 (2026-12-28)
 
 An audit log that is on by default. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change. What it may notice: a new file in the data folder, `ot-gateway-audit.sqlite`, that grows to about 70 MB, or 100 MB with very many failed commands, and holds the network addresses people signed in from.

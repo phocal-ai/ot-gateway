@@ -753,6 +753,19 @@ export const isPublicTestBroker = (url: string) => {
   return host !== undefined && publicTestBrokers.has(host)
 }
 
+/**
+ * The file the outbox is kept in: `buffer.path`, and beside it `<buffer.path>-public-broker` while the config names a
+ * public test broker. What waits for the site's own broker is never sent to a public one, and it stays where the
+ * gateway finds it once the config names the own broker again, however the run before ended.
+ */
+export const outboxPath = (url: string, path: string) => {
+  if (!isPublicTestBroker(url) || path.includes(":memory:")) return path
+  // SQLite also takes a `file:` URI, whose parameters follow the name.
+  const query = path.startsWith("file:") ? path.indexOf("?") : -1
+  const end = query === -1 ? path.length : query
+  return `${path.slice(0, end)}-public-broker${path.slice(end)}`
+}
+
 const onThisMachine = (host: string) => host === "localhost" || host === "::1" || loopbackIpv4.test(host)
 
 const isOnThisMachine = (device: Device) =>
