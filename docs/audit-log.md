@@ -15,33 +15,37 @@ plant-1/hall-a gateway main at http://127.0.0.1:8080: audit log, the last 7d
 2026-12-27 09:14:52  ok       sign-in             from the network 192.168.1.77
 2026-12-27 09:16:03  ok       config-changed      from the network 192.168.1.77, device energy-meter-1 changed
 2026-12-27 09:20:30  ok       command             heat-pump-1/setpoint, over MQTT, wrote 21.5
+2026-12-27 10:41:07  ok       config-edited       by an AI agent, device heat-pump-1 changed
 
-6 entries, none changed and none missing in between
+7 entries, none changed and none missing in between
 ```
 
 `--since 30d` sets how far back, `--json` prints the entries for scripts and agents, and `--config`, `--url` name another gateway as they do for `status`. An AI agent reads it through the MCP server (`otg` with `audit`).
 
 ## What it records
 
-| Entry                | When                                                                                                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sign-in`            | Someone signed in to the status page (`ok`), or tried to with a wrong password (`refused`)                                                                                                       |
-| `sign-out`           | Someone signed out                                                                                                                                                                               |
-| `password-sent`      | A script or the CLI on another machine read the gateway with the page password: once a day for each address                                                                                      |
-| `change-refused`     | A change to the config was refused: no edit token, a wrong one, or a request from another website                                                                                                |
-| `config-changed`     | A config started to count, with what it changes; `failed` when it did not start and the one before was put back. A change made in the file or with the CLI is found when the gateway next starts |
-| `command`            | A command on a point: `ok` with the value written, `refused` by the command guard, or `failed`, each with the reason                                                                             |
-| `gateway-started`    | A start, with the release, whether an upgrade or a rollback caused it, and whether the run before ended in a crash or a power cut                                                                |
-| `gateway-stopped`    | A stop: `ok` when it was asked to, `failed` when it ended by itself                                                                                                                              |
-| `audit-log-off`      | A start with the audit log turned off: nothing was recorded from here until it was on again                                                                                                      |
-| `audit-log-replaced` | The file was damaged, so it was moved aside and a new one begun                                                                                                                                  |
-| `entries-lost`       | The disk was full for long and this many entries could not be kept                                                                                                                               |
+| Entry                | When                                                                                                                                                                                                                                               |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sign-in`            | Someone signed in to the status page (`ok`), or tried to with a wrong password (`refused`)                                                                                                                                                         |
+| `sign-out`           | Someone signed out                                                                                                                                                                                                                                 |
+| `password-sent`      | A script or the CLI on another machine read the gateway with the page password: once a day for each address                                                                                                                                        |
+| `change-refused`     | A change to the config was refused: no edit token, a wrong one, or a request from another website                                                                                                                                                  |
+| `config-edited`      | The config file was changed outside the status page while the gateway ran, with what the change does, within about 10 seconds. `failed` when the file is not a valid config now. The gateway goes on with the config it runs until it is restarted |
+| `config-changed`     | A config started to count, with what it changes: a save on the status page, or the start after the file was changed. `failed` when it did not start and the one before was put back                                                                |
+| `command`            | A command on a point: `ok` with the value written, `refused` by the command guard, or `failed`, each with the reason                                                                                                                               |
+| `gateway-started`    | A start, with the release, whether an upgrade or a rollback caused it, and whether the run before ended in a crash or a power cut                                                                                                                  |
+| `gateway-stopped`    | A stop: `ok` when it was asked to, `failed` when it ended by itself                                                                                                                                                                                |
+| `audit-log-off`      | A start with the audit log turned off: nothing was recorded from here until it was on again                                                                                                                                                        |
+| `audit-log-replaced` | The file was damaged, so it was moved aside and a new one begun                                                                                                                                                                                    |
+| `entries-lost`       | The disk was full for long and this many entries could not be kept                                                                                                                                                                                 |
 
-Each entry has a number that counts up by one, the time, the result and where it came from: the network with the address, the gateway's own machine, MQTT, the config file or the gateway itself. Sign-ins, sign-outs and refusals that repeat from one address are one entry and then one a minute with their number, which names only what they had in common. Passwords and tokens the gateway holds are never in it.
+Each entry has a number that counts up by one, the time, the result and where it came from: the network with the address, the gateway's own machine, MQTT, an `ot-gateway` command run by an AI agent or on the command line, the config file edited by hand, or the gateway itself. Sign-ins, sign-outs and refusals that repeat from one address are one entry and then one a minute with their number, which names only what they had in common. Passwords and tokens the gateway holds are never in it.
 
 It does not know everything:
 
-- **Not the person, only the address.** The status page has one password for everybody. Behind a reverse proxy the address is the proxy's, and the one the proxy names is shown as a claim.
+- **Not the person, only the address.** The gateway has no users, and the status page has one password for everybody. Behind a reverse proxy the address is the proxy's, and the one the proxy names is shown as a claim.
+- **Not a proof that an AI agent made a change, or that none did.** An `ot-gateway` command that saves the config says of itself whether an agent runs it: through the MCP server, or by the variables coding agents set (`AI_AGENT`, `CLAUDECODE` and others). It leaves that beside the config in `ot-gateway.json.changed-by`, with the last ten saves. An agent that edits the file itself shows as the config file, and so does a change that is put back after a save from the status page did not start.
+- **Not each of several edits within 10 seconds.** They are one entry, with what they change together. Edits made while the gateway is stopped are one `config-changed` at its start.
 - **Not which MQTT client sent a command.** MQTT does not tell the gateway. Your broker's log does.
 - **Not reads from the gateway's own machine**, which need no sign-in, nor a new password set in `ot-gateway.env`.
 - **Not commands dropped** because too many were waiting: they reached no device, and the log and the metrics count them. Commands refused again and again are counted, not listed one by one.

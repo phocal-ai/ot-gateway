@@ -50,7 +50,8 @@ Compose is for a Linux machine. Docker Desktop on macOS and Windows runs contain
   compose.yaml           # yours: the gateway cannot change it
   points.csv             # a points list, when there is one
   config/                # the gateway's, mounted at /etc/ot-gateway
-    ot-gateway.json      # the config (and ot-gateway.json.bak, the one before the last save)
+    ot-gateway.json      # the config (and ot-gateway.json.bak, the one before the last save, and
+                         # ot-gateway.json.changed-by, what saved it, for the audit log)
     ot-gateway.env       # secrets, yours alone (chmod 600)
 ```
 

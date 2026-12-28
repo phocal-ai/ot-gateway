@@ -19,7 +19,8 @@ export type AuditLogName = typeof AuditLogName.Type
 /**
  * Where an action came from. `via`: `network` (the status page or its API from another machine), `this-machine` (the
  * same from the gateway's own), `mqtt` (the broker, which does not say which client), `file` (the config file, edited
- * from the CLI or by hand) or `gateway` (the gateway itself).
+ * by hand), `command-line` and `ai-agent` (an `ot-gateway` command that saved it, run by an AI agent or not, as the
+ * command itself said), `status-page` (a config saved there that left the running gateway nothing to apply) or `gateway` (the gateway itself).
  */
 export const AuditSource = Schema.Struct({
   via: Schema.String,
@@ -38,7 +39,7 @@ export const AuditEntry = Schema.Struct({
   at: Schema.Finite,
   /** `access`, `config`, `command` or `system`. */
   category: Schema.String,
-  /** What happened: `sign-in`, `config-changed`, `command`, `gateway-started`, ... */
+  /** What happened: `sign-in`, `config-changed`, `config-edited`, `command`, `gateway-started`, ... */
   type: Schema.String,
   /** `ok`, `refused` or `failed`. */
   result: Schema.String,
