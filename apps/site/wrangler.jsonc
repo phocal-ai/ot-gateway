@@ -1,9 +1,10 @@
-// The docs on Cloudflare (README.md, "Cloudflare"): files only, no code. Vercel still serves the docs: the routes
-// take effect only once the DNS entry of ot-gateway.com is "Proxied" at Cloudflare.
+// The docs on Cloudflare (README.md, "Cloudflare"): files only, no code. The routes take effect
+// while the DNS entry of ot-gateway.com is "Proxied" at Cloudflare; as "DNS only", Vercel serves the docs.
 {
   "name": "ot-gateway-docs",
   "compatibility_date": "2026-12-01",
-  "workers_dev": true,
+  // The docs have one address. The copy on workers.dev was for the test before the switch.
+  "workers_dev": false,
   "preview_urls": false,
   // Each with a star at the end, which also takes /docs.md, /docs-assets, /llms-full.txt and any query.
   "routes": [

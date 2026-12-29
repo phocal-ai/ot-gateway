@@ -32,7 +32,7 @@ Next's file conventions serve them from `src/app`:
 
 ## ot-gateway.com
 
-The docs live here, next to the code they describe, and ship with each release. The landing page at https://ot-gateway.com, and later the paid platform, live in the private `phocal-ai/ot-gateway-platform`, a Vercel project of its own. That project serves these pages under its address by rewriting (proxying) to this one: `/docs/**`, `/docs.md`, `/docs.txt` (the docs index's payload for a client-side navigation), `/llms.txt`, `/llms-full.txt`, `/llms.mdx/**`, `/mqtt-contract/**` and `/docs-assets/**`. Three things here make that work:
+The docs live here, next to the code they describe, and ship with each release. The landing page at https://ot-gateway.com, and later the paid platform, live in the private `phocal-ai/ot-gateway-platform`. At that address Cloudflare serves these pages from a Worker of their own ("Cloudflare" below), and Vercel, the way back, by rewriting (proxying) to this project: `/docs/**`, `/docs.md`, `/docs.txt` (the docs index's payload for a client-side navigation), `/llms.txt`, `/llms-full.txt`, `/llms.mdx/**`, `/mqtt-contract/**` and `/docs-assets/**`. Three things here make that work:
 
 - On Vercel, `next.config.ts` sets `assetPrefix` to `/docs-assets`, so the pages load their scripts and styles from `/docs-assets/_next/...` rather than from `/_next`, which at ot-gateway.com is the landing page's. `vercel.json` maps `/docs-assets/_next` back to `/_next`.
 - `src/components/provider.tsx` renders Fumadocs' links to anything but the docs (the title's `/`, say) as plain links. Next's client-side navigation would ask this app for the landing page, which it does not have.
@@ -42,9 +42,9 @@ The favicon, the Apple icon and the social image stay at the root (`/icon.svg`, 
 
 ## Vercel
 
-The site is the Vercel project `ot-gateway` (team `wimluks-projects`), at https://ot-gateway.vercel.app and, through the proxy above, at https://ot-gateway.com/docs. Vercel's GitHub integration builds it:
+The site is the Vercel project `ot-gateway` (team `wimluks-projects`), at https://ot-gateway.vercel.app. The docs at https://ot-gateway.com/docs come from Cloudflare (below). Vercel's GitHub integration builds it:
 
-- a push to `main` (a release) deploys production, so the public docs match the latest release;
+- a push to `main` (a release) deploys production, so https://ot-gateway.vercel.app matches the latest release;
 - a push to `dev` deploys a preview when the site, the lockfile or the Markdown it renders (`docs/`, `CHANGELOG.md`, the setup guide) changed: the docs of the next release;
 - a push to a `site/...` branch deploys a preview when the site's code or build setup changed (`apps/site`, the root's `package.json`, workspace, `tsconfig.base.json` and `.nvmrc`);
 - a push to any other branch deploys nothing.
@@ -62,6 +62,6 @@ Links to GitHub point at the commit being built (`VERCEL_GIT_COMMIT_SHA`), or at
 
 ## Cloudflare
 
-The website and the docs are being prepared to move from Vercel to Cloudflare. Vercel still serves the docs, and the switch is a step of its own. `pnpm --filter @ot-gateway/site build:cloudflare` builds the same export and `scripts/cloudflare.ts` lays it out in `dist/`, so that every address of the docs at ot-gateway.com is a file (`/api/search`, the old address of the search index, ends with the move): the pages' scripts and styles in `docs-assets/_next`, the `.md` twins beside their pages, and the redirects of `vercel.json` in `_redirects`. `wrangler.jsonc` serves those files as the Worker `ot-gateway-docs`, which has no code of its own, and Cloudflare does not count requests for files.
+Since 29 December 2026 Cloudflare serves the website and the docs at ot-gateway.com. Vercel still builds https://ot-gateway.vercel.app, which the MQTT contract's `$id` addresses name and which is the way back. `pnpm --filter @ot-gateway/site build:cloudflare` builds the same export and `scripts/cloudflare.ts` lays it out in `dist/`, so that every address of the docs at ot-gateway.com is a file (`/api/search`, the old address of the search index, ended with the move): the pages' scripts and styles in `docs-assets/_next`, the `.md` twins beside their pages, and the redirects of `vercel.json` in `_redirects`. `wrangler.jsonc` serves those files as the Worker `ot-gateway-docs`, which has no code of its own, and Cloudflare does not count requests for files.
 
-`.github/workflows/docs-site.yml` deploys it with each release (a push to `main`), to an address on workers.dev and to the docs' routes at ot-gateway.com, once the repository variable `CLOUDFLARE_DOCS` is `on` and the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set. The routes do nothing while the DNS entry of ot-gateway.com at Cloudflare is "DNS only", as it is now. It has not run with a real account yet. To look at the result on this machine, run `pnpm dlx wrangler@4.176.0 dev` in `apps/site` after the build.
+`.github/workflows/docs-site.yml` deploys it with each release (a push to `main`), to the docs' routes at ot-gateway.com, once the repository variable `CLOUDFLARE_DOCS` is `on` and the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set. The DNS entry of ot-gateway.com at Cloudflare is "Proxied"; set to "DNS only", the routes do nothing and Vercel serves the docs again. **Until the workflow is on, a release does not change the docs at ot-gateway.com by itself.** Deploy them by hand from the release's tag, signed in to Cloudflare: `VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) pnpm --filter @ot-gateway/site build:cloudflare` (the commit is for the links to GitHub), then `pnpm dlx wrangler@4.176.0 deploy` in `apps/site`, first with `--dry-run`. To look at the result on this machine, run `pnpm dlx wrangler@4.176.0 dev` in `apps/site` after the build.
