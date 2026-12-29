@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { expect, it } from "vitest"
-import { markdownAddress, redirectsFile } from "../src/content/cloudflare.ts"
+import { headersFile, markdownAddress, redirectsFile } from "../src/content/cloudflare.ts"
 
 it("puts a page's Markdown at the page's address plus .md", () => {
   expect(markdownAddress("llms.mdx/docs/content.md")).toBe("docs.md")
@@ -26,4 +26,13 @@ it("knows every rewrite of vercel.json, so that a new one is not forgotten on Cl
     // Only at ot-gateway.vercel.app: ot-gateway.com never had it.
     "/api/search"
   ])
+})
+
+it("names the character set of every kind of text file the docs serve", () => {
+  for (const [ending, type] of [
+    ["md", "text/markdown"],
+    ["txt", "text/plain"],
+    ["json", "application/json"]
+  ])
+    expect(headersFile).toContain(`/*.${ending}\n  Content-Type: ${type}; charset=utf-8\n`)
 })
