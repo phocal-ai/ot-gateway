@@ -21,6 +21,7 @@ export const redirectsFile = (redirects: ReadonlyArray<Redirect>): string =>
  * HSTS, which Vercel adds by itself, and Next's hashed files kept for a day; the rest is checked on every request. Not
  * for good: Cloudflare puts the header on a 404 too, and a browser would keep one from the moment of a deployment.
  * The text files name their character set, which Cloudflare leaves out: a browser would guess it and garble a "°".
+ * A missing one is still a 404, with the error page under that type. JSON is always UTF-8 and needs no rule.
  */
 export const headersFile = `/*
   Strict-Transport-Security: max-age=63072000
@@ -30,6 +31,4 @@ export const headersFile = `/*
   Content-Type: text/markdown; charset=utf-8
 /*.txt
   Content-Type: text/plain; charset=utf-8
-/*.json
-  Content-Type: application/json; charset=utf-8
 `

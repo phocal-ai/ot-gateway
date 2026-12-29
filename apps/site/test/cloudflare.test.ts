@@ -28,11 +28,10 @@ it("knows every rewrite of vercel.json, so that a new one is not forgotten on Cl
   ])
 })
 
-it("names the character set of every kind of text file the docs serve", () => {
+it("names the character set of the docs' Markdown and text files", () => {
   for (const [ending, type] of [
     ["md", "text/markdown"],
-    ["txt", "text/plain"],
-    ["json", "application/json"]
+    ["txt", "text/plain"]
   ])
     expect(headersFile).toContain(`/*.${ending}\n  Content-Type: ${type}; charset=utf-8\n`)
 })
