@@ -90,6 +90,13 @@ export const describeConfigChange = (before: GatewayConfig, after: GatewayConfig
   }
 }
 
+const isWrite = (change: string) => change.startsWith("write")
+
+/** The changes as the audit log has them: writes first, since a long detail is cut at its end. */
+export const auditDetail = (changes: ReadonlyArray<string>) => {
+  return [...changes.filter(isWrite), ...changes.filter((change) => !isWrite(change))].join("; ")
+}
+
 /** What the page calls a new broker password in a change. */
 export const PASSWORD_CHANGE = "broker password changed"
 

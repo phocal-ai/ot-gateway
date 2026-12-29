@@ -12,13 +12,7 @@ import {
   makeBacnetNetwork,
   makeBacnetScNetwork
 } from "@ot-gateway/bacnet"
-import {
-  BufferedPublisher,
-  type BufferedPublisherOptions,
-  openDatabase,
-  type OutboxDatabase,
-  putBack
-} from "@ot-gateway/buffer"
+import { BufferedPublisher, type BufferedPublisherOptions, openDatabase, type OutboxDatabase } from "@ot-gateway/buffer"
 import {
   commandFilter,
   DebugMode,
@@ -34,12 +28,12 @@ import {
   type GatewayConfig,
   type HealthRegistry,
   healthTopic,
-  isPublicTestBroker,
   topicPrefixOf,
   type HistorySink,
   makeHealthRegistry,
   type Network,
   onlinePayload,
+  outboxPath,
   type PublishOptions,
   PublishError,
   Publisher,
@@ -88,6 +82,14 @@ import {
   pagePassword,
   pagePasswordAsSet
 } from "./PageLogin.ts"
+import {
+  certificatesAt,
+  type CertificatesRead,
+  type CertificatesSaid,
+  readCertificates,
+  STATUS_PAGE_USE,
+  watchCertificates
+} from "./Certificates.ts"
 import { type CommandRouting, makeCommandRouting } from "./Commands.ts"
 import { type AlarmTracker, makeAlarmTracker } from "./Alarms.ts"
 import { type CounterTracker, makeCounterTracker } from "./Counters.ts"
@@ -105,6 +107,7 @@ import { type HostMonitor, type HostSources, hostHealth, makeHostMonitor } from 
 import {
   counterTotals,
   historyHandler,
+  loadStatusTls,
   makeStatusState,
   serveStatus,
   type StatusState,
@@ -120,6 +123,7 @@ import {
   RequestSource
 } from "./Audit.ts"
 import { configText, recordStart } from "./AuditStart.ts"
+import { savedVia, watchConfigFile } from "./ConfigWatch.ts"
 import { reportTelemetry, traceSampleRatio, tracesExported } from "./Telemetry.ts"
 import { servedWebRoot } from "./WebAssets.ts"
 import { plural } from "./Words.ts"
@@ -526,10 +530,14 @@ const northbound = (
             })
           })
         ).pipe(Layer.provide(broker))
-  const publisher =
+  const buffer =
     config.buffer === undefined
+      ? undefined
+      : { ...config.buffer, path: outboxPath(config.mqtt.url, config.buffer.path) }
+  const publisher =
+    buffer === undefined
       ? mqtt
-      : BufferedPublisher(config.buffer, {
+      : BufferedPublisher(buffer, {
           ...options.buffer,
           // A config applied from the page must open its buffer; at start the gateway runs unbuffered instead.
           requireOpen: start.requireBuffer,
@@ -615,6 +623,10 @@ interface Shared {
   readonly counters: CounterTracker
   /** Whether the status page is served, so that each config keeps a status state for it. */
   readonly serving: boolean
+  /** The certificate the status page is served with, read when the gateway started; none when it cannot be used. */
+  readonly pageCertificate: ReadonlyArray<CertificatesRead>
+  /** What the log said of each certificate, kept across configs applied from the page. */
+  readonly certificatesSaid: CertificatesSaid
   /** The gateway's scope: each config runs in a scope of its own inside it. */
   readonly scope: Scope.Scope
   /** Failed by a config's devices fiber when it fails or dies: the gateway stops, as it did before reloads. */
@@ -713,6 +725,11 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   const configSince = Math.max(yield* Clock.currentTimeMillis, shared.configSince + 1)
   shared.configSince = configSince
   const clock = yield* Clock.clockWith(Effect.succeed)
+  // The page's server read its own once and keeps it: a file replaced since is not in use, whatever this config reads.
+  const certificates = [
+    ...(yield* readCertificates(config)).filter(({ use }) => use !== STATUS_PAGE_USE),
+    ...shared.pageCertificate
+  ]
   const status = shared.serving
     ? makeStatusState(
         config,
@@ -722,7 +739,8 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
         configSince,
         shared.alarms,
         () => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n),
-        yield* DebugMode
+        yield* DebugMode,
+        (now) => certificatesAt(certificates, now)
       )
     : undefined
   const drivers = makeDriverRegistry()
@@ -770,37 +788,19 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     brokerError: undefined
   }
   const scope = yield* Scope.fork(shared.scope)
-  // A config that does not start leaves the outbox as it found it: registered first, so it runs once the file is closed.
-  let movedAside: string | undefined
-  let applied = false
-  const fs = yield* FileSystem.FileSystem
-  yield* Scope.addFinalizer(
-    scope,
-    Effect.suspend(() =>
-      applied || movedAside === undefined || config.buffer === undefined
-        ? Effect.void
-        : putBack(config.buffer.path, movedAside).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.catchTag("PlatformError", (error) =>
-              Effect.logError("could not put the buffer file back").pipe(
-                Effect.annotateLogs({ file: movedAside, error: error.message })
-              )
-            )
-          )
-    )
-  )
   const maxRows = config.buffer?.maxRows ?? 0
+  const bufferFile = config.buffer === undefined ? undefined : outboxPath(config.mqtt.url, config.buffer.path)
+  if (config.buffer !== undefined && bufferFile !== config.buffer.path) {
+    const fs = yield* FileSystem.FileSystem
+    if (yield* fs.exists(config.buffer.path).pipe(Effect.orElseSucceed(() => false))) {
+      yield* Effect.logInfo(
+        "the broker is a public test broker: any values still waiting for your own broker stay in its outbox until the config names it again"
+      ).pipe(Effect.annotateLogs({ path: config.buffer.path }))
+    }
+  }
   const bufferOpened = yield* Deferred.make<void>()
   const openOwn =
-    options.buffer?.openDatabase ??
-    ((path: string) =>
-      openDatabase(path, {
-        maxBytes: bufferBytes(maxRows),
-        publicBroker: isPublicTestBroker(config.mqtt.url),
-        onMovedAside: (aside) => {
-          movedAside = aside
-        }
-      }))
+    options.buffer?.openDatabase ?? ((path: string) => openDatabase(path, { maxBytes: bufferBytes(maxRows) }))
   const ownBuffer = {
     ...options.buffer,
     openDatabase: (path: string) => Effect.tap(openOwn(path), () => Deferred.succeed(bufferOpened, undefined))
@@ -808,8 +808,8 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
   // A config from the page opens its outbox before it dials the broker: one whose file cannot open never connects,
   // so it leaves no will message (a retained "offline") behind under a site that never ran.
   const buffer =
-    watch.requireBuffer && config.buffer !== undefined
-      ? yield* openBufferFirst(config.buffer.path, ownBuffer, scope).pipe(
+    watch.requireBuffer && bufferFile !== undefined
+      ? yield* openBufferFirst(bufferFile, ownBuffer, scope).pipe(
           Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
         )
       : ownBuffer
@@ -845,6 +845,12 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
     ),
     Effect.forkIn(scope)
   )
+  if (certificates.length > 0) {
+    yield* keepRunning("certificate check", watchCertificates(certificates, shared.certificatesSaid)).pipe(
+      attributes,
+      Effect.forkIn(scope)
+    )
+  }
   if (watch.awaitBroker) {
     const connected = yield* Deferred.await(start.brokerConnected).pipe(Effect.timeoutOption(BROKER_START_TIMEOUT))
     if (Option.isNone(connected)) {
@@ -870,7 +876,6 @@ const startConfig = Effect.fn("Gateway.startConfig")(function* (
       return yield* new StartFailed({ message: failure })
     }
   }
-  applied = true
   const proven = Effect.gen(function* () {
     if (config.buffer !== undefined) yield* Deferred.await(bufferOpened)
     yield* Deferred.await(start.brokerConnected)
@@ -937,7 +942,8 @@ export const runGateway = Effect.fn("Gateway")(
       version: options.version ?? "unknown",
       previousRun: Option.getOrUndefined(previousRun),
       deploy: Option.getOrUndefined(deploy),
-      recovered: options.recovered
+      recovered: options.recovered,
+      savedVia: options.configFile === undefined ? "file" : yield* savedVia(options.configFile.path)
     })
     yield* Effect.addFinalizer((exit) =>
       Effect.sync(() =>
@@ -979,6 +985,11 @@ export const runGateway = Effect.fn("Gateway")(
       alarms: makeAlarmTracker(yield* Clock.clockWith(Effect.succeed), events.alarm),
       counters: makeCounterTracker(yield* Clock.clockWith(Effect.succeed), events.value),
       serving: config.status !== undefined,
+      pageCertificate:
+        config.status?.tls === undefined || Exit.isFailure(yield* Effect.exit(loadStatusTls(config.status.tls)))
+          ? []
+          : (yield* readCertificates(config)).filter(({ use }) => use === STATUS_PAGE_USE),
+      certificatesSaid: new Map(),
       scope: yield* Effect.scope,
       fatal: yield* Deferred.make<never, DevicesError>(),
       configSince: startedAt - 1,
@@ -1068,6 +1079,12 @@ export const runGateway = Effect.fn("Gateway")(
       )
     )
     // tla:config-save end
+    if (options.configFile !== undefined && options.audit?.off === false) {
+      yield* keepRunning(
+        "config file watch",
+        watchConfigFile(options.configFile, () => running.config, audit)
+      ).pipe(Effect.forkScoped)
+    }
 
     if (config.status !== undefined && status !== undefined) {
       const editor =

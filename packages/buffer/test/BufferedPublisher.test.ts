@@ -31,6 +31,7 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
+import { DatabaseSync } from "node:sqlite"
 import { BufferedPublisher, type BufferedPublisherOptions, openDatabase } from "../src/index.ts"
 
 /** A broker stand-in: up or down, optionally refusing one topic. */
@@ -474,34 +475,32 @@ describe("BufferedPublisher", () => {
   })
 })
 
-/** Open the file at `path`, add a row, and return how many it holds. */
-const append = (path: string, payload: string, options?: Parameters<typeof openDatabase>[1]) =>
-  Effect.gen(function* () {
-    const database = yield* openDatabase(path, options)
-    yield* database.outbox.append("t", payload, 1, 0)
-    const rows = yield* database.outbox.count()
-    yield* database.close
-    return rows
-  })
-
 describe("openDatabase", () => {
-  it.live("never hands rows stored for another broker to a public one: their file is moved aside", () =>
+  it.live("drops what an earlier release stored for a public broker, and nothing else", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
       const path = yield* tempDatabase
-      const names = Effect.map(fs.readDirectory(path.slice(0, path.lastIndexOf("/"))), (all) =>
-        all.filter((name) => name.includes(".other-broker-") && !/-(?:wal|shm)$/.test(name))
-      )
-      expect(yield* append(path, "1")).toBe(1)
-      expect(yield* append(path, "2")).toBe(2)
-      expect(yield* append(path, "3", { publicBroker: true })).toBe(1)
-      expect(yield* names).toHaveLength(1)
-      // What was stored for the public broker is kept for it, over a restart.
-      expect(yield* append(path, "4", { publicBroker: true })).toBe(2)
-      expect(yield* names).toHaveLength(1)
-      // Once the config is back on its own broker, its rows are again not for a public one.
-      expect(yield* append(path, "5")).toBe(3)
-      expect(yield* append(path, "6", { publicBroker: true })).toBe(1)
+      /** Marks the file as a release before this one did, then opens it, adds a row and says how many it holds. */
+      const appendTo = (mark: number | undefined) =>
+        Effect.gen(function* () {
+          if (mark !== undefined) {
+            const file = new DatabaseSync(path)
+            file.exec(`PRAGMA user_version = ${mark}`)
+            file.close()
+          }
+          const database = yield* openDatabase(path)
+          yield* database.outbox.append("t", "1", 1, 0)
+          const rows = yield* database.outbox.count()
+          yield* database.close
+          return rows
+        })
+      expect(yield* appendTo(undefined)).toBe(1)
+      expect(yield* appendTo(undefined)).toBe(2)
+      // 0: from before v0.43, which did not note whose rows they are. They may be the site's.
+      expect(yield* appendTo(0)).toBe(3)
+      expect(yield* appendTo(1)).toBe(1)
+      const file = new DatabaseSync(path)
+      expect(file.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 })
+      file.close()
     }).pipe(Effect.provide(NodeServices.layer))
   )
 

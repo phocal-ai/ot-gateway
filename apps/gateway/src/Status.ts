@@ -39,7 +39,8 @@ import {
   SESSION_PATH,
   type SessionAnswer,
   type SessionRefusal,
-  ValuesQueryInvalid
+  ValuesQueryInvalid,
+  type CertificateStatus
 } from "@ot-gateway/api"
 import type { History } from "@ot-gateway/history"
 import { isIP } from "node:net"
@@ -95,6 +96,7 @@ import {
   monotonicMillis,
   mqttConnected,
   mqttConnects,
+  outboxPath,
   pageLogins,
   peerText,
   publishFailures,
@@ -256,7 +258,10 @@ const alarmsField = (
  * The status's `debug`: when debug mode ends as wall time, taken from its monotonic end at each snapshot, so an NTP
  * step after the start moves it with the clock. Absent outside debug mode.
  */
-export const debugField = (
+export const certificatesField = (certificates: ReadonlyArray<CertificateStatus>) =>
+  certificates.length === 0 ? {} : { certificates }
+
+const debugField = (
   mode: DebugModeShape | undefined,
   now: number,
   monotonicNow: number
@@ -289,7 +294,9 @@ export const makeStatusState = (
   /** The monotonic clock in ms, for the messages per minute: the gateway's `Clock`, a test's `TestClock`. */
   monotonicMs: () => number = () => performance.now(),
   /** Debug mode as the gateway runs it (`DebugMode`); its `until` is on `monotonicMs`'s clock. */
-  debugMode?: DebugModeShape
+  debugMode?: DebugModeShape,
+  /** The certificates in use, as they stand at a time (Certificates.ts). */
+  certificatesNow: (now: number) => ReadonlyArray<CertificateStatus> = () => []
 ): StatusState => {
   const prefix = `${topicPrefixOf(config)}/`
   /** The gateway's own health topic: kept past `MAX_TOPICS`, so a full site still shows that the gateway is up. */
@@ -487,7 +494,7 @@ export const makeStatusState = (
             ? {}
             : {
                 buffer: {
-                  path: config.buffer.path,
+                  path: outboxPath(config.mqtt.url, config.buffer.path),
                   rows: Math.max(0, rows),
                   maxRows: config.buffer.maxRows,
                   dropped,
@@ -504,6 +511,7 @@ export const makeStatusState = (
           devices,
           ...alarmsField(withAlarms, alarmPoints),
           ...debugField(debugMode, now, monotonicMs()),
+          ...certificatesField(certificatesNow(now)),
           commands: [...commands]
         }
       }),
@@ -770,7 +778,7 @@ export const serveStatus = (
     const throttle = makeLoginThrottle()
     // And one for the edit token sent with writes, on every listener too: each wrong one is a guess.
     const editThrottle = makeEditThrottle()
-    const tls = settings.tls === undefined ? undefined : yield* readStatusTls(fs, settings.tls)
+    const tls = settings.tls === undefined ? undefined : yield* readStatusTls(settings.tls)
     // With TLS, the network gets HTTPS and plain HTTP stays on this machine (the CLI, an SSH tunnel).
     // A certificate that cannot be read keeps it there too: the network never gets the page without the TLS it was given.
     const plainHost = plainHostOf(settings)
@@ -1064,22 +1072,25 @@ interface Listener {
   readonly tls?: { readonly cert: string; readonly key: string; readonly port: number }
 }
 
+/** The certificate and key of `status.tls`, when both can be read and used together. */
+export const loadStatusTls = Effect.fnUntraced(function* (tls: StatusTls) {
+  const cert = yield* readCertificateFile(tls.certFile)
+  const key = yield* readCertificateFile(tls.keyFile)
+  // Checked here, not when the server is made: a key that is not PEM, has a passphrase or does not match the
+  // certificate would otherwise throw inside the server's construction and take the loopback page down with it.
+  yield* Effect.try({
+    try: () => createSecureContext({ cert, key }),
+    catch: (cause) => new StatusTlsUnusable({ message: cause instanceof Error ? cause.message : String(cause) })
+  })
+  return { cert, key, port: tls.port }
+})
+
 /**
  * The certificate and key of `status.tls`, read once at start. One that cannot be read leaves the page on plain
  * HTTP on this machine only, with an error that says why: never on the network without the TLS it was given.
  */
-const readStatusTls = (fs: FileSystem.FileSystem, tls: StatusTls) =>
-  Effect.gen(function* () {
-    const cert = yield* readCertificateFile(tls.certFile)
-    const key = yield* readCertificateFile(tls.keyFile)
-    // Checked here, not when the server is made: a key that is not PEM, has a passphrase or does not match the
-    // certificate would otherwise throw inside the server's construction and take the loopback page down with it.
-    yield* Effect.try({
-      try: () => createSecureContext({ cert, key }),
-      catch: (cause) => new StatusTlsUnusable({ message: cause instanceof Error ? cause.message : String(cause) })
-    })
-    return { cert, key, port: tls.port }
-  }).pipe(
+const readStatusTls = (tls: StatusTls) =>
+  loadStatusTls(tls).pipe(
     Effect.catch((error) =>
       Effect.as(
         Effect.logError(

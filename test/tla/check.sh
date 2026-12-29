@@ -77,6 +77,13 @@ sc-hub ScHub sc-hub-mutation-no-heartbeat ClaimIsHeld
 sc-hub ScHub sc-hub-mutation-no-disconnect OneHub
 sc-hub ScHub sc-hub-mutation-stay-on-failover PrimaryPreferred
 sc-hub ScHub sc-hub-mutation-no-flap-backoff Paced
+history-checkpoint HistoryCheckpoint history-checkpoint -
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-copy-first WholeAfterPowerCut
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-truncate-first WholeAfterPowerCut
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-keep-old-wal WholeAfterPowerCut
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-forget WholeAfterPowerCut
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-trust-retry WholeAfterPowerCut
+history-checkpoint HistoryCheckpoint history-checkpoint-mutation-trust-start WholeAfterPowerCut
 invoke-id InvokeId invoke-id -
 invoke-id InvokeId invoke-id-stray - deep
 invoke-id InvokeId invoke-id-late -

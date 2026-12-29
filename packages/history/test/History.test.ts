@@ -279,6 +279,10 @@ describe("openHistory", () => {
         ])
         // Two days on, the rollups are gone too.
         yield* TestClock.adjust(2 * DAY)
+        // The hourly prunes look at the file, which virtual time does not wait for: let the one under way end, and
+        // the next one run at the new time.
+        yield* settle(history)
+        yield* TestClock.adjust("1 hour")
         expect((yield* history.series({ device: "m", point: "power", from: 0, to: 120_000 })).buckets).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     30_000
@@ -383,6 +387,7 @@ describe("a query between two writes", () => {
       for (let second = 0; second < 60; second += 5) {
         history.sink.record("meter", "power", second, second * 1_000)
         yield* TestClock.adjust("5 seconds")
+        yield* settle(history)
       }
       yield* settle(history)
       expect(counter.writes).toBe(2)
@@ -446,6 +451,7 @@ describe("when the history writes", () => {
       for (let cycle = 0; cycle < 12; cycle++) {
         for (let point = 0; point < 200; point++) history.sink.record("d", `p-${point}`, cycle, cycle * 5_000)
         yield* TestClock.adjust("5 seconds")
+        yield* settle(history)
       }
       yield* settle(history)
       expect(counter.writes).toBe(2)

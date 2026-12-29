@@ -20,7 +20,17 @@
  *
  * Nothing is written to a device or the broker beyond `broker`'s own round-trip message.
  */
-import { type DeviceStatus, type GatewayStatus, gatewayPortHintFor, isDeviceLate, whatToCheck } from "@ot-gateway/api"
+import {
+  certificateHint,
+  certificateName,
+  certificateSentence,
+  certificateState,
+  type DeviceStatus,
+  type GatewayStatus,
+  gatewayPortHintFor,
+  isDeviceLate,
+  whatToCheck
+} from "@ot-gateway/api"
 import { makeBacnetNetwork, parseDeviceAddress, parseMac } from "@ot-gateway/bacnet"
 import type { Device, GatewayConfig, Network } from "@ot-gateway/core"
 import { pointWidth } from "@ot-gateway/modbus"
@@ -28,12 +38,13 @@ import { Clock, Effect, FileSystem, Option, Result, Schema } from "effect"
 import * as NetAddress from "effect/net/NetAddress"
 import { statfs } from "node:fs/promises"
 import { networkInterfaces } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, resolve, sep } from "node:path"
 import { checkBroker, roundTripFailure } from "./Broker.ts"
+import { certificateFindingStatus, certificatesAt, readCertificates } from "./Certificates.ts"
 import { signalDestinations } from "./DebugRun.ts"
 import { askBacnetSc, certificateFindings } from "./DoctorSc.ts"
 import { grafanaCommand } from "./TelemetrySetup.ts"
-import { statusUrlOf, targetOf } from "./GatewayTarget.ts"
+import { type NoStatusPage, statusUrlOf, targetOf } from "./GatewayTarget.ts"
 import { LOW_DISK_BYTES } from "./Host.ts"
 import {
   broadcastHost,
@@ -60,6 +71,7 @@ export type DoctorCheck =
   | "device"
   | "bacnet-port"
   | "bacnet-sc"
+  | "certificate"
   | "disk"
   | "clock"
   | "telemetry"
@@ -903,7 +915,11 @@ const gatewayCheck = Effect.fnUntraced(function* (
   config: GatewayConfig,
   command: (name: string, rest?: string) => string,
   platform: string
-) {
+): Effect.fn.Return<
+  { readonly finding: Finding; readonly status: GatewayStatus | undefined; readonly mode: GatewayMode },
+  NoStatusPage,
+  FileSystem.FileSystem
+> {
   const fs = yield* FileSystem.FileSystem
   if (config.status === undefined) {
     const finding: Finding = {
@@ -913,7 +929,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
       code: "no-status-page",
       hint: 'add "status": {} to the config to get the status page and the API that status, events and doctor ask'
     }
-    return { finding, status: undefined, mode: "unknown" as GatewayMode }
+    return { finding, status: undefined, mode: "unknown" }
   }
   const url = statusUrlOf(config.status)
   const target = yield* targetOf(path, config, undefined)
@@ -932,7 +948,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
             hint: "the device and broker findings below say what fails; what changed and when: ot-gateway events",
             next: command("status")
           }
-    return { finding, status, mode: "running" as GatewayMode }
+    return { finding, status, mode: "running" }
   }
   const error = outcome.failure
   switch (error._tag) {
@@ -946,7 +962,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
           hint: error.hint,
           next: command("secret list")
         }
-        return { finding, status: undefined, mode: "unknown" as GatewayMode }
+        return { finding, status: undefined, mode: "unknown" }
       }
       const compose = join(composeFolderOf(resolve(path)), "compose.yaml")
       const hasCompose = yield* fs.exists(compose).pipe(Effect.orElseSucceed(() => false))
@@ -960,7 +976,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
         // (Docker Desktop reaches no device on the LAN); elsewhere without a compose.yaml, run in this terminal.
         next: platform === "darwin" ? command("start") : hasCompose ? command("up") : command("run")
       }
-      return { finding, status: undefined, mode: "stopped" as GatewayMode }
+      return { finding, status: undefined, mode: "stopped" }
     }
     case "GatewayMismatch":
       return {
@@ -973,7 +989,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
           next: command("status")
         } satisfies Finding,
         status: undefined,
-        mode: "unknown" as GatewayMode
+        mode: "unknown"
       }
     case "GatewayAnswerUnreadable":
       return {
@@ -986,7 +1002,7 @@ const gatewayCheck = Effect.fnUntraced(function* (
           next: command("status")
         } satisfies Finding,
         status: undefined,
-        mode: "other-release" as GatewayMode
+        mode: "other-release"
       }
   }
 })
@@ -1094,6 +1110,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
   }
   // The certificate files, whether a gateway runs or not: an expired one stops every BACnet/SC value.
   if (config.bacnet.sc !== undefined) findings.push(...(yield* certificateFindings(config.bacnet.sc)))
+  findings.push(...(yield* certificateFileFindings(config, path, gateway.status, command("restart"))))
   if (gateway.status !== undefined || gateway.mode === "other-release") {
     // A running gateway reads the devices and holds the port: doctor does not ask them a second time.
     findings.push(
@@ -1134,6 +1151,62 @@ export const runDoctor = Effect.fn("runDoctor")(function* (path: string, options
     ...semanticsFindings(config, cli, path)
   )
   return report(path, findings)
+})
+
+/**
+ * The certificate files for the broker and the status page: until when each is valid, and whether the running gateway
+ * still uses the one from before a file was replaced. `bacnet.sc`'s own dates are in `certificateFindings`, with whether
+ * the site's CA issued them; a file that cannot be read is the broker check's to say.
+ *
+ * Under Docker Compose the container has the config's folder and nothing else of this machine: a file outside it is
+ * another one here (`/etc/ssl/certs/…`), so only the running gateway's word counts for it.
+ */
+export const certificateFileFindings = Effect.fnUntraced(function* (
+  config: GatewayConfig,
+  path: string,
+  running: Pick<GatewayStatus, "certificates"> | undefined,
+  restart: string
+) {
+  const fs = yield* FileSystem.FileSystem
+  const now = yield* Clock.currentTimeMillis
+  const compose = yield* fs
+    .exists(join(composeFolderOf(resolve(path)), "compose.yaml"))
+    .pipe(Effect.orElseSucceed(() => false))
+  const folder = `${dirname(resolve(path))}${sep}`
+  const here = certificatesAt(yield* readCertificates(config), now).filter(
+    ({ file }) => !compose || resolve(file).startsWith(folder)
+  )
+  const onlyThere = (running?.certificates ?? []).filter(({ use }) => !here.some((each) => each.use === use))
+  return [...here, ...onlyThere].flatMap((certificate): ReadonlyArray<Finding> => {
+    const state = certificateState(certificate, now)
+    const sentence = `${certificateName(certificate.use)} ${certificateSentence(certificate, now)}`
+    const used = running?.certificates?.find((each) => each.use === certificate.use)
+    const waiting = used !== undefined && (used.validTo !== certificate.validTo || used.subject !== certificate.subject)
+    const dates: ReadonlyArray<Finding> = certificate.use.startsWith("bacnet-sc")
+      ? []
+      : [
+          {
+            check: "certificate",
+            status: certificateFindingStatus[state],
+            subject: certificate.use,
+            message: sentence,
+            ...(state === "ok" ? {} : { code: `certificate-${state}`, hint: certificateHint(certificate, now) })
+          }
+        ]
+    if (!waiting) return dates
+    return [
+      ...dates,
+      {
+        check: "certificate",
+        status: "warn",
+        subject: certificate.use,
+        message: `the running gateway still uses the certificate from before ${certificate.setting}'s file was replaced, which ${certificateSentence(used, now)}`,
+        code: "certificate-not-in-use",
+        hint: "the gateway reads its certificates when it starts: restart it to take the new one",
+        next: restart
+      }
+    ]
+  })
 })
 
 /**

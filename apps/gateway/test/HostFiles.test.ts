@@ -148,6 +148,9 @@ describe("a config file", () => {
     expect(held(join(config, "elsewhere", "buffer.sqlite"))).toContain("is outside")
     symlinkSync(join(data, "mine"), join(config, "buffer.sqlite-wal"))
     expect(held(join(config, "buffer.sqlite"))).toContain("is a link")
+    // The outbox the gateway opens beside it for a public test broker.
+    symlinkSync(join(data, "mine"), join(config, "other.sqlite-public-broker"))
+    expect(held(join(config, "other.sqlite"))).toContain("is a link")
   })
 
   it.effect("names certificates the gateway runs with or in its folder, from the page", () =>

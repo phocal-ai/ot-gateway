@@ -21,14 +21,14 @@
     "standard": "node .claude/standard.mjs check"
   },
   "devDependencies": {
-    "@effect/tsgo": "~0.76.2",
+    "@effect/tsgo": "~0.79.0",
     "@effect/vitest": "4.2.1",
     "@types/node": "^22.20.8",
-    "oxfmt": "^0.75.0",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
-    "oxlint-tsgolint": "^7.0.2009",
-    "turbo": "^2.11.14",
-    "typescript": "^7.0.2",
+    "oxlint-tsgolint": "^7.1.2000",
+    "turbo": "^2.11.17",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
   "engines": {

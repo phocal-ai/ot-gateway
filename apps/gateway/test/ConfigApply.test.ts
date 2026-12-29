@@ -12,7 +12,7 @@ import { BacnetSettings, makeMemoryNetwork, parseConfig } from "@ot-gateway/core
 import { type BrokerControl, makeBrokerControl, serveMqtt } from "@ot-gateway/mqtt"
 import { Clock, Effect, Exit, Fiber, FileSystem, Schema, Scope } from "effect"
 import { createServer } from "node:net"
-import { etagOf } from "../src/ConfigStore.ts"
+import { etagOf, makeConfigStore } from "../src/ConfigStore.ts"
 import { runGateway } from "../src/Gateway.ts"
 import { configFileSource } from "../src/LoadConfig.ts"
 import { settle, whileTimePasses } from "./support/VirtualTime.ts"
@@ -113,19 +113,25 @@ const startGateway = (options: {
   readonly cutOffSave?: boolean
   /** Another program on the machine holds the BACnet/IP port. */
   readonly bacnetPortTaken?: boolean
+  /** The folder a gateway before this one left, with its config: this one starts in it, as `ot-gateway run` does. */
+  readonly leftFolder?: string
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const folder = yield* fs.makeTempDirectoryScoped()
+    const folder = options.leftFolder ?? (yield* fs.makeTempDirectoryScoped())
     const path = `${folder}/ot-gateway.json`
     const port = yield* freePort
-    yield* fs.writeFileString(
-      path,
-      configText(port, {
-        ...(options.bacnet === undefined ? {} : { bacnet: options.bacnet }),
-        ...(options.passwordEnv === undefined ? {} : { passwordEnv: options.passwordEnv })
-      })
-    )
+    if (options.leftFolder === undefined) {
+      yield* fs.writeFileString(
+        path,
+        configText(port, {
+          ...(options.bacnet === undefined ? {} : { bacnet: options.bacnet }),
+          ...(options.passwordEnv === undefined ? {} : { passwordEnv: options.passwordEnv })
+        })
+      )
+    } else {
+      yield* (yield* makeConfigStore(path)).recoverPending
+    }
     if (options.cutOffSave === true) {
       const etag = etagOf(yield* fs.readFileString(path))
       yield* fs.writeFileString(`${path}.pending`, JSON.stringify({ etag, previous: "the config before" }))
@@ -162,6 +168,15 @@ const eventTypes = (port: number) =>
 
 const topicsUnder = (control: BrokerControl, prefix: string) =>
   control.messages.filter((message) => message.topic.startsWith(prefix))
+
+/** How many of the values read before `until` have reached the broker, each counted once. */
+const deliveredFrom = (control: BrokerControl, until: number) =>
+  new Set(
+    topicsUnder(control, "v1/s/b/meter/power")
+      .filter((message) => !message.topic.endsWith("$meta"))
+      .map((message) => decodeValue(message.payload).ts)
+      .filter((ts) => ts < until)
+  ).size
 
 /** A variable no environment sets, so the gateway starts without its broker password. */
 const PASSWORD_VARIABLE = "OT_GATEWAY_TEST_PAGE_PASSWORD"
@@ -441,14 +456,12 @@ describe("applying a config saved from the status page", () => {
 
   it.effect("keeps the values that wait when a public test broker is saved and does not answer", () =>
     Effect.gen(function* () {
-      const { fs, path, port, running, control, startBroker } = yield* startGateway({ brokerUp: false })
+      const { port, running, control, startBroker } = yield* startGateway({ brokerUp: false })
       yield* settle(20)
       const before = yield* read(port)
       const triedAt = yield* Clock.currentTimeMillis
       const refused = yield* save(port, configText(port, { broker: "test.mosquitto.org" }), before.body["etag"])
       expect(refused.status).toBe(422)
-      const files = yield* fs.readDirectory(path.slice(0, path.lastIndexOf("/")))
-      expect(files.filter((name) => name.includes("other-broker"))).toEqual([])
       yield* startBroker
       yield* settle(120)
       const delivered = topicsUnder(control, "v1/s/b/meter/power")
@@ -456,6 +469,57 @@ describe("applying a config saved from the status page", () => {
         .map((message) => decodeValue(message.payload).ts)
       expect(delivered.filter((ts) => ts < triedAt).length).toBeGreaterThanOrEqual(5)
       yield* Fiber.interrupt(running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("sends the values that wait when the gateway was killed while a public test broker was applied", () =>
+    Effect.gen(function* () {
+      const { fs, folder, path, port, running } = yield* startGateway({ brokerUp: false })
+      yield* settle(20)
+      const before = yield* read(port)
+      const triedAt = yield* Clock.currentTimeMillis
+      const saving = yield* save(port, configText(port, { broker: "test.mosquitto.org" }), before.body["etag"]).pipe(
+        Effect.forkScoped
+      )
+      yield* settle(5)
+      // Still waiting for the new broker. What a kill leaves is the folder as it is now: nothing that runs on a
+      // way out (a finalizer, the rollback) has touched the copy.
+      expect(saving.pollUnsafe()).toBeUndefined()
+      expect(yield* fs.exists(`${path}.pending`)).toBe(true)
+      const leftFolder = `${yield* fs.makeTempDirectoryScoped()}/left`
+      yield* fs.copy(folder, leftFolder)
+      yield* Fiber.interrupt(running)
+
+      const next = yield* startGateway({ brokerUp: true, leftFolder })
+      expect(yield* fs.readFileString(next.path)).toBe(configText(port, {}))
+      yield* settle(60)
+      expect(deliveredFrom(next.control, triedAt)).toBeGreaterThanOrEqual(10)
+      yield* Fiber.interrupt(next.running)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+  )
+
+  it.effect("sends them once the config names its own broker again, after a run on a public test broker", () =>
+    Effect.gen(function* () {
+      const first = yield* startGateway({ brokerUp: false })
+      yield* settle(20)
+      // The read of this very millisecond is still the first run's.
+      const until = (yield* Clock.currentTimeMillis) + 1
+      yield* Fiber.interrupt(first.running)
+      const own = yield* first.fs.readFileString(first.path)
+
+      yield* first.fs.writeFileString(first.path, configText(first.port, { broker: "test.mosquitto.org" }))
+      const tried = yield* startGateway({ brokerUp: false, leftFolder: first.folder })
+      yield* settle(20)
+      const triedUntil = yield* Clock.currentTimeMillis
+      yield* Fiber.interrupt(tried.running)
+
+      yield* first.fs.writeFileString(first.path, own)
+      const back = yield* startGateway({ brokerUp: true, leftFolder: first.folder })
+      yield* settle(60)
+      expect(deliveredFrom(back.control, until)).toBeGreaterThanOrEqual(10)
+      // What was read for the public broker stays in the outbox of its own.
+      expect(deliveredFrom(back.control, triedUntil)).toBe(deliveredFrom(back.control, until))
+      yield* Fiber.interrupt(back.running)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
   )
 

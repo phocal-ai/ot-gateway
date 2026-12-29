@@ -14,7 +14,16 @@
  * only once it is late or failing. The page renders when data arrives and
  * at no other time.
  */
-import { brokerHostOf, type DeviceStatus, type GatewayStatus, type PointInfo, type PointReading } from "@ot-gateway/api"
+import {
+  brokerHostOf,
+  certificateHint,
+  certificateSentence,
+  certificatesToCheck,
+  type DeviceStatus,
+  type GatewayStatus,
+  type PointInfo,
+  type PointReading
+} from "@ot-gateway/api"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react"
@@ -49,6 +58,7 @@ import {
 } from "@/lib/glance"
 import { machineCard, machineFine, machineProblems, NOT_MEASURED, powerLabel } from "@/lib/host"
 import { deviceAddress } from "@/lib/device"
+import { capitalized, certificateTitle } from "@/lib/certificates"
 import {
   deviceEvents,
   eventDetail,
@@ -759,6 +769,21 @@ const Overview = ({
           It keeps trying.
         </p>
       ) : null}
+      {/* With the first status and then for weeks, so it moves nothing while somebody reads. */}
+      {certificatesToCheck(status.certificates, status.now).map((certificate) => (
+        <div
+          className="col-span-full rounded-md border border-warning px-3 py-2 text-sm"
+          key={certificate.use}
+          role="status"
+        >
+          <p>
+            {certificateTitle(certificate.use)} {certificateSentence(certificate, status.now)}.
+          </p>
+          <p className="mt-1 break-words text-muted-foreground">
+            {capitalized(certificateHint(certificate, status.now))}.
+          </p>
+        </div>
+      ))}
       <OverviewCard
         {...cardProps("broker")}
         bad={!status.broker.connected}

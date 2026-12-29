@@ -15,6 +15,8 @@
  * over the page, so the cards never move. The status page's own block and the BACnet/IP block have no card for now;
  * the BACnet/IP form opens from Find BACnet devices, where a port or broadcast address may be what to change.
  *
+ * Last, the certificate files the config names with their dates (components/certificates-card.tsx), when it names any.
+ *
  * The Devices card's forms (add, edit, find, upload) open in a dialog too, so the list never moves under the pointer.
  *
  * Links open a form: `?add=modbus-tcp` or `?add=bacnet-ip` (a new device), `?edit=<device id>`, `?find=1`,
@@ -24,6 +26,7 @@
 import type { ConfigEntry, ConfigView, EditStatus } from "@ot-gateway/api"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
+import { CertificatesCard } from "@/components/certificates-card"
 import { DetailDialog, factsGrid, factValue } from "@/components/detail-dialog"
 import { DeviceEditor } from "@/components/device-editor"
 import { DiscoverPanel } from "@/components/discover-panel"
@@ -684,6 +687,7 @@ const SettingsPage = () => {
           </Table>
         )}
       </Card>
+      <CertificatesCard />
       {panel !== undefined && edit !== undefined ? (
         <DetailDialog
           closeOnBackdrop={false}
