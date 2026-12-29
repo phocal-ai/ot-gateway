@@ -6,7 +6,11 @@ When a release changes the config or the [MQTT contract](docs/mqtt-contract.md) 
 
 ## Unreleased
 
-- **You can see a slow broker connection.** The gateway measures how long the broker takes to answer and how long a value takes to arrive, over the last five minutes: in `ot-gateway status --all`, in the Broker card's details, in `/api/status` and, for the round trip, as the metric `ot_gateway_mqtt_round_trip_seconds`. It times what the gateway sends anyway, a wrong clock does not disturb it, and values that waited for an outage do not count as slow. [A slow connection](docs/status-and-events.md#a-slow-connection) has the details.
+## v0.47.0 (2026-12-29)
+
+How good the connection to the broker is. The config and the MQTT contract (2.2) do not change, and an existing setup needs no change.
+
+- **You can see a slow broker connection.** The gateway measures how long the broker takes to answer and how long a value takes to arrive, over the last five minutes: in `ot-gateway status --all` (and when its output goes into a pipe, as one new line under the broker's), in the Broker card's details, in `/api/status` and, for the round trip, as the metric `ot_gateway_mqtt_round_trip_seconds`. It times what the gateway sends anyway, a wrong clock does not disturb it, and values that waited for an outage do not count as slow. [A slow connection](docs/status-and-events.md#a-slow-connection) has the details.
 
 ## v0.46.0 (2026-12-29)
 

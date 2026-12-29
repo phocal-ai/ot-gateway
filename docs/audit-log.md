@@ -9,7 +9,7 @@ ot-gateway audit --since all    # everything it keeps
 
 ```
 plant-1/hall-a gateway main at http://127.0.0.1:8080: audit log, the last 7d
-2026-12-27 08:02:11  ok       gateway-started     the gateway, version v0.46.0; upgraded from v0.45.0
+2026-12-27 08:02:11  ok       gateway-started     the gateway, version v0.47.0; upgraded from v0.46.0
 2026-12-27 08:02:11  ok       config-changed      in the config file, writes allowed: heat-pump-1/setpoint (15 to 25)
 2026-12-27 09:14:40  refused  sign-in             from the network 192.168.1.77, wrong password
 2026-12-27 09:14:52  ok       sign-in             from the network 192.168.1.77
