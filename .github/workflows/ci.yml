@@ -129,8 +129,9 @@ jobs:
       # The docs site, whose pages come from docs/*.md and the README. Vercel deploys no preview for a pull
       # request's branch (apps/site/vercel.json, apps/site/README.md), so this is where a docs or site change is
       # built before it reaches dev.
+      # With the step that lays the export out for Cloudflare (.github/workflows/docs-site.yml) after the same build.
       - name: Build the docs site
-        run: pnpm --filter @ot-gateway/site build
+        run: pnpm --filter @ot-gateway/site build:cloudflare
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
