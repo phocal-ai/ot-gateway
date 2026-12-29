@@ -286,7 +286,7 @@ v0.47.0 is the latest release. It reads BACnet/SC next to Modbus TCP and BACnet/
 
 ### The path to v1.0, in order
 
-1. **Project and docs site** (done). A static site, hosted on Vercel, that explains what OT Gateway does, how it works, how to set it up with an AI agent and who it is for. The docs pages are rendered from `docs/*.md` and the README rather than copied, so `ConfigDocs.test.ts` keeps guarding the configuration reference.
+1. **Project and docs site** (done). A static site, hosted on Cloudflare, that explains what OT Gateway does, how it works, how to set it up with an AI agent and who it is for. The docs pages are rendered from `docs/*.md` and the README rather than copied, so `ConfigDocs.test.ts` keeps guarding the configuration reference.
 2. **One CLI** (done; see "Setup: one CLI, one points list"), one step at a time:
    1. the `ot-gateway` npm package, published from CI on each release;
    2. the folder layout for Docker Compose (#98), and `init` writing `compose.yaml` and `ot-gateway.env` next to the config;
@@ -327,7 +327,7 @@ After v1.0: a Brick or 223P exporter generated from the config, and loading the 
 | Buffer storage   | SQLite via `@effect/sql-sqlite-node`                                       | Uses Node's built-in `node:sqlite`, so no native build on ARM              |
 | Monorepo         | pnpm workspaces + Turborepo                                                |                                                                            |
 | Web UI           | The local status page sets the gateway up too, before v1.0                 | Edits the config file, which stays the source of truth; applied in-process |
-| Project site     | Static site on Vercel, docs rendered from `docs/`                          | Hobby plan now, Pro with the first customer                                |
+| Project site     | Static site on Cloudflare, docs rendered from `docs/`                      | Free plan                                                                  |
 | Platform         | If it is built: paid, a control plane hosted by us as a managed service    | No edition to install; self-hosting is the open core                       |
 | License          | FSL-1.1-ALv2, Apache 2.0 two years after each release                      | The API and contract schemas under Apache 2.0                              |
 | Semantic model   | Ontology-neutral core, optional Brick class and Haystack tags per point    | See below                                                                  |

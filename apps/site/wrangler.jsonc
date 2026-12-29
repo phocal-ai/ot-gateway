@@ -3,7 +3,8 @@
 {
   "name": "ot-gateway-docs",
   "compatibility_date": "2026-12-01",
-  "workers_dev": true,
+  // The docs have one address. The copy on workers.dev was for the test before the switch.
+  "workers_dev": false,
   "preview_urls": false,
   // Each with a star at the end, which also takes /docs.md, /docs-assets, /llms-full.txt and any query.
   "routes": [
