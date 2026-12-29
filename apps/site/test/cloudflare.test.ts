@@ -16,3 +16,14 @@ it("keeps vercel.json's redirects, each of a kind that _redirects can say", () =
   // A pattern (`:path*`, a group) is written differently there: translate it in redirectsFile first.
   for (const line of lines) expect(line).toMatch(/^\/[\w/.-]* [\w/.:-]+ 30[78]$/)
 })
+
+it("knows every rewrite of vercel.json, so that a new one is not forgotten on Cloudflare", () => {
+  const { rewrites } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"))
+  expect(rewrites.map(({ source }: { readonly source: string }) => source)).toEqual([
+    "/docs-assets/_next/:path*",
+    "/docs.md",
+    "/docs/:slug*.md",
+    // Only at ot-gateway.vercel.app: ot-gateway.com never had it.
+    "/api/search"
+  ])
+})
