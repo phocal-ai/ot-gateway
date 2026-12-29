@@ -59,3 +59,9 @@ Project settings: root directory `apps/site` and Node.js 24.x. The rest lives in
 - `package.json` pins `engines.node` to `24.x`, the version in `.nvmrc`. Vercel otherwise resolves the root's open range (`>=24`) to whatever Node version is newest, which it may not support.
 
 Links to GitHub point at the commit being built (`VERCEL_GIT_COMMIT_SHA`), or at `dev` in a local build.
+
+## Cloudflare
+
+The website and the docs are being prepared to move from Vercel to Cloudflare. Vercel still serves the docs, and the switch is a step of its own. `pnpm --filter @ot-gateway/site build:cloudflare` builds the same export and `scripts/cloudflare.ts` lays it out in `dist/`, so that every address of the docs at ot-gateway.com is a file (`/api/search`, the old address of the search index, ends with the move): the pages' scripts and styles in `docs-assets/_next`, the `.md` twins beside their pages, and the redirects of `vercel.json` in `_redirects`. `wrangler.jsonc` serves those files as the Worker `ot-gateway-docs`, which has no code of its own, and Cloudflare does not count requests for files.
+
+`.github/workflows/docs-site.yml` deploys it with each release (a push to `main`), to an address on workers.dev and to the docs' routes at ot-gateway.com, once the repository variable `CLOUDFLARE_DOCS` is `on` and the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set. The routes do nothing while the DNS entry of ot-gateway.com at Cloudflare is "DNS only", as it is now. It has not run with a real account yet. To look at the result on this machine, run `pnpm dlx wrangler@4.176.0 dev` in `apps/site` after the build.

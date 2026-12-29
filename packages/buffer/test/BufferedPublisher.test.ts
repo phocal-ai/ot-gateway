@@ -103,6 +103,31 @@ describe("BufferedPublisher", () => {
     }).pipe(withMetricAttributes({ test: "through" }))
   )
 
+  it.live("says when a value was ready only for one that goes straight out, not for one it stored", () =>
+    Effect.gen(function* () {
+      let up = true
+      const seen: Array<readonly [string, number | undefined]> = []
+      const layer = Layer.succeed(Publisher, {
+        publish: (topic, payload, options) =>
+          Effect.suspend(() => {
+            if (!up) return Effect.fail(new PublishError({ topic, reason: "unavailable", message: "broker down" }))
+            seen.push([payload, options?.readyAt])
+            return Effect.void
+          })
+      })
+      const publisher = yield* openBuffer(yield* tempDatabase, { layer }, yield* Effect.scope)
+      yield* publisher.publish("t", "straight", { readyAt: 1 })
+      up = false
+      yield* publisher.publish("t", "stored", { readyAt: 2 })
+      up = true
+      yield* eventually(() => seen.length === 2)
+      expect(seen).toEqual([
+        ["straight", 1],
+        ["stored", undefined]
+      ])
+    })
+  )
+
   it.live("keeps the database for the gateway's user alone, one from an earlier version too", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

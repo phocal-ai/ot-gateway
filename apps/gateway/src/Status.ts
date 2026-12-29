@@ -73,6 +73,7 @@ import { type AuditLog, noAuditLog, RequestSource } from "./Audit.ts"
 import { GatewayEvents } from "./Events.ts"
 import { GatewayLogs, makeGatewayLogs } from "./LogRing.ts"
 import type { HostSnapshot } from "./Host.ts"
+import { makeDurationWindow } from "./DurationWindow.ts"
 import { makeMessageHistory } from "./MessageHistory.ts"
 import { makeMessageMinutes } from "./MessageWindow.ts"
 import { pointCatalog } from "./PointCatalog.ts"
@@ -217,6 +218,10 @@ export interface StatusState {
   readonly reads: HistorySink
   /** Note a connect to the broker: when, and what the broker allowed. */
   readonly recordBrokerConnection: (at: number, connection: BrokerConnection) => void
+  /** Note how long the broker took to answer a ping, in ms. */
+  readonly recordRoundTrip: (milliseconds: number) => void
+  /** Note how long a value took from ready to acknowledged by the broker, in ms: one that waited for no outage. */
+  readonly recordValueDelay: (milliseconds: number) => void
   /** Note a lost connection or a failed dial: since when the broker is away (the first of an outage), and why. */
   readonly recordBrokerFailure: (at: number, error: string) => void
   readonly recordCommand: (
@@ -329,6 +334,8 @@ export const makeStatusState = (
   const commands: Array<CommandStatus> = []
   let broker: { readonly at: number; readonly connection: BrokerConnection } | undefined
   let brokerDown: { readonly since: number; readonly error: string } | undefined
+  const roundTrips = makeDurationWindow()
+  const valueDelays = makeDurationWindow()
   const catalog = pointCatalog(config)
   const settings = configView(config)
   const configured = new Set(catalog.points.map((point) => `${point.device}/${point.id}`))
@@ -397,6 +404,8 @@ export const makeStatusState = (
         reads.set(`${device}/${point}`, { value, ts })
       }
     },
+    recordRoundTrip: (milliseconds) => roundTrips.record(milliseconds, monotonicMs()),
+    recordValueDelay: (milliseconds) => valueDelays.record(milliseconds, monotonicMs()),
     recordBrokerFailure: (at, error) => {
       // Before the first connect the gateway has been without a broker since it started.
       brokerDown = { since: brokerDown?.since ?? (broker === undefined ? since : at), error }
@@ -469,6 +478,8 @@ export const makeStatusState = (
           }
         })
         const sample = host?.latest()
+        const roundTrip = roundTrips.recent(monotonicMs())
+        const valueDelay = valueDelays.recent(monotonicMs())
         return {
           site: config.site,
           building: config.building,
@@ -487,6 +498,8 @@ export const makeStatusState = (
             connects: total(mqttConnects.id, { outcome: "ok" }),
             failedConnects:
               total(mqttConnects.id, { outcome: "failed" }) + total(mqttConnects.id, { outcome: "rejected" }),
+            ...(roundTrip === undefined ? {} : { roundTrip }),
+            ...(valueDelay === undefined ? {} : { valueDelay }),
             published: total(valuesPublished.id),
             publishFailures: total(publishFailures.id)
           },
@@ -594,6 +607,8 @@ export const switchableStatus = (initial: StatusState) => {
     recordDelivered: (topic) => current.recordDelivered(topic),
     recordUnsent: (topic, outcome) => current.recordUnsent(topic, outcome),
     reads: { record: (device, point, value, ts) => current.reads.record(device, point, value, ts) },
+    recordRoundTrip: (milliseconds) => current.recordRoundTrip(milliseconds),
+    recordValueDelay: (milliseconds) => current.recordValueDelay(milliseconds),
     recordBrokerConnection: (at, connection) => current.recordBrokerConnection(at, connection),
     recordBrokerFailure: (at, error) => current.recordBrokerFailure(at, error),
     recordCommand: (at, command, outcome) => current.recordCommand(at, command, outcome),

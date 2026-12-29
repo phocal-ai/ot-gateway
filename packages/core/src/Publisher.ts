@@ -15,6 +15,12 @@ export interface PublishOptions {
    * broker is unavailable, since by then it would mislead.
    */
   readonly transient?: boolean
+  /**
+   * When a value was ready to go out, on the monotonic clock (`monotonicMillis`): its read had finished, or the window
+   * it belongs to had closed. Only for measuring how long it takes to reach the broker, never sent. The buffer passes it
+   * on for a value that goes straight out and drops it for one it stores: that one is late because of an outage.
+   */
+  readonly readyAt?: number
 }
 
 export class Publisher extends Context.Service<

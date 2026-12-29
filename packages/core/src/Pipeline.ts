@@ -325,7 +325,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const publishPoint = Effect.fnUntraced(function* (
     topic: string,
     payload: string,
-    options?: { readonly retain: boolean }
+    options?: { readonly retain?: boolean; readonly readyAt?: number }
   ) {
     yield* publisher.publish(topic, payload, options)
     refusedTopics.delete(topic)
@@ -531,10 +531,10 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   })
 
   /** Handles one reading start to finish: pushed values, and a cycle that read the same point twice. */
-  const handleReading = Effect.fnUntraced(function* (reading: Reading, polledSince?: bigint) {
+  const handleReading = Effect.fnUntraced(function* (reading: Reading, readyAt: number, polledSince?: bigint) {
     const outgoing = yield* decideReading(reading, polledSince)
     if (outgoing === undefined) return
-    if (yield* send(outgoing.pointId, outgoing.message)) outgoing.onSent?.()
+    if (yield* send(outgoing.pointId, outgoing.message, readyAt)) outgoing.onSent?.()
   })
 
   /**
@@ -544,10 +544,13 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   let unavailable: PublishError | undefined
   const windowTurns = yield* WindowTurns
 
-  /** Publishes one point's message; false when the broker refused it (counted and logged once per topic). */
-  const send = Effect.fnUntraced(function* (pointId: string, message: object) {
+  /**
+   * Publishes one point's message, ready since monotonic `readyAt`; false when the broker refused it (counted and
+   * logged once per topic).
+   */
+  const send = Effect.fnUntraced(function* (pointId: string, message: object, readyAt: number) {
     if (unavailable !== undefined) return false
-    const sent = yield* publishPoint(pointTopic(topicFor(pointId)), JSON.stringify(message)).pipe(
+    const sent = yield* publishPoint(pointTopic(topicFor(pointId)), JSON.stringify(message), { readyAt }).pipe(
       Effect.as(true),
       Effect.catchTag("PublishError", (error) => Effect.as(skipRefused(error), false))
     )
@@ -559,8 +562,8 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
    * Publishes one of a cycle's values, alongside up to `PUBLISH_CONCURRENCY - 1` others. A broker failure is kept in
    * `unavailable` instead of failing, so the publishes already in flight finish on their own and none starts after it.
    */
-  const publishOutgoing = Effect.fnUntraced(function* (outgoing: Outgoing) {
-    const sent = yield* send(outgoing.pointId, outgoing.message).pipe(
+  const publishOutgoing = Effect.fnUntraced(function* (outgoing: Outgoing, readyAt: number) {
+    const sent = yield* send(outgoing.pointId, outgoing.message, readyAt).pipe(
       Effect.catchTag("PublishError", (error) =>
         Effect.sync(() => {
           unavailable ??= error
@@ -609,11 +612,13 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
     }
     let failed: PublishError | undefined
     let next = 0
+    // A window's values are ready when it closes: what they waited for that is the config's, not the connection's.
+    const readyAt = yield* monotonicMillis
     const unsent = () => failed === undefined && next < outgoing.length
     const publishNext = Effect.suspend(() => {
       const closed = unsent() ? outgoing[next++] : undefined
       if (closed === undefined) return Effect.succeed(false)
-      return Effect.result(send(closed.pointId, closed.message)).pipe(
+      return Effect.result(send(closed.pointId, closed.message, readyAt)).pipe(
         Effect.map((sent) => {
           if (Result.isFailure(sent)) failed ??= sent.failure
           else closed.onHandled?.()
@@ -715,6 +720,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
       )
       for (const reading of readings) owed.delete(reading.pointId)
       const readAt = yield* Clock.currentTimeMillis
+      const readyAt = yield* monotonicMillis
       yield* Metric.update(deviceLastSuccess, readAt / 1000)
       yield* Effect.annotateCurrentSpan("ot_gateway.readings", readings.length)
       // Two phases, both under the permit and the cycle's deadline. First every reading is decided one after another
@@ -729,7 +735,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
           unavailable = undefined
           if (new Set(readings.map((reading) => reading.pointId)).size < readings.length) {
             for (const reading of readings) {
-              const handled = yield* Effect.result(handleReading(reading, polledSince))
+              const handled = yield* Effect.result(handleReading(reading, readyAt, polledSince))
               if (Result.isFailure(handled)) unavailable ??= handled.failure
             }
             return unavailable
@@ -740,7 +746,10 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
             // tla:cov end
             if (decided !== undefined) outgoing.push(decided)
           }
-          yield* Effect.forEach(outgoing, publishOutgoing, { concurrency: PUBLISH_CONCURRENCY, discard: true })
+          yield* Effect.forEach(outgoing, (each) => publishOutgoing(each, readyAt), {
+            concurrency: PUBLISH_CONCURRENCY,
+            discard: true
+          })
           return unavailable
         }).pipe(
           // Also when the cycle's deadline interrupts it: pushed values and closing windows must not skip publishing.
@@ -850,10 +859,10 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const pushLost = (message: string, annotations: Record<string, unknown>) =>
     Effect.all([publishFailed("values", message, annotations), Metric.update(publishFailures, 1)])
   const handlePushed = (reading: Reading) =>
-    Effect.void.pipe(
+    monotonicMillis.pipe(
       // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
       // tla:cov begin (Handle: a pushed value is handled under the same permit, without polledSince)
-      Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
+      Effect.flatMap((readyAt) => handling.withPermit(handleReading(reading, readyAt)).pipe(deadline("pushed-value"))),
       // tla:cov end
       // The value is lost; the next change, renewal notification or poll brings the point's value again.
       Effect.catchTags({

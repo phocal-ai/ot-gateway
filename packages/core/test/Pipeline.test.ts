@@ -86,6 +86,41 @@ describe("runDevice", () => {
     })
   )
 
+  it.effect("says when a value was ready: once the device was read, or once its window closed", () =>
+    Effect.gen(function* () {
+      const seen: Array<{ readonly topic: string; readonly readyAt: number | undefined; readonly at: number }> = []
+      const layer = Layer.succeed(Publisher, {
+        publish: (topic, _payload, options) =>
+          Effect.map(monotonicMillis, (at) => {
+            seen.push({ topic, readyAt: options?.readyAt, at })
+          })
+      })
+      const inner = scriptedDriver([200])
+      // The device takes 300 ms to answer: that is not the broker connection's time.
+      const driver = {
+        ...inner,
+        points: [point, { ...point, id: "power", publish: { mode: "sample" as const, intervalMs: 10_000 } }],
+        readAll: Effect.sleep("300 millis").pipe(
+          Effect.as([
+            { pointId: point.id, value: 200, timestamp: 0 },
+            { pointId: "power", value: 5, timestamp: 0 }
+          ])
+        )
+      }
+      const fiber = yield* runDevice({ site: "s", building: "b", pollIntervalMs: 60_000 }, driver).pipe(
+        Effect.provide(layer),
+        Effect.forkChild
+      )
+      yield* TestClock.adjust("11 seconds")
+      yield* Fiber.interrupt(fiber)
+      const of = (id: string) => seen.filter(({ topic }) => topic.endsWith(`/${id}`))
+      const start = seen[0]?.at ?? 0
+      expect(seen[0]).toMatchObject({ readyAt: undefined })
+      expect(of("zone-temp").map(({ readyAt = 0 }) => readyAt - start)).toEqual([300])
+      expect(of("power").map(({ readyAt = 0 }) => readyAt - start)).toEqual([10_000])
+    })
+  )
+
   it.effect("says when an alarm point's alarm is active", () =>
     Effect.gen(function* () {
       const alarm = { ...scriptedDriver([0]), points: [{ ...point, alarmWhen: "off" as const }] }

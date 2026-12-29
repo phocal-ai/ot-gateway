@@ -158,6 +158,17 @@ describe("status", () => {
     expect(unhealthySummary(healthyGateway)).toBeUndefined()
   })
 
+  it("says how fast the broker connection was, only while it is up and not in the short view", () => {
+    const roundTrip = { medianMs: 31, maxMs: 180, count: 20 }
+    const valueDelay = { medianMs: 0, maxMs: 1_240, count: 900 }
+    const broker = { ...healthyGateway.broker, roundTrip, valueDelay }
+    const line =
+      "  connection, last 5 minutes: round trip 31 ms, slowest 180 ms; values arrive after under 1 ms, slowest 1.2 s"
+    expect(formatStatus({ ...healthyGateway, broker }).split("\n")[2]).toBe(line)
+    expect(formatStatus({ ...healthyGateway, broker }, undefined, { brief: true })).not.toContain("last 5 minutes")
+    expect(formatStatus({ ...healthyGateway, broker: { ...broker, connected: false } })).not.toContain("last 5 min")
+  })
+
   const startingGateway: GatewayStatus = {
     ...failingGateway,
     since: now - 2_000,

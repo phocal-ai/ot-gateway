@@ -910,7 +910,8 @@ describe("the running gateway's delivery counts", () => {
       const power = messages.find((message) => message.topic === "v1/s/b/meter/power")
       const meta = messages.find((message) => message.topic === "v1/s/b/meter/power/$meta")
       // Every value the broker took came from the buffer or went straight, and the drained event counted the former.
-      const valuesAtBroker = control.messages.filter((message) => message.topic === "v1/s/b/meter/power").length
+      const valuesNow = () => control.messages.filter((message) => message.topic === "v1/s/b/meter/power").length
+      const valuesAtBroker = valuesNow()
       expect(drained?.delivered).toBeGreaterThan(0)
       expect(power?.delivered).toBe(valuesAtBroker)
       expect(power?.count).toBeGreaterThanOrEqual(valuesAtBroker)
@@ -921,6 +922,13 @@ describe("the running gateway's delivery counts", () => {
       expect(power).toMatchObject({ notSent: 0, lost: 0 })
       expect(meta?.notSent).toBeGreaterThan(0)
       expect(meta?.lost).toBe(0)
+      // The connection's speed: values that waited in the buffer, for five seconds and more, are not slow ones.
+      yield* step(40)
+      const { broker } = yield* client.status.status({ query: {} })
+      expect(broker.valueDelay?.count).toBeGreaterThan(0)
+      expect(broker.valueDelay?.count).toBeLessThanOrEqual(valuesNow() - (drained?.delivered ?? 0))
+      expect(broker.valueDelay?.maxMs).toBeLessThan(5_000)
+      expect(broker.roundTrip?.count).toBeGreaterThan(0)
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, FetchHttpClient.layer]))
   )
 })

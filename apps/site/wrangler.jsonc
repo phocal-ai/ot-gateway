@@ -1,0 +1,19 @@
+// The docs on Cloudflare (README.md, "Cloudflare"): files only, no code. Vercel still serves the docs: the routes
+// take effect only once the DNS entry of ot-gateway.com is "Proxied" at Cloudflare.
+{
+  "name": "ot-gateway-docs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Each with a star at the end, which also takes /docs.md, /docs-assets, /llms-full.txt and any query.
+  "routes": [
+    { "pattern": "ot-gateway.com/docs*", "zone_name": "ot-gateway.com" },
+    { "pattern": "ot-gateway.com/llms*", "zone_name": "ot-gateway.com" },
+    { "pattern": "ot-gateway.com/mqtt-contract*", "zone_name": "ot-gateway.com" }
+  ],
+  "assets": {
+    "directory": "dist",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

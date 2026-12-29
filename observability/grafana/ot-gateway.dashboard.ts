@@ -431,6 +431,23 @@ timeseries(
   }
 )
 y += 8
+timeseries(
+  "Broker round trip",
+  [
+    {
+      expr: `max by (service_instance_id) (ot_gateway_mqtt_round_trip_seconds{${sel}} and on (service_instance_id) ot_gateway_mqtt_connected{${sel}} == 1)`,
+      legendFormat: "{{service_instance_id}}"
+    }
+  ],
+  {
+    unit: "s",
+    x: 0,
+    w: 24,
+    description:
+      "Time the broker took to answer the last keep-alive ping, while the gateway is connected. One that stays high means a slow network or an overloaded broker."
+  }
+)
+y += 8
 
 row("Commands")
 timeseries(
