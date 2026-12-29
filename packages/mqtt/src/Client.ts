@@ -573,9 +573,9 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
           )
         }
 
-        // A PINGRESP names no ping (§3.13), but they come in order. A ping is timed only when none is still unanswered,
-        // so an answer is never taken for a later ping's.
-        let unansweredPings = 0
+        // A PINGRESP names no ping (§3.13), so only a ping sent with none unanswered is timed, and one still unanswered
+        // when the next goes out is given up: its answer may never come, and the next one's would be taken for it.
+        let pingUnanswered = false
         let timedPing: number | undefined
         lastReceived = yield* monotonicMillis
         const readLoop = Effect.gen(function* () {
@@ -668,7 +668,7 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
                 break
               }
               case PacketType.PINGRESP: {
-                unansweredPings = Math.max(0, unansweredPings - 1)
+                pingUnanswered = false
                 if (timedPing === undefined) break
                 const roundTrip = Math.max(0, lastReceived - timedPing)
                 timedPing = undefined
@@ -691,8 +691,8 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
             if (silentFor > pingSeconds * 1500) {
               return yield* new MqttConnectionError({ message: `broker silent for ${Math.round(silentFor / 1000)} s` })
             }
-            if (unansweredPings === 0) timedPing = yield* monotonicMillis
-            unansweredPings++
+            timedPing = pingUnanswered ? undefined : yield* monotonicMillis
+            pingUnanswered = true
             // A write stuck on a half-open connection would keep the silence check from ever running.
             yield* write(encodePingreq()).pipe(
               Effect.timeoutOrElse({

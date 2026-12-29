@@ -531,8 +531,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   })
 
   /** Handles one reading start to finish: pushed values, and a cycle that read the same point twice. */
-  const handleReading = Effect.fnUntraced(function* (reading: Reading, polledSince?: bigint) {
-    const readyAt = yield* monotonicMillis
+  const handleReading = Effect.fnUntraced(function* (reading: Reading, readyAt: number, polledSince?: bigint) {
     const outgoing = yield* decideReading(reading, polledSince)
     if (outgoing === undefined) return
     if (yield* send(outgoing.pointId, outgoing.message, readyAt)) outgoing.onSent?.()
@@ -736,7 +735,7 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
           unavailable = undefined
           if (new Set(readings.map((reading) => reading.pointId)).size < readings.length) {
             for (const reading of readings) {
-              const handled = yield* Effect.result(handleReading(reading, polledSince))
+              const handled = yield* Effect.result(handleReading(reading, readyAt, polledSince))
               if (Result.isFailure(handled)) unavailable ??= handled.failure
             }
             return unavailable
@@ -860,10 +859,10 @@ export const runDevice = Effect.fn("runDevice")(function* (ctx: DeviceContext, d
   const pushLost = (message: string, annotations: Record<string, unknown>) =>
     Effect.all([publishFailed("values", message, annotations), Metric.update(publishFailures, 1)])
   const handlePushed = (reading: Reading) =>
-    Effect.void.pipe(
+    monotonicMillis.pipe(
       // Under the deadline, so a hung publish cannot keep the permit from the polling cycle forever.
       // tla:cov begin (Handle: a pushed value is handled under the same permit, without polledSince)
-      Effect.andThen(handling.withPermit(handleReading(reading)).pipe(deadline("pushed-value"))),
+      Effect.flatMap((readyAt) => handling.withPermit(handleReading(reading, readyAt)).pipe(deadline("pushed-value"))),
       // tla:cov end
       // The value is lost; the next change, renewal notification or poll brings the point's value again.
       Effect.catchTags({

@@ -46,7 +46,7 @@ describe("the round trip to the broker", () => {
     }).pipe(Effect.scoped, withMetricAttributes({ test: "round-trip" }))
   )
 
-  it.effect("never takes a late answer for a later ping's", () =>
+  it.effect("gives up a ping unanswered when the next goes out, and times again after an answer", () =>
     Effect.gen(function* () {
       const { network, roundTrips } = yield* setup
       yield* TestClock.adjust("13 seconds")
@@ -55,10 +55,22 @@ describe("the round trip to the broker", () => {
       yield* TestClock.adjust("18 seconds")
       network.partition("10.0.0.2", false)
       yield* TestClock.adjust("1 millis")
-      expect(roundTrips).toHaveLength(1)
-      expect(roundTrips[0]).toBeGreaterThan(16_000)
+      expect(roundTrips).toEqual([])
       yield* TestClock.adjust("15 seconds")
-      expect(roundTrips.slice(1)).toEqual([0])
+      expect(roundTrips).toEqual([0])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("does not take the next ping's answer for one the broker skipped", () =>
+    Effect.gen(function* () {
+      const { control, roundTrips } = yield* setup
+      control.answerPings = false
+      yield* TestClock.adjust("16 seconds")
+      control.answerPings = true
+      yield* TestClock.adjust("15 seconds")
+      expect(roundTrips).toEqual([])
+      yield* TestClock.adjust("15 seconds")
+      expect(roundTrips).toEqual([0])
     }).pipe(Effect.scoped)
   )
 

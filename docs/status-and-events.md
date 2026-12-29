@@ -93,7 +93,7 @@ In `/api/status` itself:
 
 The gateway measures how fast its broker connection is. `ot-gateway status --all` shows it, and so do the Broker card's details on the status page. In `--json` and `/api/status` it is in `broker`, each number over about the last five minutes as `{medianMs, maxMs, count}`: the middle one (to about a tenth), the slowest and how many were measured.
 
-- **`roundTrip`** is how long the broker took to answer the gateway's keep-alive pings: the network both ways and the broker's own delay. The gateway sends these pings anyway, one every 15 seconds unless the broker asks for another keep alive, so measuring adds no traffic. The first number comes with the first ping.
+- **`roundTrip`** is how long the broker took to answer the gateway's keep-alive pings: the network both ways and the broker's own delay. The gateway sends these pings anyway, one every 15 seconds unless the broker asks for another keep alive, so measuring adds no traffic. The first number comes with the first ping. A ping still unanswered when the next one goes out is left out.
 - **`valueDelay`** is how long a value took from the finished read (or from the end of its interval, for a point with a publish interval) until the broker acknowledged it. How long the device took to answer is not in it.
 - **`connects`** goes up by one for each connection. One that keeps going up means a line that drops, or a second client with the same client ID.
 
@@ -101,7 +101,7 @@ What the numbers leave out:
 
 - **The time of day is not used.** Both are measured on the gateway's monotonic clock, so a wrong clock, or one that is set while the gateway runs, does not show in them.
 - **An outage does not look like a slow connection.** A value that waited in the buffer, or was read before the connection was up, is not counted in `valueDelay`: it is late because of the outage, which `ot-gateway events` lists.
-- **A value the broker did not acknowledge within 10 seconds** is not counted either. It waits in the buffer and is sent again.
+- **A value the broker did not acknowledge within 10 seconds** is not counted either. With a `buffer`, it waits there and is sent again.
 - **A broker that takes only QoS 0** acknowledges nothing, so there is no `valueDelay`.
 
 A high round trip points to the network or an overloaded broker. A low round trip with a high `valueDelay` means that the values wait for each other: the broker lets few messages be open at once (`receiveMaximum` in `broker.connection`), or a device has very many points. With [telemetry](telemetry.md), `ot_gateway_mqtt_round_trip_seconds` has the last round trip.
