@@ -381,6 +381,25 @@
           "checkedInCode": ["packages/bacnet/test/RouterTurns.test.ts"]
         }
       ]
+    },
+    {
+      "name": "history-checkpoint",
+      "folder": "test/tla/history-checkpoint",
+      "spec": "HistoryCheckpoint.tla",
+      "guarantee": "The history's file opens whole after a power cut at any step of a checkpoint the gateway syncs beside the event loop, through failed syncs and a gateway killed at any step.",
+      "sources": [
+        {
+          "file": "packages/history/src/Checkpoint.ts",
+          "sourcesHash": "5c0b1f64fb21339f9d6ea8eb4c7f9b944a09ca9c6833b51cc87d8076fe3ace03"
+        }
+      ],
+      "invariants": [
+        {
+          "name": "WholeAfterPowerCut",
+          "rule": "Whatever part of the unsynced writes the disk took, SQLite opens the history's database and WAL to one written batch: the WAL is synced before it is copied, the database before the WAL is emptied, the empty WAL before new frames go into it, a checkpoint cut short starts over before the next write, and a file whose own sync failed is given up.",
+          "checkedInCode": ["packages/history/test/Checkpoint.test.ts"]
+        }
+      ]
     }
   ]
 }
