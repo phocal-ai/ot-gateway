@@ -9,6 +9,7 @@
     "content": "node scripts/content.ts && fumadocs-mdx",
     "dev": "pnpm content && next dev --port 3001",
     "build": "pnpm content && next build",
+    "build:cloudflare": "CLOUDFLARE=1 pnpm build && node scripts/cloudflare.ts",
     "typecheck": "pnpm content && tsc -p tsconfig.json",
     "test": "vitest run"
   },
