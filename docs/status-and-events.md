@@ -7,13 +7,14 @@ Is the gateway healthy now, and what broke lately? `ot-gateway status` answers t
 `ot-gateway status` prints one line for the gateway, its broker and buffer, and the devices counted. In a terminal it names only the devices that are not ok; `--all` (and a pipe) gives one line per device.
 
 - **A device** says how often it is read (`every 5 s`). A failing one says since when and why, and below it the first thing to check for that failure (the status page's device panel has the rest).
-- **The broker** says since when it is connected or away, with the last error and the failed connects since start.
+- **The broker** says since when it is connected or away, with the last error and the failed connects since start. With `--all`, a line below it says how fast the connection was ([A slow connection](#a-slow-connection)).
 
 With `--all`:
 
 ```
 s/b gateway main, up 2 h (since 10:19:30)
   broker mqtt://localhost:1883: connected since 10:19:31, 2 failed connects since start
+  connection, last 5 minutes: round trip 31 ms, slowest 180 ms; values arrive after 45 ms, slowest 210 ms
   2 devices, 1 failing
     ventilation-1  ok       simulator, 0 points every 2 s, read 2 s ago
     energy-meter-1   failing  modbus-tcp, 4 points every 5 s, failing since 12:18:20 (70 s): could not connect: connection refused by 127.0.0.1:5020
@@ -87,6 +88,23 @@ In `/api/status` itself:
 - **A device** has `host`, the host it is read at. A failing one has `failingSince`, `lastError` and `failures` (failed polling cycles in a row). `lastSuccess` is when the reads of the device's last successful polling cycle came back, and it stays while the device fails.
 - **A point's `ts`** can be newer than `lastSuccess`: a change-of-value notification or a pushed value arrives between cycles.
 - **The broker** has `disconnectedSince` and `lastError` while it is away, `connects` (successful connects) and `failedConnects` (dials that failed or were refused) since start. The broker line leaves `failedConnects` out when the outages `status` lists account for all of them (`retries` on their `broker-connected` events).
+
+## A slow connection
+
+The gateway measures how fast its broker connection is. `ot-gateway status --all` shows it, and so do the Broker card's details on the status page. In `--json` and `/api/status` it is in `broker`, each number over about the last five minutes as `{medianMs, maxMs, count}`: the middle one (to about a tenth), the slowest and how many were measured.
+
+- **`roundTrip`** is how long the broker took to answer the gateway's keep-alive pings: the network both ways and the broker's own delay. The gateway sends these pings anyway, one every 15 seconds unless the broker asks for another keep alive, so measuring adds no traffic. The first number comes with the first ping.
+- **`valueDelay`** is how long a value took from the finished read (or from the end of its interval, for a point with a publish interval) until the broker acknowledged it. How long the device took to answer is not in it.
+- **`connects`** goes up by one for each connection. One that keeps going up means a line that drops, or a second client with the same client ID.
+
+What the numbers leave out:
+
+- **The time of day is not used.** Both are measured on the gateway's monotonic clock, so a wrong clock, or one that is set while the gateway runs, does not show in them.
+- **An outage does not look like a slow connection.** A value that waited in the buffer, or was read before the connection was up, is not counted in `valueDelay`: it is late because of the outage, which `ot-gateway events` lists.
+- **A value the broker did not acknowledge within 10 seconds** is not counted either. It waits in the buffer and is sent again.
+- **A broker that takes only QoS 0** acknowledges nothing, so there is no `valueDelay`.
+
+A high round trip points to the network or an overloaded broker. A low round trip with a high `valueDelay` means that the values wait for each other: the broker lets few messages be open at once (`receiveMaximum` in `broker.connection`), or a device has very many points. With [telemetry](telemetry.md), `ot_gateway_mqtt_round_trip_seconds` has the last round trip.
 
 ## Certificates
 

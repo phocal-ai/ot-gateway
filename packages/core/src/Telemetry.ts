@@ -225,6 +225,15 @@ export const mqttConnected = Metric.gauge("ot_gateway_mqtt_connected", {
 })
 
 /**
+ * How long the broker took to answer the last keep-alive ping: the network both ways and the broker's own delay. It
+ * keeps its last value while the gateway is not connected (`ot_gateway_mqtt_connected` says so).
+ */
+export const mqttRoundTrip = Metric.gauge("ot_gateway_mqtt_round_trip_seconds", {
+  description: "Time the MQTT broker took to answer the last keep-alive ping",
+  attributes: seconds
+})
+
+/**
  * Attempts to connect to a BACnet/SC hub, by `hub` (`primary`, `failover`) and `outcome`: `ok`, `connect` (TCP or
  * TLS), `websocket` (the upgrade, or the connection ending before the hub answered), `timeout` (no Connect-Accept),
  * `refused` or `duplicate-vmac` (a NAK).

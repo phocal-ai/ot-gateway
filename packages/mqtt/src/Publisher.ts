@@ -237,6 +237,7 @@ export interface MqttPublisherOptions extends Pick<
   | "subscriptions"
   | "onMessage"
   | "onDisconnected"
+  | "onRoundTrip"
 > {
   /**
    * Announce the gateway on its health topic: `online` (rendered fresh by

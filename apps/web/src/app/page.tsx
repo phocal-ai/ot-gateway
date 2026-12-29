@@ -22,7 +22,8 @@ import {
   type DeviceStatus,
   type GatewayStatus,
   type PointInfo,
-  type PointReading
+  type PointReading,
+  recentDurationText
 } from "@ot-gateway/api"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
@@ -498,6 +499,13 @@ const BrokerDetails = ({ status }: { readonly status: GatewayStatus }) => {
           ],
           ["Reconnects", formatNumber(reconnects(broker.connects))],
           ["Failed connection attempts", formatNumber(broker.failedConnects)],
+          broker.connected &&
+            broker.roundTrip !== undefined && ["Round trip (last 5 minutes)", recentDurationText(broker.roundTrip)],
+          broker.connected &&
+            broker.valueDelay !== undefined && [
+              "Values arrive after (last 5 minutes)",
+              recentDurationText(broker.valueDelay)
+            ],
           connection !== undefined && ["MQTT version", connection.protocolVersion],
           connection !== undefined && ["Keep-alive", `${connection.keepAliveSeconds} s`],
           connection !== undefined && ["Retained messages", connection.retainAvailable ? "supported" : "not supported"],

@@ -28,6 +28,7 @@ import {
   mqttConnected,
   mqttConnects,
   mqttDiscarded,
+  mqttRoundTrip,
   mqttSubscribes,
   peerText
 } from "@ot-gateway/core"
@@ -178,6 +179,12 @@ export interface MqttClientOptions {
    * in one line. A broker that stays down calls it on every redial. It runs on the connection loop: return at once.
    */
   readonly onDisconnected?: (failure: ConnectionFailure) => Effect.Effect<void>
+  /**
+   * Told how long the broker took to answer a keep-alive ping, in ms on the monotonic clock: every half keep alive
+   * while connected. It measures the pings the client sends anyway, so nothing more goes over the line. It runs on
+   * the connection's read loop: return at once.
+   */
+  readonly onRoundTrip?: (milliseconds: number) => Effect.Effect<void>
   /**
    * Topic filters subscribed on every connect. The session is clean, so
    * nothing sent while the client was away is delivered later: a command
@@ -566,6 +573,10 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
           )
         }
 
+        // A PINGRESP names no ping (§3.13), but they come in order. A ping is timed only when none is still unanswered,
+        // so an answer is never taken for a later ping's.
+        let unansweredPings = 0
+        let timedPing: number | undefined
         lastReceived = yield* monotonicMillis
         const readLoop = Effect.gen(function* () {
           while (true) {
@@ -656,7 +667,16 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
                 }
                 break
               }
-              // PINGRESP only refreshes lastReceived; anything else is unexpected and ignored.
+              case PacketType.PINGRESP: {
+                unansweredPings = Math.max(0, unansweredPings - 1)
+                if (timedPing === undefined) break
+                const roundTrip = Math.max(0, lastReceived - timedPing)
+                timedPing = undefined
+                yield* Metric.update(mqttRoundTrip, roundTrip / 1000)
+                if (options.onRoundTrip !== undefined) yield* options.onRoundTrip(roundTrip)
+                break
+              }
+              // Anything else is unexpected and ignored.
               default:
             }
           }
@@ -671,6 +691,8 @@ export const makeMqttClient = Effect.fn("makeMqttClient")(function* (
             if (silentFor > pingSeconds * 1500) {
               return yield* new MqttConnectionError({ message: `broker silent for ${Math.round(silentFor / 1000)} s` })
             }
+            if (unansweredPings === 0) timedPing = yield* monotonicMillis
+            unansweredPings++
             // A write stuck on a half-open connection would keep the silence check from ever running.
             yield* write(encodePingreq()).pipe(
               Effect.timeoutOrElse({
