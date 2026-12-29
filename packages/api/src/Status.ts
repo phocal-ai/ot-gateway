@@ -177,6 +177,28 @@ export const BrokerConnection = Schema.Struct({
 })
 export type BrokerConnection = typeof BrokerConnection.Type
 
+/**
+ * How long something took over about the last five minutes, in ms on the gateway's monotonic clock, so a wrong or
+ * stepped wall clock does not show in it. `medianMs` is the middle one of `count`, to about a tenth; `maxMs` the slowest.
+ */
+export const RecentDuration = Schema.Struct({
+  medianMs: Schema.Number,
+  maxMs: Schema.Number,
+  count: Schema.Number
+})
+export type RecentDuration = typeof RecentDuration.Type
+
+const durationText = (milliseconds: number) =>
+  milliseconds < 1
+    ? "under 1 ms"
+    : milliseconds < 1000
+      ? `${Math.round(milliseconds)} ms`
+      : `${Math.round(milliseconds / 100) / 10} s`
+
+/** `31 ms, slowest 1.2 s`, the same in `ot-gateway status` and on the status page. */
+export const recentDurationText = ({ medianMs, maxMs }: RecentDuration) =>
+  `${durationText(medianMs)}, slowest ${durationText(maxMs)}`
+
 /** The broker connection and what went through it since the gateway started. */
 export const BrokerStatus = Schema.Struct({
   url: Schema.String,
@@ -198,6 +220,18 @@ export const BrokerStatus = Schema.Struct({
    */
   connects: Schema.Number,
   failedConnects: Schema.Number,
+  /**
+   * How long the broker took to answer the gateway's keep-alive pings: the network both ways and the broker's own
+   * delay. Absent without an answer in the last five minutes, and from a gateway before v0.47.
+   */
+  roundTrip: Schema.optionalKey(RecentDuration),
+  /**
+   * How long a value took to reach the broker: from when it was read (or its publish window closed) to the broker's
+   * acknowledgement. Reading the device is not in it, nor is a value that waited in the buffer or was read before the
+   * connection was up: those are late because of the outage. Absent when there was none in the last five minutes, with
+   * a broker that takes only QoS 0 (it acknowledges nothing), and from a gateway before v0.47.
+   */
+  valueDelay: Schema.optionalKey(RecentDuration),
   /**
    * Point values the gateway sent on since it started: to the broker, or into the buffer while the broker was away.
    * Values only, and not "reached the broker": `/api/messages` counts that per topic (`delivered`), `$meta` and

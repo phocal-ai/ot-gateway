@@ -45,7 +45,8 @@ import {
   bufferRows,
   bufferWritten,
   configApplies,
-  debugModeEnds
+  debugModeEnds,
+  monotonicMillis
 } from "@ot-gateway/core"
 import { endpointOf, makeModbusDriverFromClient, makeModbusLinks, type ModbusLink } from "@ot-gateway/modbus"
 import { MqttPublisher, readBrokerPassword } from "@ot-gateway/mqtt"
@@ -451,6 +452,8 @@ const northbound = (
             noLocal: true
           }
         ]
+  // Since when (monotonic) the broker connection is up, if it acknowledges values: only what became ready on it is timed.
+  let acknowledgesSince: number | undefined
   const connected = MqttPublisher(config.mqtt, {
     health: { topic: health.topic, online: health.online },
     // With a buffer, a value that cannot go out now is stored, so waiting for the broker would only stall reads.
@@ -459,6 +462,7 @@ const northbound = (
       Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis
         status?.recordBrokerConnection(at, connection)
+        acknowledgesSince = connection.maximumQoS === 0 ? undefined : yield* monotonicMillis
         if (config.buffer === undefined) events.brokerConnected(undefined)
         else {
           const buffered = yield* bufferedRows
@@ -469,10 +473,12 @@ const northbound = (
       }),
     onDisconnected: (failure) =>
       Effect.map(Clock.currentTimeMillis, (at) => {
+        acknowledgesSince = undefined
         status?.recordBrokerFailure(at, failure.error)
         events.brokerDisconnected(failure.error, failure.lost)
         start.brokerError = failure.error
       }),
+    onRoundTrip: (milliseconds) => Effect.sync(() => status?.recordRoundTrip(milliseconds)),
     ...(options.network === undefined ? {} : { network: options.network }),
     subscriptions: [...commandSubscriptions, ...staleMeta.subscriptions, otherGateways.subscription],
     // `$meta`, health and command (`.../$set`) topics end differently, so each message has one taker; health has two:
@@ -525,7 +531,12 @@ const northbound = (
             return Publisher.of({
               publish: (topic, payload, publishOptions) =>
                 Effect.tap(inner.publish(topic, payload, publishOptions), () =>
-                  Effect.sync(() => status.recordDelivered(topic))
+                  Effect.map(monotonicMillis, (now) => {
+                    status.recordDelivered(topic)
+                    const readyAt = publishOptions?.readyAt
+                    if (readyAt === undefined || acknowledgesSince === undefined || readyAt < acknowledgesSince) return
+                    status.recordValueDelay(now - readyAt)
+                  })
                 )
             })
           })

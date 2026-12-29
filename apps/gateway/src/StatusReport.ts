@@ -34,6 +34,7 @@ import {
   OtGatewayApi,
   preciseDuration,
   type Protocol,
+  recentDurationText,
   roughDuration,
   stoppedTogether,
   firstNames,
@@ -539,6 +540,15 @@ const brokerState = (broker: GatewayStatus["broker"], now: number, started: numb
   return `NOT CONNECTED${since}${why}${failed}`
 }
 
+/** How fast the broker connection was in the last five minutes, while it is up and something was measured. */
+const connectionLines = ({ connected, roundTrip, valueDelay }: GatewayStatus["broker"]) => {
+  const measured = [
+    ...(roundTrip === undefined ? [] : [`round trip ${recentDurationText(roundTrip)}`]),
+    ...(valueDelay === undefined ? [] : [`values arrive after ${recentDurationText(valueDelay)}`])
+  ]
+  return connected && measured.length > 0 ? [`  connection, last 5 minutes: ${measured.join("; ")}`] : []
+}
+
 /**
  * The report: the gateway, its broker and buffer, then one aligned line per device, and a hint when failing; then
  * the alarms, and with `recent` what failed in the last 15 minutes. `brief` (a terminal) counts the devices
@@ -587,6 +597,7 @@ export const formatStatus = (
     `${status.site}/${status.building} gateway ${status.id}, up ${ago(status.now - status.since)} (since ${localTime(status.since, status.now)})`,
     ...debugLine(status),
     `  broker ${status.broker.url}: ${brokerState(status.broker, status.now, status.since, recent)}`,
+    ...(brief ? [] : connectionLines(status.broker)),
     ...(status.buffer === undefined
       ? []
       : [

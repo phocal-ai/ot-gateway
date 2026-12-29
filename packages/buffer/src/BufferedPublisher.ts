@@ -600,18 +600,25 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
   // Publishing
 
   /** Publish now, or store if the broker is unavailable or older messages are still waiting. */
-  const publishOrStore = Effect.fnUntraced(function* (topic: string, payload: string, qos: 0 | 1) {
+  const publishOrStore = Effect.fnUntraced(function* (
+    topic: string,
+    payload: string,
+    qos: 0 | 1,
+    readyAt: number | undefined
+  ) {
+    // For what goes straight out only: a stored value is late because of the outage, not the connection.
+    const direct = { qos, ...(readyAt === undefined ? {} : { readyAt }) }
     // No file: running unbuffered, or a restore or replace is swapping files right now. Waiting for the
     // permit tells the two apart; publishing straight away would lose the message if the broker is down.
     const target = current ?? (yield* Effect.sync(() => current).pipe(Semaphore.withPermit(bookkeeping)))
-    if (target === undefined) return yield* inner.publish(topic, payload, { qos })
+    if (target === undefined) return yield* inner.publish(topic, payload, direct)
     // Behind waiting messages, so order is kept; ahead of them if the outbox cannot take it right now.
     if (target.pending > 0) {
       if (yield* store(topic, payload, qos)) return
-      yield* inner.publish(topic, payload, { qos })
+      yield* inner.publish(topic, payload, direct)
       return yield* Metric.update(bufferBypassed, 1)
     }
-    const sent = yield* Effect.result(inner.publish(topic, payload, { qos }))
+    const sent = yield* Effect.result(inner.publish(topic, payload, direct))
     if (Result.isSuccess(sent)) return
     if (sent.failure.reason === "rejected") return yield* sent.failure
     if (yield* store(topic, payload, qos)) return
@@ -630,7 +637,7 @@ const makeBufferedPublisher = Effect.fnUntraced(function* (
       if (publishOptions?.retain === true || publishOptions?.transient === true || qos === 2) {
         return inner.publish(topic, payload, publishOptions)
       }
-      return publishOrStore(topic, payload, qos === 0 ? 0 : 1)
+      return publishOrStore(topic, payload, qos === 0 ? 0 : 1, publishOptions?.readyAt)
     }
   })
   // tla:outbox end
