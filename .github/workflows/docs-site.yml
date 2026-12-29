@@ -2,7 +2,7 @@ name: Docs site
 
 # Deploys the docs to Cloudflare with each release, beside Vercel until ot-gateway.com moves (apps/site/README.md,
 # "Cloudflare"). Off until the repository variable CLOUDFLARE_DOCS is "on". Needs the secrets CLOUDFLARE_API_TOKEN
-# (Account, Workers Scripts, Edit) and CLOUDFLARE_ACCOUNT_ID.
+# (Account, Workers Scripts, Edit; Zone ot-gateway.com, Workers Routes, Edit) and CLOUDFLARE_ACCOUNT_ID.
 #
 # Never for a pull request, and in two jobs: `build` runs the repository's code and its dependencies and has no token,
 # `deploy` uploads the finished files and runs nothing from them.
